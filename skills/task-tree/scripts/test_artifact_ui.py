@@ -1265,8 +1265,8 @@ class TestFileTracingBrowser:
                     page.get_by_role("button", name="Show details", exact=True).click()
                 row = pane.locator('.rp-port-row').filter(has=page.locator(
                     '.rp-port[data-value="out/b.csv"]'))
-                row.hover()
-                row.locator('[data-rp-action="file-open"]').first.tap()
+                row.locator('.rp-port[data-rp-action="file-open"]').tap()
+                page.locator('.fn-file').tap()
                 button = page.get_by_role("button", name="Preview rows")
                 button.wait_for()
                 assert not any("/api/data-preview" in url for url in requests)
@@ -1440,6 +1440,54 @@ class TestFileTracingBrowser:
             assert page.locator("#repro-edge-detail .rp-port-row").evaluate_all(rows) == ["figs/a.pdf"]
             browser.close()
 
+    def test_many_file_wire_keeps_tasks_clickable_and_focus_recoverable(self, tmp_path):
+        from playwright.sync_api import sync_playwright
+
+        root = tmp_path / "superRA"
+        root.mkdir()
+        _write_task_md(root / "task.md", "Connections", "in-progress")
+        paths = ", ".join(f"out/f{i}.csv" for i in range(26))
+        for name, declarations, prerequisites in [
+            ("write", f"outs: [{paths}]", []),
+            ("read", f"deps: [{paths}]\n    outs: [report.txt]", ["write"]),
+        ]:
+            task = root / name
+            task.mkdir()
+            _write_task_md(task / "task.md", name.title(), "in-progress",
+                           depends_on=prerequisites,
+                           reproduction=f"steps:\n  - name: {name}\n    cmd: echo {name}\n    {declarations}")
+        export = tmp_path / "graph.html"
+        export.write_text(plan_dashboard.render_standalone_html(root), encoding="utf-8")
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.goto(f"{export.as_uri()}#/write?repro=" + quote(json.dumps({"layout": "graph"})))
+            wire = page.locator(".rp-wire").first
+            wire.focus()
+            wire.press("Enter")
+            evidence = page.locator("#task-preview #repro-edge-detail")
+            assert evidence.locator(".rp-port").count() == 26
+            assert "Logical prerequisite" in evidence.inner_text()
+            assert wire.get_attribute("aria-pressed") == "true"
+            assert page.locator(".repro-stage #repro-edge-detail").count() == 0
+            canvas = page.locator(".repro-canvas")
+            canvas.click(position={"x": 2, "y": 2})
+            canvas.press("ArrowRight")
+            assert evidence.is_visible()
+            evidence.get_by_role("button", name="Close connection").press("Escape")
+            assert evidence.is_hidden()
+            assert wire.evaluate("e => e === document.activeElement")
+            wire.press("Space")
+            task = page.locator('.rp-task-open[data-value="read"]')
+            task.click()
+            assert evidence.is_hidden()
+            assert page.locator("#crumbs .crumb.active").inner_text() == "Read"
+            wire.press("Enter")
+            evidence.locator('.rp-port[data-value="out/f25.csv"]').click()
+            assert evidence.is_hidden()
+            assert page.locator(".fn-file strong").inner_text() == "f25.csv"
+            browser.close()
+
     def test_a_selected_task_shows_the_files_crossing_its_boundary(self, tmp_path):
         """A task's inputs are the files no step inside it writes; its outputs
         are the files no step inside it is the only reader of."""
@@ -1603,6 +1651,35 @@ class TestFileTracingBrowser:
             stale.goto(f"{export.as_uri()}#/01-build?repro={quote(json.dumps(state))}")
             stale.wait_for_selector('#repro-detail[data-step="make-data"]')
             stale.wait_for_function("() => decodeURIComponent(location.href).indexOf('gone.csv') === -1")
+            browser.close()
+
+    @pytest.mark.parametrize(("width", "search_label"), [(1400, "Find a task, step, or file…"), (390, "Find")])
+    def test_reader_context_matches_the_inspected_file_or_step(self, tmp_path, width, search_label):
+        from playwright.sync_api import sync_playwright
+
+        export = _file_tracing_export(tmp_path, report=True)
+        state = {"layout": "graph", "filters": {"lineage": [{"file": "out/table.tex", "direction": "both"}]}}
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={"width": width, "height": 900})
+            # The link's task differs from the producer. Its breadcrumb would suggest the wrong owner.
+            page.goto(f"{export.as_uri()}#/02-report?repro={quote(json.dumps(state))}")
+            page.locator('.fn-file').click()
+            page.wait_for_selector('#repro-detail[data-file="out/table.tex"]')
+            assert page.locator('#btn-find').inner_text() == search_label
+            assert page.locator('.wf-count').inner_text().startswith('Full lineage · ')
+            assert page.locator('#crumbs').is_hidden()
+            assert page.locator('#task-files').is_hidden()
+            assert page.locator('#dag-reader-controls .rp-task-deps').count() == 0
+            assert page.locator('#dag-reader-controls [data-rp-action=show-selected]').count() == 0
+
+            if not page.locator('.fn-in').is_visible():
+                page.get_by_role('button', name='Back to graph', exact=True).click()
+            page.locator('.fn-in [data-value="use-a"]').click()
+            page.wait_for_selector('#repro-detail[data-step="use-a"]')
+            assert page.locator('#crumbs .crumb.active').inner_text() == 'Build'
+            page.locator('#repro-detail [data-rp-action=file-inspect]').click()
+            assert page.locator('#crumbs').is_hidden()
             browser.close()
 
     def test_file_neighborhood_scales_and_finds_readers_in_collapsed_tasks(self, tmp_path):
