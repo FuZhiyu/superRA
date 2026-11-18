@@ -5312,8 +5312,8 @@ class TestClientSearch:
         assert 'id="search-palette"' in src
         assert "function runSearch" in src
         assert "function scoreSearchRecord" in src
-        # chooseSearchResult navigates through the same setActive router.
-        assert "reproSelectTask(rec.path" in src
+        # Graph search follows task links through the same router as the reader.
+        assert "reproFollowTask(rec.path" in src
 
     def test_search_keyboard_affordances(self):
         """Keyboard: focus shortcut ('/' or Ctrl/Cmd-K), arrow navigation, Enter

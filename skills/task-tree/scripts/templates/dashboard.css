@@ -239,7 +239,7 @@ html[data-doc-mode] .active-node-body > [data-section] > .section-content {
 }
 
 /* Reading-column centering and width are shared with tracker mode — see
-   `.detail-panel > .crumbs, .detail-panel > .active-node`. Doc-mode hides the
+   `.detail-panel .crumbs, .detail-panel > .active-node`. Doc-mode hides the
    children DAG, so the centered reading column is the whole page. */
 
 /* ── KaTeX theme integration ── */
@@ -820,8 +820,9 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
    and centers in the panel so wide viewports read like a docs page, not a
    left-anchored panel; the children DAG band below may run wider. Code blocks
    and tables inside the body opt out of the prose --measure and fill the column. */
-.detail-panel > .crumbs,
+.detail-panel .crumbs,
 .detail-panel > .active-node {
+  margin-inline: auto;
   max-width: 100ch;
 }
 /* Horizontally scrollable regions inside the detail panel: keep the body from
@@ -1800,7 +1801,7 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 
 /* Steps and task prose occupy the same reader, with the task breadcrumb retained. */
 .step-reading #active-node, .step-reading #children-dag, .step-reading #task-files { display:none; }
-#task-preview:has(#repro-detail[data-file]) > :is(#crumbs,#selection-filter-notice) { display:none; }
+#task-preview:has(#repro-detail[data-file]) :is(#crumbs,#selection-filter-notice) { display:none; }
 .repro-detail { max-width:720px;margin:0 auto;padding:0 0 24px; color:var(--text); font-family:var(--font-text); font-size:var(--fs-body); line-height:1.55; }
 .repro-detail-context, .repro-detail-actions, .repro-section-head { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap; }
 .repro-detail-context { padding:4px 0 18px;color:var(--text-mute);font-size:var(--fs-meta); }
@@ -2391,7 +2392,26 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .workspace.dag-mode > .sidebar-spacer,.workspace.dag-mode > .nav-tree,.workspace.dag-mode > .sidebar-resizer,.workspace.dag-mode > .sidebar-rail { display:none; }
 #view-reproduction:not(.hidden) { display:flex;flex:1;flex-direction:column;min-width:0;max-width:none;margin:0;padding:14px 20px 8px;box-sizing:border-box; }
 .dag-mode > .detail-panel { position:relative;flex:0 0 var(--dag-preview-size,420px);width:var(--dag-preview-size,420px);height:auto;min-width:0;min-height:0;max-width:none;resize:none;overflow:auto;scroll-padding-top:var(--dag-reader-offset,100px);border-left:1px solid var(--border);padding:16px;box-sizing:border-box; }
-#dag-reader-controls { position:sticky;top:0;z-index:8;display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;padding:8px 0;background:var(--bg);border-bottom:1px solid var(--border-lt); }
+/* The same reading column aligns ancestry, pane actions, task title and relationships. */
+.reader-topline { display:contents; }
+.dag-mode .reader-topline { position:sticky;top:0;z-index:8;display:flex;align-items:center;flex-wrap:wrap;gap:2px 12px;padding:4px 0;margin-bottom:12px;background:var(--bg);border-bottom:1px solid var(--border-lt); }
+.dag-mode .detail-panel > :is(.reader-topline,#active-node,#repro-detail,#repro-edge-detail) { max-width: min(100%, 50rem);margin-inline:auto; }
+.dag-mode .reader-topline .crumbs { flex:1 1 9rem;min-width:0;margin:0;padding:0;border:0;font-size:var(--fs-micro); }
+.dag-mode .detail-panel:not(.step-reading,.reader-past-title) .crumbs :is(.crumb.active,.crumb-sep:has(+ .crumb.active)) { display:none; }
+.dag-mode .reader-past-title:not(.step-reading) .crumbs { flex-wrap:nowrap; }
+.dag-mode .reader-past-title:not(.step-reading) .crumbs .crumb.active { display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-text); }
+.dag-mode .reader-past-title:not(.step-reading) .crumbs > :not(.crumb.active) { display:none; }
+#dag-reader-controls { display:flex;gap:4px;align-items:center;margin-left:auto; }
+#dag-reader-controls .hc-btn { flex:none;width:auto;height:auto;min-height:30px;padding:4px 7px;font:var(--fs-meta)/1.3 var(--font-text); }
+#dag-reader-controls .hc-btn:first-child:not(:only-child) { border-color:transparent;background:transparent;color:var(--text-mid); }
+#dag-reader-controls [hidden] { display:none; }
+.dag-mode .active-node-body .rendered-md :is(p,li) { overflow-wrap:anywhere; }
+.dag-mode .active-node-body :is(.repro-steps,.commentable-block:has(> table)) { max-width:100%;overflow-x:auto; }
+.dag-mode .active-node-head .active-node-title { flex:1 1 100%;overflow-wrap:anywhere; }
+.rp-open-filename,.dag-mode .active-node-slug { display:none; }
+.dag-mode .rp-open-filename { display:inline; }
+.workspace:not(.dag-mode) #dag-task-relations,.step-reading #dag-task-relations { display:none; }
+
 #repro-detail { max-height:none;overflow:visible;position:static; }
 .dag-mode #children-dag { display:none; }
 .dag-mode.dag-full-reader > .repro-view,.dag-mode.dag-reader-closed > .detail-panel { display:none !important; }
@@ -2414,6 +2434,7 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .rp-menu-body > .hc-btn:hover { background:var(--bg-hover); }
 .rp-menu-body p { margin:8px;font:var(--fs-meta)/1.5 var(--font-text);overflow-wrap:anywhere; }
 .rp-menu-body hr { border:0;border-top:1px solid var(--border-lt);margin:6px 0; }
+#repro-step-count { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .repro-summary .rp-menu > summary { border:0;background:transparent;padding:4px 0;font:inherit; }
 .repro-summary .rp-menu-body { left:0;right:auto; }
 .rp-diagnostics { position:static;max-height:none;overflow:visible; }
@@ -2438,7 +2459,7 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .rp-footer-menu .rp-menu-body { top:auto;bottom:calc(100% + 7px);width:400px; }
 #repro-edge-detail:empty { display:none; }
 #repro-edge-detail { font-size:var(--fs-meta);overflow-wrap:anywhere; }
-#task-preview:has(#repro-edge-detail:not(:empty)) > :is(#crumbs,#selection-filter-notice,#repro-detail,#task-files,#active-node,#children-dag),
+#task-preview:has(#repro-edge-detail:not(:empty)) :is(#crumbs,#selection-filter-notice,#repro-detail,#dag-task-relations,#active-node,#children-dag),
 #task-preview:has(#repro-edge-detail:not(:empty)) #dag-reader-controls :is(.rp-task-deps,[data-rp-action=show-selected]) { display:none; }
 .rp-branch-title { margin:8px 0 2px;font-size:var(--fs-emph);color:var(--text); }
 .rp-branch-path { margin:0 0 14px;color:var(--text-mute);font:var(--fs-micro) var(--font-mono);overflow-wrap:anywhere; }
@@ -2528,6 +2549,7 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
   .repro-head strong { font-size:var(--fs-head); }
   .repro-head .repro-scope { display:block; }
   .repro-summary { gap:10px;flex-wrap:wrap;padding:5px 0;min-height:26px; }
+  #repro-step-count { flex-basis:100%; }
   .rp-diagnostics { position:static; }
   .rp-diagnostics .rp-menu-body { left:0;right:0;max-width:100%; }
   .repro-viewport-controls { bottom:8px;left:8px; }
@@ -2539,8 +2561,27 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 @media(pointer:coarse) { #view-reproduction .hc-btn,.rp-menu > summary { min-height:40px; } }
 @media(prefers-reduced-motion:reduce) { .repro-plot { transition:none; } }
 
-.rp-task-deps { flex-basis:100%;max-width:100%;font-size:var(--fs-meta); }
-.rp-task-deps pre { white-space:pre-wrap;overflow-wrap:anywhere; }
+#dag-task-relations { margin:0 0 14px; }
+#dag-task-relations:not(:has(details:not([hidden]))) { display:none; }
+#dag-task-relations > details { margin:0;border-bottom:1px solid var(--border-lt);font:var(--fs-meta)/1.45 var(--font-text); }
+#dag-task-relations > details > summary { padding:8px 2px;color:var(--text-mid);cursor:pointer; }
+.rp-port-row.is-context-file { background:var(--accent-soft);box-shadow:inset 2px 0 var(--accent); }
+.rp-file-context { margin:0 0 12px;padding-left:9px;border-left:2px solid var(--accent);color:var(--text-mid);overflow-wrap:anywhere;font-size:var(--fs-meta); }
+.rp-dep-group { padding:5px 6px 10px 13px; }
+.rp-dep-group h3 { margin:0 0 4px;color:var(--text-mute);font:600 var(--fs-micro)/1.4 var(--font-text); }
+.rp-dep-task + .rp-dep-task { margin-top:6px; }
+.dag-mode .rp-dep-task > .hc-btn { display:block;max-width:100%;min-height:26px;height:auto;padding:2px 0;background:none;border:0;color:var(--accent);font:500 var(--fs-body)/1.35 var(--font-text);text-align:left;white-space:normal;overflow-wrap:anywhere; }
+.rp-dep-task > .hc-btn:hover,.rp-dep-file:hover span { text-decoration:underline; }
+.rp-dep-evidence { color:var(--text-mid); }
+.rp-dep-evidence > summary { padding:3px 0;cursor:pointer; }
+.rp-dep-route,.rp-dep-declaration { margin:5px 0 8px 3px;padding-left:10px;border-left:2px solid var(--border-lt); }
+.rp-dep-route p,.rp-dep-declaration { overflow-wrap:anywhere;font:var(--fs-micro)/1.5 var(--font-mono);color:var(--text-mute); }
+.rp-dep-route p { margin:0 0 3px; }
+.rp-dep-file { display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 5px;max-width:100%;min-height:24px;padding:2px 3px;border:0;background:none;color:var(--text);font:var(--fs-meta)/1.4 var(--font-mono);text-align:left;cursor:pointer;overflow-wrap:anywhere; }
+.rp-dep-file small { font-size:var(--fs-micro);color:var(--text-mute); }
+@media (pointer:coarse) {
+  #dag-reader-controls .hc-btn,.rp-dep-file,.dag-mode .rp-dep-task > .hc-btn,.rp-dep-evidence > summary { min-height:40px; }
+}
 
 @media(max-width:620px) { .header-title { min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere; } }
 
@@ -2565,10 +2606,13 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .rp-task.is-edge-endpoint,.repro-node.is-edge-endpoint { outline:3px solid var(--accent);outline-offset:3px; }
 .rp-task.is-cycle.is-edge-endpoint,.repro-node.is-cycle.is-edge-endpoint { outline-color:var(--accent); }
 .has-edge-focus .rp-wire:not(.is-edge-active) { opacity:.22; }
-/* Selection highlight: what lies outside the selection's dependency set fades. */
-.has-lineage .repro-node:not(.in-lineage),.has-lineage .rp-task:not(.in-lineage) { opacity:.5;filter:saturate(.4); }
-[data-theme="dark"] .has-lineage .repro-node:not(.in-lineage),[data-theme="dark"] .has-lineage .rp-task:not(.in-lineage) { opacity:.6; }
-.has-lineage .rp-wire:not(.in-lineage):not(.is-lit):not(.is-edge-active) { opacity:.22; }
+/* Keep every unrelated card readable and available for the next selection. */
+.repro-plot { --context-fade:.62; }
+[data-theme="dark"] .repro-plot { --context-fade:.68; }
+.has-lineage:not(.has-file-focus) :is(.repro-node,.rp-task):not(.in-lineage),
+.has-file-focus :is(.repro-node,.rp-task):not(.is-file-end,.is-file-owner) { opacity:var(--context-fade);filter:saturate(.5); }
+.has-lineage:not(.has-file-focus) .rp-wire:not(.in-lineage,.is-edge-active) { opacity:.26; }
+.has-lineage:not(.has-file-focus) .rp-wire.in-lineage { stroke:var(--accent); }
 .repro-scope-name { display:inline-block;max-width:24ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;font-weight:600;color:var(--text); }
 .repro-scope-rollup { display:inline-flex;gap:6px; }
 .repro-scope-rollup > span { background:none; }
@@ -2771,8 +2815,11 @@ html[data-doc-mode] .task-row-more { display:none !important; }
 .rp-port-more { display:block;width:100%;margin-top:2px;padding:4px 6px;border:0;border-top:1px solid var(--border-lt);background:transparent;color:var(--accent);font:inherit;font-size:var(--fs-micro);text-align:left;cursor:pointer; }
 .rp-port-more:hover,.rp-port-more:focus-visible { background:var(--bg-hover); }
 .repro-edges .rp-wire.is-file-lit { stroke:var(--accent);stroke-width:3;opacity:1;marker-end:url(#rp-arrow-active); }
-.has-file-focus .rp-wire:not(.is-file-lit) { opacity:.12; }
+.has-file-focus .rp-wire:not(.is-file-lit,.is-edge-active) { opacity:.24; }
+.has-file-focus .rp-wire.is-file-lit:not(.is-file-primary) { stroke:var(--accent);stroke-width:2;opacity:.62; }
+.has-file-focus .is-selected:not(.is-file-end) { outline:none; }
 .rp-task.is-file-end,.repro-node.is-file-end { outline:3px solid var(--accent);outline-offset:3px;opacity:1;filter:none; }
+.has-file-focus .is-file-end:not(.is-file-primary) { outline:1px solid var(--accent);outline-offset:1px; }
 .rp-type-row { display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:4px;font:var(--fs-meta) var(--font-mono);color:var(--text);cursor:pointer; }
 .rp-type-row:hover { background:var(--bg-hover); }
 .rp-type-row span:not(.rp-ft) { flex:1; }

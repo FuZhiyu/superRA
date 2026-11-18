@@ -235,16 +235,16 @@ def test_selection_traces_dependencies_and_the_filter_keeps_them(browser, worksp
     page.evaluate("""() => { window._layouts = 0; const layout = reproHierarchyLayout;
       reproHierarchyLayout = m => { window._layouts++; return layout(m); }; }""")
     page.locator('#repro-node-step-1-3').dispatch_event('click')
-    assert faded(page, '.has-lineage .repro-node:not(.in-lineage)') == [f'step-2-{j}' for j in range(4)]
+    assert faded(page, '.has-lineage .repro-node.in-lineage') == ['step-1-2', 'step-1-3', 'step-3-0']
     assert faded(page, '.has-lineage .rp-task:not(.in-lineage)') == ['analysis-0', 'analysis-2']
-    assert page.locator('#repro-step-count').inner_text().startswith('Dependencies of step-1-3: 8 of 19 steps')
+    assert page.locator('#repro-step-count').inner_text().startswith('Direct context of step-1-3: 3 of 19 steps')
     page.locator('.rp-task-title[data-value="analysis-1"]').dispatch_event('click')
-    assert faded(page, '.has-lineage .repro-node:not(.in-lineage)') == []
+    assert faded(page, '.has-lineage .repro-node.in-lineage') == [f'step-1-{j}' for j in range(4)] + ['step-3-0']
     assert faded(page, '.has-lineage .rp-task:not(.in-lineage)') == ['analysis-0']
-    assert '12 of 19 steps' in page.locator('#repro-step-count').inner_text()
+    assert '5 of 19 steps' in page.locator('#repro-step-count').inner_text()
     assert page.evaluate('window._layouts') <= 2, 'only the changed selection needs a new port footprint'
     page.locator('.rp-legend-menu summary').click()
-    assert page.locator('.rp-legend-menu .repro-legend-item.rp-missing .repro-count').inner_text() == '12'
+    assert page.locator('.rp-legend-menu .repro-legend-item.rp-missing .repro-count').inner_text() == '5'
 
     page.locator('#active-node .lineage-btn').click()
     page.wait_for_function("!document.querySelector('.rp-task[data-task=\"analysis-0\"]')")

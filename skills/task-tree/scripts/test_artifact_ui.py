@@ -1354,6 +1354,100 @@ class TestFileTracingBrowser:
             browser.close()
 
 
+    def test_file_neighborhood_remembers_connection_and_distinguishes_other_readers(self, tmp_path):
+        from playwright.sync_api import sync_playwright
+
+        export = _file_tracing_export(tmp_path, report=True)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.goto(_graph_url(export, "use-b"))
+            file = "out/a.parquet"
+            reader = page.locator('#repro-detail')
+            primary = page.locator('.repro-node.is-file-primary')
+            main_wires = page.locator('.rp-wire.is-file-primary')
+            def names():
+                return sorted(primary.evaluate_all('els=>els.map(e=>e.dataset.step)'))
+
+            def choose_global(query):
+                page.locator('#btn-find').click()
+                page.fill('#search-palette-input', query)
+                page.wait_for_selector('.search-result[aria-selected="true"]:has-text("' + query + '")')
+                page.keyboard.press('Enter')
+
+            inputs = reader.locator('[data-detail-section="inputs"]')
+            if inputs.get_attribute('open') is None:
+                inputs.locator('summary').click()
+            inputs.locator(f'.rp-port[data-value="{file}"]').click()
+            assert names() == ['make-data', 'use-b']
+            assert main_wires.get_attribute('data-to') == 'use-b'
+            assert page.locator('.rp-wire.is-file-lit:not(.is-file-primary)').get_attribute('data-to') == 'use-a'
+            assert page.locator('#repro-node-use-a').evaluate('e=>getComputedStyle(e).opacity') == '1'
+            assert 0.5 < page.locator('#repro-node-plot-a').evaluate('e=>Number(getComputedStyle(e).opacity)') < 1
+            page.locator('.fn-step[data-value="make-data"]').click()
+            assert reader.get_attribute('data-step') == 'make-data'
+            assert names() == ['make-data', 'use-b']
+            selected_url = page.url
+            page.go_back()
+            assert reader.get_attribute('data-file') == file
+            assert names() == ['make-data', 'use-b']
+            page.go_forward()
+            assert reader.get_attribute('data-step') == 'make-data'
+            assert main_wires.get_attribute('data-to') == 'use-b'
+            page.goto(selected_url)
+            assert reader.get_attribute('data-step') == 'make-data'
+            assert main_wires.get_attribute('data-to') == 'use-b'
+
+            reader.locator(f'[data-port-side="out"] .rp-port[data-value="{file}"]').click()
+            assert names() == ['make-data']
+            assert main_wires.count() == 0
+            assert page.locator('.repro-node.is-file-end:not(.is-file-primary)').count() == 2
+            page.locator('.fn-step[data-value="use-a"]').click()
+            assert names() == ['make-data', 'use-a']
+            assert main_wires.get_attribute('data-to') == 'use-a'
+            choose_global(file)
+            assert names() == ['make-data', 'use-a', 'use-b']
+            assert main_wires.count() == 2
+            assert 'out/a.parquet: 3 of 9 steps' in page.locator('#repro-step-count').inner_text()
+            choose_global("out/table.tex")
+            page.wait_for_selector('#repro-detail[data-file="out/table.tex"]')
+            page.get_by_role("button", name="Back from file inspection").click()
+            page.wait_for_selector('#repro-detail[data-file="out/a.parquet"]')
+            assert names() == ['make-data', 'use-a', 'use-b']
+            page.locator('#repro-node-use-a').press('Space')
+            assert reader.get_attribute('data-step') == 'use-a'
+            assert page.locator('.has-file-focus').count() == 0
+            assert page.locator('.repro-node.in-lineage').count() == 2
+            browser.close()
+
+    def test_file_neighborhood_hidden_navigation_keeps_filters_until_reveal(self, tmp_path):
+        from playwright.sync_api import sync_playwright
+
+        export = _file_tracing_export(tmp_path, report=True)
+        filters = {"scope": {"in": ["02-report"], "out": []}}
+        state = {"layout": "graph", "expanded": [], "selected": "", "filters": filters}
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.goto(f"{export.as_uri()}#/02-report?repro={quote(json.dumps(state))}")
+            page.locator('.rp-task').first.wait_for()
+            page.locator('#btn-find').click()
+            page.fill('#search-palette-input', 'use-b')
+            page.locator('.search-result').filter(has=page.locator('.search-result-path', has_text="Step ·")).first.click()
+            page.wait_for_selector('#repro-detail[data-step="use-b"]')
+            assert page.evaluate('_workspaceFilters.scope') == filters["scope"]
+            assert page.locator('#repro-node-use-b').count() == 0
+            notice = page.locator('#repro-notice')
+            assert 'Filters hide this step' in notice.inner_text()
+            notice.get_by_role('button', name='Clear filters and reveal').click()
+            assert page.locator('#repro-node-use-b.is-selected').is_visible()
+            assert page.locator('.wf-chip').count() == 0
+            page.go_back()
+            assert 'Filters hide this step' in notice.inner_text()
+            assert page.evaluate('_workspaceFilters.scope') == filters["scope"]
+            browser.close()
+
+
     def test_file_filter_shows_both_and_keeps_transitive_branch_available(self, tmp_path):
         from playwright.sync_api import sync_playwright
 
@@ -1449,13 +1543,14 @@ class TestFileTracingBrowser:
             assert page.locator("#repro-edge-detail .rp-port-row").evaluate_all(rows) == ["figs/a.pdf"]
             browser.close()
 
-    def test_many_file_wire_keeps_tasks_clickable_and_focus_recoverable(self, tmp_path):
+    @pytest.mark.parametrize('width', [1400, 390])
+    def test_many_file_wire_keeps_tasks_clickable_and_focus_recoverable(self, tmp_path, width):
         from playwright.sync_api import sync_playwright
 
         root = tmp_path / "superRA"
         root.mkdir()
         _write_task_md(root / "task.md", "Connections", "in-progress")
-        paths = ", ".join(f"out/f{i}.csv" for i in range(26))
+        paths = ", ".join(["raw/prices.csv", "adjusted/prices.csv"] + [f"out/f{i}.csv" for i in range(2, 26)])
         for name, declarations, prerequisites in [
             ("write", f"outs: [{paths}]", []),
             ("read", f"deps: [{paths}]\n    outs: [report.txt]", ["write"]),
@@ -1469,7 +1564,7 @@ class TestFileTracingBrowser:
         export.write_text(plan_dashboard.render_standalone_html(root), encoding="utf-8")
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
-            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page = browser.new_page(viewport={"width": width, "height": 900})
             page.goto(f"{export.as_uri()}#/write?repro=" + quote(json.dumps({"layout": "graph"})))
             wire = page.locator(".rp-wire").first
             wire.focus()
@@ -1491,6 +1586,50 @@ class TestFileTracingBrowser:
             task.click()
             assert evidence.is_hidden()
             assert page.locator("#crumbs .crumb.active").inner_text() == "Read"
+            reader = page.locator('#task-preview')
+            title = reader.locator('.active-node-title')
+            assert title.inner_text() == 'Read'
+            assert page.locator('#crumbs .crumb.active').is_hidden()
+            locate = reader.get_by_role('button', name='Locate in graph')
+            assert locate.is_hidden()
+            zoom = page.evaluate('_reproViewport.zoom')
+            canvas.evaluate('() => { _reproViewport.x -= 5000; reproTransform(); }')
+            locate.press('Enter')
+            assert locate.is_hidden()
+            assert page.evaluate('_reproViewport.zoom') == zoom
+            expand = reader.get_by_role('button', name='Expand reader', exact=True)
+            expand.click()
+            assert page.locator('.repro-canvas').is_hidden()
+            assert page.get_by_role('button', name='Restore split view').is_visible()
+            assert page.get_by_role('button', name='Locate in graph').count() == 0
+            dep = reader.locator('.rp-task-deps')
+            dep.locator('> summary').press('Enter')
+            assert dep.get_by_role('heading', name='Prerequisites').is_visible()
+            assert dep.get_by_role('button', name='Write', exact=True).is_visible()
+            route = dep.locator('.rp-dep-evidence')
+            toolbar_height = reader.locator('.reader-topline').bounding_box()['height']
+            route.locator('> summary').press('Enter')
+            assert '26 files' in route.locator('> summary').inner_text()
+            assert 'Declared prerequisite' in route.locator('> summary').inner_text()
+            assert route.locator('.rp-dep-file').count() == 26
+            assert route.locator('.rp-dep-file[data-value="raw/prices.csv"] small').inner_text() == 'raw/'
+            assert route.locator('.rp-dep-file[data-value="adjusted/prices.csv"] small').inner_text() == 'adjusted/'
+            assert reader.locator('.reader-topline').bounding_box()['height'] == toolbar_height
+            reader.evaluate('el => el.scrollTop = 250')
+            page.wait_for_selector('#crumbs .crumb.active')
+            assert page.locator('#crumbs .crumb.active').inner_text() == 'Read'
+            route.get_by_role('button', name='Inspect raw/prices.csv').press('Enter')
+            assert page.locator('.repro-detail-name').inner_text() == 'raw/prices.csv'
+            assert page.locator('.rp-file-context').inner_text() == 'Output of write · Read by read'
+            assert page.locator('.fn-step[aria-pressed=true]').count() == 2
+            page.locator('.fn-step[data-value="read"]').press('Enter')
+            assert page.locator('.rp-file-context').inner_text() == 'Reads raw/prices.csv'
+            assert page.locator('.is-context-file > .rp-port').first.get_attribute('data-value') == 'raw/prices.csv'
+            page.get_by_role('button', name='← Back to file').click()
+            page.locator('[data-rp-action=file-close]').click()
+            restore = page.get_by_role('button', name='Restore split view')
+            restore.click()
+            assert page.locator('.repro-canvas').is_visible()
             wire.press("Enter")
             evidence.locator('.rp-port[data-value="out/f25.csv"]').click()
             assert evidence.is_hidden()
@@ -1678,8 +1817,8 @@ class TestFileTracingBrowser:
             assert page.locator('.wf-count').inner_text().startswith('Full lineage · ')
             assert page.locator('#crumbs').is_hidden()
             assert page.locator('#task-files').is_hidden()
-            assert page.locator('#dag-reader-controls .rp-task-deps').count() == 0
-            assert page.locator('#dag-reader-controls [data-rp-action=show-selected]').count() == 0
+            assert page.locator('.rp-task-deps').is_hidden()
+            assert page.locator('#dag-reader-controls [data-rp-action=show-selected]').is_hidden()
 
             assert page.locator('.fn-in').is_visible()
             assert page.locator('.repro-canvas').is_visible()
@@ -1711,11 +1850,26 @@ class TestFileTracingBrowser:
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             page.goto(_graph_url(export, "make-data"))
+            canvas = page.locator('.repro-canvas')
+            def pan_off_map():
+                canvas.hover(position={"x": 5, "y": 5})
+                page.mouse.wheel(20000, 20000)
+                page.wait_for_function("_reproViewport.x < -10000 && _reproViewport.y < -10000")
+            def appears_on_map(selector):
+                return page.locator(selector).evaluate("""el => {
+                    const r = el.getBoundingClientRect(), c = el.closest('.repro-canvas').getBoundingClientRect();
+                    return r.right > c.left && r.left < c.right && r.bottom > c.top && r.top < c.bottom;
+                }""")
+
+            pan_off_map()
+            zoom = page.evaluate('_reproViewport.zoom')
             page.locator('#btn-find').click()
             page.fill('#search-palette-input', 'out/a.parquet')
             page.wait_for_selector('.search-result[aria-selected="true"]:has-text("out/a.parquet")')
             page.keyboard.press('Enter')
             assert page.locator('.fn-out .fn-count').inner_text() == "40 steps across 11 tasks"
+            assert appears_on_map('#repro-node-make-data')
+            assert page.evaluate('_reproViewport.zoom') == zoom
             first_groups = page.locator('.fn-out .fn-group').evaluate_all("els => els.map(e => e.dataset.group)")
             assert first_groups == ["out|consumer-1", "out|consumer-2", "out|01-build",
                                     "out|consumer-0", "out|consumer-3", "out|consumer-4"]
@@ -1732,6 +1886,14 @@ class TestFileTracingBrowser:
             assert "consumer-9" not in folds
             page.locator('.fn-step[data-value="read-9-2"]').click()
             assert page.locator('#repro-detail .repro-detail-name').inner_text() == "read-9-2"
+            assert page.evaluate('_reproViewport.zoom') == viewport['zoom']
+            chosen = page.locator('.repro-node.is-file-primary[data-step="read-9-2"]')
+            assert chosen.evaluate("""el => {
+                const rect = el.getBoundingClientRect(), canvas = el.closest('.repro-canvas').getBoundingClientRect();
+                return rect.left >= canvas.left && rect.top >= canvas.top &&
+                       rect.right <= canvas.right && rect.bottom <= canvas.bottom;
+            }""")
+            assert page.locator('.rp-task[data-task="consumer-0"].is-file-end:not(.is-file-primary)').count() == 1
             page.go_back()
             assert search.input_value() == "read-9-2"
             assert page.evaluate('_reproNav.expanded') == folds
@@ -1741,20 +1903,58 @@ class TestFileTracingBrowser:
             page.get_by_role("button", name="View all 11 tasks").click()
             assert page.locator('.fn-out .fn-group').count() == 11
             page.locator('.fn-out summary').last.click()
-            assert page.locator('.fn-out .fn-step:visible').count() == 4
+            visible = page.locator('.fn-out .fn-step:visible')
+            assert visible.count() == 4
+            # Place the last reader well below the fold in a short split pane.
+            page.set_viewport_size({"width": 940, "height": 800})
+            visible.last.scroll_into_view_if_needed()
+            scroll = page.locator('#task-preview').evaluate('pane => pane.scrollTop')
+            assert scroll > 0
+            for back in ("browser", "button"):
+                visible.last.focus()
+                visible.last.press("Enter")
+                page.wait_for_selector('#repro-detail[data-step="read-9-3"]')
+                if back == "button":
+                    page.get_by_role("button", name="← Back to file").click()
+                else:
+                    page.go_back()
+                assert page.locator('.fn-out .fn-group[open]').last.get_attribute('data-group') == "out|consumer-9"
+                page.wait_for_function("top => Math.abs(document.getElementById('task-preview').scrollTop - top) < 1", arg=scroll)
             page.get_by_role("button", name="Back from file inspection").click()
 
             # A second file feeds exactly four steps: no group expansion or search needed.
+            pan_off_map()
             page.evaluate("openSearchPalette()")
             page.fill("#search-palette-input", "raw/four.csv")
             page.wait_for_selector('.search-result[aria-selected="true"]:has-text("raw/four.csv")')
             page.keyboard.press("Enter")
             expected = ["read-2-1", "read-2-3", "read-0-1", "read-0-3"]
             assert page.locator('.fn-out .fn-step:visible code').all_text_contents() == expected
+            assert appears_on_map('.rp-task[data-task="consumer-2"] .rp-task-name')
+            assert "consumer-2" not in page.evaluate('_reproNav.expanded')
+            assert page.evaluate('_reproViewport.zoom') == zoom
             page.reload()
             page.wait_for_selector('.fn-out .fn-step')
             assert page.locator('.fn-out .fn-step:visible code').all_text_contents() == expected
             assert "External input" in page.locator('.fn-in').inner_text()
+            # A task can contribute several direct readers of the same external file.
+            nav = {"layout": "graph", "expanded": ["consumer-0", "consumer-2"], "selected": ""}
+            page.goto(f"{export.as_uri()}#/consumer-0?repro={quote(json.dumps(nav))}")
+            port = '.rp-port[data-value="raw/four.csv"]'
+            for location in ('.rp-map-ports', '#task-files'):
+                if location == '#task-files':
+                    page.locator('#task-files summary').click()
+                page.locator(location + ' ' + port).click()
+                assert page.locator('.rp-file-context').inner_text() == "Input to Consumer 0"
+                assert sorted(page.locator('.repro-node.is-file-primary').evaluate_all(
+                    'els=>els.map(e=>e.dataset.step)')) == ['read-0-1', 'read-0-3']
+                assert page.locator('.fn-out .fn-step[aria-pressed=true] code').all_text_contents() == ['read-0-1', 'read-0-3']
+                page.reload()
+                assert page.locator('.rp-file-context').inner_text() == "Input to Consumer 0"
+                page.locator('.fn-step[data-value="read-2-3"]').click()
+                assert page.locator('.repro-node.is-file-primary').get_attribute('data-step') == 'read-2-3'
+                page.go_back()
+                page.get_by_role("button", name="Back from file inspection").click()
             browser.close()
 
     def test_file_neighborhood_respects_saved_direction_scope_and_other_file_chips(self, tmp_path):
@@ -1809,7 +2009,7 @@ class TestFileTracingBrowser:
             page.locator('.search-result').filter(has=page.locator('.search-result-path', has_text="Step ·")).first.dispatch_event('mousedown')
             page.wait_for_selector('.repro-node.is-selected[data-step="plot-a"]')
             assert page.locator('.file-relationships').count() == 0
-            assert page.evaluate('_workspaceFilters.lineage') == [base, older]
+            assert page.evaluate('_workspaceFilters.lineage') == [base, older, file]
             page.reload()
             page.wait_for_selector('.repro-node.is-selected[data-step="plot-a"]')
             page.go_back()
@@ -1819,7 +2019,7 @@ class TestFileTracingBrowser:
             page.locator('.search-result').filter(has=page.locator('.search-result-path', has_text="Task · 02-report")).first.dispatch_event('mousedown')
             page.wait_for_selector('#active-node h2:has-text("Report")')
             assert page.locator('.file-relationships').count() == 0
-            assert page.evaluate('_workspaceFilters.lineage') == [base, older]
+            assert page.evaluate('_workspaceFilters.lineage') == [base, older, file]
             browser.close()
 
     def test_file_neighborhood_compact_back_restores_sidebar_and_keeps_graph_visible(self, tmp_path):
