@@ -3086,7 +3086,9 @@ function addDataPreview(body, path, peek) {
     button.disabled = true;
     status.textContent = 'Loading preview…';
     try {
-      var response = await fetch(wtUrl('/api/data-preview?path=' + encodeURIComponent(path)));
+      var response = await fetch(wtUrl('/api/data-preview'), {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({path: path})
+      });
       var data = await response.json();
       if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Preview unavailable.');
       button.remove();
@@ -3105,6 +3107,8 @@ function renderDataPreview(body, status, data) {
   if (data.columns.length < data.column_count) {
     status.textContent += ' · First ' + data.columns.length + ' of ' + data.column_count + ' columns';
   }
+  if (data.input_limited) status.textContent += ' · Sample stopped at the 256 KiB CSV read limit';
+  if (data.inferred_types) status.textContent += ' · Types inferred from preview rows';
   if (!data.columns.length) return;
   var scroll = document.createElement('div');
   scroll.className = 'data-preview-scroll';
@@ -3112,12 +3116,16 @@ function renderDataPreview(body, status, data) {
   scroll.setAttribute('role', 'region');
   scroll.setAttribute('aria-label', 'Data preview');
   var table = document.createElement('table');
-  var heading = table.createTHead().insertRow();
-  data.columns.forEach(function(name) {
+  var head = table.createTHead(), heading = head.insertRow(), types = head.insertRow();
+  data.columns.forEach(function(name, i) {
     var header = document.createElement('th');
     header.scope = 'col';
     header.textContent = name;
     heading.appendChild(header);
+    var type = document.createElement('th');
+    type.scope = 'col';
+    type.textContent = data.types[i];
+    types.appendChild(type);
   });
   var rows = table.createTBody();
   data.rows.forEach(function(values) {

@@ -1248,7 +1248,7 @@ class TestFileTracingBrowser:
         export = _file_tracing_export(tmp_path)
         root = tmp_path / "superRA"
         names = [f"column_{i:02}" for i in range(28)]
-        record = ",".join(["<b>literal</b>"] + ["long value"] * 27)
+        record = ",".join(["<b>literal</b>", "0040", "0.3140"] + ["long value"] * 25)
         (tmp_path / "out").mkdir()
         (tmp_path / "out" / "b.csv").write_text(",".join(names) + "\n" + (record + "\n") * 60)
         port, server, _, thread = _start_server(root)
@@ -1266,15 +1266,29 @@ class TestFileTracingBrowser:
                 row.locator('[data-rp-action="file-open"]').tap()
                 button = page.get_by_role("button", name="Preview rows")
                 button.wait_for()
-                assert not any("/api/data-preview?" in url for url in requests)
+                assert not any("/api/data-preview" in url for url in requests)
                 button.click()
                 table = page.get_by_role("region", name="Data preview")
                 table.wait_for()
                 assert table.locator("tbody tr").count() == 50
-                assert table.locator("thead th").count() == 24
+                headings = table.locator("thead tr")
+                assert headings.count() == 2
+                assert headings.first.locator("th").all_text_contents() == names[:24]
+                assert headings.last.locator("th").all_text_contents()[:3] == ["text", "text", "number"]
+                assert table.locator("tbody tr").first.locator("td").all_text_contents()[:3] == [
+                    "<b>literal</b>", "0040", "0.3140"]
+                status = page.get_by_text("Types inferred from preview rows", exact=False)
+                assert "First 24 of 28 columns" in status.inner_text()
                 assert table.locator("td").first.inner_text() == "<b>literal</b>"
                 assert table.evaluate("(el) => el.scrollHeight > el.clientHeight && el.scrollWidth > el.clientWidth")
-                assert table.locator("th").first.evaluate("(el) => getComputedStyle(el).position") == "sticky"
+                positions = table.evaluate("""el => {
+                    el.scrollTop = 200; el.scrollLeft = 80;
+                    const [names, types] = [...el.querySelectorAll("thead tr")].map(r => r.getBoundingClientRect());
+                    return [el.scrollTop, el.scrollLeft, names.top - el.getBoundingClientRect().top,
+                            types.top - names.bottom, types.height];
+                }""")
+                assert positions[:2] == [200, 80]
+                assert abs(positions[2]) < 3 and abs(positions[3]) < 1 and positions[4] > 0
                 browser.close()
         finally:
             _stop_server(server, thread)

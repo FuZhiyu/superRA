@@ -453,7 +453,7 @@ class TestServerRoutes:
                                             "mtime_ns": os.stat(root / "cloud" / "vendor.csv").st_mtime_ns}
         assert peek("cloud/folder")["online_only"] and peek("cloud/folder")["size"] is None
         assert peek("cloud/placeholder.csv")["online_only"] and peek("cloud/placeholder.csv")["size"] is None
-        assert client.get("/api/data-preview", params={"path": "cloud/vendor.csv"}).status_code == 409
+        assert client.post("/api/data-preview", json={"path": "cloud/vendor.csv"}).status_code == 409
 
     def test_data_preview_limits_csv_rows_columns_and_cells(self, client, plan_root):
         columns = [f"col{i}" for i in range(40)]
@@ -461,7 +461,7 @@ class TestServerRoutes:
         path = plan_root.parent / "table.csv"
         path.write_text(",".join(columns) + "\n" + (sample + "\n") * 60)
 
-        response = client.get("/api/data-preview", params={"path": "table.csv"})
+        response = client.post("/api/data-preview", json={"path": "table.csv"})
         assert response.status_code == 200
         data = response.json()
         assert data["column_count"] == len(columns)
@@ -471,7 +471,134 @@ class TestServerRoutes:
         assert len(data["rows"][0][2]) == 160 and data["rows"][0][2].endswith("…")
 
         path.write_text('a,b\n1,"unclosed\n')
-        assert client.get("/api/data-preview", params={"path": "table.csv"}).status_code == 422
+        assert client.post("/api/data-preview", json={"path": "table.csv"}).status_code == 422
+
+    def test_data_preview_csv_types_and_bounded_records(self, client, plan_root):
+        import _data_preview
+
+        path = plan_root.parent / "table.csv"
+        path.write_bytes(b"id,n,b,empty,mix,code\r1,2.5,true,,5,001\r2,3,FALSE,,word,002\r")
+        post = lambda: client.post("/api/data-preview", json={"path": path.name})
+        data = post().json()
+        assert data["types"] == ["integer", "number", "boolean", "unknown", "text", "text"]
+        assert data["inferred_types"] and data["rows"][0] == ["1", "2.5", "true", "", "5", "001"]
+        path.write_bytes(b"value\n" + b"x" * 150_000 + b"\n")
+        data = post().json()
+        assert not data["input_limited"] and data["rows"] == [["x" * 159 + "…"]]
+        for ending in (b"\r", b"\n", b"\r\n"):
+            path.write_bytes(ending.join((b"value", b'"a' + ending + b'b"', b'x' * _data_preview.CSV_BYTES)))
+            data = post().json()
+            assert data["rows"] == [["a" + ending.decode() + "b"]] and data["input_limited"]
+            path.write_bytes(b"v" + ending + (b"1" + ending) * _data_preview.CSV_BYTES)
+            data = post().json()
+            assert len(data["rows"]) == 50 and not data["input_limited"]
+
+    def test_data_preview_caps_input_and_response_bytes(self, client, plan_root, monkeypatch):
+        import _data_preview
+
+        path = plan_root.parent / "table.csv"
+        path.write_text("id\n12345\n")
+        monkeypatch.setattr(_data_preview, "BINARY_BYTES", 4)
+        with pytest.raises(_data_preview.PreviewError, match="input budget"):
+            with _data_preview.decoder_input(path) as source:
+                assert source.read(3) == b"id\n"
+                source.seek(0)
+                source.read(3)
+        monkeypatch.setattr(_data_preview, "RESPONSE_BYTES", 16)
+        response = client.post("/api/data-preview", json={"path": path.name})
+        assert response.status_code == 422 and "response budget" in response.json()["detail"]
+
+    def test_data_preview_checks_json_origin_before_opening_file(self, client, monkeypatch):
+        def unexpected(*args):
+            pytest.fail("Rejected request reached the file resolver")
+        monkeypatch.setattr(plan_dashboard, "_project_path", unexpected)
+        url = "/api/data-preview"
+        assert client.get(url).status_code == 405
+        assert client.post(url, data={"path": "panel.arrow"}).status_code == 415
+        for headers in ({"host": "untrusted.invalid"}, {"sec-fetch-site": "cross-site"}):
+            assert client.post(url, json={"path": "panel.arrow"}, headers=headers).status_code == 403
+
+    @pytest.mark.parametrize("extension", [".parquet", ".arrow", ".arrows", ".feather", ".dta"])
+    def test_data_preview_real_binary_readers(self, client, plan_root, extension):
+        fixtures = SCRIPTS_DIR.parents[2] / "tests" / "fixtures" / "data-preview"
+        # Format comes from the project entry, while authorization follows the link.
+        target = plan_root.parent / "data"
+        shutil.copyfile(fixtures / ("panel" + extension), target)
+        link = plan_root.parent / ("table" + extension)
+        link.symlink_to(target)
+        response = client.post("/api/data-preview", json={"path": link.name})
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert len(data["rows"]) == 50
+        if extension == ".dta":
+            assert data["types"] == ["int32", "string"]
+            assert data["rows"][-1] == ["49", "label"]
+        else:
+            field = "element" if extension == ".parquet" else "item"
+            assert data["types"] == ["int64", "string", f"list<{field}: int64>"]
+            assert data["rows"][0] == ["0", None, "<2 items>"]
+            assert data["rows"][-1] == ["49", "café", "<2 items>"]
+
+    def test_data_preview_serves_requests_during_native_decode(self, client, plan_root, tmp_path, monkeypatch):
+        from concurrent.futures import ThreadPoolExecutor
+        import _data_preview
+
+        # Run the real locked worker with a small decode budget. Pause its first file read
+        # so the concurrent request has a deterministic window inside the decoder.
+        reader = SCRIPTS_DIR / "data_preview_arrow.py"
+        worker = tmp_path / reader.name
+        ready, release = tmp_path / "reading", tmp_path / "continue"
+        worker.write_text(reader.read_text().split('"""')[0] + f"""
+import sys, time
+from pathlib import Path
+sys.path.insert(0, {str(SCRIPTS_DIR)!r})
+import _data_preview as p
+from data_preview_arrow import read_arrow
+p.VM_HEADROOM = 8 << 20
+original = p.LimitedInput.read
+def read(self, size=-1):
+    if not Path({str(ready)!r}).exists():
+        Path({str(ready)!r}).touch()
+        deadline = time.monotonic() + 12
+        while not Path({str(release)!r}).exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+    return original(self, size)
+p.LimitedInput.read = read
+p.run_reader(read_arrow)
+""")
+        shutil.copyfile(str(reader) + ".lock", str(worker) + ".lock")
+        monkeypatch.setattr(_data_preview, "__file__", str(tmp_path / "_data_preview.py"))
+        fixtures = SCRIPTS_DIR.parents[2] / "tests" / "fixtures" / "data-preview"
+        shutil.copyfile(fixtures / "groups.feather", plan_root.parent / "groups.feather")
+        (plan_root.parent / "status.csv").write_text("ok\n1\n")
+        with ThreadPoolExecutor(2) as pool:
+            pending = pool.submit(client.post, "/api/data-preview", json={"path": "groups.feather"})
+            try:
+                deadline = time.monotonic() + _data_preview.READER_SECONDS
+                while not ready.exists() and not pending.done() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                assert ready.exists(), pending.result(timeout=1).text
+                peek = pool.submit(client.get, "/api/file-peek", params={"path": "status.csv"})
+                assert peek.result(timeout=3).json()["head"] == "ok\n1\n"
+                busy = client.post("/api/data-preview", json={"path": "groups.feather"})
+                assert busy.status_code == 422 and "Another data preview" in busy.json()["detail"]
+                assert not pending.done()
+            finally:
+                release.touch()
+            response = pending.result(timeout=12)
+        assert response.status_code == 422 and "8 MiB preview decode memory budget" in response.json()["detail"]
+        assert not _data_preview._reader_slot.locked()
+
+    def test_data_preview_reports_cpu_limit(self):
+        import signal
+        from unittest.mock import Mock
+        import _data_preview
+
+        for code in (-signal.SIGXCPU, 128 + signal.SIGXCPU):
+            process = Mock(returncode=code)
+            process.communicate.return_value = (b"", None)
+            with pytest.raises(_data_preview.PreviewError, match="CPU budget"):
+                _data_preview._read_until_limit(process)
 
     def test_data_preview_kills_over_budget_reader_and_releases_slot(self, monkeypatch):
         import subprocess
@@ -493,7 +620,7 @@ class TestServerRoutes:
         monkeypatch.setattr(_data_preview, "_group_rss_kib", lambda _: _data_preview.READER_RSS_KIB + 1)
 
         with pytest.raises(_data_preview.PreviewError, match="memory budget"):
-            _data_preview.read_binary(Path("wide.parquet"))
+            _data_preview.read_binary(Path("wide.parquet"), ".parquet")
         kill.assert_called_once_with(42, _data_preview.signal.SIGKILL)
         assert not _data_preview._reader_slot.locked()
 

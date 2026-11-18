@@ -1840,29 +1840,33 @@ async def file_peek(request: Request, path: str = ""):
     return await asyncio.to_thread(_file_peek, resolved, path)
 
 
-def _preview_data_file(path: Path):
+def _preview_data_file(path: Path, extension: str):
     try:
         info = path.stat()
     except OSError:
         raise HTTPException(status_code=404, detail="File unavailable.") from None
     if is_online_only(path, info):
         raise HTTPException(status_code=409, detail="This file is online-only.")
-    extension = path.suffix.lower()
     if extension not in _data_preview.EXTENSIONS or not path.is_file():
         raise HTTPException(status_code=415, detail="This file format has no table preview.")
     try:
-        return _data_preview.read_csv(path) if extension == ".csv" else _data_preview.read_binary(path)
+        data = _data_preview.read_csv(path) if extension == ".csv" else _data_preview.read_binary(path, extension)
+        return Response(_data_preview.preview_json(data), media_type="application/json")
     except (_data_preview.PreviewError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     except (OSError, subprocess.SubprocessError):
         raise HTTPException(status_code=422, detail="Could not open a preview for this file.") from None
 
 
-@app.get("/api/data-preview")
-async def data_preview(request: Request, path: str = ""):
+@app.post("/api/data-preview")
+async def data_preview(request: Request):
+    body = await _same_origin_json(request, _is_trusted_authority)
+    path = body.get("path")
+    if not isinstance(path, str) or not path:
+        raise HTTPException(status_code=400, detail="Expected a file path.")
     state = await resolve_worktree(request)
     resolved = await asyncio.to_thread(_project_path, state, path)
-    return await asyncio.to_thread(_preview_data_file, resolved)
+    return await asyncio.to_thread(_preview_data_file, resolved, Path(path).suffix.lower())
 
 
 # --- Route: POST /api/open -------------------------------------------------
