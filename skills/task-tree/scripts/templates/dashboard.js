@@ -2913,7 +2913,13 @@ function renderReproFile(host) {
   fetch(wtUrl('/api/file-peek?path='+encodeURIComponent(path))).then(function(resp){
     if(!resp.ok)throw new Error(resp.status===403?'Outside the project — no preview.':'Preview unavailable ('+resp.status+').');
     return resp.json();
-  }).then(function(peek){if(host.dataset.file===f.logical&&card.isConnected)filePeekRender(card,path,peek,token);
+  }).then(function(peek){
+    if(host.dataset.file!==f.logical||!card.isConnected)return;
+    filePeekRender(card,path,peek,token);
+    if(addDataPreview(card.lastChild,path,peek)){
+      var raw=card.querySelector('.file-peek-text');
+      if(raw)raw.remove();
+    }
   }).catch(function(e){if(card.isConnected)card.lastChild.firstChild.textContent=e.message;});
 }
 function reproFileList(files, task) {
@@ -3063,6 +3069,63 @@ function filePeekPdf(card, body, url, token) {
     if (_filePeekTask === task) _filePeekTask = null;
     if (doc) doc.destroy();
   });
+}
+
+function addDataPreview(body, path, peek) {
+  if (!peek.exists || peek.online_only || peek.size == null ||
+      !/\.(csv|parquet|arrow|arrows|feather|dta)$/i.test(path)) return false;
+  var button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'hc-btn';
+  button.textContent = 'Preview rows';
+  var status = document.createElement('p');
+  status.className = 'repro-hint';
+  status.setAttribute('role', 'status');
+  body.append(button, status);
+  button.addEventListener('click', async function() {
+    button.disabled = true;
+    status.textContent = 'Loading preview…';
+    try {
+      var response = await fetch(wtUrl('/api/data-preview?path=' + encodeURIComponent(path)));
+      var data = await response.json();
+      if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Preview unavailable.');
+      button.remove();
+      renderDataPreview(body, status, data);
+    } catch (error) {
+      status.textContent = error.message || 'Preview unavailable.';
+      button.disabled = false;
+    }
+  });
+  return true;
+}
+
+function renderDataPreview(body, status, data) {
+  status.textContent = data.rows.length ? 'Showing the first ' + data.rows.length +
+    (data.rows.length === 1 ? ' row' : ' rows') : 'No data rows in the preview';
+  if (data.columns.length < data.column_count) {
+    status.textContent += ' · First ' + data.columns.length + ' of ' + data.column_count + ' columns';
+  }
+  if (!data.columns.length) return;
+  var scroll = document.createElement('div');
+  scroll.className = 'data-preview-scroll';
+  scroll.tabIndex = 0;
+  scroll.setAttribute('role', 'region');
+  scroll.setAttribute('aria-label', 'Data preview');
+  var table = document.createElement('table');
+  var heading = table.createTHead().insertRow();
+  data.columns.forEach(function(name) {
+    var header = document.createElement('th');
+    header.scope = 'col';
+    header.textContent = name;
+    heading.appendChild(header);
+  });
+  var rows = table.createTBody();
+  data.rows.forEach(function(values) {
+    var row = rows.insertRow();
+    data.columns.forEach(function(_, i) { row.insertCell().textContent = values[i] ?? ''; });
+  });
+  scroll.appendChild(table);
+  body.appendChild(scroll);
 }
 document.addEventListener('pointerover', function(e) {
   var anchor = e.pointerType !== 'touch' && e.target.closest && e.target.closest('[data-peek]');
@@ -4738,9 +4801,9 @@ function loadProjectFile(taskPath, filePath, region, token) {
       cloud.className = 'artifact-state';
       cloud.textContent = onlineOnlyNote(peek);
       body.appendChild(cloud);
-    } else if (peek.exists && peek.size != null) {
+    } else if (peek.exists && peek.size != null && !addDataPreview(body, filePath, peek)) {
       renderActiveArtifactBody(taskPath, Object.assign({}, peek, { path: '/' + filePath, name: name, url: url }), body, token);
-    } else {
+    } else if (!peek.exists || peek.size == null) {
       var state = document.createElement('p');
       state.className = 'artifact-state';
       state.textContent = !peek.exists ? 'Not built yet.' : 'Folders and special files have no preview.';

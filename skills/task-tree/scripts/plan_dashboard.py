@@ -51,6 +51,7 @@ from urllib.parse import quote
 sys.path.insert(0, str(Path(__file__).parent))
 
 import _artifacts as artifacts
+import _data_preview
 import _repro_state
 from _repro import CONFIG_FILENAME, REPRO_SECTION, build_graph, graph_to_dict
 from _repro_state import (
@@ -1837,6 +1838,31 @@ async def file_peek(request: Request, path: str = ""):
     state = await resolve_worktree(request)
     resolved = await asyncio.to_thread(_project_path, state, path)
     return await asyncio.to_thread(_file_peek, resolved, path)
+
+
+def _preview_data_file(path: Path):
+    try:
+        info = path.stat()
+    except OSError:
+        raise HTTPException(status_code=404, detail="File unavailable.") from None
+    if is_online_only(path, info):
+        raise HTTPException(status_code=409, detail="This file is online-only.")
+    extension = path.suffix.lower()
+    if extension not in _data_preview.EXTENSIONS or not path.is_file():
+        raise HTTPException(status_code=415, detail="This file format has no table preview.")
+    try:
+        return _data_preview.read_csv(path) if extension == ".csv" else _data_preview.read_binary(path)
+    except (_data_preview.PreviewError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except (OSError, subprocess.SubprocessError):
+        raise HTTPException(status_code=422, detail="Could not open a preview for this file.") from None
+
+
+@app.get("/api/data-preview")
+async def data_preview(request: Request, path: str = ""):
+    state = await resolve_worktree(request)
+    resolved = await asyncio.to_thread(_project_path, state, path)
+    return await asyncio.to_thread(_preview_data_file, resolved)
 
 
 # --- Route: POST /api/open -------------------------------------------------

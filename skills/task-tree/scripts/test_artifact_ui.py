@@ -1242,6 +1242,43 @@ def _graph_url(export: Path, selected: str = "") -> str:
 
 @pytest.mark.skipif(not _have_chromium(), reason="playwright+chromium unavailable")
 class TestFileTracingBrowser:
+    def test_data_preview_scrolls_on_demand_in_file_inspector(self, tmp_path):
+        from playwright.sync_api import sync_playwright
+
+        export = _file_tracing_export(tmp_path)
+        root = tmp_path / "superRA"
+        names = [f"column_{i:02}" for i in range(28)]
+        record = ",".join(["<b>literal</b>"] + ["long value"] * 27)
+        (tmp_path / "out").mkdir()
+        (tmp_path / "out" / "b.csv").write_text(",".join(names) + "\n" + (record + "\n") * 60)
+        port, server, _, thread = _start_server(root)
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch()
+                page = browser.new_page(viewport={"width": 430, "height": 850}, has_touch=True)
+                requests = []
+                page.on("request", lambda request: requests.append(request.url))
+                fragment = _graph_url(export, "make-data").partition("#")[2]
+                page.goto(f"http://127.0.0.1:{port}/#{fragment}")
+                row = page.locator('.rp-ports-out .rp-port-row').filter(has=page.locator(
+                    '.rp-port[data-value="out/b.csv"]'))
+                row.locator(".rp-port").tap()
+                row.locator('[data-rp-action="file-open"]').tap()
+                button = page.get_by_role("button", name="Preview rows")
+                button.wait_for()
+                assert not any("/api/data-preview?" in url for url in requests)
+                button.click()
+                table = page.get_by_role("region", name="Data preview")
+                table.wait_for()
+                assert table.locator("tbody tr").count() == 50
+                assert table.locator("thead th").count() == 24
+                assert table.locator("td").first.inner_text() == "<b>literal</b>"
+                assert table.evaluate("(el) => el.scrollHeight > el.clientHeight && el.scrollWidth > el.clientWidth")
+                assert table.locator("th").first.evaluate("(el) => getComputedStyle(el).position") == "sticky"
+                browser.close()
+        finally:
+            _stop_server(server, thread)
+
     def test_selected_step_shows_capped_ports_and_hover_lights_one_file(self, tmp_path):
         """The selected step lists its inputs and outputs beside its card, five
         per side until expanded; hovering a file lights only its wires and the

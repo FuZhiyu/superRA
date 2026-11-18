@@ -453,6 +453,49 @@ class TestServerRoutes:
                                             "mtime_ns": os.stat(root / "cloud" / "vendor.csv").st_mtime_ns}
         assert peek("cloud/folder")["online_only"] and peek("cloud/folder")["size"] is None
         assert peek("cloud/placeholder.csv")["online_only"] and peek("cloud/placeholder.csv")["size"] is None
+        assert client.get("/api/data-preview", params={"path": "cloud/vendor.csv"}).status_code == 409
+
+    def test_data_preview_limits_csv_rows_columns_and_cells(self, client, plan_root):
+        columns = [f"col{i}" for i in range(40)]
+        sample = '"<b>quoted, text</b>","line one\nline two",' + "x" * 500
+        path = plan_root.parent / "table.csv"
+        path.write_text(",".join(columns) + "\n" + (sample + "\n") * 60)
+
+        response = client.get("/api/data-preview", params={"path": "table.csv"})
+        assert response.status_code == 200
+        data = response.json()
+        assert data["column_count"] == len(columns)
+        assert data["columns"] == columns[:24]
+        assert len(data["rows"]) == 50
+        assert data["rows"][0][:2] == ["<b>quoted, text</b>", "line one\nline two"]
+        assert len(data["rows"][0][2]) == 160 and data["rows"][0][2].endswith("…")
+
+        path.write_text('a,b\n1,"unclosed\n')
+        assert client.get("/api/data-preview", params={"path": "table.csv"}).status_code == 422
+
+    def test_data_preview_kills_over_budget_reader_and_releases_slot(self, monkeypatch):
+        import subprocess
+        from pathlib import Path
+        from unittest.mock import MagicMock
+
+        import _data_preview
+
+        process = MagicMock()
+        process.pid = 42
+        process.poll.return_value = None
+        process.communicate.side_effect = subprocess.TimeoutExpired("reader", 0.2)
+        popen = MagicMock()
+        popen.return_value.__enter__.return_value = process
+        kill = MagicMock()
+        monkeypatch.setattr(_data_preview.shutil, "which", lambda _: "/bin/uv")
+        monkeypatch.setattr(subprocess, "Popen", popen)
+        monkeypatch.setattr(_data_preview.os, "killpg", kill)
+        monkeypatch.setattr(_data_preview, "_group_rss_kib", lambda _: _data_preview.READER_RSS_KIB + 1)
+
+        with pytest.raises(_data_preview.PreviewError, match="memory budget"):
+            _data_preview.read_binary(Path("wide.parquet"))
+        kill.assert_called_once_with(42, _data_preview.signal.SIGKILL)
+        assert not _data_preview._reader_slot.locked()
 
     def test_symlinked_folders_and_declared_external_paths_are_readable(self, plan_root, tmp_path_factory):
         """A symlink inside the project is the researcher's own inclusion, and a path
