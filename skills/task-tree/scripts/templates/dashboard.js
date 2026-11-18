@@ -1006,7 +1006,7 @@ function openRowMenu(path, owner, at) {
   var sheet=!!at.sheet,title=workspaceTaskTitle(path),el=document.createElement('div'),backdrop=null;
   var items=[['in','⊂','Show only this subtree'],['out','⊄','Hide this subtree']];
   if(path)items.push(null,['up','⇡','Show what it depends on','upstream'],['down','⇣','Show what depends on it','downstream'],['both','⇅','Show both directions']);
-  items.push(null,['open','↗','Open task']);
+  items.push(null,['open','↗','View task']);
   el.className='row-menu'+(sheet?' is-sheet':'');el.id='row-menu';el.setAttribute('role','menu');el.setAttribute('aria-label','Filter options for '+title);
   el.innerHTML=(sheet?'<div class="row-menu-grab" aria-hidden="true"></div>':'')+'<div class="row-menu-title" aria-hidden="true">'+escapeHtml(title)+'</div>'+(sheet?'<div class="row-menu-path" aria-hidden="true">'+escapeHtml(path||'Project root')+'</div>':'')
     +items.map(function(it){return it?'<button type="button" role="menuitem" tabindex="-1" data-row-action="'+it[0]+'"><span class="row-menu-ic" aria-hidden="true">'+it[1]+'</span>'+it[2]+(it[3]&&!sheet?'<span class="row-menu-kb">'+it[3]+'</span>':'')+'</button>':'<hr role="separator">';}).join('')
@@ -2179,6 +2179,15 @@ function reproHierarchyLayout(model) {
     });
   });
 
+  var inspection=model.inspection,railOwner=inspection&&byId[inspection.id];
+  var stacked=railOwner&&(inspection.compact||railOwner.children.length>0);
+  var panelWidth=inspection&&inspection.compact?154:236, gap=10;
+  var panelTop=stacked?HEAD:76;
+  var left=railOwner&&!stacked&&inspection.ins?panelWidth+gap:0;
+  var right=railOwner&&!stacked&&inspection.outs?panelWidth+gap:0;
+  var railHeight=inspection?46+24*Math.min(REPRO_PORT_CAP,Math.max(inspection.ins,inspection.outs)):0;
+  var inset=railOwner&&stacked?railHeight+gap:0;
+  function contentTop(id){return HEAD+(railOwner&&id===railOwner.id?inset:0);}
   /* Isolated siblings: a grid of up to three columns. */
   function placeGrid(band, top, offset) {
     var columns = Math.min(3, band.ids.length), rowY = 0, x = 24;
@@ -2186,12 +2195,12 @@ function reproHierarchyLayout(model) {
       var rowHeight = 0, rowX = 24;
       band.ids.slice(start, start + columns).forEach(function(id) {
         var n = byId[id];
-        n.x = rowX;
+        n.x = rowX+(n===railOwner?left:0);
         n.y = offset + top + rowY;
         n.routeLeft = n.x - 10;
         n.routeRight = n.x + n.width + 10;
-        rowX += n.width + 24;
-        rowHeight = Math.max(rowHeight, n.height);
+        rowX += n.slotWidth + 24;
+        rowHeight = Math.max(rowHeight, n.slotHeight);
       });
       x = Math.max(x, rowX);
       rowY += rowHeight + 24;
@@ -2204,7 +2213,7 @@ function reproHierarchyLayout(model) {
     var widths = {}, heights = {}, xs = {}, x = 24;
     band.ids.forEach(function(id) {
       var r = info.rank[id];
-      widths[r] = Math.max(widths[r] || 0, byId[id].width);
+      widths[r] = Math.max(widths[r] || 0, byId[id].slotWidth);
     });
     Object.keys(widths).map(Number).sort(function(a, b) { return a - b; }).forEach(function(r) {
       x += 12 + band.channels.left[r].length * 5;
@@ -2213,11 +2222,11 @@ function reproHierarchyLayout(model) {
     });
     band.ids.forEach(function(id) {
       var n = byId[id], r = info.rank[id];
-      n.x = xs[r];
+      n.x = xs[r]+(n===railOwner?left:0);
       n.y = offset + top + (heights[r] || 0);
       n.routeRight = xs[r] + widths[r] + 10;
       n.routeLeft = xs[r] - 10;
-      heights[r] = (heights[r] || 0) + n.height + 28;
+      heights[r] = (heights[r] || 0) + n.slotHeight + 28;
     });
     band.height = top + Math.max(0, ...Object.values(heights)) + 12;
     band.width = x;
@@ -2231,6 +2240,13 @@ function reproHierarchyLayout(model) {
       else { n.width = 260; n.height = HEAD; }
       n.height = Math.max(n.height, 80 + 7 * (ports[n.id + '|left'] || []).length,
         47 + 7 * (ports[n.id + '|right'] || []).length);
+      n.slotWidth=n.width;
+      n.slotHeight=n.height;
+      if(n===railOwner){
+        var pairWidth=(inspection.ins&&inspection.outs?2:1)*panelWidth+gap;
+        n.slotWidth=stacked?Math.max(n.width,pairWidth):n.width+left+right;
+        n.slotHeight=Math.max(n.height,panelTop+railHeight+gap);
+      }
     });
     info.bands.forEach(function(band) {
       var top = (band.showLabel ? 48 : 24) + band.tracks.length * 6;
@@ -2248,13 +2264,13 @@ function reproHierarchyLayout(model) {
       offset += band.height + 36;
     });
     info.height = Math.max(48, offset);
-    if (parent) { byId[parent].width = info.width; byId[parent].height = HEAD + info.height; }
+    if (parent) { byId[parent].width = info.width; byId[parent].height = contentTop(parent) + info.height; }
   }
   size(null);
   function place(n, x, y) {
     pos[n.id] = {x: x + n.x, y: y + n.y, width: n.width, height: n.height,
       routeRight: x + n.routeRight, routeLeft: x + n.routeLeft};
-    n.children.forEach(function(c) { place(c, x + n.x, y + n.y + HEAD); });
+    n.children.forEach(function(c) { place(c, x + n.x, y + n.y + contentTop(n.id)); });
   }
   model.nodes.filter(function(n) { return !n.parent; }).forEach(function(n) { place(n, 0, 0); });
 
@@ -2269,7 +2285,7 @@ function reproHierarchyLayout(model) {
   }
   function track(id, i) {
     var parent = nodeParent[id], band = levels[parent || ''].bandOf[id];
-    return (parent ? pos[parent].y + HEAD : 0) + band.trackTop + band.tracks.indexOf(i) * 6;
+    return (parent ? pos[parent].y + contentTop(parent) : 0) + band.trackTop + band.tracks.indexOf(i) * 6;
   }
   /* Leave `ids[0]` on `side`, then for each container: out to its gutter, then to its track. */
   function climb(ids, side, i) {
@@ -2298,14 +2314,20 @@ function reproHierarchyLayout(model) {
   });
   var bands = [];
   Object.values(levels).forEach(function(info) {
-    var x = info.parent ? pos[info.parent].x : 0, y = info.parent ? pos[info.parent].y + HEAD : 0;
+    var x = info.parent ? pos[info.parent].x : 0, y = info.parent ? pos[info.parent].y + contentTop(info.parent) : 0;
     info.bands.forEach(function(band) {
       bands.push({parent: info.parent, ids: band.ids, isolated: band.isolated,
         label: band.showLabel ? band.label : '', x: x + 24, y: y + band.y,
         width: band.width - 48, height: band.height});
     });
   });
-  return {pos: pos, bands: bands, edges: edges, width: levels[''].width, height: levels[''].height,
+  var railBoxes=null;
+  if(railOwner){
+    var p=pos[railOwner.id],top=p.y+panelTop;
+    railBoxes={owner:railOwner.id, in:{x:stacked?p.x:p.x-left,y:top,width:panelWidth},
+      out:{x:stacked?p.x+(inspection.ins?panelWidth+gap:0):p.x+p.width+gap,y:top,width:panelWidth}};
+  }
+  return {pos: pos, bands: bands, edges: edges, railBoxes:railBoxes, width: levels[''].width, height: levels[''].height,
     model: model};
 }
 function reproEdgeLabel(lay,e){
@@ -2323,7 +2345,7 @@ function reproHighlightEdge(container,wire){
 }
 /* A step's Code inputs, in declared order. */
 function reproStepCode(step){return (step.deps||[]).filter(function(d){return reproFileType(d.logical)==='code';});}
-/* Task files live in the reader, capped per side and grouped by folder on expansion. */
+/* Show at most five files on either side of a selection. The reader holds the full lists. */
 /* A file row in the graph previews only after a long hover, so passing over
    the rows to follow a wire opens nothing. */
 var REPRO_PORT_CAP=5,REPRO_PORT_GROUP=12,REPRO_PORT_PEEK_MS=1500,_reproPortsOpen={step:''};
@@ -2366,28 +2388,39 @@ function reproPortOwner(){
   });
   return {id:'task:'+activePath,name:reproTaskTitle(activePath),ins:ins,outs:outs};
 }
-function reproPortsHTML(owner,side){
+function reproPortsHTML(owner,side,box){
   var files=reproFiles();
   var list=(side==='in'?owner.ins:owner.outs).map(function(p,i){return [files[p],i];}).filter(function(p){return p[0];}).sort(function(a,b){
     var x=a[0],y=b[0];
     return (side==='in'?(!x.producers.length)-(!y.producers.length):y.readers.length-x.readers.length)||REPRO_TYPE_RANK[x.type]-REPRO_TYPE_RANK[y.type]||a[1]-b[1];
   }).map(function(p){return p[0];});
   if(!list.length)return '';
-  var open=!!_reproPortsOpen[side],shown=open?list:list.slice(0,REPRO_PORT_CAP),body;
+  var open=!box&&!!_reproPortsOpen[side],shown=open?list:list.slice(0,REPRO_PORT_CAP),body;
   if(open&&list.length>REPRO_PORT_GROUP){
     var groups={},order=[];
     shown.forEach(function(f){var dir=f.logical.slice(0,Math.max(0,f.logical.lastIndexOf('/')))||'.';if(!groups[dir]){groups[dir]=[];order.push(dir);}groups[dir].push(f);});
     body=order.map(function(dir){return '<div class="rp-port-dir" title="'+escapeAttr(dir)+'"><span>'+escapeHtml(dir)+'</span><b>'+groups[dir].length+'</b></div>'+groups[dir].map(function(f){return reproPortHTML(f,side);}).join('');}).join('');
-  } else body=shown.map(function(f){return reproPortHTML(f,side);}).join('');
+  } else body=shown.map(function(f){return reproPortHTML(f,side,!!box);}).join('');
   var unfolded=list.some(function(f){return (_reproPortsOpen.folders||{})[f.logical];});
-  return '<div class="rp-ports rp-ports-'+side+(open||unfolded?' is-open':'')+'" role="group" aria-label="'+escapeAttr((side==='in'?'Inputs of ':'Outputs of ')+owner.name)+'">'
+  var position=box?' style="left:'+box.x+'px;top:'+box.y+'px;width:'+box.width+'px"':'';
+  return '<div'+position+' class="rp-ports rp-ports-'+side+(box?' rp-map-ports':'')+(open||unfolded?' is-open':'')+'" role="group" aria-label="'+escapeAttr((side==='in'?'Inputs of ':'Outputs of ')+owner.name)+'">'
     +'<div class="rp-ports-head">'+(side==='in'?'Reads ':'Writes ')+list.length+'</div><div class="rp-ports-list">'+body+'</div>'
-    +(list.length>REPRO_PORT_CAP?'<button type="button" class="rp-port-more" data-rp-action="ports-more" data-value="'+side+'" aria-expanded="'+open+'">'+(open?'Show fewer':'+'+(list.length-REPRO_PORT_CAP)+' more')+'</button>':'')+'</div>';
+    +(list.length>REPRO_PORT_CAP?'<button type="button" class="rp-port-more" data-rp-action="'+(box?'port-reader':'ports-more')+'" data-value="'+side+'"'+(box?'':' aria-expanded="'+open+'"')+'>'+(box?'View all '+list.length:open?'Show fewer':'+'+(list.length-REPRO_PORT_CAP)+' more')+'</button>':'')+'</div>';
 }
 /* The port state (pin, folds, expanded sides) belongs to one owner and resets when the selection moves. */
 function reproPortsSync(){var owner=reproPortOwner(),id=owner?owner.id:'';if(_reproPortsOpen.step!==id)_reproPortsOpen={step:id,pinned:_reproFile};return owner;}
 function reproDrawPorts(container){
   var owner=reproPortsSync(),panel=document.getElementById('task-files');
+  var layout=_reproLayoutCache&&_reproLayoutCache.layout,boxes=layout&&layout.railBoxes,plot=container.querySelector('.repro-plot');
+  if(plot){
+    plot.querySelectorAll('.rp-map-ports').forEach(function(el){el.remove();});
+    if(owner&&boxes&&boxes.owner===owner.id){
+      var node=plot.querySelector('[data-node-id="'+CSS.escape(owner.id)+'"]');
+      var chip=node.nextElementSibling;
+      var after=chip&&chip.classList.contains('rp-build-chip-step')?chip:node;
+      after.insertAdjacentHTML('afterend',reproPortsHTML(owner,'in',boxes.in)+reproPortsHTML(owner,'out',boxes.out));
+    }
+  }
   if(panel){
     var show=owner&&!_reproSelected&&!_reproFile&&currentView==='reproduction'&&(owner.ins.length||owner.outs.length);
     panel.hidden=!show;
@@ -2398,7 +2431,7 @@ function reproDrawPorts(container){
       panel.ontoggle=function(){if(panel.open&&!panel.hidden&&!panel.lastElementChild.children.length)reproDrawPorts(container);};
     } else panel.lastElementChild.replaceChildren();
   }
-  reproHighlightFile(container,_reproPortsOpen.pinned||null);
+  reproHighlightFile(container,_reproFile||null);
 }
 /* Light the wires that carry *path* and the cards of its writer and readers. */
 function reproHighlightFile(container,path){
@@ -2420,7 +2453,7 @@ function reproTypeMenuHTML(graph){
 }
 function reproBindEdges(container){
   container.onpointerover=function(e){var wire=e.target.closest('.rp-wire');if(wire)reproHighlightEdge(container,wire);var row=e.target.closest('.rp-port-row');if(row)reproHighlightFile(container,row.firstChild.dataset.value);};
-  container.onpointerout=function(e){if(e.target.closest('.rp-wire'))reproHighlightEdge(container,container.querySelector('.rp-wire:focus'));var row=e.target.closest('.rp-port-row');if(row&&!(e.relatedTarget&&row.contains(e.relatedTarget)))reproHighlightFile(container,_reproPortsOpen.pinned||null);};
+  container.onpointerout=function(e){if(e.target.closest('.rp-wire'))reproHighlightEdge(container,container.querySelector('.rp-wire:focus'));var row=e.target.closest('.rp-port-row');if(row&&!(e.relatedTarget&&row.contains(e.relatedTarget)))reproHighlightFile(container,_reproFile||null);};
   container.onchange=function(e){
     var box=e.target.closest('[data-rp-type]');if(!box)return;
     _reproHiddenTypes=REPRO_FILE_TYPES.map(function(t){return t.key;}).filter(function(k){return k===box.dataset.rpType?!box.checked:_reproHiddenTypes.indexOf(k)>=0;});
@@ -2428,7 +2461,7 @@ function reproBindEdges(container){
   };
   ['focusin','focusout'].forEach(function(type){container.removeEventListener(type,reproEdgeFocus);container.addEventListener(type,reproEdgeFocus);});
 }
-function reproEdgeFocus(event){reproHighlightEdge(event.currentTarget,event.type==='focusin'?event.target.closest('.rp-wire'):null);var row=event.target.closest('.rp-port-row');if(row)reproHighlightFile(event.currentTarget,event.type==='focusin'?row.firstChild.dataset.value:_reproPortsOpen.pinned||null);}
+function reproEdgeFocus(event){reproHighlightEdge(event.currentTarget,event.type==='focusin'?event.target.closest('.rp-wire'):null);var row=event.target.closest('.rp-port-row');if(row)reproHighlightFile(event.currentTarget,event.type==='focusin'?row.firstChild.dataset.value:_reproFile||null);}
 /* Reader file rows highlight their graph evidence while they have pointer or keyboard focus. */
 var reproReader=document.getElementById('task-preview');
 ['pointerover','pointerout','focusin','focusout'].forEach(function(type){
@@ -2436,7 +2469,7 @@ var reproReader=document.getElementById('task-preview');
     var row=event.target.closest('.rp-port-row');
     if(currentView!=='reproduction'||!row||row.contains(event.relatedTarget))return;
     var entering=type==='pointerover'||type==='focusin';
-    reproHighlightFile(document.getElementById('view-reproduction'),entering?row.querySelector('.rp-port').dataset.value:_reproPortsOpen.pinned);
+    reproHighlightFile(document.getElementById('view-reproduction'),entering?row.querySelector('.rp-port').dataset.value:_reproFile);
   });
 });
 function reproGraphHTML(lay,statuses) {
@@ -2445,16 +2478,17 @@ function reproGraphHTML(lay,statuses) {
   html+=lay.bands.filter(function(b){return b.label;}).map(function(b){return '<div class="rp-component-label" role="heading" aria-level="3" data-component-parent="'+escapeAttr(b.parent||'')+'" data-component-kind="'+(b.isolated?'isolated':'connected')+'" style="left:'+b.x+'px;top:'+b.y+'px;width:'+b.width+'px">'+escapeHtml(b.label)+'</div>';}).join('');
   html+=lay.model.nodes.map(function(n){var p=lay.pos[n.id],style='left:'+p.x+'px;top:'+p.y+'px;width:'+p.width+'px;height:'+p.height+'px';
     if(n.type==='step') {var entry=statuses[n.id],ch=reproChannels(entry),st=ch.state,code=reproStepCode(n.step),base=ch.label+(n.cycle?' · '+n.cycleKind:'')+(n.step.kind==='check'?' · check':''),target=reproStepTarget(n.step);
-      return '<button class="repro-node '+ch.cls+(code.length?' has-code':'')+(n.step.kind==='check'?' is-check':'')+(n.cycle?' is-cycle':'')+(reproIsRunning(n.id,entry)?' is-running':'')+'" data-rp-action="select" data-value="'+escapeAttr(n.id)+'" data-node-id="'+escapeAttr(n.id)+'" data-step="'+escapeAttr(n.id)+'"'+(reproExplainable(st)?' data-rp-explain="'+escapeAttr(target)+'"':'')+' id="'+reproNodeId(n.id)+'" style="'+style+'"><span class="repro-node-name">'+escapeHtml(n.id)+(ch.cloud?'<span class="repro-cloud-tag" title="Online-only here">'+REPRO_CLOUD_HTML+' online-only</span>':'')+'</span>'+(code.length?'<span class="repro-node-code" title="'+escapeAttr(code.map(function(d){return d.logical;}).join('\n'))+'">'+reproFileTypeTag('code')+escapeHtml(reproLeaf(code[0].logical))+(code.length>1?' +'+(code.length-1):'')+'</span>':'')+'<span class="repro-node-state"><span class="repro-glyph">'+ch.glyph+'</span> <span class="repro-node-label" data-base="'+escapeAttr(base)+'">'+escapeHtml(base+reproNodeMeta(n.id,entry))+'</span></span></button>'
+      return '<button class="repro-node '+ch.cls+(code.length?' has-code':'')+(n.step.kind==='check'?' is-check':'')+(n.cycle?' is-cycle':'')+(reproIsRunning(n.id,entry)?' is-running':'')+'" data-rp-action="select" aria-controls="task-preview" data-value="'+escapeAttr(n.id)+'" data-node-id="'+escapeAttr(n.id)+'" data-step="'+escapeAttr(n.id)+'"'+(reproExplainable(st)?' data-rp-explain="'+escapeAttr(target)+'"':'')+' id="'+reproNodeId(n.id)+'" style="'+style+'"><span class="repro-node-name">'+escapeHtml(n.id)+(ch.cloud?'<span class="repro-cloud-tag" title="Online-only here">'+REPRO_CLOUD_HTML+' online-only</span>':'')+'</span>'+(code.length?'<span class="repro-node-code" title="'+escapeAttr(code.map(function(d){return d.logical;}).join('\n'))+'">'+reproFileTypeTag('code')+escapeHtml(reproLeaf(code[0].logical))+(code.length>1?' +'+(code.length-1):'')+'</span>':'')+'<span class="repro-node-state"><span class="repro-glyph">'+ch.glyph+'</span> <span class="repro-node-label" data-base="'+escapeAttr(base)+'">'+escapeHtml(base+reproNodeMeta(n.id,entry))+'</span></span></button>'
         +reproChipHTML(target,'▶','rp-build-chip-step',n.id,'left:'+(p.x+p.width-26)+'px;top:'+(p.y+4)+'px');}
     var total=0,explain=false;n.steps.forEach(function(s){var e=statuses[s.name];if(e&&e.duration!=null)total+=e.duration;if(reproExplainable(reproStateOf(e)))explain=true;});
     var containsSelected=!n.expanded&&n.steps.some(function(s){return s.name===_reproSelected;}),rollup=reproRollup(n.steps,statuses);
     var tail=total?' · '+reproDuration(total):'',summary=n.steps.length+' steps'+(n.steps.length?' · ':'')+rollup.text+tail;
     var errorLabel=n.errors+' error'+(n.errors===1?'':'s');
-    var title=n.title||reproTaskTitle(n.task),action=n.expandable?'fold':'task';
-    var header='<button type="button" class="rp-task-title" data-rp-action="'+action+'" data-value="'+escapeAttr(n.task)+'" title="'+escapeAttr(title)+'"'+(n.expandable?' aria-expanded="'+n.expanded+'"':' aria-label="Open task '+escapeAttr(title)+'"')+'>'
-      +(n.expandable?'<span class="rp-fold-glyph" aria-hidden="true">'+(n.expanded?'▾':'▸')+'</span>':'')+'<span class="rp-task-name">'+escapeHtml(title)+'</span></button>';
-    return '<section class="rp-task'+(rollup.hatched?' rp-hatched':'')+(n.cycle?' is-cycle':'')+(n.errors?' is-error':'')+(n.expanded&&n.expandable?' rp-expanded':'')+(!_reproSelected&&n.task===activePath?' is-selected':'')+'" data-node-id="'+escapeAttr(n.id)+'" data-task="'+escapeAttr(n.task)+'" style="'+style+'"><div class="rp-task-head">'+header+(n.steps.length?reproChipHTML(reproTaskTarget(n.task),'▶ Build','',n.title||reproTaskTitle(n.task)):'')+'</div><div class="rp-task-meta"><span class="badge badge-'+escapeAttr(n.status)+'">'+escapeHtml(n.status)+'</span> '+(n.expandable?'<button type="button" class="rp-task-open" data-rp-action="task" data-value="'+escapeAttr(n.task)+'" title="Open '+escapeAttr(title)+'">Open task</button>':'')+'<span class="rp-task-freshness" title="'+escapeAttr(summary)+'">'+(n.cycle?'<span class="rp-cycle-label" aria-label="'+escapeAttr(n.cycleKind)+'" title="'+escapeAttr(n.cycleKind)+'">↻ Cycle · </span>':'')+(n.errors?'<button class="rp-error-link" data-rp-action="finding" data-value="'+escapeAttr(n.task)+'" title="Show '+errorLabel+'">✕ '+errorLabel+'</button> · ':'')+'<span class="rp-task-summary"'+(containsSelected?' hidden':'')+(explain&&reproActionsOn()?' tabindex="0" data-rp-explain="'+escapeAttr(reproTaskTarget(n.task))+'"':'')+'>'+escapeHtml(n.steps.length+' steps'+(n.steps.length?' · ':''))+rollup.html+escapeHtml(tail)+'</span><span class="rp-selected-inside"'+(containsSelected?'':' hidden')+'>Contains selected step</span></span>'+'</div></section>';
+    var title=n.title||reproTaskTitle(n.task),taskAction=' data-rp-action="task" data-value="'+escapeAttr(n.task)+'"';
+    var header='<button type="button" class="rp-task-title" aria-controls="task-preview"'+taskAction+' title="'+escapeAttr(title)+'" aria-label="View task '+escapeAttr(title)+'"><span class="rp-task-name">'+escapeHtml(title)+'</span></button>';
+    var foldLabel=n.expanded?'Collapse':'Expand';
+    var disclosure=n.expandable?'<button type="button" class="rp-task-fold" data-rp-action="fold" data-value="'+escapeAttr(n.task)+'" aria-expanded="'+n.expanded+'" aria-label="'+foldLabel+' '+escapeAttr(title)+'"><span aria-hidden="true">'+(n.expanded?'▾':'▸')+'</span> '+foldLabel+'</button>':'';
+    return '<section class="rp-task'+(rollup.hatched?' rp-hatched':'')+(n.cycle?' is-cycle':'')+(n.errors?' is-error':'')+(n.expanded&&n.expandable?' rp-expanded':'')+(!_reproSelected&&n.task===activePath?' is-selected':'')+'" data-node-id="'+escapeAttr(n.id)+'" data-task="'+escapeAttr(n.task)+'" style="'+style+'"><div class="rp-task-head"'+taskAction+'>'+header+(n.steps.length?reproChipHTML(reproTaskTarget(n.task),'▶ Build','',n.title||reproTaskTitle(n.task)):'')+'</div><div class="rp-task-meta"'+taskAction+'><span class="badge badge-'+escapeAttr(n.status)+'">'+escapeHtml(n.status)+'</span> '+disclosure+'<span class="rp-task-freshness" title="'+escapeAttr(summary)+'">'+(n.cycle?'<span class="rp-cycle-label" aria-label="'+escapeAttr(n.cycleKind)+'" title="'+escapeAttr(n.cycleKind)+'">↻ Cycle · </span>':'')+(n.errors?'<button class="rp-error-link" data-rp-action="finding" data-value="'+escapeAttr(n.task)+'" title="Show '+errorLabel+'">✕ '+errorLabel+'</button> · ':'')+'<span class="rp-task-summary"'+(containsSelected?' hidden':'')+(explain&&reproActionsOn()?' tabindex="0" data-rp-explain="'+escapeAttr(reproTaskTarget(n.task))+'"':'')+'>'+escapeHtml(n.steps.length+' steps'+(n.steps.length?' · ':''))+rollup.html+escapeHtml(tail)+'</span><span class="rp-selected-inside"'+(containsSelected?'':' hidden')+'>Contains selected step</span></span>'+'</div></section>';
   }).join('');return html;
 }
 function reproHeadHTML() {
@@ -2577,7 +2611,9 @@ function drawReproView(container,data) {
   }
   var visibleGraph=reproTypeFilter(filteredGraph),project=reproProject(visibleGraph),statuses=reproStatusIndex(data),paths=reproTasks(data.graph);
   var model=reproHierarchy(visibleGraph,_reproNav,project);
-  var signature=JSON.stringify([model.nodes.map(function(n){return [n.id,n.parent,n.expanded];}),model.edges]);
+  var owner=reproPortOwner();
+  model.inspection=owner&&(owner.ins.length||owner.outs.length)?{id:owner.id,ins:owner.ins.length,outs:owner.outs.length,compact:window.innerWidth<760}:null;
+  var signature=JSON.stringify([model.inspection,model.nodes.map(function(n){return [n.id,n.parent,n.expanded];}),model.edges]);
   var oldCanvas=container.querySelector('.repro-canvas'),same=_reproLayoutCache&&_reproLayoutCache.signature===signature&&oldCanvas;
   if(oldCanvas){_reproViewport.x-=oldCanvas.scrollLeft;_reproViewport.y-=oldCanvas.scrollTop;oldCanvas.scrollLeft=0;oldCanvas.scrollTop=0;}
   var oldLayout=_reproLayoutCache&&_reproLayoutCache.layout, lay=same?_reproLayoutCache.layout:reproHierarchyLayout(model);
@@ -2596,7 +2632,7 @@ function drawReproView(container,data) {
     +(findings.length?'<details class="rp-menu rp-diagnostics" data-rp-menu="diagnostics"><summary>'+escapeHtml(diagnosticLabel)+(errors?' · graph blocked':'')+'</summary><div class="rp-menu-body">'+reproFindingsHTML(findings)+'</div></details>':'')
     +(data.status.unavailable?'<span class="repro-hint">State unavailable</span>':'')+(data.status.refreshing?'<span class="repro-hint rp-refreshing" role="status">Checking changed files…</span>':'')+(reproActionsOn()?'<span id="repro-build-status" class="rp-build-status" role="status">'+reproBuildStatusHTML()+'</span>':'')+'</div>'
     +'<p id="repro-notice" role="status">'+escapeHtml(_reproNotice||notice)+'</p>'
-    +'<div class="repro-stage"><div class="repro-canvas" tabindex="0" aria-label="Dependency graph. Scroll or drag to pan; pinch to zoom. Arrow keys pan, plus and minus zoom, zero fits."><div class="repro-plot" style="width:'+lay.width+'px;height:'+lay.height+'px">'+reproGraphHTML(lay,statuses)+'</div></div>'
+    +'<div class="repro-stage"><div class="repro-canvas" tabindex="0" aria-label="Dependency graph. Select a task or step to inspect its files. Expand a task to see its contents. Scroll or drag to pan; pinch to zoom. Arrow keys pan, plus and minus zoom, zero fits."><div class="repro-plot" style="width:'+lay.width+'px;height:'+lay.height+'px">'+reproGraphHTML(lay,statuses)+'</div></div>'
     +(!model.nodes.length?'<p class="repro-empty">'+(workspaceFilterCount()?'No tasks match these filters. Clear the filter bar to restore all tasks.':paths.length?'No active tasks are available in the project graph.':'No active tasks in this tree.')+'</p>':'')
     +'<div class="repro-viewport-controls" aria-label="Graph viewport"><button class="hc-btn" data-rp-action="zoom-out" aria-label="Zoom out">−</button><span id="repro-zoom"></span><button class="hc-btn" data-rp-action="zoom-in" aria-label="Zoom in">+</button>'+reproButton('Fit','fit')+'</div><span class="repro-gesture-hint">Scroll to pan · pinch to zoom</span><div id="repro-connection-label" role="status"></div></div>';
 
@@ -2742,6 +2778,9 @@ function initReproReader(){
   divider.addEventListener('keydown',function(e){var bounds=reproPaneBounds(),step=e.shiftKey?48:16,value=Number(divider.getAttribute('aria-valuenow')),increase=bounds.placement==='side'?'ArrowLeft':'ArrowUp',decrease=bounds.placement==='side'?'ArrowRight':'ArrowDown';if(e.key===increase)value+=step;else if(e.key===decrease)value-=step;else if(e.key==='Home')value=bounds.min;else if(e.key==='End')value=bounds.max;else return;e.preventDefault();update(value);reproPersistReader();});
 }
 window.addEventListener('resize',reproSizeWorkspace);
+window.matchMedia('(max-width:759px)').addEventListener('change',function(){
+  if(currentView==='reproduction'&&_reproData)drawReproView(document.getElementById('view-reproduction'),_reproData);
+});
 new ResizeObserver(reproSizeWorkspace).observe(document.querySelector('.header'));
 document.addEventListener('pointerdown',function(e){
   if(currentView!=='reproduction')return;
@@ -2803,6 +2842,23 @@ function reproCenter() {
   _reproViewport.x = canvas.clientWidth / 2 - (pos.x + pos.width / 2) * _reproViewport.zoom;
   _reproViewport.y = canvas.clientHeight / 2 - (pos.y + Math.min(pos.height,108) / 2) * _reproViewport.zoom;
   reproTransform();
+}
+/* Pan just enough on card selection to show its compact file rows at the current zoom. */
+function reproRevealPortRows(){
+  var canvas=document.querySelector('#view-reproduction .repro-canvas');
+  if(!canvas||!canvas.clientWidth)return;
+  var rails=canvas.querySelectorAll('.rp-map-ports');if(!rails.length)return;
+  var card=canvas.querySelector('.repro-node.is-selected,.rp-task.is-selected .rp-task-head');
+  if(!card)return;
+  var rects=[card.getBoundingClientRect()].concat(Array.from(rails,function(el){return el.getBoundingClientRect();}));
+  var area=canvas.getBoundingClientRect();
+  function shift(near,far){
+    var start=Math.min(...rects.map(function(r){return r[near];}));
+    var end=Math.max(...rects.map(function(r){return r[far];}));
+    if(end-start>area[far]-area[near]-16)return 0;
+    return Math.max(0,area[near]+8-start)+Math.min(0,area[far]-8-end);
+  }
+  _reproViewport.x+=shift('left','right');_reproViewport.y+=shift('top','bottom');reproTransform();
 }
 function reproZoomAt(canvas, zoom, x, y) {
   zoom=Math.max(0.05,Math.min(3,zoom));
@@ -2922,7 +2978,12 @@ function onReproClick(event) {
     event.preventDefault();
     var action = control.dataset.rpAction, value = control.dataset.value;
     var menu=control.closest('.rp-menu');if(menu)menu.open=false;
-    if(action==='task'){reproCloseExplain(true);reproSelectTask(value);if(currentView==='reproduction'&&_reproReaderClosed)reproSetReader(true);}
+    if(action==='task'){
+      reproCloseExplain(true);reproSelectTask(value);
+      if(currentView==='reproduction'&&_reproReaderClosed&&reproPaneBounds().split)reproSetReader(true);
+      reproRevealPortRows();
+      var title=document.querySelector('.rp-task.is-selected .rp-task-title');if(title)title.focus({preventScroll:true});
+    }
     else if(action==='overview'){_workspaceFilters=emptyWorkspaceFilters();workspacePopClose(false);applyWorkspaceFilters(false);reproNavigate({expanded:[]},true);}
     else if(action==='show-selected'){if(_reproSelected){_reproReaderFull=false;showView('reproduction');reproSizeWorkspace();if(_reproReaderCompact)reproSetReader(false);revealReproStep(_reproSelected);}else reproFocus(activePath);}
     else if(action==='full-reader'){if(_reproReaderCompact){reproSetReader(false);return;}_reproReaderFull=!_reproReaderFull;document.getElementById('workspace').classList.toggle('dag-full-reader',_reproReaderFull);reproSizeWorkspace();var focus=document.querySelector('#dag-reader-controls [data-rp-action=full-reader]');if(focus)focus.focus({preventScroll:true});}
@@ -2943,7 +3004,10 @@ function onReproClick(event) {
     else if(action==='close-edge')reproCloseGraphDetail(true);
     else if(action==='finding')reproShowFinding(value);
     else if(action==='open'||action==='related')revealReproStep(value);
-    else if(action==='select')selectReproStep(value);
+    else if(action==='select'){
+      selectReproStep(value);reproRevealPortRows();
+      var selected=document.getElementById(reproNodeId(value));if(selected)selected.focus({preventScroll:true});
+    }
     else if(action==='lineage-step')addLineageAnchor({step:value});
     else if(action==='file-open'||action==='file-filter')addLineageAnchor({file:value});
     else if(action==='file-inspect'||action==='back-to-file'){
@@ -2979,7 +3043,21 @@ function onReproClick(event) {
       reproDrawPorts(document.getElementById('view-reproduction'));if(foldIn!==document)renderReproDetail(_reproSelected);
       var fold=Array.from(foldIn.querySelectorAll('.rp-port-fold')).find(function(b){return b.dataset.value===value;});if(fold)fold.focus({preventScroll:true});
     }
-    else if(action==='ports-more'){_reproPortsOpen[value]=!_reproPortsOpen[value];reproDrawPorts(document.getElementById('view-reproduction'));var more=document.querySelector('.rp-ports-'+value+' .rp-port-more');if(more)more.focus({preventScroll:true});}
+    else if(action==='port-reader'){
+      if(_reproFile){
+        if(_reproSelected)selectReproStep(_reproSelected);else reproSelectTask(activePath);
+        reproPushHash();
+      }
+      if(_reproReaderClosed)reproSetReader(true);
+      if(_reproSelected){
+        var section=document.querySelector('#repro-detail [data-detail-section="'+(value==='in'?'inputs':'outputs')+'"]');
+        if(section){section.open=true;section.querySelector('summary').focus();}
+      } else {
+        var panel=document.getElementById('task-files');_reproPortsOpen[value]=true;panel.open=true;
+        reproDrawPorts(document.getElementById('view-reproduction'));panel.querySelector('summary').focus();
+      }
+    }
+    else if(action==='ports-more'){_reproPortsOpen[value]=!_reproPortsOpen[value];reproDrawPorts(document.getElementById('view-reproduction'));var more=document.querySelector('#task-files .rp-ports-'+value+' .rp-port-more');if(more)more.focus({preventScroll:true});}
     else if (action === 'fit') reproFit();
     else if (action === 'zoom-in' || action === 'zoom-out') {
       var canvas = document.querySelector('#view-reproduction .repro-canvas');
@@ -3015,6 +3093,12 @@ function reproShowFinding(path) {
 function reproApplySelection() {
   var container=document.getElementById('view-reproduction'),drawn=_reproDrawn;
   if(!container||!drawn||!_reproData)return;
+  var boxes=_reproLayoutCache.layout.railBoxes,owner=reproPortOwner();
+  var id=owner&&(owner.ins.length||owner.outs.length)&&_reproLayoutCache.layout.pos[owner.id]?owner.id:null;
+  if((boxes?boxes.owner:null)!==id){
+    drawReproView(container,_reproData);
+    return;
+  }
   var anchor=_reproSelected?{step:_reproSelected}:activePath?{task:activePath}:null;
   var set=anchor&&reproLineage(_reproData.graph,[anchor],'both'),lit=new Set(),plot=container.querySelector('.repro-plot');
   if(set)set.tasks.forEach(function(p){lit.add(p);while(p){p=parentPath(p);lit.add(p);}});
@@ -3044,7 +3128,7 @@ function selectReproStep(name) {
   var oldRestoring=restoring;restoring=true;setActive(step.task);restoring=oldRestoring;reproReaderControls();
   _reproInspectorClosed = false;
   reproCloseExplain(true);
-  if(currentView==='reproduction'&&_reproReaderClosed)reproSetReader(true);
+  if(currentView==='reproduction'&&_reproReaderClosed&&reproPaneBounds().split)reproSetReader(true);
   reproPushHash();
   var container = document.getElementById('view-reproduction');
   if (!container) return;

@@ -98,27 +98,66 @@ def test_dag_renders_and_selection_works(browser, workspace):
 
 
 @pytest.mark.parametrize('width,height', [(1400, 900), (390, 850)])
-def test_task_title_expands_and_open_task_shows_persistent_details(browser, workspace, width, height):
+def test_task_title_and_step_inspect_and_disclosure_expands(browser, workspace, width, height):
     page = browser.new_page(viewport={'width': width, 'height': height})
     enter(page, workspace['url'])
-    # Use a single task so the full title and its actions are on screen even on a phone.
-    page.locator('#filter-trigger').click()
-    page.keyboard.type('Analysis 0')
-    page.keyboard.press('Enter')
     title = page.locator('.rp-task-title[data-value="analysis-0"]')
-    title.focus()
+    fold = page.locator('.rp-task-fold[data-value="analysis-0"]')
     title.press('Enter')
-    assert title.get_attribute('aria-expanded') == 'true'
-    assert page.locator('#repro-node-step-0-0').count() == 1
-    title.press('Space')
-    assert title.get_attribute('aria-expanded') == 'false'
-    page.locator('.rp-task-open[data-value="analysis-0"]').click()
-    page.wait_for_selector('#active-node h2')
-    assert 'Analysis 0' in page.locator('#active-node h2').inner_text()
-    assert page.locator('#task-preview').is_visible()
-    assert page.locator('.repro-canvas .rp-ports').count() == 0
+    assert fold.get_attribute('aria-expanded') == 'false'
+    assert page.locator('#repro-node-step-0-0').count() == 0
+    assert page.locator('.rp-task.is-selected').get_attribute('data-task') == 'analysis-0'
+    assert page.locator('.rp-map-ports.rp-ports-out .rp-port').count() > 0
     assert page.locator('#task-files summary').is_visible()
+    assert page.locator('#task-preview').is_visible()
+    assert 'Analysis 0' in page.locator('#active-node h2').inner_text()
+
+    def covered_controls():
+        return page.evaluate("""() => {
+          const rails = [...document.querySelectorAll('.rp-map-ports')].map(el => el.getBoundingClientRect());
+          return [...document.querySelectorAll('.rp-task-title, .rp-task-fold, .repro-node')].filter(el => {
+            const r = el.getBoundingClientRect();
+            return rails.some(p => p.left < r.right && p.right > r.left && p.top < r.bottom && p.bottom > r.top);
+          }).map(el => el.dataset.value);
+        }""")
+
+    assert covered_controls() == []
+    fold.press('Space')
+    assert fold.get_attribute('aria-expanded') == 'true'
+    assert 'Collapse' in fold.get_attribute('aria-label')
+    assert covered_controls() == []
+    step = page.locator('#repro-node-step-0-0')
+    step.press('Enter')
+    assert page.locator('.repro-detail-title').inner_text() == 'Step 0 0'
+    assert page.locator('.rp-map-ports.rp-ports-out .rp-port').count() > 0
+    assert covered_controls() == []
+    page.locator('.repro-canvas').click(position={'x': 3, 'y': 3})
+    assert page.locator('.repro-detail-title').is_visible()
+    assert fold.get_attribute('aria-expanded') == 'true'
+    fold.press('Enter')
+    assert fold.get_attribute('aria-expanded') == 'false'
+    assert step.count() == 0
     assert page.locator('body').evaluate('e => e.scrollWidth <= innerWidth')
+    page.close()
+
+
+def test_task_title_and_step_keep_files_reachable_on_a_short_phone(browser, workspace):
+    page = browser.new_page(viewport={'width': 390, 'height': 550})
+    enter(page, workspace['url'])
+    title = page.locator('.rp-task-title[data-value="analysis-1"]')
+    title.press('Enter')
+    assert page.locator('.repro-canvas').is_visible()
+    assert page.locator('.rp-map-ports .rp-port').first.is_visible()
+    assert page.locator('#task-preview').is_hidden()
+    page.locator('.rp-task-fold[data-value="analysis-1"]').press('Space')
+    step = page.locator('#repro-node-step-1-0')
+    step.press('Enter')
+    assert page.locator('.rp-map-ports .rp-port').first.is_visible()
+    assert page.locator('#task-preview').is_hidden()
+    page.locator('#navigation-toggle').click()
+    assert page.locator('.repro-detail-title').inner_text() == 'Step 1 0'
+    page.get_by_role('button', name='Back to graph').click()
+    assert step.is_visible()
     page.close()
 
 
@@ -178,11 +217,11 @@ def test_selection_traces_dependencies_and_the_filter_keeps_them(browser, worksp
     assert faded(page, '.has-lineage .repro-node:not(.in-lineage)') == [f'step-2-{j}' for j in range(4)]
     assert faded(page, '.has-lineage .rp-task:not(.in-lineage)') == ['analysis-0', 'analysis-2']
     assert page.locator('#repro-step-count').inner_text().startswith('Dependencies of step-1-3: 8 of 19 steps')
-    page.locator('.rp-task-open[data-value="analysis-1"]').dispatch_event('click')
+    page.locator('.rp-task-title[data-value="analysis-1"]').dispatch_event('click')
     assert faded(page, '.has-lineage .repro-node:not(.in-lineage)') == []
     assert faded(page, '.has-lineage .rp-task:not(.in-lineage)') == ['analysis-0']
     assert '12 of 19 steps' in page.locator('#repro-step-count').inner_text()
-    assert page.evaluate('window._layouts') == 0, 'selection restyles in place'
+    assert page.evaluate('window._layouts') <= 2, 'only the changed selection needs a new port footprint'
     page.locator('.rp-legend-menu summary').click()
     assert page.locator('.rp-legend-menu .repro-legend-item.rp-missing .repro-count').inner_text() == '12'
 
@@ -371,7 +410,7 @@ def test_tree_row_menu_by_mouse_and_keyboard(browser, workspace):
     row.click(button='right')
     menu = page.locator('#row-menu[role=menu]')
     assert menu.locator('[role=menuitem]').all_text_contents() == ['⊂Show only this subtree', '⊄Hide this subtree',
-        '⇡Show what it depends onupstream', '⇣Show what depends on itdownstream', '⇅Show both directions', '↗Open task']
+        '⇡Show what it depends onupstream', '⇣Show what depends on itdownstream', '⇅Show both directions', '↗View task']
     assert page.evaluate('document.activeElement.dataset.rowAction') == 'in'
     page.keyboard.press('ArrowDown')
     assert page.evaluate('document.activeElement.dataset.rowAction') == 'out'

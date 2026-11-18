@@ -1306,7 +1306,7 @@ class TestFileTracingBrowser:
             page.goto(_graph_url(export, "make-data"))
             row = page.locator('#repro-detail .rp-port[data-value="out/a.parquet"]')
             row.wait_for()
-            assert page.locator(".repro-canvas .rp-ports").count() == 0
+            assert page.locator(".repro-canvas .rp-map-ports").count() == 2
             assert "make.sh" in page.inner_text('.repro-node[data-step="make-data"] .repro-node-code')
             assert page.get_by_text("Show 4 more outputs").is_visible()
             row.hover()
@@ -1478,7 +1478,7 @@ class TestFileTracingBrowser:
             assert evidence.is_hidden()
             assert wire.evaluate("e => e === document.activeElement")
             wire.press("Space")
-            task = page.locator('.rp-task-open[data-value="read"]')
+            task = page.locator('.rp-task-title[data-value="read"]')
             task.click()
             assert evidence.is_hidden()
             assert page.locator("#crumbs .crumb.active").inner_text() == "Read"
@@ -1499,16 +1499,16 @@ class TestFileTracingBrowser:
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             page.goto(f"{export.as_uri()}#/01-build?repro={quote(json.dumps(state))}")
-            page.locator("#task-files summary").click()
-            assert page.locator(".repro-canvas .rp-ports").count() == 0
-            page.wait_for_selector(".rp-ports-out .rp-port")
-            assert page.inner_text(".rp-ports-in .rp-ports-head").strip().upper() == "READS 8"
-            assert page.inner_text(".rp-ports-out .rp-ports-head").strip().upper() == "WRITES 9"
-            for side in ("in", "out"):
-                page.eval_on_selector(f".rp-ports-{side} .rp-port-more", "el => el.click()")
+            page.locator('.rp-map-ports.rp-ports-out [data-rp-action="port-reader"]').click()
+            assert page.locator("#task-files").get_attribute("open") is not None
+            assert page.locator(".repro-canvas .rp-map-ports").count() == 2
+            page.wait_for_selector("#task-files .rp-ports-out .rp-port")
+            assert page.inner_text("#task-files .rp-ports-in .rp-ports-head").strip().upper() == "READS 8"
+            assert page.inner_text("#task-files .rp-ports-out .rp-ports-head").strip().upper() == "WRITES 9"
+            page.locator("#task-files .rp-ports-in .rp-port-more").click()
             values = "ports => ports.map(p => p.dataset.value)"
-            reads = page.locator(".rp-ports-in .rp-port").evaluate_all(values)
-            writes = page.locator(".rp-ports-out .rp-port").evaluate_all(values)
+            reads = page.locator("#task-files .rp-ports-in .rp-port").evaluate_all(values)
+            writes = page.locator("#task-files .rp-ports-out .rp-port").evaluate_all(values)
             assert "raw/in.csv" in reads and "code/generated.py" not in reads and "figs" not in reads
             assert "paper.pdf" in writes and "out/a.parquet" not in writes
             browser.close()
