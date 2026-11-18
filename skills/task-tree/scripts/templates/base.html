@@ -78,7 +78,7 @@
   <div class="header-spacer"></div>
   <div class="header-controls">
     <button class="hc-btn workspace-search" id="btn-find" type="button" aria-haspopup="dialog"
-            title="Search tasks, steps, files, and task text (/ or Ctrl-K)" onclick="openSearchPalette()">Search tasks, steps, files…</button>
+            title="Search tasks, steps, files, and task text (/ or Ctrl-K)" aria-label="Find a task, step, or file" onclick="openSearchPalette()"><span>Find</span><span class="search-scope"> a task, step, or file…</span></button>
     <button class="hc-btn" id="filter-trigger" type="button" aria-haspopup="dialog" onclick="openWorkspaceFilter(this)">Filter</button>
     <button class="hc-btn active" id="btn-workspace" onclick="showView('workspace')">Tree</button>
     <button class="hc-btn" id="btn-reproduction" onclick="showView('reproduction')">Graph</button>
@@ -95,11 +95,11 @@
     Hidden until opened; works identically in server and standalone modes. -#}
 <div class="search-palette-backdrop" id="search-palette-backdrop" onclick="closeSearchPalette()"></div>
 <div class="search-palette" id="search-palette" role="dialog" aria-modal="true"
-     aria-label="Search tasks and pages">
+     aria-label="Find a task, step, or file">
   <input type="text" class="search-palette-input" id="search-palette-input"
          role="combobox" aria-expanded="false" aria-autocomplete="list"
          aria-controls="search-palette-results" autocomplete="off"
-         placeholder="Search tasks and pages..." oninput="onSearchPaletteInput()"
+         placeholder="Find a task, step, or file…" oninput="onSearchPaletteInput()"
          onkeydown="onSearchPaletteKeydown(event)">
   <ul class="search-palette-results" id="search-palette-results" role="listbox"
       aria-label="Search results"></ul>
@@ -159,6 +159,7 @@
       <div id="dag-reader-controls" class="hidden" onclick="onReproClick(event)"></div>
       <nav id="crumbs" class="crumbs" aria-label="Breadcrumb"></nav>
       <aside id="repro-detail" aria-label="Step details" onclick="onReproClick(event)"></aside>
+      <details id="task-files" hidden onclick="onReproClick(event)"><summary>Task files</summary><div></div></details>
       <div id="active-node" class="active-node"></div>
       <div id="children-dag" class="children-dag"></div>
     </main>
