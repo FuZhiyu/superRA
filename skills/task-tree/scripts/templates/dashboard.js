@@ -1611,7 +1611,8 @@ var _reproNav = { selected: '', expanded: [] };
 var _reproEntered = false, _reproReaderFull = false, _reproReaderClosed = false, _reproLegacyReveal = false;
 var _reproNotice = '', _reproLayoutCache = null;
 var _reproViewport = { x: 0, y: 0, zoom: 1 }, _reproWorktrees = {};
-/* How the next draw places the viewport: 'open' (readable scale on the selection), 'fit', or '' (keep). */
+/* 'open' centers the selection, 'fit' shows the graph, 'restore' uses saved coordinates,
+   and '' keeps the current anchor in place when the layout changes. */
 var _reproInspectorClosed = false, _reproViewNext = 'open';
 
 /* ── Files in the graph ──
@@ -1800,8 +1801,8 @@ function reproReadHash() {
     _reproLinkOwner=step?parseHash():null;
     _reproInspectorClosed=false;_reproEntered=true;
     _reproLegacyReveal=!!step||!!(n.roots||n.mode||n.tier)||!Array.isArray(n.expanded);
-    _reproViewNext=history.state&&history.state.rpViewport?'':'open';
-    if(!_reproViewNext)_reproViewport=Object.assign({},history.state.rpViewport);
+    _reproViewNext=history.state&&history.state.rpViewport?'restore':'open';
+    if(_reproViewNext==='restore')_reproViewport=Object.assign({},history.state.rpViewport);
     var previous=restoring;restoring=true;showView(n.layout==='tree'?'workspace':'reproduction');restoring=previous;
     applyWorkspaceFilters(false);
     if(n.layout==='tree')loadReproData(false).then(function(){renderReproDetail(_reproSelected);syncTreeRollups();});
@@ -2512,7 +2513,7 @@ function restoreFileOverview(){
   _fileOverview=null;_projectMap=false;_reproFile='';
   if(!origin)return;
   _reproNav.expanded=origin.expanded.slice();_reproSelected=_reproNav.selected=origin.selected;
-  _reproViewport=Object.assign({},origin.viewport);_reproViewNext='';
+  _reproViewport=Object.assign({},origin.viewport);_reproViewNext='restore';
   _reproReaderFull=origin.readerFull;_reproReaderPreference=origin.readerPref;
   var was=restoring;restoring=true;setActive(origin.path,origin.artifact);
   if(currentView!==origin.view)showView(origin.view);
@@ -2621,7 +2622,10 @@ function drawReproView(container,data) {
   model.inspection=owner&&(owner.ins.length||owner.outs.length)?{id:owner.id,ins:owner.ins.length,outs:owner.outs.length,compact:window.innerWidth<760}:null;
   var signature=JSON.stringify([model.inspection,model.nodes.map(function(n){return [n.id,n.parent,n.expanded];}),model.edges]);
   var oldCanvas=container.querySelector('.repro-canvas'),same=_reproLayoutCache&&_reproLayoutCache.signature===signature&&oldCanvas;
-  if(oldCanvas){_reproViewport.x-=oldCanvas.scrollLeft;_reproViewport.y-=oldCanvas.scrollTop;oldCanvas.scrollLeft=0;oldCanvas.scrollTop=0;}
+  if(oldCanvas){
+    if(_reproViewNext!=='restore'){_reproViewport.x-=oldCanvas.scrollLeft;_reproViewport.y-=oldCanvas.scrollTop;}
+    oldCanvas.scrollLeft=0;oldCanvas.scrollTop=0;
+  }
   var oldLayout=_reproLayoutCache&&_reproLayoutCache.layout, lay=same?_reproLayoutCache.layout:reproHierarchyLayout(model);
   lay.model=model;
   var anchor=_reproPreserve||_reproSelected||'task:'+activePath;_reproPreserve='';
