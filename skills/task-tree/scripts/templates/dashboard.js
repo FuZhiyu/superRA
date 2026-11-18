@@ -2342,7 +2342,7 @@ function reproPortHTML(f,side,nested,info){
   var peek=window.STANDALONE||f.type==='folder'?'':' data-peek="'+escapeAttr(f.resolved)+'"'+(info?'':' data-peek-delay="'+REPRO_PORT_PEEK_MS+'"');
   var dir=f.logical.slice(0,f.logical.lastIndexOf('/')+1),note=info&&!nested&&[dir,info.note].filter(Boolean).join(' · ');
   var tail=note||info&&info.online?'<div class="rp-port-note">'+(info.online?'<span class="repro-cloud-tag" title="Online-only here">'+REPRO_CLOUD_HTML+' online-only'+(info.online.size!=null?' · '+formatArtifactBytes(info.online.size):'')+'</span> ':'')+escapeHtml(note||'')+'</div>':'';
-  return '<div class="rp-port-row'+(info&&info.online?' is-online-only':'')+'"><button type="button" class="rp-port" data-rp-action="file-open" data-value="'+value+'"'+peek+' aria-label="'+escapeAttr(reproFileSummary(f))+'">'
+  return '<div class="rp-port-row'+(info&&info.online?' is-online-only':'')+'"><button type="button" class="rp-port" data-rp-action="file-open" data-value="'+value+'"'+(f.logical===_reproFile?' aria-current="true"':'')+peek+' aria-label="'+escapeAttr(reproFileSummary(f))+'">'
     +reproFileTypeTag(f.type)+'<span class="rp-port-name">'+escapeHtml(reproLeaf(f.logical))+'</span>'+(info?'</button><span class="rp-port-meta">'+meta+'</span>':'<span class="rp-port-meta">'+escapeHtml(meta)+'</span></button>')
     +(f.members.length&&!nested?'<button type="button" class="rp-port-fold" data-rp-action="port-fold" data-value="'+value+'" aria-expanded="'+open+'" aria-label="'+escapeAttr((open?'Hide the ':'Show the ')+f.members.length+' declared files in '+f.logical)+'" title="'+f.members.length+' declared files">'+(open?'▾':'▸')+'</button>':'')+'</div>'+tail
     +(open?'<div class="rp-port-members">'+f.members.map(function(p){return reproPortHTML(reproFiles()[p],side,true,info&&{});}).join('')+'</div>':'');
@@ -3110,8 +3110,10 @@ function reproApplySelection() {
     drawReproView(container,_reproData);
     return;
   }
-  var anchor=_reproFile?null:_reproSelected?{step:_reproSelected}:activePath?{task:activePath}:null;
+  var anchor=_reproFile && !_projectMap ? null : _reproSelected?{step:_reproSelected}:activePath?{task:activePath}:null;
   var set=anchor&&reproLineage(_reproData.graph,[anchor],'both'),lit=new Set(),plot=container.querySelector('.repro-plot');
+  var scope=reproScopeHTML(drawn,anchor,set);
+  if(_reproFile)set=null; // The file supplies the highlight; keep the original map summary and its height.
   if(set)set.tasks.forEach(function(p){lit.add(p);while(p){p=parentPath(p);lit.add(p);}});
   if(plot)plot.classList.toggle('has-lineage',!!set);
   container.querySelectorAll('.repro-node').forEach(function(n){n.classList.toggle('is-selected',n.dataset.step===_reproSelected);n.classList.toggle('in-lineage',!!set&&set.steps.has(n.dataset.step));});
@@ -3120,7 +3122,7 @@ function reproApplySelection() {
   container.querySelectorAll('.repro-edges .rp-wire').forEach(function(w){var e=edges[Number(w.dataset.value)]||{evidence:[]};
     w.classList.toggle('is-lit',!!_reproSelected&&e.evidence.some(function(r){return (r.from||r.producer)===_reproSelected||(r.to||r.consumer)===_reproSelected;}));
     w.classList.toggle('in-lineage',!!set&&e.evidence.some(function(r){return set.edges.has(reproLineageKey(r));}));});
-  var scope=reproScopeHTML(drawn,anchor,set),count=document.getElementById('repro-step-count'),legend=container.querySelector('.rp-legend-menu .rp-menu-body');
+  var count=document.getElementById('repro-step-count'),legend=container.querySelector('.rp-legend-menu .rp-menu-body');
   if(count)count.innerHTML=scope.count;if(legend)legend.innerHTML=scope.legend;
   reproDrawPorts(container);
 }
