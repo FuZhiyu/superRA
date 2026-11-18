@@ -1691,11 +1691,12 @@ class TestFileTracingBrowser:
             folder = root / f"consumer-{i}"
             folder.mkdir()
             steps = []
-            for j in range(2 if i == 1 else 4):
-                deps = "out/a.parquet, raw/four.csv" if i == 0 else "out/a.parquet"
+            for j in reversed(range(2 if i == 1 else 4)):
+                deps = "out/a.parquet, raw/four.csv" if i in (0, 2) and j in (1, 3) else "out/a.parquet"
                 steps.append(f"  - name: read-{i}-{j}\n    cmd: sh code/run.sh\n"
                              f"    deps: [{deps}]\n    outs: [tables/table-{i}-{j}.csv]")
-            _write_task_md(folder / "task.md", f"Consumer {i}", "in-progress",
+            title = "A study" if i in (1, 2) else f"Consumer {i}"
+            _write_task_md(folder / "task.md", title, "in-progress",
                            reproduction="steps:\n" + "\n".join(steps))
         export.write_text(plan_dashboard.render_standalone_html(root), encoding="utf-8")
         with sync_playwright() as playwright:
@@ -1704,12 +1705,14 @@ class TestFileTracingBrowser:
             page.goto(_graph_url(export, "make-data"))
             page.locator('#repro-detail .rp-port[data-value="out/a.parquet"]').click()
             assert page.locator('.fn-out .fn-count').inner_text() == "40 steps across 11 tasks"
-            assert page.locator('.fn-out .fn-group').count() == 6
+            first_groups = page.locator('.fn-out .fn-group').evaluate_all("els => els.map(e => e.dataset.group)")
+            assert first_groups == ["out|consumer-1", "out|consumer-2", "out|01-build",
+                                    "out|consumer-0", "out|consumer-3", "out|consumer-4"]
             assert page.locator('.fn-out .fn-step:visible').count() == 0
             assert page.locator('#repro-detail [data-rp-action="related"]').count() == 0
             search = page.get_by_role("searchbox", name="Find a connected step or task")
             search.fill("Consumer 9")
-            assert page.locator('.fn-step:visible').count() == 4
+            assert page.locator('.fn-step:visible code').all_text_contents() == [f"read-9-{j}" for j in range(4)]
             search.fill("read-9-2")
             page.locator('.fn-step[data-value="read-9-2"]').click()
             assert page.locator('#repro-detail .repro-detail-name').inner_text() == "read-9-2"
@@ -1727,7 +1730,11 @@ class TestFileTracingBrowser:
             page.fill("#search-palette-input", "raw/four.csv")
             page.wait_for_selector('.search-result[aria-selected="true"]:has-text("raw/four.csv")')
             page.keyboard.press("Enter")
-            assert page.locator('.fn-out .fn-step:visible').count() == 4
+            expected = ["read-2-1", "read-2-3", "read-0-1", "read-0-3"]
+            assert page.locator('.fn-out .fn-step:visible code').all_text_contents() == expected
+            page.reload()
+            page.wait_for_selector('.fn-out .fn-step')
+            assert page.locator('.fn-out .fn-step:visible code').all_text_contents() == expected
             assert "External input" in page.locator('.fn-in').inner_text()
             browser.close()
 
