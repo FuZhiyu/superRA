@@ -112,6 +112,26 @@ def test_task_title_and_step_inspect_and_disclosure_expands(browser, workspace, 
     assert page.locator('#task-preview').is_visible()
     assert 'Analysis 0' in page.locator('#active-node h2').inner_text()
 
+    def check_file_round_trip(owner):
+        row = page.locator('.rp-map-ports .rp-port').first
+        row.scroll_into_view_if_needed()
+        filename = row.get_attribute('data-value')
+
+        def geometry():
+            return owner.evaluate("""el => {
+              const canvas = el.closest('.repro-canvas');
+              return [el.getBoundingClientRect().toJSON(), canvas.getBoundingClientRect().toJSON(),
+                      {..._reproViewport}, canvas.scrollLeft, canvas.scrollTop];
+            }""")
+
+        before = geometry()
+        row.click()
+        assert page.locator('.repro-file-detail .repro-detail-name').inner_text() == filename
+        assert geometry() == before
+        page.locator('[data-rp-action=file-close]').click()
+        assert geometry() == before
+
+    check_file_round_trip(page.locator('.rp-task.is-selected'))
     def covered_controls():
         return page.evaluate("""() => {
           const rails = [...document.querySelectorAll('.rp-map-ports')].map(el => el.getBoundingClientRect());
@@ -129,6 +149,7 @@ def test_task_title_and_step_inspect_and_disclosure_expands(browser, workspace, 
     step = page.locator('#repro-node-step-0-0')
     step.press('Enter')
     assert page.locator('.repro-detail-title').inner_text() == 'Step 0 0'
+    check_file_round_trip(step)
     assert page.locator('.rp-map-ports.rp-ports-out .rp-port').count() > 0
     assert covered_controls() == []
     page.locator('.repro-canvas').click(position={'x': 3, 'y': 3})
