@@ -7364,7 +7364,7 @@ def _run_repro_render_node(harness_body):
         "reproTasks", "reproStronglyConnected", "reproCycleMembers", "reproHierarchy",
         "reproHierarchyLayout", "reproGraphHTML", "reproEdgeLabel", "reproLogicalOnly", "parentPath",
         "reproLegendHTML", "reproFindingsHTML", "reproNodeId", "reproDuration", "reproOutLabel",
-        "onReproClick", "reproNavigate", "reproHash",
+        "onReproClick", "reproNavigate", "reproHash", "fileFocusAnchor", "_projectMap",
         "_reproBuild", "reproActionsOn", "reproExplainable", "reproStepTarget", "reproTaskTarget",
         "reproIsRunning", "reproNodeMeta", "reproChipHTML", "reproBuildStatusHTML",
         "REPRO_FILE_TYPES", "REPRO_TYPE_OF", "reproLeaf", "reproFileType", "reproFileTypeTag",
