@@ -78,7 +78,7 @@
   <div class="header-spacer"></div>
   <div class="header-controls">
     <button class="hc-btn workspace-search" id="btn-find" type="button" aria-haspopup="dialog"
-            title="Search tasks, steps, files, and task text (/ or Ctrl-K)" aria-label="Find a task, step, or file" onclick="openSearchPalette()"><span>Find</span><span class="search-scope"> a task, step, or file…</span></button>
+            title="Search tasks, steps, files, and task text (/ or Ctrl-K)" aria-label="Find a task, step, or file" onclick="openSearchPalette()"><span class="search-label-full">Find a task, step, or file…</span><span class="search-label-short">Find</span></button>
     <button class="hc-btn" id="filter-trigger" type="button" aria-haspopup="dialog" onclick="openWorkspaceFilter(this)">Filter</button>
     <button class="hc-btn active" id="btn-workspace" onclick="showView('workspace')">Tree</button>
     <button class="hc-btn" id="btn-reproduction" onclick="showView('reproduction')">Graph</button>
@@ -158,6 +158,7 @@
       <div id="selection-filter-notice" role="status" hidden></div>
       <div id="dag-reader-controls" class="hidden" onclick="onReproClick(event)"></div>
       <nav id="crumbs" class="crumbs" aria-label="Breadcrumb"></nav>
+      <section id="repro-edge-detail" aria-label="Connection details" onclick="onReproClick(event)"></section>
       <aside id="repro-detail" aria-label="Step details" onclick="onReproClick(event)"></aside>
       <details id="task-files" hidden onclick="onReproClick(event)"><summary>Task files</summary><div></div></details>
       <div id="active-node" class="active-node"></div>
