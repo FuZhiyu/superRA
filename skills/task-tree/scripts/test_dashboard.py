@@ -7381,6 +7381,7 @@ def _run_repro_render_node(harness_body):
         "var activeArtifactPath='',currentView='reproduction',activePath='', ACTIVE_WT='fixture', location={hash:''};\n"
         "var history={pushState:function(s,t,url){location.hash=url;}};\n"
         "var document={getElementById:function(id){return id==='view-reproduction'?box:null;}};\n"
+        "function reproPortOwner(){return null;}\n"
         "function reproReaderControls(){}\n"
         "function reproBindViewport(){}\n"
         "function reproBindEdges(){}\n"
