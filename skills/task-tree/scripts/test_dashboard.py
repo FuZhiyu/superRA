@@ -5386,8 +5386,8 @@ class TestClientSearch:
         assert 'id="search-palette"' in src
         assert "function runSearch" in src
         assert "function scoreSearchRecord" in src
-        # chooseSearchResult navigates through the same setActive router.
-        assert "reproSelectTask(rec.path" in src
+        # Graph search follows task links through the same router as the reader.
+        assert "reproFollowTask(rec.path" in src
 
     def test_search_keyboard_affordances(self):
         """Keyboard: focus shortcut ('/' or Ctrl/Cmd-K), arrow navigation, Enter
@@ -7435,10 +7435,10 @@ def _run_repro_render_node(harness_body):
         "reproStatusIndex", "reproStateOf", "reproChannels", "reproRollup", "reproTaskTitle", "reproHeadHTML",
         "reproProject", "reproWithin", "reproButton", "workspaceGraph", "workspaceTaskMatches", "workspaceLineage",
         "workspaceFilterCount", "workspaceStepIndex", "workspaceStepMatches", "workspaceFiltersForHash", "reproScopeHTML",
-        "reproControlsHTML", "reproTasks", "reproStronglyConnected", "reproCycleMembers", "reproHierarchy",
+        "reproTasks", "reproStronglyConnected", "reproCycleMembers", "reproHierarchy",
         "reproHierarchyLayout", "reproGraphHTML", "reproEdgeLabel", "reproLogicalOnly", "parentPath",
         "reproLegendHTML", "reproFindingsHTML", "reproNodeId", "reproDuration", "reproOutLabel",
-        "onReproClick", "reproNavigate", "reproHash",
+        "onReproClick", "reproNavigate", "reproHash", "fileFocusAnchor", "_projectMap",
         "_reproBuild", "reproActionsOn", "reproExplainable", "reproStepTarget", "reproTaskTarget",
         "reproIsRunning", "reproNodeMeta", "reproChipHTML", "reproBuildStatusHTML",
         "REPRO_FILE_TYPES", "REPRO_TYPE_OF", "reproLeaf", "reproFileType", "reproFileTypeTag",
@@ -7455,6 +7455,7 @@ def _run_repro_render_node(harness_body):
         "var activeArtifactPath='',currentView='reproduction',activePath='', ACTIVE_WT='fixture', location={hash:''};\n"
         "var history={pushState:function(s,t,url){location.hash=url;}};\n"
         "var document={getElementById:function(id){return id==='view-reproduction'?box:null;}};\n"
+        "function reproPortOwner(){return null;}\n"
         "function reproReaderControls(){}\n"
         "function reproBindViewport(){}\n"
         "function reproBindEdges(){}\n"
@@ -7462,7 +7463,6 @@ def _run_repro_render_node(harness_body):
         "function reproFit(){}\n"
         "function reproOpen(){}\n"
         "function reproTransform(){}\n"
-        "function reproRevealPorts(){}\n"
         "function reproBindHead(){}\n"
         "function reproBindExplain(){}\n"
         "function renderReproDetail(){}\n"
