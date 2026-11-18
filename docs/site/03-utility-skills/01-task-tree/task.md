@@ -124,7 +124,8 @@ Ask the agent to "open the dashboard"; it starts a local server and refreshes as
 
 ![The live Graph view after an edit to 02_analysis.py: build-panel reads fresh, estimate-test-plot reads stale with a hover card naming the changed file, and check-grs-headline reads stale through it. Task and step cards carry Build buttons; the analysis task's figures fill the reading pane.](../../01-quickstart/attachments/showcase-graph.webp)
 
-- **Each task is a card;** expand it to show its child tasks and reproduction steps.
+- **Click a task header** to expand its child tasks and reproduction steps. **Open task** shows the task record in the reading pane.
+- **Choose a file** to see which steps write and read it, with the task that owns each step. Widely used files group readers by task. Search the readers to find one inside a collapsed group, then select it to inspect its inputs and outputs.
 - **Solid arrows are files passed between steps; dashed arrows are `depends_on` prerequisites.**
 - **Hover a step that is not fresh** to see why; select it for its inputs, outputs, last run, and any acceptance reason.
 
