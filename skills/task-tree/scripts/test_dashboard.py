@@ -19,6 +19,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import textwrap
 import threading
 import time
 from io import StringIO
@@ -51,6 +52,21 @@ from conftest import _launch_state, _write_task_md, _write_tiny_png, _serve_plan
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
+
+def _arrow_preview_worker(tmp_path, body):
+    reader = SCRIPTS_DIR / "data_preview_arrow.py"
+    worker = tmp_path / reader.name
+    header = reader.read_text().partition("# ///\n")[0]
+    worker.write_text(header + "# ///\n" + f"""
+import sys
+from pathlib import Path
+sys.path.insert(0, {str(SCRIPTS_DIR)!r})
+import _data_preview as p
+from data_preview_arrow import read_arrow
+""" + textwrap.dedent(body))
+    shutil.copyfile(str(reader) + ".lock", str(worker) + ".lock")
+    return worker
+
 
 @pytest.fixture
 def plan_root(tmp_path):
@@ -539,21 +555,77 @@ class TestServerRoutes:
             assert data["rows"][0] == ["0", None, "<2 items>"]
             assert data["rows"][-1] == ["49", "café", "<2 items>"]
 
+    def test_data_preview_arrow_large_batches_and_partial_results(self, client, plan_root, tmp_path, monkeypatch):
+        import _data_preview
+
+        worker = _arrow_preview_worker(tmp_path, """
+            if sys.argv[1] == "--fixtures":
+                import random
+                import pyarrow as pa
+                import pyarrow.ipc as ipc
+                import pyarrow.parquet as parquet
+
+                def array(dtype, rows, data):
+                    return pa.Array.from_buffers(dtype, rows, [None, pa.py_buffer(data)])
+
+                def write(name, *batches, compression=None):
+                    options = ipc.IpcWriteOptions(compression=compression)
+                    with ipc.new_file(Path(sys.argv[2]) / name, batches[0].schema, options=options) as writer:
+                        for batch in batches:
+                            writer.write_batch(batch)
+
+                names = [f"id{i}" for i in range(24)]
+                numeric = array(pa.int64(), 100_000, bytes(800_000))
+                write("numeric.arrow", pa.record_batch([numeric] * 24, names=names))
+                large_rows = (12 << 20) // 8
+                large = array(pa.int64(), large_rows, bytes(large_rows * 8))
+                codes = array(pa.int8(), large_rows, bytes(large_rows))
+                category = pa.DictionaryArray.from_arrays(codes, pa.array(["category"]))
+                write("mapped.feather", pa.record_batch([large, category], names=["id", "label"]))
+
+                small = pa.record_batch([pa.array([7, 8])], names=["id"])
+                noise = array(pa.int64(), 1 << 18, random.Random(123).randbytes(2 << 20))
+                write("partial.arrow", small, pa.record_batch([noise], names=["id"]), compression="zstd")
+
+                flags = array(pa.bool_(), 12_288, bytes(1_536))
+                skipped = array(pa.binary(1024), 12_288, bytes(12 << 20))
+                table = pa.table([flags] * 24 + [skipped], names=names + ["skipped"])
+                parquet.write_table(table, Path(sys.argv[2]) / "wide.parquet", use_dictionary=False)
+            else:
+                if Path(sys.argv[1]).name != "numeric.arrow":
+                    p.BINARY_BYTES = 1 << 20
+                    p.VM_HEADROOM = 8 << 20
+                p.run_reader(read_arrow)
+        """)
+        subprocess.run(["uv", "run", "--locked", "--no-build", "--script", str(worker),
+                        "--fixtures", str(plan_root.parent)], check=True, timeout=45)
+        monkeypatch.setattr(_data_preview, "__file__", str(tmp_path / "_data_preview.py"))
+
+        def sample(name):
+            response = client.post("/api/data-preview", json={"path": name})
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        numeric = sample("numeric.arrow")
+        assert len(numeric["rows"]) == 50 and len(numeric["columns"]) == 24
+        mapped = sample("mapped.feather")
+        assert mapped["rows"] == [["0", "category"]] * 50 and "limit_reason" not in mapped
+        partial = sample("partial.arrow")
+        assert partial["columns"] == ["id"] and partial["types"] == ["int64"]
+        assert partial["rows"] == [["7"], ["8"]]
+        assert "1 MiB preview input budget" in partial["limit_reason"]
+        wide = sample("wide.parquet")
+        assert wide["column_count"] == 25 and wide["rows"] == [["False"] * 24] * 50
+
     def test_data_preview_serves_requests_during_native_decode(self, client, plan_root, tmp_path, monkeypatch):
         from concurrent.futures import ThreadPoolExecutor
         import _data_preview
 
         # Run the real locked worker with a small decode budget. Pause its first file read
         # so the concurrent request has a deterministic window inside the decoder.
-        reader = SCRIPTS_DIR / "data_preview_arrow.py"
-        worker = tmp_path / reader.name
         ready, release = tmp_path / "reading", tmp_path / "continue"
-        worker.write_text(reader.read_text().split('"""')[0] + f"""
-import sys, time
-from pathlib import Path
-sys.path.insert(0, {str(SCRIPTS_DIR)!r})
-import _data_preview as p
-from data_preview_arrow import read_arrow
+        _arrow_preview_worker(tmp_path, f"""
+import time
 p.VM_HEADROOM = 8 << 20
 original = p.LimitedInput.read
 def read(self, size=-1):
@@ -566,7 +638,6 @@ def read(self, size=-1):
 p.LimitedInput.read = read
 p.run_reader(read_arrow)
 """)
-        shutil.copyfile(str(reader) + ".lock", str(worker) + ".lock")
         monkeypatch.setattr(_data_preview, "__file__", str(tmp_path / "_data_preview.py"))
         fixtures = SCRIPTS_DIR.parents[2] / "tests" / "fixtures" / "data-preview"
         shutil.copyfile(fixtures / "groups.feather", plan_root.parent / "groups.feather")
@@ -586,7 +657,10 @@ p.run_reader(read_arrow)
             finally:
                 release.touch()
             response = pending.result(timeout=12)
-        assert response.status_code == 422 and "8 MiB preview decode memory budget" in response.json()["detail"]
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["columns"] and data["types"] and data["rows"] == []
+        assert "8 MiB preview decode memory budget" in data["limit_reason"]
         assert not _data_preview._reader_slot.locked()
 
     def test_data_preview_reports_cpu_limit(self):

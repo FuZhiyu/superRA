@@ -7,7 +7,15 @@
 # ///
 """Preview Parquet and Arrow IPC data in a separate process."""
 
-from _data_preview import CELL_CHARS, COLUMNS, ROWS, PreviewError, VM_HEADROOM, decoder_input, limit_decode_memory, preview, run_reader
+import mmap
+import os
+import struct
+from contextlib import suppress
+
+from _data_preview import CELL_CHARS, COLUMNS, ROWS, decoder_input, limit_decode_memory, preview, run_reader
+
+IPC_MAGIC = b"ARROW1"
+IPC_BLOCK_SIZE = 24
 
 
 def read_arrow(path, extension):
@@ -17,32 +25,160 @@ def read_arrow(path, extension):
 
     arrow.set_cpu_count(1)
     arrow.set_io_thread_count(1)
-    limit_decode_memory()
     with decoder_input(path) as source:
-        if extension == ".parquet":
-            reader = parquet.ParquetFile(source, thrift_string_size_limit=4 << 20,
-                                         thrift_container_size_limit=100_000)
-            schema = reader.schema_arrow
-            batches = _parquet_batches(reader, schema.names[:COLUMNS])
+        if extension != ".parquet":
+            return _read_ipc(arrow, ipc, source)
+        limit_decode_memory()
+        reader = parquet.ParquetFile(source, thrift_string_size_limit=4 << 20,
+                                     thrift_container_size_limit=100_000)
+        schema = reader.schema_arrow
+        batches = reader.iter_batches(batch_size=ROWS, columns=schema.names[:COLUMNS], use_threads=False)
+        return _preview_batches(arrow, schema, batches, source)
+
+
+def _preview_batches(arrow, schema, batches, source):
+    types = [schema.field(i).type for i in range(min(COLUMNS, len(schema)))]
+    return preview(schema.names, types, _batch_rows(arrow, batches), source=source)
+
+
+def _large_ipc_mapping(source):
+    fd = source.stream.fileno()
+    if os.fstat(fd).st_size <= source.remaining:
+        return None
+    try:
+        mapping = mmap.mmap(fd, 0, access=mmap.ACCESS_READ)
+    except (OSError, OverflowError, ValueError):
+        return None
+    if hasattr(mapping, "madvise"):
+        with suppress(OSError):
+            mapping.madvise(mmap.MADV_RANDOM)
+    return mapping
+
+
+def _read_ipc(arrow, ipc, source):
+    is_file = source.stream.peek(len(IPC_MAGIC))[:len(IPC_MAGIC)] == IPC_MAGIC
+    mapping = _large_ipc_mapping(source) if is_file else None
+    try:
+        # Include the read-only file mapping in the baseline before capping allocations.
+        limit_decode_memory()
+        open_reader = ipc.open_file if is_file else ipc.open_stream
+        reader = open_reader(source)
+        schema = reader.schema
+        options = ipc.IpcReadOptions(use_threads=False,
+                                     included_fields=list(range(min(COLUMNS, len(schema)))))
+        if is_file:
+            batches = _ipc_file_batches(arrow, ipc, source, reader.num_record_batches, options, mapping)
         else:
-            schema = _ipc_reader(ipc, source, None).schema
-            options = ipc.IpcReadOptions(use_threads=False,
-                                         included_fields=list(range(min(COLUMNS, len(schema)))))
-            reader = _ipc_reader(ipc, source, options)
-            if isinstance(reader, ipc.RecordBatchFileReader):
-                batches = (reader.get_batch(i) for i in range(reader.num_record_batches))
-            else:
-                batches = reader
-        types = [schema.field(i).type for i in range(min(COLUMNS, len(schema)))]
-        return preview(schema.names, types, _batch_rows(arrow, batches))
+            source.seek(0)
+            batches = open_reader(source, options=options)
+        return _preview_batches(arrow, schema, batches, source)
+    finally:
+        if mapping is not None:
+            with suppress(BufferError):
+                mapping.close()
 
 
-def _parquet_batches(reader, names):
-    for i in range(reader.num_row_groups):
-        group = reader.metadata.row_group(i)
-        if group.total_byte_size > VM_HEADROOM:
-            raise PreviewError("A Parquet row group exceeds the preview decode memory budget.")
-        yield from reader.iter_batches(batch_size=ROWS, columns=names, row_groups=[i], use_threads=False)
+def _ipc_file_batches(arrow, ipc, source, count, options, mapping):
+    blocks = _ipc_blocks(source, count) if mapping is not None else None
+    buffered = mapped = None
+    for index in range(count):
+        if blocks is not None and _uncompressed_block(source, blocks, index, kind=3):
+            if mapped is None:
+                # BufferReader gives slices of the map without MemoryMappedFile's read-ahead.
+                mapped = ipc.open_file(arrow.BufferReader(arrow.py_buffer(mapping)),
+                                       options=ipc.IpcReadOptions(use_threads=False))
+            yield mapped.get_batch(index)
+        else:
+            if buffered is None:
+                buffered = ipc.open_file(source, options=options)
+            yield buffered.get_batch(index)
+
+
+def _flatbuffer_field(data, table, index):
+    if table < 0:
+        raise ValueError("Invalid FlatBuffer table offset")
+    vtable = table - struct.unpack_from("<i", data, table)[0]
+    if vtable < 0:
+        raise ValueError("Invalid FlatBuffer vtable offset")
+    size = struct.unpack_from("<H", data, vtable)[0]
+    entry = 4 + 2 * index
+    if entry + 2 <= size:
+        offset = struct.unpack_from("<H", data, vtable + entry)[0]
+        if offset:
+            return table + offset
+    return None
+
+
+def _indirect(data, offset):
+    return offset + struct.unpack_from("<I", data, offset)[0]
+
+
+def _block_vector(footer, root, field):
+    offset = _flatbuffer_field(footer, root, field)
+    if offset is None:
+        return memoryview(b"")
+    vector = _indirect(footer, offset)
+    size = IPC_BLOCK_SIZE * struct.unpack_from("<I", footer, vector)[0]
+    blocks = memoryview(footer)[vector + 4:vector + 4 + size]
+    if len(blocks) != size:
+        raise ValueError("Invalid IPC block vector")
+    return blocks
+
+
+def _ipc_blocks(source, count):
+    """Locate File.fbs record-batch blocks after PyArrow has checked the footer."""
+    try:
+        source.seek(-10, os.SEEK_END)
+        size, magic = struct.unpack("<I6s", source.read(10))
+        if magic != IPC_MAGIC:
+            return None
+        source.seek(-10 - size, os.SEEK_END)
+        footer = source.read(size)
+        root = _indirect(footer, 0)
+        dictionaries = _block_vector(footer, root, 2)
+        batches = _block_vector(footer, root, 3)
+    except (OSError, ValueError, struct.error):
+        return None
+    if len(batches) != IPC_BLOCK_SIZE * count:
+        return None
+    # PyArrow loads all dictionaries before reading any file batch.
+    if all(_uncompressed_block(source, dictionaries, index, kind=2)
+           for index in range(len(dictionaries) // IPC_BLOCK_SIZE)):
+        return batches
+    return None
+
+
+def _uncompressed_block(source, blocks, index, *, kind):
+    """Inspect Message.fbs metadata using the read budget, before touching mapped data."""
+    offset, size, _ = struct.unpack_from("<qi4xq", blocks, IPC_BLOCK_SIZE * index)
+    if offset < len(IPC_MAGIC) or size < 8:
+        return False
+    try:
+        source.seek(offset)
+        block = source.read(size)
+        continuation = struct.unpack_from("<I", block)[0] == 0xFFFFFFFF
+        prefix = 8 if continuation else 4
+        length = struct.unpack_from("<I", block, prefix - 4)[0]
+        if not 0 < length <= len(block) - prefix:
+            return False
+        metadata = memoryview(block)[prefix:prefix + length]
+        message = _indirect(metadata, 0)
+        version = _flatbuffer_field(metadata, message, 0)
+        message_kind = _flatbuffer_field(metadata, message, 1)
+        header = _flatbuffer_field(metadata, message, 2)
+        # Legacy V4 messages may declare compression in custom metadata.
+        if (version is None or struct.unpack_from("<h", metadata, version)[0] != 4
+                or message_kind is None or metadata[message_kind] != kind or header is None):
+            return False
+        batch = _indirect(metadata, header)
+        if kind == 2:
+            dictionary_data = _flatbuffer_field(metadata, batch, 1)
+            if dictionary_data is None:
+                return False
+            batch = _indirect(metadata, dictionary_data)
+        return _flatbuffer_field(metadata, batch, 3) is None
+    except (IndexError, OSError, ValueError, struct.error):
+        return False
 
 
 def _scalar_value(arrow, scalar):
@@ -62,18 +198,9 @@ def _scalar_value(arrow, scalar):
 
 def _batch_rows(arrow, batches):
     for batch in batches:
-        columns = batch.columns[:COLUMNS]
+        columns = [batch.column(i) for i in range(min(COLUMNS, batch.num_columns))]
         for i in range(min(ROWS, batch.num_rows)):
             yield [_scalar_value(arrow, column[i]) for column in columns]
-
-
-def _ipc_reader(ipc, source, options):
-    source.seek(0)
-    magic = source.read(6)
-    source.seek(0)
-    if magic == b"ARROW1":
-        return ipc.open_file(source, options=options)
-    return ipc.open_stream(source, options=options)
 
 
 if __name__ == "__main__":

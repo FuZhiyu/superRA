@@ -19,9 +19,13 @@ def read_stata(path, extension):
         names = metadata.column_names
         columns = names[:COLUMNS]
         types = [metadata.readstat_variable_types[name] for name in columns]
-        source.seek(0)
-        data, _ = read_dta(source, usecols=columns, row_limit=ROWS, output_format="dict")
-        return preview(names, types, zip(*(data[name] for name in columns)))
+        return preview(names, types, _stata_rows(read_dta, source, columns), source=source)
+
+
+def _stata_rows(read_dta, source, columns):
+    source.seek(0)
+    data, _ = read_dta(source, usecols=columns, row_limit=ROWS, output_format="dict")
+    yield from zip(*(data[name] for name in columns))
 
 
 if __name__ == "__main__":

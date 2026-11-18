@@ -21,8 +21,8 @@ ROWS = 50
 COLUMNS = 24
 CELL_CHARS = 160
 CSV_BYTES = 256 * 1024
-BINARY_BYTES = 16 << 20
-VM_HEADROOM = 64 << 20
+BINARY_BYTES = 64 << 20
+VM_HEADROOM = 192 << 20
 RESPONSE_BYTES = 1 << 20
 READER_SECONDS = 45
 READER_RSS_KIB = 384 * 1024
@@ -36,6 +36,14 @@ class PreviewError(Exception):
     """A preview failure safe to show in the dashboard."""
 
 
+class PreviewLimit(PreviewError):
+    """A read limit that can leave a usable partial preview."""
+
+
+def decode_memory_limit():
+    return PreviewLimit(f"This file exceeds the {VM_HEADROOM >> 20} MiB preview decode memory budget.")
+
+
 def cell(value):
     if value is None:
         return None
@@ -43,13 +51,22 @@ def cell(value):
     return text if len(text) <= CELL_CHARS else text[:CELL_CHARS - 1] + "…"
 
 
-def preview(names, types, rows):
-    return {
+def preview(names, types, rows, *, source=None):
+    result = {
         "columns": [cell(name) for name in names[:COLUMNS]],
         "types": [cell(dtype) for dtype in types[:COLUMNS]],
         "column_count": len(names),
-        "rows": [[cell(value) for value in row[:COLUMNS]] for row in islice(rows, ROWS)],
+        "rows": [],
     }
+    try:
+        for row in islice(rows, ROWS):
+            result["rows"].append([cell(value) for value in row[:COLUMNS]])
+    except Exception as exc:
+        limit = source.preview_limit(exc) if source is not None else None
+        if limit is None:
+            raise
+        result["limit_reason"] = str(limit)
+    return result
 
 
 def _csv_type(values):
@@ -152,7 +169,7 @@ def _group_rss_kib(group_id):
 
 
 def limit_decode_memory():
-    """Cap new virtual mappings after imports and verify enforcement before opening the file."""
+    """Cap new virtual mappings and verify enforcement before native parsing."""
     import resource
 
     unavailable = "This host could not enforce the preview memory budget."
@@ -212,12 +229,25 @@ class LimitedInput:
     def tell(self):
         return self.stream.tell()
 
+    def input_limit(self):
+        return PreviewLimit(f"This file exceeds the {BINARY_BYTES >> 20} MiB preview input budget.")
+
+    def preview_limit(self, exc):
+        if isinstance(exc, PreviewLimit):
+            return exc
+        # Native readers can translate an input-budget exception into a format error.
+        if self.exhausted:
+            return self.input_limit()
+        if isinstance(exc, MemoryError):
+            return decode_memory_limit()
+        return None
+
     def read(self, size=-1):
         if size < 0:
             size = max(0, os.fstat(self.stream.fileno()).st_size - self.tell())
         if size > self.remaining:
             self.exhausted = True
-            raise PreviewError("This file exceeds the 16 MiB preview input budget.")
+            raise self.input_limit()
         chunk = self.stream.read(size)
         self.remaining -= len(chunk)
         return chunk
@@ -229,10 +259,11 @@ def decoder_input(path):
         source = LimitedInput(stream)
         try:
             yield source
-        finally:
-            # Some native readers translate Python I/O exceptions into a format error.
-            if source.exhausted:
-                raise PreviewError("This file exceeds the 16 MiB preview input budget.")
+        except Exception as exc:
+            limit = source.preview_limit(exc)
+            if limit is not None and limit is not exc:
+                raise limit from exc
+            raise
 
 
 def preview_json(result):
@@ -250,7 +281,7 @@ def run_reader(read):
         result = read(sys.argv[1], sys.argv[2])
         output = preview_json(result)
     except MemoryError:
-        output = preview_json({"error": f"This file exceeds the {VM_HEADROOM >> 20} MiB preview decode memory budget."})
+        output = preview_json({"error": str(decode_memory_limit())})
     except PreviewError as exc:
         output = preview_json({"error": str(exc)})
     except Exception:

@@ -1289,6 +1289,17 @@ class TestFileTracingBrowser:
                 }""")
                 assert positions[:2] == [200, 80]
                 assert abs(positions[2]) < 3 and abs(positions[3]) < 1 and positions[4] > 0
+
+                page.route("**/api/data-preview", lambda route: route.fulfill(json={
+                    "columns": ["column_00"], "types": ["string"], "column_count": 1, "rows": [],
+                    "limit_reason": "This file exceeds the 64 MiB preview input budget.",
+                }))
+                page.reload()
+                page.get_by_role("button", name="Preview rows").click()
+                page.get_by_text("Showing column schema", exact=False).wait_for()
+                assert page.get_by_text("64 MiB preview input budget", exact=False).is_visible()
+                assert table.locator("thead th").all_text_contents() == ["column_00", "string"]
+                assert table.locator("tbody tr").count() == 0
                 browser.close()
         finally:
             _stop_server(server, thread)

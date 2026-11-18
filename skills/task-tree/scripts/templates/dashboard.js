@@ -3103,11 +3103,13 @@ function addDataPreview(body, path, peek) {
 
 function renderDataPreview(body, status, data) {
   status.textContent = data.rows.length ? 'Showing the first ' + data.rows.length +
-    (data.rows.length === 1 ? ' row' : ' rows') : 'No data rows in the preview';
+    (data.rows.length === 1 ? ' row' : ' rows') :
+    (data.limit_reason ? 'Showing column schema' : 'No data rows in the preview');
   if (data.columns.length < data.column_count) {
     status.textContent += ' · First ' + data.columns.length + ' of ' + data.column_count + ' columns';
   }
   if (data.input_limited) status.textContent += ' · Sample stopped at the 256 KiB CSV read limit';
+  if (data.limit_reason) status.textContent += ' · ' + data.limit_reason;
   if (data.inferred_types) status.textContent += ' · Types inferred from preview rows';
   if (!data.columns.length) return;
   var scroll = document.createElement('div');
