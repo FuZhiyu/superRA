@@ -1479,7 +1479,7 @@ class TestFileTracingBrowser:
             assert page.locator('.file-relationships').count() == 0
             page.go_back()
             page.wait_for_selector('#repro-detail[data-step="use-a"]')
-            assert 'Back to file' in page.locator('#repro-detail').inner_text()
+            assert 'Back to file' in page.locator('#reader-back').inner_text()
             browser.close()
 
     def test_filter_popover_lists_files_and_filters_to_one(self, tmp_path):
@@ -1608,13 +1608,8 @@ class TestFileTracingBrowser:
             locate.press('Enter')
             assert locate.is_hidden()
             assert page.evaluate('_reproViewport.zoom') == zoom
-            expand = reader.get_by_role('button', name='Expand reader', exact=True)
-            expand.click()
-            assert page.locator('.repro-canvas').is_hidden()
-            assert page.get_by_role('button', name='Restore split view').is_visible()
-            assert page.get_by_role('button', name='Locate in graph').count() == 0
             dep = reader.locator('.rp-task-deps')
-            dep.locator('> summary').press('Enter')
+            reader.locator('#dag-task-relations > summary').press('Enter')
             assert dep.get_by_role('heading', name='Prerequisites').is_visible()
             assert dep.get_by_role('button', name='Write', exact=True).is_visible()
             route = dep.locator('.rp-dep-evidence')
@@ -1638,9 +1633,11 @@ class TestFileTracingBrowser:
             assert page.locator('.is-context-file > .rp-port').first.get_attribute('data-value') == 'raw/prices.csv'
             page.get_by_role('button', name='← Back to file').click()
             page.locator('[data-rp-action=file-close]').click()
-            restore = page.get_by_role('button', name='Restore split view')
-            restore.click()
-            assert page.locator('.repro-canvas').is_visible()
+            reader.get_by_role('button', name='Open in Tree', exact=True).click()
+            assert page.locator('.repro-canvas').is_hidden()
+            assert page.locator('#btn-workspace.active').count() == 1
+            page.go_back()
+            page.wait_for_selector('.repro-canvas', state='visible')
             wire.press("Enter")
             evidence.locator('.rp-port[data-value="out/f25.csv"]').click()
             assert evidence.is_hidden()
@@ -1659,7 +1656,7 @@ class TestFileTracingBrowser:
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             page.goto(f"{export.as_uri()}#/01-build?repro={quote(json.dumps(state))}")
             page.locator('.rp-map-ports.rp-ports-out [data-rp-action="port-reader"]').click()
-            assert page.locator("#task-files").get_attribute("open") is not None
+            assert page.locator("#dag-task-relations").get_attribute("open") is not None
             assert page.locator(".repro-canvas .rp-map-ports").count() == 2
             page.wait_for_selector("#task-files .rp-ports-out .rp-port")
             assert page.inner_text("#task-files .rp-ports-in .rp-ports-head").strip().upper() == "READS 8"
@@ -1736,7 +1733,7 @@ class TestFileTracingBrowser:
             first.locator('.rp-port').click()
             page.wait_for_selector(".repro-file-detail")
             assert page.inner_text(".repro-file-detail .repro-detail-name") == "out/a.parquet"
-            page.click('.repro-file-detail [data-rp-action="file-close"]')
+            page.click('#reader-back [data-rp-action="file-close"]')
             page.wait_for_selector("#repro-detail .repro-file-rows")
 
             # A step name in a row selects that step.
@@ -1800,7 +1797,7 @@ class TestFileTracingBrowser:
             again.wait_for_selector(".repro-file-detail")
             assert again.inner_text(".repro-file-detail .repro-detail-name") == "out/a.parquet"
             assert again.locator('.repro-file-detail .repro-detail-title').inner_text() == 'a.parquet'
-            again.click('.repro-file-detail [data-rp-action="file-close"]')
+            again.click('#reader-back [data-rp-action="file-close"]')
             again.wait_for_selector(".repro-canvas")
             assert '"file"' not in unquote(again.url)
 
@@ -1954,7 +1951,7 @@ class TestFileTracingBrowser:
             port = '.rp-port[data-value="raw/four.csv"]'
             for location in ('.rp-map-ports', '#task-files'):
                 if location == '#task-files':
-                    page.locator('#task-files summary').click()
+                    page.locator('#dag-task-relations > summary').click()
                 page.locator(location + ' ' + port).click()
                 assert page.locator('.rp-file-context').inner_text() == "Input to Consumer 0"
                 assert sorted(page.locator('.repro-node.is-file-primary').evaluate_all(

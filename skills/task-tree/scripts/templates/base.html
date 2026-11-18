@@ -157,15 +157,17 @@
     <main class="detail-panel" id="task-preview">
       <div id="selection-filter-notice" role="status" hidden></div>
       <div class="reader-topline">
+        <div id="reader-back" onclick="onReproClick(event)"></div>
         <nav id="crumbs" class="crumbs" aria-label="Breadcrumb"></nav>
         <div id="dag-reader-controls" class="hidden" onclick="onReproClick(event)"></div>
       </div>
       <section id="repro-edge-detail" aria-label="Connection details" onclick="onReproClick(event)"></section>
       <aside id="repro-detail" aria-label="Step details" onclick="onReproClick(event)"></aside>
-      <div id="dag-task-relations" onclick="onReproClick(event)">
-        <details class="rp-task-deps" data-reader-section="dependencies" hidden><summary></summary><div></div></details>
-        <details id="task-files" hidden><summary>Task files</summary><div></div></details>
-      </div>
+      <details id="dag-task-relations" data-reader-section="connections" onclick="onReproClick(event)" hidden>
+        <summary></summary>
+        <section class="rp-task-deps" hidden></section>
+        <section id="task-files" hidden></section>
+      </details>
       <div id="active-node" class="active-node"></div>
       <div id="children-dag" class="children-dag"></div>
     </main>

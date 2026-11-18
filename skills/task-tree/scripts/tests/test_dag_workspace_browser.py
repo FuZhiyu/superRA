@@ -105,10 +105,11 @@ def test_task_title_and_step_inspect_and_disclosure_expands(browser, workspace, 
     fold = page.locator('.rp-task-fold[data-value="analysis-0"]')
     title.press('Enter')
     assert fold.get_attribute('aria-expanded') == 'false'
+    assert fold.evaluate("el => el.parentElement.matches('.rp-task-head > .rp-task-actions') && !!el.previousElementSibling.matches('.rp-build-chip')")
     assert page.locator('#repro-node-step-0-0').count() == 0
     assert page.locator('.rp-task.is-selected').get_attribute('data-task') == 'analysis-0'
     assert page.locator('.rp-map-ports.rp-ports-out .rp-port').count() > 0
-    assert page.locator('#task-files summary').is_visible()
+    assert 'inputs' in page.locator('#dag-task-relations > summary').inner_text()
     assert page.locator('#task-preview').is_visible()
     assert 'Analysis 0' in page.locator('#active-node h2').inner_text()
 
@@ -149,6 +150,7 @@ def test_task_title_and_step_inspect_and_disclosure_expands(browser, workspace, 
     step = page.locator('#repro-node-step-0-0')
     step.press('Enter')
     assert page.locator('.repro-detail-title').inner_text() == 'Step 0 0'
+    assert page.locator('.reader-topline #reader-back').inner_text() == '← Back to task'
     check_file_round_trip(step)
     assert page.locator('.rp-map-ports.rp-ports-out .rp-port').count() > 0
     assert covered_controls() == []
