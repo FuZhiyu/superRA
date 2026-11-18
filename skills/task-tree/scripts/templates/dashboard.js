@@ -621,6 +621,7 @@ function addLineageAnchor(anchor, direction) {
   var next=normalizeLineageFilter([Object.assign({},anchor,{direction:direction||(anchor.file?'both':'down')})])[0];
   if(!next)return;
   if(next.file) {
+    _projectMap=false;
     if(!_fileOverview) _fileOverview={path:activePath, selected:_reproSelected, expanded:_reproNav.expanded.slice(),
       viewport:Object.assign({},_reproViewport), view:currentView, artifact:activeArtifactPath, readerFull:_reproReaderFull, readerPref:_reproReaderPreference};
     filePeekClose();
@@ -1625,6 +1626,7 @@ function reproChannels(entry) {
 
 var _reproData = null, _reproPending = null, _reproLoadSeq = 0;
 var _reproSelected = '', _reproLinkOwner = null;
+var _projectMap=false; /* a project-map selection can coexist with older file chips */
 var _fileOverview=null; /* local return point, carried across browser history entries */
 var _reproFile = ''; /* the file the details pane shows in place of the step */
 var _reproNav = { selected: '', expanded: [] };
@@ -1779,6 +1781,7 @@ function reproHash() {
   var state={expanded:_reproNav.expanded||[],selected:_reproSelected||'',layout:currentView==='reproduction'?'graph':'tree',filters:workspaceFiltersForHash(_workspaceFilters)};
   if(_reproHiddenTypes.length)state.types=_reproHiddenTypes;
   if(_reproFile)state.file=_reproFile;
+  if(_projectMap&&_workspaceFilters.lineage.some(function(a){return a.file;}))state.projectMap=true;
   /* Default tree state stays out of the URL; reproReadHash reads its absence as that default. */
   var plain=state.layout==='tree'&&!state.expanded.length&&!state.selected&&!state.filters&&!state.types&&!state.file;
   var query=(activeArtifactPath?[activeArtifactPath.charAt(0)==='/'?'file='+encodeURIComponent(activeArtifactPath.slice(1)):'attachment='+encodeURIComponent(activeArtifactPath)]:[]).concat(plain?[]:['repro='+encodeURIComponent(JSON.stringify(state))]);
@@ -1795,10 +1798,12 @@ function reproPushHash(){
 function reproReadHash() {
   var params=new URLSearchParams((location.hash||'').split('?').slice(1).join('?'));
   var raw=params.get('repro'), step=params.get('step');
+  _projectMap=false;
   _fileOverview=history.state&&history.state.fileOverview||null;
   if(!raw&&!step){_workspaceFilters=emptyWorkspaceFilters();_reproHiddenTypes=[];_reproSelected='';_reproNav.selected='';_reproFile='';var previous=restoring;restoring=true;showView('workspace');restoring=previous;applyWorkspaceFilters(false);return false;}
   try {
     var n=raw?JSON.parse(raw):{};
+    _projectMap=n.projectMap===true;
     _workspaceFilters=normalizeWorkspaceFilters(n.filters);
     _reproHiddenTypes=workspaceStrings(n.types,REPRO_FILE_TYPES.map(function(t){return t.key;}));
     _reproNav={expanded:Array.isArray(n.expanded)?n.expanded.filter(function(p){return typeof p==='string';}):[],
@@ -1808,7 +1813,10 @@ function reproReadHash() {
     if(!anchor && _reproFile && n.layout!=='tree' && !_workspaceFilters.lineage.length){
       _workspaceFilters.lineage.push({file:_reproFile,direction:'both'});
     }
-    if(anchor&&!_reproSelected)_reproFile=anchor.file;
+    if(anchor&&!_reproSelected){
+      _reproFile=anchor.file;
+      if(n.layout!=='tree'&&!reproPaneBounds().split){_reproReaderFull=false;_reproReaderPreference=false;}
+    }
     _reproLinkOwner=step?parseHash():null;
     _reproInspectorClosed=false;_reproEntered=true;
     _reproLegacyReveal=!!step||!!(n.roots||n.mode||n.tier)||!Array.isArray(n.expanded);
@@ -2432,7 +2440,18 @@ function reproHeadHTML() {
    in the shared filter, including when the user switches back to Tree. */
 function fileFocusAnchor() {
   var anchors=_workspaceFilters.lineage, last=anchors[anchors.length-1];
-  return last && last.file ? last : null;
+  return !_projectMap && last && last.file ? last : null;
+}
+
+/* An explicit project navigation leaves only the current file focus. Other
+   chips still filter the map; the reader can inspect a result they hide. */
+function leaveFileNeighborhood() {
+  var anchor=fileFocusAnchor();
+  if(!anchor)return false;
+  _workspaceFilters.lineage.splice(_workspaceFilters.lineage.indexOf(anchor),1);
+  _reproFile='';_fileOverview=null;_projectMap=true;
+  applyWorkspaceFilters(false);
+  return true;
 }
 
 var FILE_NEIGHBOR_CAP=6;
@@ -2637,9 +2656,15 @@ function reproRevealOwner(path){
   var expanded=new Set(_reproNav.expanded||[]);var p=path;expanded.add(p);while(p){p=parentPath(p);expanded.add(p);}_reproNav.expanded=Array.from(expanded);
 }
 function reproSelectTask(path){
+  var leaving=leaveFileNeighborhood();
+  if(leaving){
+    reproRevealOwner(parentPath(path)||'');
+    if(currentView==='reproduction'&&_reproReaderClosed)reproSetReader(true);
+  }
   _reproNav.selected='';_reproSelected='';_reproFile='';_reproInspectorClosed=false;
   setActive(path);renderReproDetail('');reproReaderControls();
-  var notice=document.getElementById('repro-notice');if(notice)notice.textContent='';
+  if(leaving&&currentView==='reproduction')drawReproView(document.getElementById('view-reproduction'),_reproData);
+  var notice=document.getElementById('repro-notice');if(notice&&!leaving)notice.textContent='';
   document.querySelectorAll('.rp-task').forEach(function(n){
     n.classList.toggle('is-selected',n.dataset.task===path);
     var indicator=n.querySelector('.rp-selected-inside'),summary=n.querySelector('.rp-task-summary');
@@ -2889,10 +2914,15 @@ function onReproClick(event) {
     else if(action==='select')selectReproStep(value);
     else if(action==='lineage-step')addLineageAnchor({step:value});
     else if(action==='file-open'||action==='file-filter')addLineageAnchor({file:value});
-    else if(action==='file-inspect'){
+    else if(action==='file-inspect'||action==='back-to-file'){
       var fileAnchor=fileFocusAnchor();if(!fileAnchor)return;
       _reproSelected=_reproNav.selected='';_reproFile=fileAnchor.file;_reproInspectorClosed=false;
-      if(_reproReaderClosed)reproSetReader(true);
+      if(action==='file-inspect')reproSetReader(true);
+      else{
+        _reproReaderFull=false;
+        if(!reproPaneBounds().split)_reproReaderPreference=false;
+        reproSizeWorkspace();
+      }
       reproPushHash();drawReproView(document.getElementById('view-reproduction'),_reproData);
     }
     else if(action==='file-step'){
@@ -2901,7 +2931,7 @@ function onReproClick(event) {
       document.querySelectorAll('.fn-step').forEach(function(el){el.setAttribute('aria-pressed',String(el.dataset.value===value));});
     }
     else if(action==='file-downstream'){
-      _fileOverview=null;_reproFile='';_workspaceFilters.lineage=[];
+      leaveFileNeighborhood();
       reproRevealOwner(activePath);_reproViewNext='open';addLineageAnchor({step:value},'down');
     }
     else if(action==='file-close'){
@@ -3356,7 +3386,7 @@ function renderReproDetail(name) {
   var code=escapeHtml(command);if(window.hljs&&hljs.getLanguage('bash'))code=hljs.highlight(command,{language:'bash',ignoreIllegals:true}).value;
   var title=name.replace(/[-_]+/g,' ');title=title.charAt(0).toUpperCase()+title.slice(1);
   host.dataset.step=name;host.dataset.state=state;
-  host.innerHTML='<article class="repro-detail"><div class="repro-detail-context">'+(focused?reproButton('← Back to file','file-inspect'):reproButton('← Back to task','task',step.task))+'<span>'+(step.kind==='check'?'Check step':'Build step')+'</span></div>'
+  host.innerHTML='<article class="repro-detail"><div class="repro-detail-context">'+(focused?reproButton('← Back to file','back-to-file'):reproButton('← Back to task','task',step.task))+'<span>'+(step.kind==='check'?'Check step':'Build step')+'</span></div>'
     +'<header class="repro-detail-head"><h2 class="repro-detail-title" tabindex="-1">'+escapeHtml(title)+'</h2><code class="repro-detail-name">'+escapeHtml(name)+'</code></header>'
     +'<div class="repro-status-line"><span class="repro-step-state '+ch.cls+'"><span class="repro-glyph">'+ch.glyph+'</span> '+escapeHtml(ch.label)+'</span><span>'+escapeHtml(entry?entry.reason:'Runner state unavailable')+'</span></div>'+own
     +'<div class="repro-detail-actions">'+reproButton('View declaration','declaration')+(currentView==='workspace'?reproButton('Show in graph','show-selected',step.task):'')+ (focused?reproButton('Explore downstream','file-downstream',name):reproButton('Filter to dependencies','lineage-step',name))+'</div>'
@@ -3736,6 +3766,7 @@ function revealReproStep(name, owner) {
       if(currentView!=='reproduction')showView('reproduction');
       drawReproView(document.getElementById('view-reproduction'),data);return;
     }
+    if(leaveFileNeighborhood()&&currentView==='reproduction'&&_reproReaderClosed)reproSetReader(true);
     _reproInspectorClosed=false;reproRevealOwner(step.task);
     selectReproStep(name);
     if(currentView==='reproduction'){drawReproView(document.getElementById('view-reproduction'),data);_reproViewport.zoom=1;reproCenter();}
@@ -3869,7 +3900,7 @@ function parseArtifactHash() {
    restoring), then refreshes every derived region. */
 function setActive(path, artifactPath) {
   path = path || '';
-  if(!restoring){_reproSelected='';_reproNav.selected='';_reproFile='';renderReproDetail('');}
+  if(!restoring){leaveFileNeighborhood();_reproSelected='';_reproNav.selected='';_reproFile='';renderReproDetail('');}
   activePath = path;
   activeArtifactPath = artifactPath || '';
 
@@ -6770,10 +6801,11 @@ function switchWorktree(token) {
    re-render the panels for *path* (or its nearest surviving ancestor). Used by
    the selector and by back/forward across a ?wt= boundary. */
 async function applyWorktree(wtId, path, artifactPath) {
-  _reproWorktrees[ACTIVE_WT]={file:_reproFile,fileOverview:_fileOverview,nav:JSON.parse(JSON.stringify(_reproNav)),viewport:Object.assign({},_reproViewport),entered:_reproEntered,view:currentView,readerFull:_reproReaderFull,inspectorClosed:_reproInspectorClosed,notice:_reproNotice,filters:JSON.parse(JSON.stringify(_workspaceFilters))};
+  _reproWorktrees[ACTIVE_WT]={projectMap:_projectMap,file:_reproFile,fileOverview:_fileOverview,nav:JSON.parse(JSON.stringify(_reproNav)),viewport:Object.assign({},_reproViewport),entered:_reproEntered,view:currentView,readerFull:_reproReaderFull,inspectorClosed:_reproInspectorClosed,notice:_reproNotice,filters:JSON.parse(JSON.stringify(_workspaceFilters))};
   ACTIVE_WT = wtId || '';
   var remembered=_reproWorktrees[ACTIVE_WT];
   _workspaceFilters=normalizeWorkspaceFilters(remembered&&remembered.filters);
+  _projectMap=!!(remembered&&remembered.projectMap);
   _fileOverview=remembered&&remembered.fileOverview||null;_reproFile=remembered&&remembered.file||'';
   _reproNav=remembered?remembered.nav:{selected:'',expanded:[]};
   _reproViewport=remembered?remembered.viewport:{x:0,y:0,zoom:1};
