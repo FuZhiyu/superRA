@@ -1678,3 +1678,62 @@ class TestFileTracingBrowser:
             page.wait_for_selector(".repro-canvas")
             assert page.evaluate("_workspaceFilters.scope.out") == ["02-report"]
             browser.close()
+
+    def test_file_neighborhood_global_navigation_and_downstream_keep_other_chips(self, tmp_path):
+        from playwright.sync_api import sync_playwright
+
+        export = _file_tracing_export(tmp_path, report=True)
+        base = {"step": "plot-a", "direction": "both"}
+        file = {"file": "out/a.parquet", "direction": "both"}
+        older = {"file": "out/b.csv", "direction": "both"}
+        state = {"layout": "graph", "expanded": [], "selected": "",
+                 "filters": {"lineage": [base, older, file]}}
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.goto(f"{export.as_uri()}#/01-build?repro={quote(json.dumps(state))}")
+            page.wait_for_selector('.fn-map')
+            page.locator('.fn-step[data-value="use-a"]').click()
+            page.get_by_role('button', name='Explore downstream').click()
+            assert page.evaluate('_workspaceFilters.lineage') == [base, older, {"step": "use-a", "direction": "down"}]
+            page.go_back()
+            page.wait_for_selector('.fn-map')
+            page.evaluate('openSearchPalette()')
+            page.fill('#search-palette-input', 'plot-a')
+            page.locator('.search-result').filter(has=page.locator('.search-result-path', has_text="Step ·")).first.dispatch_event('mousedown')
+            page.wait_for_selector('.repro-node.is-selected[data-step="plot-a"]')
+            assert page.locator('.fn-map').count() == 0
+            assert page.evaluate('_workspaceFilters.lineage') == [base, older]
+            page.reload()
+            page.wait_for_selector('.repro-node.is-selected[data-step="plot-a"]')
+            page.go_back()
+            page.wait_for_selector('.fn-map')
+            page.evaluate('openSearchPalette()')
+            page.fill('#search-palette-input', 'Report')
+            page.locator('.search-result').filter(has=page.locator('.search-result-path', has_text="Task · 02-report")).first.dispatch_event('mousedown')
+            page.wait_for_selector('#active-node h2:has-text("Report")')
+            assert page.locator('.fn-map').count() == 0
+            assert page.evaluate('_workspaceFilters.lineage') == [base, older]
+            browser.close()
+
+    def test_file_neighborhood_compact_back_reveals_graph_and_inspect_opens_preview(self, tmp_path):
+        from playwright.sync_api import sync_playwright
+
+        export = _file_tracing_export(tmp_path)
+        state = {"layout": "graph", "filters": {"lineage": [{"file": "out/a.parquet", "direction": "both"}]}}
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={"width": 420, "height": 550}, has_touch=True)
+            page.goto(f"{export.as_uri()}#/01-build?repro={quote(json.dumps(state))}")
+            reader = page.locator('.fn-out .fn-step[data-value="use-a"]')
+            reader.tap()
+            assert page.locator('#repro-detail[data-step="use-a"]').is_visible()
+            page.get_by_role('button', name='← Back to file').tap()
+            assert reader.is_visible()
+            page.locator('.fn-file').tap()
+            assert page.locator('#repro-detail[data-file="out/a.parquet"]').is_visible()
+            page.get_by_role('button', name='Back to graph').tap()
+            reader.tap()
+            page.go_back()
+            assert reader.is_visible()
+            browser.close()
