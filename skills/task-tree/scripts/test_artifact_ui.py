@@ -1331,76 +1331,53 @@ class TestFileTracingBrowser:
             assert page.locator(".rp-ports-out .rp-port").count() == 7
             browser.close()
 
-    def test_open_shows_the_file_in_the_details_pane(self, tmp_path):
-        """Open replaces the step's details with the file: its full path, the
-        steps that write and read it, and a way back to the step."""
-        from playwright.sync_api import sync_playwright
 
-        export = _file_tracing_export(tmp_path)
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch()
-            page = browser.new_page(viewport={"width": 1400, "height": 900})
-            page.goto(_graph_url(export, "make-data"))
-            page.wait_for_selector(".rp-ports-out .rp-port")
-            row = page.locator(".rp-ports-out .rp-port-row").first
-            row.hover()
-            row.locator('[data-rp-action="file-open"]').click()
-            page.wait_for_selector(".repro-file-detail")
-            assert page.inner_text(".repro-file-detail .repro-detail-name") == "out/a.parquet"
-            sections = page.locator(".repro-file-detail .repro-detail-section").all_inner_texts()
-            assert any("Written by" in s and "make-data" in s for s in sections)
-            assert any("Read by" in s and "use-a" in s and "use-b" in s for s in sections)
-            assert page.locator(".wf-chip").count() == 0
-
-            # The pane follows the pinned file, and Back returns to the step.
-            page.locator('.rp-ports-out .rp-port[data-value="out/b.csv"]').click()
-            page.wait_for_function(
-                "() => document.querySelector('.repro-file-detail .repro-detail-name').innerText === 'out/b.csv'"
-            )
-            page.click('.repro-file-detail [data-rp-action="file-close"]')
-            page.wait_for_selector(".repro-detail:not(.repro-file-detail)")
-            assert "make-data" in page.inner_text(".repro-detail .repro-detail-name")
-            browser.close()
-
-    def test_file_filter_walks_the_chain_and_starts_downstream(self, tmp_path):
-        """A file's Filter button adds a Downstream chip: the map keeps the file's
-        readers and every step after them, and the URL restores it. The chip's
-        arrow switches to Both and Upstream, which walks past the writer."""
+    def test_open_file_shows_direct_connections_and_preserves_overview(self, tmp_path):
         from playwright.sync_api import sync_playwright
 
         export = _file_tracing_export(tmp_path, report=True)
-        kept = "() => [...workspaceLineage().steps].sort()"
-        chip = "() => document.querySelector('.wf-chip-edit').getAttribute('aria-label')"
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             page.goto(_graph_url(export, "make-data"))
-            page.wait_for_selector(".rp-ports-out .rp-port")
-            row = page.locator(".rp-ports-out .rp-port-row").first
-            row.hover()
-            row.locator('[data-rp-action="file-filter"]').click()
-            page.wait_for_selector(".wf-chip")
-            assert page.evaluate(chip) == "Edit Downstream of a.parquet"
-            # report reads use-a's table.tex: two hops past the file.
-            assert page.evaluate(kept) == ["report", "use-a", "use-b"]
-            url = page.evaluate("location.href")
-            assert '"file":"out/a.parquet","direction":"down"' in unquote(url)
+            page.wait_for_selector('#repro-detail .rp-port')
+            viewport = page.evaluate('({..._reproViewport})')
+            page.locator('#repro-detail .rp-port[data-value="out/a.parquet"]').click()
+            assert page.locator('.fn-in .fn-step code').all_text_contents() == ['make-data']
+            assert page.locator('.fn-out .fn-step code').all_text_contents() == ['use-a', 'use-b']
+            assert page.locator('.fn-out .fn-step small').first.inner_text() == 'Build'
+            page.locator('.fn-step[data-value="use-a"]').click()
+            inputs = page.locator('#repro-detail [data-detail-section=inputs]')
+            assert inputs.get_attribute('open') is not None
+            assert inputs.locator('.rp-port').first.get_attribute('data-value') == 'out/a.parquet'
+            page.go_back()
+            page.wait_for_selector('#repro-detail[data-file="out/a.parquet"]')
+            page.get_by_role('button', name='Exit file view').click()
+            page.wait_for_selector('#repro-detail[data-step="make-data"]')
+            assert page.evaluate('_reproViewport') == viewport
+            assert page.evaluate('_reproNav.expanded') == ['01-build']
+            browser.close()
 
-            again = browser.new_page(viewport={"width": 1400, "height": 900})
-            again.goto(url)
-            again.wait_for_selector(".wf-chip")
-            assert again.evaluate(kept) == ["report", "use-a", "use-b"]
 
-            again.click(".wf-chip-dir")
-            again.wait_for_function("() => document.querySelector('.wf-chip-edit').getAttribute('aria-label').includes('Dependencies of')")
-            assert again.evaluate(kept) == ["make-data", "report", "use-a", "use-b"]
-            again.click(".wf-chip-dir")
-            again.wait_for_function("() => document.querySelector('.wf-chip-edit').getAttribute('aria-label').includes('Upstream of')")
-            assert again.evaluate(kept) == ["make-data"]
+    def test_file_filter_shows_both_and_keeps_transitive_branch_available(self, tmp_path):
+        from playwright.sync_api import sync_playwright
 
-            # Upstream of report's input walks past its writer to make-data.
-            again.evaluate("() => { _workspaceFilters.lineage = [{file: 'out/table.tex', direction: 'up'}]; applyWorkspaceFilters(true); }")
-            assert again.evaluate(kept) == ["make-data", "use-a"]
+        export = _file_tracing_export(tmp_path, report=True)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.goto(_graph_url(export, "make-data"))
+            page.locator('#repro-detail .rp-port[data-value="out/a.parquet"]').click()
+            page.wait_for_selector('.fn-file')
+            assert '"file":"out/a.parquet","direction":"both"' in unquote(page.url)
+            assert page.evaluate('[...workspaceLineage().steps].sort()') == ['make-data', 'report', 'use-a', 'use-b']
+            page.locator('.fn-step[data-value="use-a"]').click()
+            page.get_by_role('button', name='Explore downstream').click()
+            assert page.evaluate('[...workspaceLineage().steps].sort()') == ['report', 'use-a']
+            assert page.locator('.fn-map').count() == 0
+            page.go_back()
+            page.wait_for_selector('.fn-step[data-value="use-a"]')
+            assert 'Back to file' in page.locator('#repro-detail').inner_text()
             browser.close()
 
     def test_filter_popover_lists_files_and_filters_to_one(self, tmp_path):
@@ -1424,7 +1401,7 @@ class TestFileTracingBrowser:
             page.click('.wf-pick[data-wf-pick="file|out/a.parquet"]')
             page.wait_for_selector(".wf-chip")
             assert "a.parquet" in page.inner_text(".wf-chip")
-            assert page.evaluate(steps) == ["use-a", "use-b"]
+            assert page.locator(".fn-step code").all_text_contents() == ["make-data", "use-a", "use-b"]
 
             # Typing in the first view finds files beside tasks and steps.
             page.evaluate("() => { _workspaceFilters.lineage = []; applyWorkspaceFilters(true); }")
@@ -1436,10 +1413,8 @@ class TestFileTracingBrowser:
             assert "b.csv" in page.inner_text(".wf-chip")
             browser.close()
 
+
     def test_a_file_inside_a_read_folder_traces_to_the_folder_reader(self, tmp_path):
-        """A step that reads a folder reads the declared files inside it: the
-        writer's port names the reader, and the reader's folder port unfolds
-        into those files with their writers."""
         from playwright.sync_api import sync_playwright
 
         export = _file_tracing_export(tmp_path)
@@ -1447,38 +1422,24 @@ class TestFileTracingBrowser:
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             page.goto(_graph_url(export, "plot-a"))
-            page.wait_for_selector(".rp-ports-out .rp-port")
-            port = page.locator(".rp-ports-out .rp-port").first
-            assert port.get_attribute("data-value") == "figs/a.pdf"
-            assert "→ 1" in port.inner_text()
-            port.hover()
-            page.wait_for_selector(".rp-wire.is-file-lit")
-            assert page.locator(".rp-wire.is-file-lit").count() == 1
-            assert "read by 1 step" in page.inner_text("#repro-connection-label")
-            assert page.evaluate(
-                "() => [...document.querySelectorAll('.is-file-end')].map(n => n.dataset.step).sort()"
-            ) == ["compile", "plot-a"]
-
-            page.goto(_graph_url(export, "compile"))
-            page.reload()
-            page.wait_for_selector(".rp-ports-in .rp-port-fold")
-            folder = page.locator('.rp-ports-in .rp-port[data-value="figs"]')
-            assert "2 steps" in folder.inner_text()
-            assert page.locator(".rp-port-members").count() == 0
-            page.click(".rp-ports-in .rp-port-fold")
-            assert page.locator(".rp-port-members .rp-port").evaluate_all(
-                "ports => ports.map(p => p.dataset.value + ' ' + p.querySelector('.rp-port-meta').innerText)"
-            ) == ["figs/a.pdf plot-a", "figs/b.pdf plot-b"]
+            page.locator('#repro-detail .rp-port[data-value="figs/a.pdf"]').click()
+            assert page.locator('.fn-out .fn-step code').inner_text() == 'compile'
+            page.locator('.fn-out .fn-step').click()
+            inputs = page.locator('#repro-detail [data-detail-section="inputs"]')
+            if inputs.get_attribute("open") is None:
+                inputs.locator("summary").click()
+            inputs.locator('[data-rp-action="port-fold"][data-value="figs"]').click()
+            assert inputs.locator('.rp-port-members .rp-port').evaluate_all('els=>els.map(e=>e.dataset.value)') == ['figs/a.pdf', 'figs/b.pdf']
             browser.close()
 
     def test_a_wire_lists_the_files_it_carries(self, tmp_path):
-        """Clicking a wire lists its files as rows with Filter and Open; a wire
+        """Clicking a wire lists each file as an actionable row; a wire
         that names a folder lists the files its writer puts there."""
         from playwright.sync_api import sync_playwright
 
         export = _file_tracing_export(tmp_path)
         click = "el => el.dispatchEvent(new MouseEvent('click', {bubbles: true}))"
-        rows = "rows => rows.map(r => r.firstChild.dataset.value + ' ' + r.querySelectorAll('.rp-port-act').length)"
+        rows = "rows => rows.map(r => r.querySelector('[data-rp-action=file-open]').dataset.value)"
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": 1400, "height": 900})
@@ -1486,10 +1447,10 @@ class TestFileTracingBrowser:
             page.wait_for_selector(".rp-wire")
             page.eval_on_selector('.rp-wire[data-from="make-data"][data-to="use-b"]', click)
             assert page.locator("#repro-edge-detail .rp-port-row").evaluate_all(rows) == [
-                "out/a.parquet 2", "out/b.csv 2",
+                "out/a.parquet", "out/b.csv",
             ]
             page.eval_on_selector('.rp-wire[data-from="plot-a"][data-to="compile"]', click)
-            assert page.locator("#repro-edge-detail .rp-port-row").evaluate_all(rows) == ["figs/a.pdf 2"]
+            assert page.locator("#repro-edge-detail .rp-port-row").evaluate_all(rows) == ["figs/a.pdf"]
             browser.close()
 
     def test_a_selected_task_shows_the_files_crossing_its_boundary(self, tmp_path):
@@ -1550,17 +1511,17 @@ class TestFileTracingBrowser:
         from playwright.sync_api import sync_playwright
 
         export = _file_tracing_export(tmp_path)
-        rows = "rows => rows.map(r => r.firstChild.dataset.value + ' ' + r.querySelector('.rp-port-meta').textContent + ' ' + r.querySelectorAll('.rp-port-act').length)"
+        rows = "rows => rows.map(r => r.firstChild.dataset.value + ' ' + r.querySelector('.rp-port-meta').textContent)"
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             page.goto(_graph_url(export, "use-b"))
             page.wait_for_selector("#repro-detail .repro-file-rows")
             assert "Connected steps" not in page.inner_text("#repro-detail")
-            assert page.locator("#repro-detail .repro-file-rows").first.locator(".rp-port-row").evaluate_all(rows) == ["out/b_summary.csv final 2"]
+            assert page.locator("#repro-detail .repro-file-rows").first.locator(".rp-port-row").evaluate_all(rows) == ["out/b_summary.csv final"]
             page.click('#repro-detail [data-detail-section="inputs"] > summary')
             assert page.locator('#repro-detail [data-detail-section="inputs"] .rp-port-row').evaluate_all(rows) == [
-                "code/use_b.sh external 2", "out/a.parquet make-data 2", "out/b.csv make-data 2",
+                "code/use_b.sh external", "out/a.parquet make-data", "out/b.csv make-data",
             ]
 
             page.goto(_graph_url(export, "make-data"))
@@ -1576,18 +1537,11 @@ class TestFileTracingBrowser:
                 const both = [delay(reproPortHTML(f, 'out', false, {})), delay(reproPortHTML(f, 'out'))]; window.STANDALONE = true; return both; }""")
             assert delays == [None, "1500"]
 
-            # Open from the reader shows the file; Filter adds the file chip.
-            first.hover()
-            first.locator('.rp-port-act[data-rp-action="file-open"]').click()
+            first.locator('.rp-port').click()
             page.wait_for_selector(".repro-file-detail")
             assert page.inner_text(".repro-file-detail .repro-detail-name") == "out/a.parquet"
             page.click('.repro-file-detail [data-rp-action="file-close"]')
             page.wait_for_selector("#repro-detail .repro-file-rows")
-            first = page.locator("#repro-detail .rp-port-row").first
-            first.hover()
-            first.locator('[data-rp-action="file-filter"]').click()
-            page.wait_for_selector(".wf-chip")
-            assert "a.parquet" in page.inner_text(".wf-chip")
 
             # A step name in a row selects that step.
             page.locator('#repro-detail .rp-port-row').first.locator('[data-rp-action="related"]').click()
@@ -1610,37 +1564,24 @@ class TestFileTracingBrowser:
             assert "Hidden from navigation" in out.locator(".rp-port-meta").inner_text()
             browser.close()
 
-    def test_header_search_finds_an_input_file_and_filters_to_it(self, tmp_path):
-        """The search palette lists external inputs as File results, each with
-        the file filter."""
+
+    def test_header_search_opens_an_external_input_in_graph_from_tree(self, tmp_path):
         from playwright.sync_api import sync_playwright
 
         export = _file_tracing_export(tmp_path)
-        steps = "() => [...document.querySelectorAll('.repro-node')].map(n => n.dataset.step).sort()"
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": 1400, "height": 900})
-            page.goto(_graph_url(export))
-            page.wait_for_selector(".repro-node")
-            page.evaluate("openSearchPalette()")
-            page.fill("#search-palette-input", "in.csv")
-            result = page.locator(".search-result", has_text="raw/in.csv")
-            result.wait_for()
-            assert "File" in result.locator(".search-result-path").inner_text()
-            assert "⇧↵ filter to file" in page.inner_text(".search-palette-foot")
-            result.locator(".search-result-filter").dispatch_event("mousedown")
-            page.wait_for_selector(".wf-chip")
-            assert "in.csv" in page.inner_text(".wf-chip")
-            assert page.evaluate(steps) == ["make-data", "use-a", "use-b"]
-
-            # Shift+Enter filters to the highlighted File result from the keyboard.
-            page.evaluate("() => { _workspaceFilters.lineage = []; applyWorkspaceFilters(true); }")
-            page.evaluate("openSearchPalette()")
-            page.fill("#search-palette-input", "b.csv")
-            page.wait_for_selector('.search-result[aria-selected="true"]:has-text("out/b.csv")')
-            page.keyboard.press("Shift+Enter")
-            page.wait_for_selector(".wf-chip")
-            assert "b.csv" in page.inner_text(".wf-chip")
+            page.goto(export.as_uri()+'#/01-build')
+            page.evaluate('openSearchPalette()')
+            page.fill('#search-palette-input', 'raw/in.csv')
+            page.wait_for_selector('.search-result[aria-selected="true"]:has-text("raw/in.csv")')
+            page.keyboard.press('Enter')
+            page.wait_for_selector('.fn-file')
+            assert 'External input' in page.locator('.fn-in').inner_text()
+            assert page.locator('.fn-out .fn-step code').all_text_contents() == ['make-data']
+            page.get_by_role('button', name='Exit file view').click()
+            assert page.evaluate('currentView') == 'workspace'
             browser.close()
 
     def test_the_open_file_is_part_of_the_url(self, tmp_path):
@@ -1653,10 +1594,7 @@ class TestFileTracingBrowser:
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             page.goto(_graph_url(export, "make-data"))
-            page.wait_for_selector(".rp-ports-out .rp-port")
-            row = page.locator(".rp-ports-out .rp-port-row").first
-            row.hover()
-            row.locator('[data-rp-action="file-open"]').click()
+            page.locator('#repro-detail .rp-port[data-value="out/a.parquet"]').click()
             page.wait_for_selector(".repro-file-detail")
             url = page.evaluate("location.href")
             assert '"file":"out/a.parquet"' in unquote(url)
@@ -1665,11 +1603,10 @@ class TestFileTracingBrowser:
             again.goto(url)
             again.wait_for_selector(".repro-file-detail")
             assert again.inner_text(".repro-file-detail .repro-detail-name") == "out/a.parquet"
-            # The reopened file is pinned in the graph too.
-            assert again.get_attribute(".rp-ports-out .rp-port-row.is-pinned .rp-port", "data-value") == "out/a.parquet"
+            assert again.locator('.fn-file strong').inner_text() == 'a.parquet'
             again.click('.repro-file-detail [data-rp-action="file-close"]')
-            again.wait_for_selector("#repro-detail .repro-file-rows")
-            assert '"file"' not in unquote(again.evaluate("location.href"))
+            again.wait_for_selector(".repro-canvas")
+            assert '"file"' not in unquote(again.url)
 
             # A file the graph no longer declares leaves the URL.
             state = {"expanded": ["01-build"], "selected": "make-data", "layout": "graph", "filters": None, "file": "out/gone.csv"}
@@ -1677,4 +1614,81 @@ class TestFileTracingBrowser:
             stale.goto(f"{export.as_uri()}#/01-build?repro={quote(json.dumps(state))}")
             stale.wait_for_selector('#repro-detail[data-step="make-data"]')
             stale.wait_for_function("() => decodeURIComponent(location.href).indexOf('gone.csv') === -1")
+            browser.close()
+
+    def test_file_neighborhood_scales_and_finds_readers_in_collapsed_tasks(self, tmp_path):
+        from playwright.sync_api import sync_playwright
+
+        export = _file_tracing_export(tmp_path)
+        root = tmp_path / "superRA"
+        for i in range(10):
+            folder = root / f"consumer-{i}"
+            folder.mkdir()
+            steps = []
+            for j in range(2 if i == 1 else 4):
+                deps = "out/a.parquet, raw/four.csv" if i == 0 else "out/a.parquet"
+                steps.append(f"  - name: read-{i}-{j}\n    cmd: sh code/run.sh\n"
+                             f"    deps: [{deps}]\n    outs: [tables/table-{i}-{j}.csv]")
+            _write_task_md(folder / "task.md", f"Consumer {i}", "in-progress",
+                           reproduction="steps:\n" + "\n".join(steps))
+        export.write_text(plan_dashboard.render_standalone_html(root), encoding="utf-8")
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.goto(_graph_url(export, "make-data"))
+            page.locator('#repro-detail .rp-port[data-value="out/a.parquet"]').click()
+            assert page.locator('.fn-out .fn-count').inner_text() == "40 steps across 11 tasks"
+            assert page.locator('.fn-out .fn-group').count() == 6
+            assert page.locator('.fn-out .fn-step:visible').count() == 0
+            assert page.locator('#repro-detail [data-rp-action="related"]').count() == 0
+            search = page.get_by_role("searchbox", name="Find a connected step or task")
+            search.fill("Consumer 9")
+            assert page.locator('.fn-step:visible').count() == 4
+            search.fill("read-9-2")
+            page.locator('.fn-step[data-value="read-9-2"]').click()
+            assert page.locator('#repro-detail .repro-detail-name').inner_text() == "read-9-2"
+            page.go_back()
+            assert search.input_value() == "read-9-2"
+            search.fill("")
+            page.get_by_role("button", name="View all 11 tasks").click()
+            assert page.locator('.fn-out .fn-group').count() == 11
+            page.locator('.fn-out summary').last.click()
+            assert page.locator('.fn-out .fn-step:visible').count() == 4
+            page.get_by_role("button", name="Exit file view").click()
+
+            # A second file feeds exactly four steps: no group expansion or search needed.
+            page.evaluate("openSearchPalette()")
+            page.fill("#search-palette-input", "raw/four.csv")
+            page.wait_for_selector('.search-result[aria-selected="true"]:has-text("raw/four.csv")')
+            page.keyboard.press("Enter")
+            assert page.locator('.fn-out .fn-step:visible').count() == 4
+            assert "External input" in page.locator('.fn-in').inner_text()
+            browser.close()
+
+    def test_file_neighborhood_respects_saved_direction_scope_and_other_file_chips(self, tmp_path):
+        from playwright.sync_api import sync_playwright
+
+        export = _file_tracing_export(tmp_path, report=True)
+        state = {"layout": "graph", "expanded": ["01-build"], "selected": "",
+                 "filters": {"scope": {"out": ["02-report"]},
+                             "lineage": [{"file": "out/table.tex", "direction": "down"}]}}
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.goto(f"{export.as_uri()}#/01-build?repro={quote(json.dumps(state))}")
+            page.wait_for_selector('.fn-map')
+            assert page.locator('.fn-in').count() == 0
+            assert "1 hidden by filters" in page.locator('.fn-out').inner_text()
+            page.evaluate("openSearchPalette()")
+            page.fill("#search-palette-input", "paper.pdf")
+            page.wait_for_selector('.search-result[aria-selected="true"]:has-text("paper.pdf")')
+            page.keyboard.press("Enter")
+            assert page.locator('.fn-file strong').inner_text() == "paper.pdf"
+            assert "No declared readers" in page.locator('.fn-out').inner_text()
+            page.get_by_role("button", name="Exit file view").click()
+            assert page.locator('.fn-file strong').inner_text() == "table.tex"
+            assert page.locator('.fn-in').count() == 0
+            page.get_by_role("button", name="Exit file view").click()
+            page.wait_for_selector(".repro-canvas")
+            assert page.evaluate("_workspaceFilters.scope.out") == ["02-report"]
             browser.close()
