@@ -1678,7 +1678,7 @@ class TestFileTracingBrowser:
             page.locator('.fn-in [data-value="use-a"]').click()
             page.wait_for_selector('#repro-detail[data-step="use-a"]')
             assert page.locator('#crumbs .crumb.active').inner_text() == 'Build'
-            page.locator('#repro-detail [data-rp-action=file-inspect]').click()
+            page.get_by_role('button', name='← Back to file', exact=True).click()
             assert page.locator('#crumbs').is_hidden()
             browser.close()
 
