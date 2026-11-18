@@ -7234,7 +7234,7 @@ def _run_repro_render_node(harness_body):
         "reproStatusIndex", "reproStateOf", "reproChannels", "reproRollup", "reproTaskTitle", "reproHeadHTML",
         "reproProject", "reproWithin", "reproButton", "workspaceGraph", "workspaceTaskMatches", "workspaceLineage",
         "workspaceFilterCount", "workspaceStepIndex", "workspaceStepMatches", "workspaceFiltersForHash", "reproScopeHTML",
-        "reproControlsHTML", "reproTasks", "reproStronglyConnected", "reproCycleMembers", "reproHierarchy",
+        "reproTasks", "reproStronglyConnected", "reproCycleMembers", "reproHierarchy",
         "reproHierarchyLayout", "reproGraphHTML", "reproEdgeLabel", "reproLogicalOnly", "parentPath",
         "reproLegendHTML", "reproFindingsHTML", "reproNodeId", "reproDuration", "reproOutLabel",
         "onReproClick", "reproNavigate", "reproHash",
@@ -7261,7 +7261,6 @@ def _run_repro_render_node(harness_body):
         "function reproFit(){}\n"
         "function reproOpen(){}\n"
         "function reproTransform(){}\n"
-        "function reproRevealPorts(){}\n"
         "function reproBindHead(){}\n"
         "function reproBindExplain(){}\n"
         "function renderReproDetail(){}\n"

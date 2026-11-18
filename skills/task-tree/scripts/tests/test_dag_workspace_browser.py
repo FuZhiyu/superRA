@@ -97,6 +97,31 @@ def test_dag_renders_and_selection_works(browser, workspace):
     page.close()
 
 
+@pytest.mark.parametrize('width,height', [(1400, 900), (390, 850)])
+def test_task_title_expands_and_open_task_shows_persistent_details(browser, workspace, width, height):
+    page = browser.new_page(viewport={'width': width, 'height': height})
+    enter(page, workspace['url'])
+    # Use a single task so the full title and its actions are on screen even on a phone.
+    page.locator('#filter-trigger').click()
+    page.keyboard.type('Analysis 0')
+    page.keyboard.press('Enter')
+    title = page.locator('.rp-task-title[data-value="analysis-0"]')
+    title.focus()
+    title.press('Enter')
+    assert title.get_attribute('aria-expanded') == 'true'
+    assert page.locator('#repro-node-step-0-0').count() == 1
+    title.press('Space')
+    assert title.get_attribute('aria-expanded') == 'false'
+    page.locator('.rp-task-open[data-value="analysis-0"]').click()
+    page.wait_for_selector('#active-node h2')
+    assert 'Analysis 0' in page.locator('#active-node h2').inner_text()
+    assert page.locator('#task-preview').is_visible()
+    assert page.locator('.repro-canvas .rp-ports').count() == 0
+    assert page.locator('#task-files summary').is_visible()
+    assert page.locator('body').evaluate('e => e.scrollWidth <= innerWidth')
+    page.close()
+
+
 def test_build_menu_and_explain_card(browser, workspace):
     page = browser.new_page(viewport={'width': 1372, 'height': 768})
     enter(page, workspace['url'])
@@ -121,6 +146,14 @@ def test_build_menu_and_explain_card(browser, workspace):
     assert 'step-1-0' in page.locator('#rp-explain-card').inner_text()
     page.mouse.move(2, 2)
     page.wait_for_selector('#rp-explain-card', state='detached')
+    page.locator('#repro-node-step-1-0').hover()
+    page.get_by_role('button', name='Show details', exact=True).click()
+    page.wait_for_selector('#rp-explain-card.is-pinned')
+    canvas = page.locator('.repro-canvas')
+    canvas.click(position={'x': 2, 'y': 2})
+    canvas.press('ArrowRight')
+    assert page.locator('#rp-explain-card').is_visible()
+    page.locator('#rp-explain-card').get_by_role('button', name='Close').click()
     page.locator('.rp-task[data-task="analysis-2"] .rp-task-summary').hover()
     page.wait_for_selector('#rp-explain-card[data-target="analysis-2"]')
     assert '4 of 4 steps not fresh' in page.locator('#rp-explain-card').inner_text()
@@ -145,7 +178,7 @@ def test_selection_traces_dependencies_and_the_filter_keeps_them(browser, worksp
     assert faded(page, '.has-lineage .repro-node:not(.in-lineage)') == [f'step-2-{j}' for j in range(4)]
     assert faded(page, '.has-lineage .rp-task:not(.in-lineage)') == ['analysis-0', 'analysis-2']
     assert page.locator('#repro-step-count').inner_text().startswith('Dependencies of step-1-3: 8 of 19 steps')
-    page.locator('.rp-task-title[data-value="analysis-1"]').dispatch_event('click')
+    page.locator('.rp-task-open[data-value="analysis-1"]').dispatch_event('click')
     assert faded(page, '.has-lineage .repro-node:not(.in-lineage)') == []
     assert faded(page, '.has-lineage .rp-task:not(.in-lineage)') == ['analysis-0']
     assert '12 of 19 steps' in page.locator('#repro-step-count').inner_text()
@@ -163,9 +196,9 @@ def test_selection_traces_dependencies_and_the_filter_keeps_them(browser, worksp
     page.locator('#btn-workspace').click()
     page.wait_for_function("document.querySelector('#nav-tree .task-node[data-path=analysis-2]\')")
     assert matched(page) == ['analysis-1', 'analysis-2', 'analysis-3']
-    page.locator('.wf-chip-dir').click()
+    page.locator('[data-wf-dir=both]').click()
     assert chips(page) == ['Dependencies of Analysis 1 with a readable research question']
-    page.locator('.wf-chip-dir').click()
+    page.locator('[data-wf-dir=up]').click()
     assert chips(page) == ['Upstream of Analysis 1 with a readable research question']
     assert matched(page) == ['analysis-1']
     page.locator('.wf-clear').click()
@@ -176,7 +209,7 @@ def test_selection_traces_dependencies_and_the_filter_keeps_them(browser, worksp
 
 
 def chips(page):
-    return [label.removeprefix('Edit ') for label in page.eval_on_selector_all('.wf-chip-edit', 'els => els.map(e => e.getAttribute("aria-label"))')]
+    return [label.removeprefix('Edit ') for label in page.eval_on_selector_all('.wf-chip-edit,.wf-chip.is-lineage', 'els => els.map(e => e.getAttribute("aria-label"))')]
 
 
 def matched(page):
@@ -210,8 +243,7 @@ def show_graph(page, expanded):
 
 
 def open_add(page):
-    bar_add = page.locator('#filter-add')
-    (bar_add if bar_add.is_visible() else page.locator('#filter-trigger')).click()
+    page.locator('#filter-trigger').click()
     page.wait_for_selector('#wf-pop .wf-pop-search')
 
 
@@ -291,19 +323,18 @@ def test_filter_bar_facets_filter_tree_and_graph(browser, workspace):
     assert chips(page) == ['In Analysis 3 with a readable research question'] and matched(page) == ['analysis-3']
     page.locator('.wf-clear').click()
 
-    # Dependencies: the picker anchors a step without typing; the chip's arrow cycles its direction.
+    # Dependencies: the picker anchors a step without typing; the chip changes direction directly.
     open_add(page)
     page.locator('#wf-pop [data-wf-item]:has-text("Dependencies of a task or step")').click()
     page.locator('[data-wf-depdir=up]').click()
     page.locator('[data-wf-pick="step|step-1-3"]').click()
     assert chips(page) == ['Upstream of step-1-3'] and matched(page) == ['analysis-1']
-    page.locator('.wf-chip-dir').click()
+    page.locator('[data-wf-dir=down]').click()
     assert chips(page) == ['Downstream of step-1-3'] and matched(page) == ['analysis-1', 'analysis-3']
     assert 'filter-context' in page.locator('#nav-tree .task-node[data-path=""]').get_attribute('class'), 'the root is context'
-    page.locator('[data-wf-edit="lineage:0"]').click()
-    page.locator('[data-wf-setdir=up]').click()
+    page.locator('[data-wf-dir=up]').click()
     assert chips(page) == ['Upstream of step-1-3'] and matched(page) == ['analysis-1']
-    page.locator('[data-wf-setdir=down]').click()
+    page.locator('[data-wf-dir=down]').click()
     page.keyboard.press('Escape')
     open_add(page)
     page.keyboard.type('Analysis 2')
@@ -481,30 +512,17 @@ def test_file_hover_preview(browser, workspace):
     page.close()
 
 
-def test_graph_file_row_previews_only_after_a_long_hover(browser, workspace):
-    """A file row beside a selected step opens no preview while the pointer
-    passes over it, and opens one once the pointer rests there."""
+def test_step_reader_file_previews_on_hover(browser, workspace):
     page = browser.new_page(viewport={'width': 1372, 'height': 768})
     enter(page, workspace['url'])
     page.locator('[data-rp-action=fold][data-value="analysis-0"]').click()
     page.wait_for_selector('#repro-node-step-0-0')
     page.locator('#repro-node-step-0-0').dispatch_event('click')
-    row = page.locator('.rp-ports-out .rp-port[data-peek="out/0-0.txt"]')
-    assert row.get_attribute('data-peek-delay') == '1500'
+    row = page.locator('#repro-detail .rp-port[data-peek="out/0-0.txt"]')
     row.hover()
-    page.wait_for_timeout(700)
-    assert page.locator('#file-peek').count() == 0
-    page.wait_for_selector('#file-peek', timeout=3000)
+    page.wait_for_selector('#file-peek')
     page.mouse.move(2, 2)
     page.wait_for_selector('#file-peek', state='detached')
-
-    # A click pins the file and previews it without the wait; a second click undoes both.
-    row.click()
-    page.wait_for_selector('#file-peek', timeout=800)
-    assert page.locator('.rp-ports-out .rp-port-row.is-pinned').count() == 1
-    row.click()
-    page.wait_for_selector('#file-peek', state='detached', timeout=800)
-    assert page.locator('.rp-ports-out .rp-port-row.is-pinned').count() == 0
     page.close()
 
 
@@ -578,8 +596,11 @@ def test_remote_file_links_open_the_reading_pane(browser, workspace):
     assert page.locator('#file-peek').count() == 0
     assert 'file=out%2F0-0.txt' in page.url and page.evaluate('_reproSelected') == ''
     page.goto(workspace['url'] + '#/analysis-0?file=figs%2Fbig.csv')
-    page.wait_for_selector('#active-node :text("Showing the first")')
-    assert page.locator('#active-node pre').inner_text().startswith('year,ret')
+    preview = page.locator('#active-node').get_by_role('button', name='Preview rows')
+    preview.tap()
+    table = page.locator('#active-node').get_by_role('region', name='Data preview')
+    assert table.locator('th').first.inner_text().splitlines()[0] == 'year'
+    assert table.locator('tbody tr').first.locator('td').all_inner_texts() == ['2001', '0.10']
     page.goto(workspace['url'] + '#/analysis-0?file=figs%2Ffig.pdf')
     page.wait_for_selector('#active-node iframe.artifact-pdf-preview')
     assert page.locator('#active-node iframe').get_attribute('src').startswith('/files/figs/fig.pdf?v=')

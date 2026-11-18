@@ -1260,10 +1260,13 @@ class TestFileTracingBrowser:
                 page.on("request", lambda request: requests.append(request.url))
                 fragment = _graph_url(export, "make-data").partition("#")[2]
                 page.goto(f"http://127.0.0.1:{port}/#{fragment}")
-                row = page.locator('.rp-ports-out .rp-port-row').filter(has=page.locator(
+                pane = page.locator('#task-preview')
+                if not pane.is_visible():
+                    page.get_by_role("button", name="Show details", exact=True).click()
+                row = pane.locator('.rp-port-row').filter(has=page.locator(
                     '.rp-port[data-value="out/b.csv"]'))
-                row.locator(".rp-port").tap()
-                row.locator('[data-rp-action="file-open"]').tap()
+                row.hover()
+                row.locator('[data-rp-action="file-open"]').first.tap()
                 button = page.get_by_role("button", name="Preview rows")
                 button.wait_for()
                 assert not any("/api/data-preview?" in url for url in requests)
@@ -1279,10 +1282,7 @@ class TestFileTracingBrowser:
         finally:
             _stop_server(server, thread)
 
-    def test_selected_step_shows_capped_ports_and_hover_lights_one_file(self, tmp_path):
-        """The selected step lists its inputs and outputs beside its card, five
-        per side until expanded; hovering a file lights only its wires and the
-        cards of its writer and readers. Runs on the offline export."""
+    def test_step_reader_lists_files_and_hover_highlights_only_their_wires(self, tmp_path):
         from playwright.sync_api import sync_playwright
 
         export = _file_tracing_export(tmp_path)
@@ -1290,31 +1290,18 @@ class TestFileTracingBrowser:
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             page.goto(_graph_url(export, "make-data"))
-            page.wait_for_selector(".rp-ports-out .rp-port")
+            row = page.locator('#repro-detail .rp-port[data-value="out/a.parquet"]')
+            row.wait_for()
+            assert page.locator(".repro-canvas .rp-ports").count() == 0
             assert "make.sh" in page.inner_text('.repro-node[data-step="make-data"] .repro-node-code')
-            assert page.locator(".rp-ports-in .rp-port").count() == 2
-            assert page.locator(".rp-ports-out .rp-port").count() == 5
-            first = page.locator(".rp-ports-out .rp-port").first
-            assert first.get_attribute("data-value") == "out/a.parquet"
-            assert "→ 2" in first.inner_text()
-            assert page.inner_text(".rp-ports-out .rp-port-more") == "+2 more"
-
-            first.hover()
+            assert page.get_by_text("Show 4 more outputs").is_visible()
+            row.hover()
             page.wait_for_selector(".rp-wire.is-file-lit")
             assert page.locator(".rp-wire.is-file-lit").count() == 2
             assert page.locator(".is-file-end").count() == 3
             assert "read by 2 steps" in page.inner_text("#repro-connection-label")
-
-            # A click pins the highlight and filters nothing.
-            first.click()
-            page.mouse.move(5, 5)
-            page.wait_for_selector(".rp-ports-out .rp-port-row.is-pinned")
-            assert page.locator(".rp-wire.is-file-lit").count() == 2
-            assert page.locator(".wf-chip").count() == 0
-            assert page.locator(".repro-node").count() == 8
-
-            page.click(".rp-ports-out .rp-port-more")
-            assert page.locator(".rp-ports-out .rp-port").count() == 7
+            page.get_by_text("Show 4 more outputs").click()
+            assert page.locator('#repro-detail .repro-detail-section .rp-port:visible').count() == 7
             browser.close()
 
     def test_open_shows_the_file_in_the_details_pane(self, tmp_path):
@@ -1489,6 +1476,8 @@ class TestFileTracingBrowser:
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             page.goto(f"{export.as_uri()}#/01-build?repro={quote(json.dumps(state))}")
+            page.locator("#task-files summary").click()
+            assert page.locator(".repro-canvas .rp-ports").count() == 0
             page.wait_for_selector(".rp-ports-out .rp-port")
             assert page.inner_text(".rp-ports-in .rp-ports-head").strip().upper() == "READS 8"
             assert page.inner_text(".rp-ports-out .rp-ports-head").strip().upper() == "WRITES 9"
