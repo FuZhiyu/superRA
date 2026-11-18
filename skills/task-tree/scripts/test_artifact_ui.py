@@ -1711,7 +1711,10 @@ class TestFileTracingBrowser:
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             page.goto(_graph_url(export, "make-data"))
-            page.locator('#repro-detail .rp-port[data-value="out/a.parquet"]').click()
+            page.locator('#btn-find').click()
+            page.fill('#search-palette-input', 'out/a.parquet')
+            page.wait_for_selector('.search-result[aria-selected="true"]:has-text("out/a.parquet")')
+            page.keyboard.press('Enter')
             assert page.locator('.fn-out .fn-count').inner_text() == "40 steps across 11 tasks"
             first_groups = page.locator('.fn-out .fn-group').evaluate_all("els => els.map(e => e.dataset.group)")
             assert first_groups == ["out|consumer-1", "out|consumer-2", "out|01-build",
@@ -1722,10 +1725,18 @@ class TestFileTracingBrowser:
             search.fill("Consumer 9")
             assert page.locator('.fn-step:visible code').all_text_contents() == [f"read-9-{j}" for j in range(4)]
             search.fill("read-9-2")
+            page.locator('.repro-canvas').press('ArrowLeft')
+            viewport = page.evaluate('({..._reproViewport})')
+            transform = page.locator('.repro-plot').evaluate('el=>el.style.transform')
+            folds = page.evaluate('_reproNav.expanded')
+            assert "consumer-9" not in folds
             page.locator('.fn-step[data-value="read-9-2"]').click()
             assert page.locator('#repro-detail .repro-detail-name').inner_text() == "read-9-2"
             page.go_back()
             assert search.input_value() == "read-9-2"
+            assert page.evaluate('_reproNav.expanded') == folds
+            assert page.evaluate('history.state.rpViewport') == viewport
+            assert page.locator('.repro-plot').evaluate('el=>el.style.transform') == transform
             search.fill("")
             page.get_by_role("button", name="View all 11 tasks").click()
             assert page.locator('.fn-out .fn-group').count() == 11
