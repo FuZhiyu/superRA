@@ -2384,7 +2384,7 @@ function reproHighlightFile(container,path){
   var plot=container.querySelector('.repro-plot'),f=path&&reproFiles()[path],lay=_reproLayoutCache&&_reproLayoutCache.layout;
   container.querySelectorAll('.is-file-lit,.is-file-end').forEach(function(el){el.classList.remove('is-file-lit','is-file-end');});
   if(plot)plot.classList.toggle('has-file-focus',!!f);
-  var label=container.querySelector('#repro-connection-label');if(label&&(f||!container.querySelector('.is-edge-active')))label.textContent=f?reproFileSummary(f):'';
+  var label=container.querySelector('#repro-connection-label');if(label&&(f||!container.querySelector('.is-edge-active')))label.textContent=f && path!==_reproFile ? reproFileSummary(f) : '';
   if(!f||!lay)return;
   var ends={};f.producers.concat(f.readers).forEach(function(n){ends[lay.model.reps[n]]=true;});
   container.querySelectorAll('.repro-edges .rp-wire').forEach(function(w){var e=lay.edges[Number(w.dataset.value)];if(e&&e.evidence.some(function(r){return r.kind!=='logical'&&reproEdgeCarries(r,path);}))w.classList.add('is-file-lit');});
