@@ -2473,6 +2473,10 @@ function fileNeighborhoodSide(names, visible, owners, query, side, state) {
     if(!groups.has(path))groups.set(path,[]);
     groups.get(path).push(name);
   });
+  var paths=Array.from(groups.keys()).sort(function(a,b){
+    return workspaceTaskTitle(a).localeCompare(workspaceTaskTitle(b))||a.localeCompare(b);
+  });
+  paths.forEach(function(path){groups.get(path).sort(function(a,b){return a.localeCompare(b);});});
   function row(name, withOwner){
     return '<button class="fn-step" data-rp-action="file-step" data-value="'+escapeAttr(name)+'" aria-pressed="'+(name===_reproSelected)+'"><code>'+escapeHtml(name)+'</code>'
       +(withOwner?'<small>'+escapeHtml(workspaceTaskTitle(owners.get(name)))+'</small>':'')+'</button>';
@@ -2481,9 +2485,9 @@ function fileNeighborhoodSide(names, visible, owners, query, side, state) {
   var body='', stamp=(shown<names.length?shown+' of ':'')+names.length+' step'+(names.length===1?'':'s');
   if(!names.length)body='<p class="repro-hint">'+(side==='in'?'External input. No declared writer.':'No declared readers.')+'</p>';
   else if(!matches.length&&shown&&query)body='<p class="repro-hint">No matching steps.</p>';
-  else if(!grouped)body=matches.map(function(n){return row(n,true);}).join('');
-  else{
-    var paths=Array.from(groups.keys());
+  else if(!grouped){
+    paths.forEach(function(path){body+=groups.get(path).map(function(n){return row(n,true);}).join('');});
+  }else{
     if(!query)stamp+=' across '+paths.length+' task'+(paths.length===1?'':'s');
     var limit=state.all[side]?paths.length:FILE_NEIGHBOR_CAP;
     paths.slice(0,limit).forEach(function(path){
