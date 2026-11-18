@@ -2778,32 +2778,7 @@ html[data-doc-mode] .task-row-more { display:none !important; }
 .search-result { position:relative; }
 .file-peek-text code { display:block;padding:0;background:none;font:inherit;white-space:inherit; }
 
-/* Direct file relationships are readable at page scale, including when the
-   project graph has been zoomed out to fit. */
-.fn-view { overflow:auto; min-height:0; padding:0 2px 12px; }
-.fn-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:0 0 16px; }
-.fn-head h2 { margin:0; }
-.fn-search { max-width:100%; padding:7px 10px; color:var(--text); background:var(--bg-card); border:1px solid var(--border); border-radius:5px; font:inherit; }
-.fn-map { display:flex; align-items:flex-start; gap:18px; padding:18px; border:1px solid var(--border); border-radius:8px; background:var(--bg-card); }
-.fn-side,.fn-file { min-width:0; flex:1 1 0; }
-.fn-side h3 { margin:0; font-size:1rem; }
-.fn-count,.fn-file small,.fn-step small { display:block; color:var(--text-mute); font-size:.82rem; }
-.fn-count { margin:2px 0 12px; }
-.fn-file,.fn-step,.fn-group summary { color:var(--text); overflow-wrap:anywhere; text-align:left; }
-.fn-file,.fn-step { display:block; width:100%; padding:10px; border:1px solid var(--border); border-radius:6px; background:var(--bg); cursor:pointer; }
-.fn-file { position:relative; align-self:flex-start; background:var(--bg-card); border-color:var(--accent); }
-.fn-file strong { margin-left:.35em; }
-.fn-file small { margin-top:5px; }
-.fn-in + .fn-file::before,.fn-file:has(+ .fn-out)::after { content:'→'; position:absolute; width:18px; top:10px; text-align:center; color:var(--text-mute); pointer-events:none; }
-.fn-file::before { right:100%; }
-.fn-file::after { left:100%; }
-.fn-step { margin-bottom:5px; }
-.fn-step:hover,.fn-step[aria-pressed=true],.fn-file:hover { border-color:var(--accent); }
-.fn-group { margin-bottom:5px; }
-.fn-group summary { padding:8px 0; cursor:pointer; }
-.fn-group summary span { color:var(--text-mute); }
-@media (max-width:800px) {
-  .fn-map { flex-direction:column; align-items:stretch; gap:12px; }
-  .fn-file { align-self:stretch; }
-  .fn-in + .fn-file::before,.fn-file:has(+ .fn-out)::after { display:none; }
-}
+/* File relationships reuse the step reader’s sections and disclosures. */
+.repro-file-connections .repro-related { display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px;margin-bottom:4px; }
+.repro-file-connections .repro-related .hc-btn { max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere;text-align:left; }
+.repro-file-connections .fn-search { width:100%;box-sizing:border-box; }
