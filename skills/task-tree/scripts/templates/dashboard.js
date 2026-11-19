@@ -2413,17 +2413,7 @@ function reproDrawPorts(container){
       after.insertAdjacentHTML('afterend',reproPortsHTML(owner,'in',boxes.in)+reproPortsHTML(owner,'out',boxes.out));
     }
   }
-  if(panel){
-    var show=owner&&!_reproSelected&&!_reproFile&&currentView==='reproduction'&&(owner.ins.length||owner.outs.length),relations=panel.parentElement;
-    panel.hidden=!show;
-    if(panel.dataset.owner!==(owner&&owner.id)){relations.open=false;panel.dataset.owner=owner?owner.id:'';}
-    if(show){
-      panel.dataset.count=owner.ins.length+' inputs · '+owner.outs.length+' outputs';
-      panel.innerHTML=relations.open?reproPortsHTML(owner,'in')+reproPortsHTML(owner,'out'):'';
-      relations.ontoggle=function(){if(relations.open&&!panel.hidden&&!panel.children.length)reproDrawPorts(container);};
-    } else panel.replaceChildren();
-    reproRelationsSummary();
-  }
+  if(panel)reproDrawConnections(owner);
   reproHighlightFile(container,_reproFile||null);
 }
 /* A file reached from a step retains the side of that connection. A reader
@@ -2850,9 +2840,12 @@ function reproEdgeFilesHTML(evidence){
 }
 var reproTaskRelations=document.getElementById('dag-task-relations');
 /* The step's or file's way back, in the reader bar so it stays in view while the record scrolls. */
+var _readerBack='';
 function reproReaderBack(html){
-  var host=document.getElementById('reader-back');
-  if(host&&host._html!==html){host.innerHTML=html;host._html=html;}
+  var host=document.getElementById('reader-back');if(!host)return;
+  if(typeof html==='string')_readerBack=html;
+  html=_readerBack||'<button type="button" class="hc-btn" data-rp-action="history-back" aria-label="Back to the previous selection"'+(_historyDepth?'':' disabled')+'>← Back</button>';
+  if(host._html!==html){host.innerHTML=html;host._html=html;}
 }
 function reproUpdateReaderTitle(){
   var pane=document.getElementById('task-preview');
@@ -2869,30 +2862,39 @@ function reproReaderControls(){
   if(host._controls!==controls){host.innerHTML=controls;host._controls=controls;}
   reproUpdateLocate();reproUpdateReaderTitle();
   host.closest('#task-preview').style.setProperty('--dag-reader-offset',(host.parentElement.offsetHeight+8)+'px');
-  var deps=reproTaskRelations&&reproTaskRelations.querySelector('.rp-task-deps');
-  if(!deps||!_reproData)return;
-  var graph=_reproData.graph;
-  if(deps._graph===graph&&deps.dataset.owner===activePath)return;
-  if(deps.dataset.owner!==activePath)reproTaskRelations.open=false;
-  deps._graph=graph;deps.dataset.owner=activePath;
-  var edges=reproTaskDependencies(graph,activePath);deps.hidden=!edges.length;
-  deps.dataset.count=edges.length+' task'+(edges.length===1?'':'s');
-  var evidence=['Prerequisites','Dependents'].map(function(label,i){
-    var group=edges.filter(function(e){return (e.to===activePath)===(i===0);});
-    if(!group.length)return '';
-    return '<section class="rp-dep-group"><h3>'+label+'</h3>'+group.map(function(e){
-      var other=i===0?e.from:e.to;
-      return '<div class="rp-dep-task">'+reproButton(reproTaskTitle(other),'task',other)+reproDependencyEvidence(e)+'</div>';
-    }).join('')+'</section>';
-  }).join('');
-  if(deps._evidence!==evidence){deps.innerHTML=evidence;deps._evidence=evidence;}
-  reproRelationsSummary();
+  reproReaderBack();reproDrawConnections(reproPortsSync());
 }
-/* One disclosure for the active task's connections: the sibling tasks it needs or feeds, then the files it reads and writes. */
-function reproRelationsSummary(){
-  var parts=Array.from(reproTaskRelations.querySelectorAll(':scope > section:not([hidden])')).map(function(s){return s.dataset.count;});
-  reproTaskRelations.hidden=!parts.length;
-  reproTaskRelations.querySelector('summary').textContent=['Connections'].concat(parts).join(' · ');
+/* The active task's connections in one disclosure: upstream, then downstream.
+   Each side lists the sibling tasks it depends on or feeds with the files that
+   pass between them, then the files that reach no sibling task. */
+function reproDrawConnections(owner){
+  var host=reproTaskRelations,body=host&&host.lastElementChild;
+  if(!host||!_reproData)return;
+  var task=owner&&!_reproSelected&&!_reproFile&&currentView==='reproduction'?owner:null;
+  var graph=_reproData.graph,cache=host._edges;
+  if(!cache||cache.graph!==graph||cache.path!==activePath)cache=host._edges={graph:graph,path:activePath,edges:reproTaskDependencies(graph,activePath)};
+  var edges=cache.edges,moved=host.dataset.owner!==activePath;
+  if(moved){host.open=false;host.dataset.owner=activePath;}
+  var counts=[];
+  if(edges.length)counts.push(edges.length+' task'+(edges.length===1?'':'s'));
+  if(task&&(task.ins.length||task.outs.length))counts.push(task.ins.length+' inputs · '+task.outs.length+' outputs');
+  host.hidden=!counts.length;
+  host.querySelector('summary').textContent=['Connections'].concat(counts).join(' · ');
+  var files=reproFiles(),html=host.hidden?'':['in','out'].map(function(side){
+    var group=edges.filter(function(e){return (e.to===activePath)===(side==='in');}),list=task?(side==='in'?task.ins:task.outs):[];
+    if(!group.length&&!list.length)return '';
+    var via=[];group.forEach(function(e){e.evidence.forEach(function(r){if(r.via&&via.indexOf(r.via)<0)via.push(r.via);});});
+    var rest=list.filter(function(p){return via.indexOf(p)<0&&!via.some(function(v){return files[v]&&files[v].members.indexOf(p)>=0;});});
+    var label=side==='in'?'Upstream':'Downstream',other=side==='in'?'inputs':'outputs';
+    return '<section class="rp-dep-group" data-side="'+side+'"><h3>'+label+(list.length?' · '+(side==='in'?'reads ':'writes ')+list.length:'')+'</h3>'
+      +group.map(function(e){var end=side==='in'?e.from:e.to;return '<div class="rp-dep-task">'+reproButton(reproTaskTitle(end),'task',end)+reproDependencyEvidence(e)+'</div>';}).join('')
+      +(rest.length?'<details class="rp-dep-evidence rp-dep-rest" data-reader-section="rest-'+side+'"'+(group.length?'':' open')+'><summary>'+(group.length?'Other '+other:'Files')+' · '+rest.length+'</summary>'+reproPortsHTML({name:owner.name,ins:rest,outs:rest},side)+'</details>':'')
+      +'</section>';
+  }).join('');
+  if(body._html===html)return;
+  var opened=moved?[]:Array.from(body.querySelectorAll('details[open]')).map(readerSectionKey);
+  body.innerHTML=html;body._html=html;
+  body.querySelectorAll('details').forEach(function(d){if(opened.indexOf(readerSectionKey(d))>=0)d.open=true;});
 }
 function reproUpdateLocate(){
   var button=document.querySelector('#dag-reader-controls [data-rp-action=show-selected]');
@@ -3268,6 +3270,7 @@ function onReproClick(event) {
     else if(action==='show-selected'){if(_reproSelected){showView('reproduction');reproSizeWorkspace();if(_reproReaderCompact)reproSetReader(false);revealReproStep(_reproSelected);}else reproFocus(activePath);}
     else if(action==='full-reader'){if(_reproReaderCompact){reproSetReader(false);reproBringSelectionIntoView();}else showView('workspace');}
     else if(action==='declaration')reproOpenDeclaration();
+    else if(action==='history-back')history.back();
     else if(action==='copy-command')reproCopyCommand(control);
     else if(action==='build-menu')reproOpenBuildMenu(control);
     else if(action==='build')reproStartBuild(value,control.dataset.mode||'');
@@ -3345,8 +3348,10 @@ function onReproClick(event) {
         var section=document.querySelector('#repro-detail [data-detail-section="'+(value==='in'?'inputs':'outputs')+'"]');
         if(section){section.open=true;section.querySelector('summary').focus();}
       } else {
-        var panel=document.getElementById('task-files');_reproPortsOpen[value]=true;reproTaskRelations.open=true;
-        reproDrawPorts(document.getElementById('view-reproduction'));reproTaskRelations.querySelector('summary').focus();panel.scrollIntoView({block:'nearest'});
+        _reproPortsOpen[value]=true;reproTaskRelations.open=true;
+        reproDrawPorts(document.getElementById('view-reproduction'));
+        var side=reproTaskRelations.querySelector('[data-side="'+value+'"]');
+        if(side){side.querySelectorAll('details').forEach(function(d){d.open=true;});reproTaskRelations.querySelector('summary').focus({preventScroll:true});side.scrollIntoView({block:'nearest'});}
       }
     }
     else if(action==='ports-more'){_reproPortsOpen[value]=!_reproPortsOpen[value];reproDrawPorts(document.getElementById('view-reproduction'));var more=document.querySelector('#task-files .rp-ports-'+value+' .rp-port-more');if(more)more.focus({preventScroll:true});}
@@ -4303,6 +4308,20 @@ function onReproUpdated() {
 var activePath = '';        /* owning task; '' = root */
 var activeArtifactPath = ''; /* attachment selected in the normal reading pane */
 var restoring = false;      /* true while applying a load/popstate hash — suppress pushState */
+/* Each history entry records how many dashboard entries precede it, so the
+   reader's Back is enabled only when an earlier selection exists. A plain hash
+   link adds an entry without state; popstate numbers it on arrival. */
+var _historyDepth = history.state && history.state.depth || 0;
+(function() {
+  var push = history.pushState.bind(history), replace = history.replaceState.bind(history);
+  history.pushState = function(state, title, url) { push(Object.assign({}, state, { depth: ++_historyDepth }), title, url); reproReaderBack(); };
+  history.replaceState = function(state, title, url) { replace(Object.assign({}, state, { depth: _historyDepth }), title, url); };
+  window.addEventListener('popstate', function() {
+    if (history.state && history.state.depth != null) _historyDepth = history.state.depth;
+    else replace(Object.assign({}, history.state, { depth: ++_historyDepth }), '', location.href);
+    reproReaderBack();
+  });
+})();
 var _moveFocusOnLoad = false; /* set per user-nav so loadActiveNode lands focus on the new heading */
 /* The in-flight (or last-settled) updateSidebar() promise from the current
    setActive() call — a completion hook that patchCardBadgeWhenReady awaits

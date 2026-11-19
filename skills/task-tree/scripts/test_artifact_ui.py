@@ -1608,11 +1608,11 @@ class TestFileTracingBrowser:
             locate.press('Enter')
             assert locate.is_hidden()
             assert page.evaluate('_reproViewport.zoom') == zoom
-            dep = reader.locator('.rp-task-deps')
-            reader.locator('#dag-task-relations > summary').press('Enter')
-            assert dep.get_by_role('heading', name='Prerequisites').is_visible()
+            dep = reader.locator('#dag-task-relations')
+            dep.locator('> summary').press('Enter')
+            assert dep.get_by_role('heading', name='Upstream').is_visible()
             assert dep.get_by_role('button', name='Write', exact=True).is_visible()
-            route = dep.locator('.rp-dep-evidence')
+            route = dep.locator('.rp-dep-evidence:not(.rp-dep-rest)')
             toolbar_height = reader.locator('.reader-topline').bounding_box()['height']
             route.locator('> summary').press('Enter')
             assert '26 files' in route.locator('> summary').inner_text()
@@ -1658,13 +1658,15 @@ class TestFileTracingBrowser:
             page.locator('.rp-map-ports.rp-ports-out [data-rp-action="port-reader"]').click()
             assert page.locator("#dag-task-relations").get_attribute("open") is not None
             assert page.locator(".repro-canvas .rp-map-ports").count() == 2
-            page.wait_for_selector("#task-files .rp-ports-out .rp-port")
-            assert page.inner_text("#task-files .rp-ports-in .rp-ports-head").strip().upper() == "READS 8"
-            assert page.inner_text("#task-files .rp-ports-out .rp-ports-head").strip().upper() == "WRITES 9"
-            page.locator("#task-files .rp-ports-in .rp-port-more").click()
+            shown = '#task-files [data-side="{}"] [data-rp-action="file-open"]'
+            page.wait_for_selector(shown.format("out"))
+            assert page.inner_text('#task-files [data-side="in"] h3').strip().upper() == "UPSTREAM · READS 8"
+            assert page.inner_text('#task-files [data-side="out"] h3').strip().upper() == "DOWNSTREAM · WRITES 9"
+            page.locator('.rp-map-ports.rp-ports-in [data-rp-action="port-reader"]').click()
             values = "ports => ports.map(p => p.dataset.value)"
-            reads = page.locator("#task-files .rp-ports-in .rp-port").evaluate_all(values)
-            writes = page.locator("#task-files .rp-ports-out .rp-port").evaluate_all(values)
+            reads = page.locator(shown.format("in")).evaluate_all(values)
+            writes = page.locator(shown.format("out")).evaluate_all(values)
+            assert len(set(reads)) == 8 and len(set(writes)) == 9
             assert "raw/in.csv" in reads and "code/generated.py" not in reads and "figs" not in reads
             assert "paper.pdf" in writes and "out/a.parquet" not in writes
             browser.close()
@@ -1952,6 +1954,7 @@ class TestFileTracingBrowser:
             for location in ('.rp-map-ports', '#task-files'):
                 if location == '#task-files':
                     page.locator('#dag-task-relations > summary').click()
+                    page.locator('#task-files [data-side="in"] .rp-dep-rest > summary').click()
                 page.locator(location + ' ' + port).click()
                 assert page.locator('.rp-file-context').inner_text() == "Input to Consumer 0"
                 assert sorted(page.locator('.repro-node.is-file-primary').evaluate_all(

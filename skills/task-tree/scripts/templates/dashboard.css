@@ -2402,7 +2402,8 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .dag-mode :is(.reader-past-title,.step-reading) .crumbs .crumb.active { display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-text); }
 .dag-mode :is(.reader-past-title,.step-reading) .crumbs > :not(.crumb.active) { display:none; }
 #dag-reader-controls { display:flex;gap:4px;align-items:center;margin-left:auto; }
-#reader-back:empty { display:none; }
+#reader-back:empty,.workspace:not(.dag-mode) #reader-back:has([data-rp-action=history-back]) { display:none; }
+#reader-back .hc-btn:disabled { opacity:.45;cursor:default; }
 /* Outside the graph the bar's parts stack; Back takes the breadcrumb's measure so both share one left edge. */
 .workspace:not(.dag-mode) #reader-back { max-width:100ch;margin:0 auto 12px;font:var(--fs-meta) var(--font-mono); }
 :is(#dag-reader-controls,#reader-back) .hc-btn { flex:none;width:auto;height:auto;min-height:30px;padding:4px 7px;font:var(--fs-meta)/1.3 var(--font-text); }
@@ -2463,7 +2464,7 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 #repro-edge-detail:empty { display:none; }
 #repro-edge-detail { font-size:var(--fs-meta);overflow-wrap:anywhere; }
 #task-preview:has(#repro-edge-detail:not(:empty)) :is(#reader-back,#crumbs,#selection-filter-notice,#repro-detail,#dag-task-relations,#active-node,#children-dag),
-#task-preview:has(#repro-edge-detail:not(:empty)) #dag-reader-controls :is(.rp-task-deps,[data-rp-action=show-selected]) { display:none; }
+#task-preview:has(#repro-edge-detail:not(:empty)) #dag-reader-controls [data-rp-action=show-selected] { display:none; }
 .rp-branch-title { margin:8px 0 2px;font-size:var(--fs-emph);color:var(--text); }
 .rp-branch-path { margin:0 0 14px;color:var(--text-mute);font:var(--fs-micro) var(--font-mono);overflow-wrap:anywhere; }
 .rp-branch-depth,.rp-branch-actions { display:flex;align-items:center;gap:8px; }
@@ -2777,7 +2778,8 @@ html[data-doc-mode] .task-row-more { display:none !important; }
 .repro-node.has-code .repro-node-name { -webkit-line-clamp:2; }
 .repro-node-code { display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--fs-micro) var(--font-mono);color:var(--rp-ink-2); }
 .repro-plot.is-zoomed-out .repro-node-code { visibility:hidden; }
-#task-files { padding:0 0 10px 7px; }
+.rp-dep-rest .rp-ports-head { display:none; }
+.rp-dep-rest .rp-ports { margin:2px 0 0; }
 .rp-ports { margin:0 0 8px;font:var(--fs-meta) var(--font-mono); }
 .rp-map-ports { position:absolute;z-index:4;box-sizing:border-box;margin:0;padding:5px;background:var(--bg-card);border:1px solid var(--border);border-radius:7px;box-shadow:var(--shadow-sm); }
 .rp-map-ports .rp-port { height:23px;align-items:center; }

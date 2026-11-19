@@ -164,6 +164,20 @@ def test_task_title_and_step_inspect_and_disclosure_expands(browser, workspace, 
     page.close()
 
 
+def test_reader_back_returns_to_the_previous_selection(browser, workspace):
+    page = browser.new_page(viewport={'width': 1400, 'height': 900})
+    enter(page, workspace['url'])
+    back = page.locator('.reader-topline #reader-back [data-rp-action=history-back]')
+    page.locator('.rp-task-title[data-value="analysis-1"]').click()
+    page.locator('.rp-task-title[data-value="analysis-2"]').click()
+    assert page.evaluate('activePath') == 'analysis-2'
+    assert page.locator('#dag-task-relations h3').first.text_content().startswith('Upstream')
+    back.click()
+    page.wait_for_function("activePath === 'analysis-1'")
+    assert page.locator('.rp-task.is-selected').get_attribute('data-task') == 'analysis-1'
+    page.close()
+
+
 def test_task_title_and_step_keep_files_reachable_on_a_short_phone(browser, workspace):
     page = browser.new_page(viewport={'width': 390, 'height': 550})
     enter(page, workspace['url'])
