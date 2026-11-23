@@ -1599,7 +1599,7 @@ REPRO_STATES.forEach(function(s) { REPRO_GLYPHS[s.key] = s.glyph; });
    when every step's own state is `unverified`. */
 function reproRollup(steps, statuses) {
   var counts = {}, unverified = 0;
-  steps.forEach(function(s) { var ch = reproChannels(statuses[s.name]); counts[ch.state] = (counts[ch.state] || 0) + 1; if (ch.own === 'unverified') unverified++; });
+  steps.forEach(function(s) { var ch = reproChannels(statuses[s.name]); counts[ch.state] = (counts[ch.state] || 0) + 1; if (ch.cls.indexOf('rp-hatched') >= 0) unverified++; });
   var present = REPRO_STATES.filter(function(s) { return counts[s.key]; });
   return { counts: counts, hatched: steps.length > 0 && unverified === steps.length,
     text: present.map(function(s) { return s.glyph + ' ' + s.key + ' ' + counts[s.key]; }).join(' · '),
@@ -1608,10 +1608,22 @@ function reproRollup(steps, statuses) {
 }
 function reproChannels(entry) {
   var state = reproStateOf(entry), own = (entry && entry.local_status) || state;
-  var fill = own === 'unverified' ? ' rp-hatched' : own !== state ? ' rp-inherited' : '';
-  var label = state === 'unverified' ? 'unverified · online-only' : own !== state ? state + ' · upstream' : state;
+  var why = own === 'unverified' ? reproUnverifiedCause(entry) : '';
+  var fill = why === 'online-only' ? ' rp-hatched' : own !== state ? ' rp-inherited' : '';
+  var label = state === 'unverified' ? 'unverified · ' + why : own !== state ? state + ' · upstream' : state;
   return { state: state, own: own, cls: 'rp-' + state + fill, glyph: REPRO_GLYPHS[state] || '?', label: label,
-    cloud: own === 'unverified' && state !== 'unverified' };
+    cloud: why === 'online-only' && state !== 'unverified' };
+}
+/* Why a step's own state is `unverified`: a file it cannot check is online-only
+   here, or an external input is not on disk, or a file is unreadable. With no
+   such file row (a saved input), online-only. */
+function reproUnverifiedCause(entry) {
+  var rows = (entry && entry.files || []).filter(function(r) { return r.outcome === 'unknown'; });
+  if (!rows.length || rows.some(function(r) { return r.online_only; })) return 'online-only';
+  return rows.some(function(r) { return reproAbsentExternal(r.node); }) ? 'not on disk' : 'unreadable';
+}
+function reproAbsentExternal(node) {
+  return !!_reproData && (_reproData.graph.external_inputs || []).some(function(e) { return e.logical === node && !e.exists; });
 }
 
 /* ── Why a step is not fresh, as linked sentences ──
@@ -1638,8 +1650,7 @@ function reproChangeSentence(c) {
 function reproUnreadSentence(row) {
   var f = (row.role === 'output' ? 'Output ' : '') + reproFileLink(row.node);
   if (row.online_only) return f + ' is online-only here' + (row.size != null ? ' (' + formatArtifactBytes(row.size) + ')' : '') + '.';
-  var external = (_reproData.graph.external_inputs || []).some(function(e) { return e.logical === row.node && !e.exists; });
-  return f + (external ? ' is not on disk, and no step produces it.' : ' is unreadable here.');
+  return f + (reproAbsentExternal(row.node) ? ' is not on disk, and no step produces it.' : ' is unreadable here.');
 }
 function reproCauses(entry, statuses) {
   if (!entry) return ['Runner state unavailable.'];
@@ -3617,9 +3628,9 @@ function reproFileReaderGroups(f, statuses) {
     if(row&&row.outcome==='unknown'){if(groups.unknown.indexOf(n)<0)groups.unknown.push(n);groups.unknown.row=row;return;}
     if(writer)return;
     var own=entry.local_status||entry.status,outcome=row&&row.outcome;
-    var key=change&&change.change==='added'?'added':change&&change.change==='unbaselined'?'unbaselined'
+    var key=own==='missing'&&!(entry.changes||[]).length?'never':change&&change.change==='added'?'added':change&&change.change==='unbaselined'?'unbaselined'
       :outcome==='changed'||change&&change.change==='changed'?(entry.acceptance?'accepted':'changed'):outcome==='absent'||change&&change.change==='missing'?'missing'
-      :outcome==='matches'?'unchanged':own==='missing'&&!(entry.changes||[]).length?'never'
+      :outcome==='matches'?'unchanged'
       :(entry.changes||[]).some(function(c){return c.kind==='output'&&c.change==='missing';})?'blocked':'';
     if(key&&groups[key].indexOf(n)<0)groups[key].push(n);
   });
@@ -3634,8 +3645,8 @@ function reproFileFreshnessHTML(f) {
   var statuses=reproStatusIndex(_reproData),lines=[];
   function chip(name){var s=(_reproData.graph.steps||[]).find(function(x){return x.name===name;});return s?reproChipHTML(reproStepTarget(s),'▶ Build','rp-build-chip-reader',name):'';}
   function names(list){return list.slice(0,FILE_NEIGHBOR_CAP).map(reproStepLink).join(', ')+(list.length>FILE_NEIGHBOR_CAP?' and '+(list.length-FILE_NEIGHBOR_CAP)+' more':'');}
-  var groups=reproFileReaderGroups(f,statuses),online=groups.unknown.length&&groups.unknown.row.online_only;
-  if(groups.unknown.length)lines.push((online?'Online-only here'+(groups.unknown.row.size!=null?' ('+formatArtifactBytes(groups.unknown.row.size)+')':''):'Unreadable here')+', so '+names(groups.unknown)+' cannot check it on this machine.');
+  var groups=reproFileReaderGroups(f,statuses),row=groups.unknown.row,absent=!!row&&!row.online_only&&reproAbsentExternal(f.logical);
+  if(row)lines.push((row.online_only?'Online-only here'+(row.size!=null?' ('+formatArtifactBytes(row.size)+')':''):absent?'Not on disk here, and no step produces it':'Unreadable here')+', so '+names(groups.unknown)+' cannot check it on this machine.');
   [['changed','Changed since %s last ran.'],['accepted','Changed since %s last ran; accepted after review, without a rerun.'],['missing','Missing here, and %s read it when it last ran.'],
    ['added','Became an input of %s since it last ran.'],['unbaselined','%s needs a full-byte baseline of it.'],['blocked','Not compared by %s, whose output is missing.'],
    ['never','Not yet read: %s has never run.'],['unchanged','Unchanged since %s last ran.']].forEach(function(g){
@@ -3645,10 +3656,7 @@ function reproFileFreshnessHTML(f) {
     var entry=statuses[n],ch=reproChannels(entry);
     return '<div class="rp-fresh-step"><p>Written by '+reproStepLink(n)+', which is '+(ch.state==='fresh'?'up to date.':escapeHtml(ch.state)+':')+chip(n)+'</p>'+(ch.state==='fresh'?'':reproCausesHTML(entry,false,statuses))+'</div>';
   }).join('');
-  if(!f.producers.length){
-    var external=(_reproData.graph.external_inputs||[]).find(function(e){return e.logical===f.logical;});
-    lines.push('No step writes it: it is an external input'+(external&&!external.exists&&!groups.unknown.length?', and it is not on disk here.':'.'));
-  }
+  if(!f.producers.length&&!absent)lines.push('No step writes it: it is an external input'+(reproAbsentExternal(f.logical)?', and it is not on disk here.':'.'));
   var stale=f.readers.filter(function(n){return reproStateOf(statuses[n])!=='fresh';});
   function reader(n){
     var ch=reproChannels(statuses[n]);

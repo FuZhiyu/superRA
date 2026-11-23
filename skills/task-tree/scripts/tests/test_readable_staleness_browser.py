@@ -43,6 +43,7 @@ TASKS = {
         {'name': 'tables', 'cmd': 'cp Data/notes.csv out/tables.txt', 'deps': ['Data/notes.csv'], 'outs': ['out/tables.txt']},
         {'name': 'summary', 'cmd': 'wc -l Data/codebook.csv > out/summary.txt', 'deps': ['Data/codebook.csv'], 'outs': ['out/summary.txt']},
         {'name': 'appendix', 'cmd': 'cp Data/notes.csv out/appendix.txt', 'deps': ['Data/notes.csv'], 'outs': ['out/appendix.txt']},
+        {'name': 'appendix-index', 'cmd': 'wc -l out/appendix.txt > out/appendix-index.txt', 'deps': ['out/appendix.txt'], 'outs': ['out/appendix-index.txt']},
     ]),
     '04-wide': ('Read the survey widely', [
         {'name': f'wide-{i}', 'cmd': f'cp Data/survey.csv out/wide-{i}.txt', 'deps': ['Data/survey.csv'], 'outs': [f'out/wide-{i}.txt']}
@@ -50,9 +51,10 @@ TASKS = {
     ]),
     '05-cloud': ('Count the archive', [
         {'name': 'archive-rows', 'cmd': 'wc -l Data/archive.csv > out/archive-rows.txt', 'deps': ['Data/archive.csv'], 'outs': ['out/archive-rows.txt']},
+        {'name': 'gone-rows', 'cmd': 'wc -l Data/gone.csv > out/gone-rows.txt', 'deps': ['Data/gone.csv'], 'outs': ['out/gone-rows.txt']},
     ]),
 }
-NEVER_BUILT = 'appendix'
+NEVER_BUILT = ('appendix', 'appendix-index')
 DATALESS = ('Data/vendor.csv', 'Data/archive.csv')  # vendor.csv is unhashed here; archive.csv keeps its cached hash
 ACCEPT_REASON = 'Relabelled codebook leaves the row count unchanged'
 SENTENCES = {
@@ -63,6 +65,8 @@ SENTENCES = {
     'tables': ['Output out/tables.txt is missing.'],
     'summary': [f'Accepted after review, without a rerun: {ACCEPT_REASON}.'],
     'appendix': ['Never built.'],
+    'appendix-index': ['Never built.'],
+    'gone-rows': ['Data/gone.csv is not on disk, and no step produces it.'],
     'archive-rows': ['Up to date.'],
 }
 WIDE = ', '.join(['clean'] + [f'wide-{i}' for i in range(1, 6)]) + ' and 3 more'
@@ -73,13 +77,17 @@ FRESHNESS = {  # what Freshness says of each input, from each reader's own evide
     'Data/notes.csv': ['Not compared by tables, whose output is missing.', 'Not yet read: appendix has never run.', EXTERNAL],
     'Data/vendor.csv': ['Online-only here (2.3 MiB), so vendor-join cannot check it on this machine.', EXTERNAL],
     'Data/archive.csv': ['Unchanged since archive-rows last ran.', EXTERNAL],
+    'Data/gone.csv': ['Not on disk here, and no step produces it, so gone-rows cannot check it on this machine.'],
+    'out/appendix.txt': ['Not yet read: appendix-index has never run.'],
 }
+
 LINKS = {  # what each step's sentences link: (action, value)
     'clean': [('file-open', 'Data/survey.csv')],
     'merge': [('related', 'clean')],
     'report': [('related', 'clean')],
     'vendor-join': [('related', 'clean'), ('file-open', 'Data/vendor.csv')],
     'tables': [('file-open', 'out/tables.txt')],
+    'gone-rows': [('file-open', 'Data/gone.csv')],
 }
 
 
@@ -99,15 +107,17 @@ def build_fixture(base: Path) -> Path:
     (base / 'Data/codebook.csv').write_text('var,label\ny,outcome\n')
     (base / 'Data/vendor.csv').write_bytes(b'v\n' * 1_200_000)
     (base / 'Data/archive.csv').write_text('row\n1\n2\n')
+    (base / 'Data/gone.csv').write_text('row\n1\n')
 
     def run(*args):
         try:
             repro_run.main(['--plan-root', str(root), *args])
         except SystemExit as exc:
             assert not exc.code, args
-    run('build', '--only', *[f'{t}#{s["name"]}' for t, (_, steps) in TASKS.items() for s in steps if s['name'] != NEVER_BUILT])
+    run('build', '--only', *[f'{t}#{s["name"]}' for t, (_, steps) in TASKS.items() for s in steps if s['name'] not in NEVER_BUILT])
     (base / 'Data/survey.csv').write_text('id,y\n1,3\n')        # clean: a changed input; merge, report: upstream
     (base / 'out/tables.txt').unlink()                         # tables: a missing output
+    (base / 'Data/gone.csv').unlink()                          # gone-rows: a deleted external input
     (base / 'Data/codebook.csv').write_text('var,label\ny,the outcome\n')
     run('accept', '03-archive#summary', '--reason', ACCEPT_REASON)  # summary: accepted
     _repro_state.runner_paths(base).cache_file.unlink(missing_ok=True)
@@ -284,6 +294,26 @@ def test_freshness_reads_each_readers_own_evidence(browser, site):
         page.evaluate("p => inspectFile(p, true)", path)
         at_file(page, path)
         assert causes(page.locator('#repro-detail .repro-freshness')) == expected, path
+    page.close()
+
+
+def test_unverified_labels_name_their_cause(browser, site):
+    """A deleted external input reads `unverified · not on disk`, unhatched; online-only files keep their label and hatch."""
+    page = open_page(browser, site['url'], '05-cloud', file='Data/gone.csv')
+    at_file(page, 'Data/gone.csv')
+    reader = page.locator('#repro-detail .rp-fresh-readers li', has=page.locator('[data-value="gone-rows"]'))
+    assert ' '.join(reader.locator('.repro-step-state').inner_text().split()).endswith(' unverified · not on disk')
+    assert 'rp-hatched' not in reader.locator('.repro-step-state').get_attribute('class')
+    page.evaluate("revealReproStep('gone-rows')")
+    at_step(page, 'gone-rows')
+    assert ' '.join(page.locator('#repro-detail .repro-status-line .repro-step-state').inner_text().split()).endswith(' unverified · not on disk')
+    page.close()
+    page = open_page(browser, site['url'], '05-cloud', layout='graph')
+    gone = page.locator('#repro-node-gone-rows')
+    gone.wait_for()
+    assert 'unverified · not on disk' in gone.inner_text() and 'rp-hatched' not in gone.get_attribute('class')
+    assert 'rp-hatched' in page.locator('#repro-node-vendor-join').get_attribute('class')
+    assert page.locator('#repro-node-vendor-join .repro-cloud-tag').count() == 1
     page.close()
 
 

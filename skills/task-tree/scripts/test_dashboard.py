@@ -7111,7 +7111,7 @@ class TestReproBuildRoutes:
     def test_menu_estimate_and_command_follow_the_selection(self):
         defs = _extract_js_defs([
             "REPRO_STATES", "REPRO_GLYPHS", "REPRO_CLOUD", "_reproBuild", "reproStatusIndex", "reproStateOf",
-            "reproChannels", "reproWithin", "reproDuration", "reproShellWord", "reproBuildCommand", "reproBuildScope",
+            "reproChannels", "reproUnverifiedCause", "reproAbsentExternal", "reproWithin", "reproDuration", "reproShellWord", "reproBuildCommand", "reproBuildScope",
             "reproBuildEstimate", "reproGatedFiles", "formatArtifactBytes",
         ])
         # a (stale) -> b (fresh, stale through a) and y (unverified, stale through a); c missing; x unverified.
@@ -7218,7 +7218,7 @@ class TestReproLockWatch:
 def _run_repro_render_node(harness_body):
     defs = _extract_js_defs([
         "REPRO_STATES", "REPRO_GLYPHS", "REPRO_CLOUD",
-        "reproStatusIndex", "reproStateOf", "reproChannels", "reproRollup", "reproTaskTitle", "reproHeadHTML",
+        "reproStatusIndex", "reproStateOf", "reproChannels", "reproUnverifiedCause", "reproAbsentExternal", "reproRollup", "reproTaskTitle", "reproHeadHTML",
         "reproProject", "reproWithin", "reproButton", "workspaceGraph", "workspaceTaskMatches", "workspaceLineage",
         "workspaceFilterCount", "workspaceStepIndex", "workspaceStepMatches", "workspaceFiltersForHash", "reproScopeHTML",
         "reproTasks", "reproStronglyConnected", "reproCycleMembers", "reproHierarchy",
