@@ -2492,7 +2492,6 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .rp-dep-route p,.rp-dep-declaration { overflow-wrap:anywhere;font:var(--fs-micro)/1.5 var(--font-mono);color:var(--text-mute); }
 .rp-dep-route p { margin:0 0 3px; }
 :is(.rp-dep-route p,.repro-outs) button,.fn-task { height:auto;min-height:0;padding:0;border:0;background:none;color:var(--accent);font:inherit;text-align:left;cursor:pointer;overflow-wrap:anywhere; }
-.fn-task { color:inherit; }
 :is(.rp-dep-route p,.repro-outs) button:hover,.fn-task:hover { color:var(--accent);text-decoration:underline; }
 .rp-dep-file { display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 5px;max-width:100%;min-height:24px;padding:2px 3px;border:0;background:none;color:var(--text);font:var(--fs-meta)/1.4 var(--font-mono);text-align:left;cursor:pointer;overflow-wrap:anywhere; }
 .rp-dep-file small { font-size:var(--fs-micro);color:var(--text-mute); }

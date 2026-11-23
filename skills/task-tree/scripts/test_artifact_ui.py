@@ -1466,7 +1466,7 @@ class TestFileTracingBrowser:
             page.locator('#repro-detail .rp-port[data-value="out/a.parquet"]').click()
             page.wait_for_selector('.repro-file-detail')
             assert page.locator('.wf-chip.is-lineage').count() == 0
-            page.get_by_role('button',name='Filter graph to file').click()
+            page.get_by_role('button',name='Filter to dependencies').click()
             assert '"file":"out/a.parquet","direction":"both"' in unquote(page.url)
             assert page.evaluate('[...workspaceLineage().steps].sort()') == ['make-data', 'report', 'use-a', 'use-b']
             page.locator('.fn-step[data-value="use-a"]').click()

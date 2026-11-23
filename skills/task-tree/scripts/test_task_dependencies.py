@@ -297,21 +297,6 @@ def test_dependency_origins_keep_all_tracking_reasons(tmp_path):
     assert origins["helper.jl"] == [{"kind": "include", "via": "main.jl"}, {"kind": "environment"}]
 
 
-def test_dashboard_children_payload_uses_global_snapshot(tmp_path):
-    import plan_dashboard as dashboard
-    from _task_io import walk_plan
-    root = tmp_path / "superRA"
-    task(root, "a", steps=[("a", [], ["a.txt"])])
-    task(root, "b", steps=[("b", ["a.txt"], ["b.txt"])])
-    task(root, "old", status="archived")
-    tree = walk_plan(root)
-    current = build_graph(root, root=tree)
-    payload = dashboard._children_graph_payload(tree, current)
-    assert payload["edges"] == {"b": ["a"]}
-    assert {n["path"] for n in payload["children"]} == {"a", "b"}
-    assert set(payload) == {"children", "edges"}
-
-
 def test_archived_names_and_outputs_cannot_suppress_active_producers(tmp_path):
     root = tmp_path / "superRA"
     task(root, "a-archived", status="archived", steps=[("build", [], ["out.txt"])])

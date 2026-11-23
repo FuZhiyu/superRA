@@ -1558,7 +1558,7 @@ function nodeOwnRowMatches(el, status, search) {
 /* ── Kanban rendering ──
    Cards carry data-path (server-escaped) rather than an inline onclick built
    by interpolating the task path — a delegated listener on the container
-   reads it back, mirroring onChildCardClick's pattern. */
+   reads it back. */
 /* ════════════════════════════════════════════════════════════════════════
    Reproduction view — reviewing the build graph the task tree declares
    ──────────────────────────────────────────────────────────────────────
@@ -1792,13 +1792,24 @@ function reproPushHash(readerBack){
     history.pushState(entry,'',hash);
   }
 }
-/* keepLayout: a history step reads the entry in the current layout; a page load applies the URL's. */
-function reproReadHash(keepLayout) {
+/* A page load applies the URL's layout. A history step keeps the current one,
+   unless it reaches a hash link that names its layout, and then rewrites the
+   URL to name the layout shown, so a reload keeps it. */
+function reproReadHash(fromHistory) {
+  var shown=reproReadState(fromHistory);
+  _linkEntry=false;
+  if(fromHistory&&location.hash!==reproHash()){
+    history.replaceState(history.state,'',reproHash());
+    if(_readerReturn)_readerReturn.url=location.href;
+  }
+  return shown;
+}
+function reproReadState(fromHistory) {
   var params=new URLSearchParams((location.hash||'').split('?').slice(1).join('?'));
   var raw=params.get('repro'), step=params.get('step');
   _projectMap=false;
   _fileOverview=history.state&&history.state.fileOverview||null;
-  if(!raw&&!step){_workspaceFilters=emptyWorkspaceFilters();_reproHiddenTypes=[];_reproSelected='';_reproNav.selected='';_reproFile='';var previous=restoring;restoring=true;showView(keepLayout?currentView:'workspace');restoring=previous;applyWorkspaceFilters(false);return false;}
+  if(!raw&&!step){_workspaceFilters=emptyWorkspaceFilters();_reproHiddenTypes=[];_reproSelected='';_reproNav.selected='';_reproFile='';var previous=restoring;restoring=true;showView(fromHistory?currentView:'workspace');restoring=previous;applyWorkspaceFilters(false);return false;}
   try {
     var n=raw?JSON.parse(raw):{};
     _projectMap=n.projectMap===true;
@@ -1822,7 +1833,7 @@ function reproReadHash(keepLayout) {
     _reproLegacyReveal=!!step||!!(n.roots||n.mode||n.tier)||!Array.isArray(n.expanded);
     _reproViewNext=history.state&&history.state.rpViewport?'restore':'open';
     if(_reproViewNext==='restore')_reproViewport=Object.assign({},history.state.rpViewport);
-    var view=keepLayout?currentView:n.layout==='tree'?'workspace':'reproduction';
+    var view=fromHistory&&!(_linkEntry&&n.layout)?currentView:n.layout==='tree'?'workspace':'reproduction';
     var previous=restoring;restoring=true;showView(view);restoring=previous;
     applyWorkspaceFilters(false);
     if(view==='workspace')loadReproData(false).then(function(){renderReproDetail(_reproSelected);syncTreeRollups();});
@@ -2698,7 +2709,7 @@ function fileNeighborhoodSide(names, visible, owners, query, side, state) {
     var limit=state.all[side]?paths.length:FILE_NEIGHBOR_CAP;
     paths.slice(0,limit).forEach(function(path){
       var items=groups.get(path), key=side+'|'+path;
-      body+='<details class="repro-disclosure fn-group" data-group="'+escapeAttr(key)+'"'+(query||state.open.includes(key)?' open':'')+'><summary>'+escapeHtml(workspaceTaskTitle(path))+' <span>'+items.length+'</span></summary>'
+      body+='<details class="repro-disclosure fn-group" data-group="'+escapeAttr(key)+'"'+(query||state.open.includes(key)?' open':'')+'><summary><button type="button" class="fn-task" data-rp-action="task" data-value="'+escapeAttr(path)+'">'+escapeHtml(workspaceTaskTitle(path))+'</button> <span>'+items.length+'</span></summary>'
         +items.map(function(n){return row(n,false);}).join('')+'</details>';
     });
     if(paths.length>limit)body+='<button class="hc-btn" data-fn-all="'+side+'">View all '+paths.length+' tasks</button>';
@@ -3512,7 +3523,7 @@ function renderReproFile(host) {
   host.innerHTML='<article class="repro-detail repro-file-detail">'
     +'<header class="repro-detail-head"><h2 class="repro-detail-title" tabindex="-1">'+reproFileTypeTag(f.type)+escapeHtml(reproLeaf(f.logical))+'</h2><code class="repro-detail-name">'+escapeHtml(f.logical)+'</code></header>'
     +(route?'<p class="rp-file-context">'+route+'</p>':'')
-    +'<div class="repro-detail-actions">'+(anchor?'':reproButton('Filter graph to file','file-filter',f.logical))+'<a class="hc-btn"'+reproFileLinkAttrs(f.resolved,step?step.task:activePath)+'>Open file</a></div>'
+    +'<div class="repro-detail-actions">'+(anchor?'':reproButton('Filter to dependencies','file-filter',f.logical))+'<a class="hc-btn"'+reproFileLinkAttrs(f.resolved,step?step.task:activePath)+'>Open file</a></div>'
     +'<div class="repro-file-connections"></div>'
     +'<section class="repro-detail-section"><h3>Preview</h3><div class="repro-file-preview"><div class="file-peek-body"><p class="repro-hint">'+(window.STANDALONE?'No preview in the offline export.':'Loading…')+'</p></div></div></section>'
     +(f.members.length?'<section class="repro-detail-section"><h3>Declared files inside <span>'+f.members.length+'</span></h3>'+f.members.map(function(p){return '<div class="repro-related">'+reproButton(reproLeaf(p),'file-open',p,'Show '+p)+'</div>';}).join('')+'</section>':'')+'</article>';
@@ -4310,12 +4321,15 @@ var restoring = false;      /* true while applying a load/popstate hash — supp
    reader's Back is enabled only when an earlier selection exists. A plain hash
    link adds an entry without state; popstate numbers it on arrival. */
 var _historyDepth = history.state && history.state.depth || 0;
+/* A history step to an entry this page has not numbered: a followed or edited hash link. */
+var _linkEntry = false;
 (function() {
   var push = history.pushState.bind(history), replace = history.replaceState.bind(history);
   history.pushState = function(state, title, url) { push(Object.assign({}, state, { depth: ++_historyDepth }), title, url); reproReaderBack(); };
   history.replaceState = function(state, title, url) { replace(Object.assign({}, state, { depth: _historyDepth }), title, url); };
   window.addEventListener('popstate', function() {
-    if (history.state && history.state.depth != null) _historyDepth = history.state.depth;
+    _linkEntry = !(history.state && history.state.depth != null);
+    if (!_linkEntry) _historyDepth = history.state.depth;
     else replace(Object.assign({}, history.state, { depth: ++_historyDepth }), '', location.href);
     reproReaderBack();
   });
