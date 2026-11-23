@@ -2844,7 +2844,7 @@ var _readerBack='';
 function reproReaderBack(html){
   var host=document.getElementById('reader-back');if(!host)return;
   if(typeof html==='string')_readerBack=html;
-  html=_readerBack||'<button type="button" class="hc-btn" data-rp-action="history-back" aria-label="Back to the previous selection"'+(_historyDepth?'':' disabled')+'>← Back</button>';
+  html=_readerBack||'<button type="button" class="hc-btn" data-rp-action="history-back" aria-label="Back to the previous view"'+(_historyDepth?'':' disabled')+'>← Back</button>';
   if(host._html!==html){host.innerHTML=html;host._html=html;}
 }
 function reproUpdateReaderTitle(){
@@ -2877,7 +2877,7 @@ function reproDrawConnections(owner){
   if(moved){host.open=false;host.dataset.owner=activePath;}
   var counts=[];
   if(edges.length)counts.push(edges.length+' task'+(edges.length===1?'':'s'));
-  if(task&&(task.ins.length||task.outs.length))counts.push(task.ins.length+' inputs · '+task.outs.length+' outputs');
+  if(task&&(task.ins.length||task.outs.length))counts.push(task.ins.length+(task.ins.length===1?' input':' inputs')+' · '+task.outs.length+(task.outs.length===1?' output':' outputs'));
   host.hidden=!counts.length;
   host.querySelector('summary').textContent=['Connections'].concat(counts).join(' · ');
   var files=reproFiles(),html=host.hidden?'':['in','out'].map(function(side){

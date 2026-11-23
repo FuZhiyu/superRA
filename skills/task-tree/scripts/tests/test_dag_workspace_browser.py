@@ -175,6 +175,8 @@ def test_reader_back_returns_to_the_previous_selection(browser, workspace):
     back.click()
     page.wait_for_function("activePath === 'analysis-1'")
     assert page.locator('.rp-task.is-selected').get_attribute('data-task') == 'analysis-1'
+    page.locator('#dag-reader-controls [data-rp-action=show-selected]').evaluate('e => e.hidden = false')
+    assert page.locator('.reader-topline').evaluate('e => e.offsetHeight') < 50
     page.close()
 
 
