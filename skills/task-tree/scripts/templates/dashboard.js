@@ -1614,6 +1614,64 @@ function reproChannels(entry) {
     cloud: own === 'unverified' && state !== 'unverified' };
 }
 
+/* ── Why a step is not fresh, as linked sentences ──
+   Composed from a status entry's structured fields (`origin`, `changes`,
+   `files`, `acceptance`); the `reason` string stays the CLI's and shows only
+   when no field explains it. The step reader, the step table, the explain card,
+   and the file page's Freshness section all render through reproCausesHTML. */
+var REPRO_CAUSE_CAP = 4, REPRO_CHANGE_TAGS = { changed: 'changed', missing: 'missing', added: 'new input', unbaselined: 'needs baseline' };
+function reproFileLink(path) {
+  var files = reproFiles();
+  return files && files[path] ? reproButton(path, 'file-open', path, 'Show ' + path) : '<code>' + escapeHtml(path) + '</code>';
+}
+function reproStepLink(name) {
+  return _reproData && (_reproData.graph.steps || []).some(function(s) { return s.name === name; }) ? reproButton(name, 'related', name) : '<code>' + escapeHtml(name) + '</code>';
+}
+function reproChangeSentence(c) {
+  var f = reproFileLink(c.node);
+  if (c.kind === 'spec') return ({ resolved: 'The resolved command', cleaners: 'The output cleaners' }[c.change] || 'The step definition') + ' changed since this step last ran.';
+  if (c.kind === 'output') return 'Output ' + f + (c.change === 'missing' ? ' is missing.' : ' changed since this step wrote it.');
+  if (c.kind === 'boundary') return 'Saved input ' + f + (c.change === 'unbaselined' ? ' needs a full-byte baseline.' : c.change === 'missing' ? ' is missing.' : ' changed since this step last ran.');
+  return c.change === 'missing' ? 'Input ' + f + ' is missing.' : c.change === 'added' ? f + ' became an input since this step last ran.' : f + ' changed since this step last ran.';
+}
+/* A file this machine cannot check: online-only, an absent external input, or unreadable. */
+function reproUnreadSentence(row) {
+  var f = (row.role === 'output' ? 'Output ' : '') + reproFileLink(row.node);
+  if (row.online_only) return f + ' is online-only here' + (row.size != null ? ' (' + formatArtifactBytes(row.size) + ')' : '') + '.';
+  var external = (_reproData.graph.external_inputs || []).some(function(e) { return e.logical === row.node && !e.exists; });
+  return f + (external ? ' is not on disk, and no step produces it.' : ' is unreadable here.');
+}
+function reproCauses(entry, statuses) {
+  if (!entry) return ['Runner state unavailable.'];
+  statuses = statuses || reproStatusIndex(_reproData);
+  var own = entry.local_status || entry.status, changes = entry.changes || [], out = [];
+  if (entry.running) out.push('Building now.');
+  if (entry.origin) {
+    var origin = statuses[entry.origin];
+    out.push('Stale because upstream step ' + reproStepLink(entry.origin) + ' is ' + escapeHtml(origin ? origin.local_status || origin.status : 'not fresh') + '.');
+  }
+  if (own === 'failed') out.push('Its last run did not finish successfully.');
+  if (own === 'missing' && !changes.length) out.push('Never built.');
+  changes.forEach(function(c) { out.push(reproChangeSentence(c)); });
+  if (own === 'unverified') (entry.files || []).forEach(function(row) { if (row.outcome === 'unknown') out.push(reproUnreadSentence(row)); });
+  if (own === 'fresh' && entry.acceptance) out.push('Accepted after review, without a rerun: ' + escapeHtml(entry.acceptance.reason || 'reviewed unchanged output') + '.');
+  if (!out.length) out.push(entry.status === 'fresh' && entry.reason === 'up to date' ? 'Up to date.' : escapeHtml(entry.reason));
+  return out;
+}
+/* The causes as a list: the first REPRO_CAUSE_CAP, then the rest behind a disclosure unless *all*. */
+function reproCausesHTML(entry, all, statuses) {
+  var items = reproCauses(entry, statuses).map(function(s) { return '<li>' + s + '</li>'; }), cap = all ? items.length : REPRO_CAUSE_CAP;
+  return '<ul class="rp-causes">' + items.slice(0, cap).join('') + '</ul>'
+    + (items.length > cap ? '<details class="rp-causes-more"><summary>' + (items.length - cap) + ' more</summary><ul class="rp-causes">' + items.slice(cap).join('') + '</ul></details>' : '');
+}
+/* An entry's changed declared files, by node: a recorded change, or an output never written. */
+function reproChangedFiles(entry) {
+  var marks = {};
+  (entry && entry.changes || []).forEach(function(c) { if (c.kind !== 'spec') marks[c.node] = REPRO_CHANGE_TAGS[c.change] || c.change; });
+  (entry && entry.files || []).forEach(function(f) { if (f.outcome === 'absent' && !marks[f.node]) marks[f.node] = 'missing'; });
+  return marks;
+}
+
 var _reproData = null, _reproPending = null, _reproLoadSeq = 0;
 var _reproSelected = '', _reproLinkOwner = null;
 var _projectMap=false; /* a project-map selection can coexist with older file chips */
@@ -2372,8 +2430,9 @@ function reproPortHTML(f,side,nested,info){
   }
   var peek=window.STANDALONE||f.type==='folder'?'':' data-peek="'+escapeAttr(f.resolved)+'"'+(info?'':' data-peek-delay="'+REPRO_PORT_PEEK_MS+'"');
   var dir=f.logical.slice(0,f.logical.lastIndexOf('/')+1),note=info&&!nested&&[dir,info.note].filter(Boolean).join(' · ');
-  var tail=note||info&&info.online?'<div class="rp-port-note">'+(info.online?'<span class="repro-cloud-tag" title="Online-only here">'+REPRO_CLOUD_HTML+' online-only'+(info.online.size!=null?' · '+formatArtifactBytes(info.online.size):'')+'</span> ':'')+escapeHtml(note||'')+'</div>':'';
-  return '<div data-port-side="'+side+'" class="rp-port-row'+(info&&info.selected?' is-context-file':'')+(info&&info.online?' is-online-only':'')+'"><button type="button" class="rp-port" data-rp-action="file-open" data-value="'+value+'"'+(f.logical===_reproFile?' aria-current="true"':'')+peek+' aria-label="'+escapeAttr(reproFileSummary(f))+'">'
+  var tags=info&&!nested?(info.change?'<span class="rp-change-tag">'+escapeHtml(info.change)+'</span> ':'')+(info.online?'<span class="repro-cloud-tag" title="Online-only here">'+REPRO_CLOUD_HTML+' online-only'+(info.online.size!=null?' · '+formatArtifactBytes(info.online.size):'')+'</span> ':''):'';
+  var tail=note||tags?'<div class="rp-port-note">'+tags+escapeHtml(note||'')+'</div>':'';
+  return '<div data-port-side="'+side+'" class="rp-port-row'+(info&&info.selected?' is-context-file':'')+(info&&info.online?' is-online-only':'')+(info&&info.change?' is-changed':'')+'"><button type="button" class="rp-port" data-rp-action="file-open" data-value="'+value+'"'+(f.logical===_reproFile?' aria-current="true"':'')+peek+' aria-label="'+escapeAttr(reproFileSummary(f))+'">'
     +reproFileTypeTag(f.type)+'<span class="rp-port-name">'+escapeHtml(reproLeaf(f.logical))+'</span>'+(info?'</button><span class="rp-port-meta">'+meta+'</span>':'<span class="rp-port-meta">'+escapeHtml(meta)+'</span></button>')
     +(f.members.length&&!nested?'<button type="button" class="rp-port-fold" data-rp-action="port-fold" data-value="'+value+'" aria-expanded="'+open+'" aria-label="'+escapeAttr((open?'Hide the ':'Show the ')+f.members.length+' declared files in '+f.logical)+'" title="'+f.members.length+' declared files">'+(open?'▾':'▸')+'</button>':'')+'</div>'+tail
     +(open?'<div class="rp-port-members">'+f.members.map(function(p){return reproPortHTML(reproFiles()[p],side,true,info&&{});}).join('')+'</div>':'');
@@ -3021,9 +3080,9 @@ window.matchMedia('(max-width:759px)').addEventListener('change',function(){
 });
 new ResizeObserver(reproSizeWorkspace).observe(document.querySelector('.header'));
 document.addEventListener('pointerdown',function(e){
+  if(!e.target.closest('#rp-build-menu, .rp-build-chip'))reproCloseBuildMenu();
   if(currentView!=='reproduction')return;
   document.querySelectorAll('#view-reproduction .rp-menu[open]').forEach(function(menu){if(!menu.contains(e.target))menu.open=false;});
-  if(!e.target.closest('#rp-build-menu, .rp-build-chip'))reproCloseBuildMenu();
   if(!e.target.closest('#rp-explain-card'))reproCloseExplain(false);
 });
 function reproSetReader(open) {
@@ -3263,6 +3322,7 @@ function onReproClick(event) {
     event.preventDefault();
     var action = control.dataset.rpAction, value = control.dataset.value;
     var menu=control.closest('.rp-menu');if(menu)menu.open=false;
+    if(control.closest('#rp-explain-card')&&action==='file-open')reproCloseExplain(true);
     if(action==='task'){
       reproCloseExplain(true);
       if(!control.closest('.repro-plot')){reproFollowTask(value);return;}
@@ -3524,11 +3584,13 @@ function renderReproFile(host) {
     +'<header class="repro-detail-head"><h2 class="repro-detail-title" tabindex="-1">'+reproFileTypeTag(f.type)+escapeHtml(reproLeaf(f.logical))+'</h2><code class="repro-detail-name">'+escapeHtml(f.logical)+'</code></header>'
     +(route?'<p class="rp-file-context">'+route+'</p>':'')
     +'<div class="repro-detail-actions">'+(anchor?'':reproButton('Filter to dependencies','file-filter',f.logical))+'<a class="hc-btn"'+reproFileLinkAttrs(f.resolved,step?step.task:activePath)+'>Open file</a></div>'
+    +reproFileFreshnessHTML(f)
     +'<div class="repro-file-connections"></div>'
     +'<section class="repro-detail-section"><h3>Preview</h3><div class="repro-file-preview"><div class="file-peek-body"><p class="repro-hint">'+(window.STANDALONE?'No preview in the offline export.':'Loading…')+'</p></div></div></section>'
     +(f.members.length?'<section class="repro-detail-section"><h3>Declared files inside <span>'+f.members.length+'</span></h3>'+f.members.map(function(p){return '<div class="repro-related">'+reproButton(reproLeaf(p),'file-open',p,'Show '+p)+'</div>';}).join('')+'</section>':'')+'</article>';
   renderFileConnections(host.querySelector('.repro-file-connections'),f,anchor?anchor.direction:'both');
   if(window.STANDALONE)return;
+  reproFileEvidence(host,f);
   var card=host.querySelector('.repro-file-preview'),token=_filePeekToken,path=f.resolved;
   fetch(wtUrl('/api/file-peek?path='+encodeURIComponent(path))).then(function(resp){
     if(!resp.ok)throw new Error(resp.status===403?'Outside the project — no preview.':'Preview unavailable ('+resp.status+').');
@@ -3541,6 +3603,59 @@ function renderReproFile(host) {
       if(raw)raw.remove();
     }
   }).catch(function(e){if(card.isConnected)card.lastChild.firstChild.textContent=e.message;});
+}
+/* The file page's Freshness section, from the status payload: whether the file
+   changed since its readers last ran, whether its writer is out of date and why,
+   and the readers not fresh, each step with a Build menu. Past FILE_NEIGHBOR_CAP
+   readers it counts them instead, as the grouped neighborhood below does. The
+   recorded and current evidence comes from explain on a live server (reproFileEvidence). */
+function reproFileFreshnessHTML(f) {
+  var statuses=reproStatusIndex(_reproData),lines=[];
+  function chip(name){var s=(_reproData.graph.steps||[]).find(function(x){return x.name===name;});return s?reproChipHTML(reproStepTarget(s),'▶ Build','rp-build-chip-reader',name):'';}
+  function names(list){return list.map(reproStepLink).join(', ');}
+  var online=null;f.producers.concat(f.readers).forEach(function(n){((statuses[n]||{}).files||[]).forEach(function(r){if(r.node===f.logical&&r.online_only)online=r;});});
+  var changedFor=f.readers.filter(function(n){return ((statuses[n]||{}).changes||[]).some(function(c){return c.node===f.logical&&c.kind!=='output';});});
+  if(online)lines.push('Online-only here'+(online.size!=null?' ('+formatArtifactBytes(online.size)+')':'')+', so no step can check it on this machine.');
+  if(changedFor.length)lines.push('Changed since '+(changedFor.length>FILE_NEIGHBOR_CAP?changedFor.length+' of its readers':names(changedFor))+' last ran.');
+  else if(f.readers.length&&!online)lines.push('Unchanged since its readers last ran.');
+  var writers=f.producers.map(function(n){
+    var entry=statuses[n],ch=reproChannels(entry);
+    return '<div class="rp-fresh-step"><p>Written by '+reproStepLink(n)+', which is '+(ch.state==='fresh'?'up to date.':escapeHtml(ch.state)+':')+chip(n)+'</p>'+(ch.state==='fresh'?'':reproCausesHTML(entry,false,statuses))+'</div>';
+  }).join('');
+  if(!f.producers.length){
+    var external=(_reproData.graph.external_inputs||[]).find(function(e){return e.logical===f.logical;});
+    lines.push('No step writes it: it is an external input'+(external&&!external.exists&&!online?', and it is not on disk here.':'.'));
+  }
+  var stale=f.readers.filter(function(n){return reproStateOf(statuses[n])!=='fresh';});
+  var readers=!stale.length?'':stale.length>FILE_NEIGHBOR_CAP?'<p>'+stale.length+' of its '+f.readers.length+' readers are not fresh; find each under Read by below.</p>'
+    :'<h4>Readers not fresh <span>'+stale.length+'</span></h4><ul class="rp-fresh-readers">'+stale.map(function(n){
+      var ch=reproChannels(statuses[n]);
+      return '<li>'+reproStepLink(n)+' <span class="repro-step-state '+ch.cls+'"><span class="repro-glyph">'+ch.glyph+'</span> '+escapeHtml(ch.label)+'</span>'+chip(n)+'</li>';
+    }).join('')+'</ul>';
+  return '<section class="repro-detail-section repro-freshness"><h3>Freshness</h3>'+(lines.length?'<ul class="rp-causes">'+lines.map(function(l){return '<li>'+l+'</li>';}).join('')+'</ul>':'')
+    +writers+readers+(window.STANDALONE?'':'<div class="rp-fresh-evidence"><h4>Evidence</h4><p class="repro-hint">Loading…</p></div>')+'</section>';
+}
+/* Escaped *text* with each declared step name in it as a step link: explain's
+   source labels name lock entries by step. */
+function reproLinkStepNames(text){
+  var names=new Set((_reproData.graph.steps||[]).map(function(s){return s.name;}));
+  return String(text||'').split(/([A-Za-z0-9_.-]+)/).map(function(part,i){return i%2&&names.has(part)?reproStepLink(part):escapeHtml(part);}).join('');
+}
+/* A hash as the CLI prints it: the digest's first eight characters. */
+function reproShortHash(value){return value==null?'—':String(value).replace(/^(saved-input|dir):/,'').split(':')[0].slice(0,8);}
+/* Fill the Freshness section's evidence from explain: the current bytes and
+   their source, and each recorded hash that differs from them. */
+function reproFileEvidence(host, f) {
+  var box=host.querySelector('.rp-fresh-evidence');
+  reproExplainFetch(f.logical,false).then(function(result){
+    if(!box.isConnected||host.dataset.file!==f.logical)return;
+    var now=result.here?'Not hashed here: '+escapeHtml(result.here)+'.':result.current==null?'Not on disk here.'
+      :'Current bytes <code>'+escapeHtml(reproShortHash(result.current))+'</code> · '+reproLinkStepNames(result.current_evidence);
+    var rows=(result.rows||[]).map(function(row){
+      return '<li>'+reproStepLink(row.step)+' recorded <code>'+escapeHtml(reproShortHash(row.recorded))+'</code> as its '+escapeHtml({dependency:'input'}[row.kind]||row.kind)+'<div class="rp-explain-evidence">'+reproLinkStepNames(row.evidence)+'</div></li>';
+    }).join('');
+    box.innerHTML='<h4>Evidence</h4><p>'+now+'</p>'+(rows?'<ul class="rp-fresh-recorded">'+rows+'</ul>':result.current!=null?'<p class="repro-hint">Every recorded hash matches the current bytes.</p>':'');
+  }).catch(function(e){if(box.isConnected)box.innerHTML='<h4>Evidence</h4><p class="repro-hint">'+escapeHtml(e.message)+'</p>';});
 }
 function reproFileList(files, task) {
   if (!files.length) return '<p class="repro-hint">No files declared.</p>';
@@ -3833,12 +3948,13 @@ function renderReproDetail(name) {
   var entry=reproStatusIndex(_reproData)[name], state=reproStateOf(entry);
   var external={};(_reproData.graph.external_inputs||[]).filter(function(e){return (e.consumers||[]).indexOf(name)!==-1;}).forEach(function(e){external[e.logical]=e;});
   var online={};(entry&&entry.files||[]).forEach(function(f){if(f.online_only)online[f.node]=f;});
+  var changed=reproChangedFiles(entry);
   var inputs=(step.deps||[]).map(function(d){
     var origins=(step.dependency_origins&&step.dependency_origins[d.logical]||[]).map(function(o){return typeof o==='string'?o:({declared:'Declared input',script:'Script',include:'Included source',environment:'Environment'}[o.kind]||o.kind)+(o.via?' via '+o.via:'');});
     if(external[d.logical])origins.push(online[d.logical]?'External input':external[d.logical].exists?'External input · available':'External input · missing');
-    return {path:d,note:origins.join(' · '),online:online[d.logical]};
+    return {path:d,note:origins.join(' · '),online:online[d.logical],change:changed[d.logical]};
   });
-  var outs=(step.outs||[]).map(function(o){return {path:o.path,note:o.sidecar?'Freshness checked via '+o.sidecar.logical:'',online:online[o.path.logical]};});
+  var outs=(step.outs||[]).map(function(o){return {path:o.path,note:o.sidecar?'Freshness checked via '+o.sidecar.logical:'',online:online[o.path.logical],change:changed[o.path.logical]};});
   var focused=_fileOverview&&_fileOverview.focus;
   if(focused&&!reproFiles()[focused])focused='';
   if(focused){
@@ -3850,8 +3966,8 @@ function renderReproDetail(name) {
   var index=reproFiles();
   function rows(list,side){return '<div class="repro-file-rows">'+list.map(function(i){i.selected=focused&&relatedFile(i.path.logical);return reproPortHTML(index[i.path.logical],side,false,i);}).join('')+'</div>';}
   var evidence='',ch=reproChannels(entry),own='';
-  if(ch.own!==state)own='<p class="repro-own-line"><strong>Own evidence: '+escapeHtml(ch.own)+'</strong>'+(ch.own==='unverified'?' — '+escapeHtml(entry.local_reason||''):'')
-    +(ch.own==='unverified'?'. A build runs it only if a producer\'s rerun changes its inputs, and then needs its online-only files here.':'. A build reruns it only if a producer\'s rerun changes its inputs.')+(entry.origin?' Staleness starts at '+reproButton(entry.origin,'related',entry.origin)+'.':'')+'</p>';
+  if(ch.own!==state)own='<p class="repro-own-line"><strong>Own evidence: '+escapeHtml(ch.own)+'</strong>'
+    +(ch.own==='unverified'?'. A build runs it only if a producer\'s rerun changes its inputs, and then needs its online-only files here.':'. A build reruns it only if a producer\'s rerun changes its inputs.')+'</p>';
   if(entry&&entry.boundary_inputs&&entry.boundary_inputs.length)evidence+='<h4>Saved inputs</h4>'+reproFileList(entry.boundary_inputs.map(function(b){return {logical:b.logical,resolved:b.resolved,note:b.provenance+' · '+b.producer};}),step.task);
   if(entry&&entry.acceptance)evidence+='<h4>Reviewed reuse</h4><p>'+escapeHtml(entry.acceptance.reason||'Reviewed unchanged output')+'</p>';
   if(entry&&entry.last_run)evidence+='<p>Last run: '+escapeHtml(new Date(entry.last_run*1000).toLocaleString())+(entry.duration!=null?' · '+reproDuration(entry.duration):'')+'</p>';
@@ -3865,12 +3981,12 @@ function renderReproDetail(name) {
   host.innerHTML='<article class="repro-detail"><div class="repro-detail-context"><span>'+(step.kind==='check'?'Check step':'Build step')+'</span></div>'
     +'<header class="repro-detail-head"><h2 class="repro-detail-title" tabindex="-1">'+escapeHtml(title)+'</h2><code class="repro-detail-name">'+escapeHtml(name)+'</code></header>'
     +(focused?'<p class="rp-file-context">'+(focusFile.producers.includes(name)?'Writes':'Reads')+' '+reproButton(focused,'back-to-file')+'</p>':'')
-    +'<div class="repro-status-line"><span class="repro-step-state '+ch.cls+'"><span class="repro-glyph">'+ch.glyph+'</span> '+escapeHtml(ch.label)+'</span><span>'+escapeHtml(entry?entry.reason:'Runner state unavailable')+'</span></div>'+own
+    +'<div class="repro-status-line"><span class="repro-step-state '+ch.cls+'"><span class="repro-glyph">'+ch.glyph+'</span> '+escapeHtml(ch.label)+'</span>'+reproCausesHTML(entry)+'</div>'+own
     +'<div class="repro-detail-actions">'+reproButton('View declaration','declaration')+(focused?reproButton('Explore downstream','file-downstream',name):reproButton('Filter to dependencies','lineage-step',name))+'</div>'
     +'<section class="repro-detail-section"><div class="repro-section-head"><h3>Command</h3>'+reproButton('Copy command','copy-command')+'</div><p class="repro-hint">Run from the project directory.</p><pre class="repro-command"><code class="hljs language-bash">'+code+'</code></pre><span class="repro-copy-status" role="status"></span>'
     +(declared!==command?reproDisclosure('declared','Declared command','<pre class="repro-command"><code>'+escapeHtml(declared)+'</code></pre>',opened.has('declared')):'')+'</section>'
     +'<section class="repro-detail-section"><h3>Outputs <span>'+outs.length+'</span></h3>'+reproOnlineSummary(outs)+(outs.length?rows(outs.slice(0,3),'out'):'<p class="repro-hint">No files declared.</p>')+(outs.length>3?reproDisclosure('outputs','Show '+(outs.length-3)+' more outputs',rows(outs.slice(3),'out'),opened.has('outputs')):'')+'</section>'
-    +reproDisclosure('inputs','Inputs <span>'+inputs.length+'</span>'+(inputs.some(function(i){return i.online;})?' <span class="repro-cloud-tag">'+REPRO_CLOUD_HTML+' online-only</span>':''),reproOnlineSummary(inputs)+(inputs.length?rows(inputs,'in'):'<p class="repro-hint">No files declared.</p>'),opened.has('inputs')||(!same&&inputs.some(function(i){return i.online||(focused&&relatedFile(i.path.logical));})))
+    +reproDisclosure('inputs','Inputs <span>'+inputs.length+'</span>'+(inputs.some(function(i){return i.online;})?' <span class="repro-cloud-tag">'+REPRO_CLOUD_HTML+' online-only</span>':''),reproOnlineSummary(inputs)+(inputs.length?rows(inputs,'in'):'<p class="repro-hint">No files declared.</p>'),opened.has('inputs')||(!same&&inputs.some(function(i){return i.online||i.change||(focused&&relatedFile(i.path.logical));})))
     +(Object.keys(step.params||{}).length?reproDisclosure('params','Parameters','<dl class="repro-params">'+Object.keys(step.params).map(function(key){return reproDetailRow(escapeHtml(key),'<code>'+escapeHtml(JSON.stringify(step.params[key]))+'</code>');}).join('')+'</dl>',opened.has('params')):'')
     +(evidence?reproDisclosure('evidence','Run & evidence',evidence,opened.has('evidence')||(state==='failed'&&(!same||previousState!=='failed'))):'')+'</article>';
 }
@@ -3974,10 +4090,10 @@ function reproGatedFiles(run) {
   return Object.keys(gated).sort().map(function(node) { return gated[node]; });
 }
 
-/* Place a floating panel in the graph stage below its anchor, or above when it
-   would overflow, kept inside the stage. */
+/* Place a floating panel in the graph stage, or the viewport when *stage* is
+   null, below its anchor, or above when it would overflow, kept inside. */
 function reproPlaceFloat(panel, anchor, stage) {
-  var a = anchor.getBoundingClientRect(), s = stage.getBoundingClientRect();
+  var a = anchor.getBoundingClientRect(), s = stage ? stage.getBoundingClientRect() : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
   var left = Math.min(Math.max(8, a.left - s.left), Math.max(8, s.width - panel.offsetWidth - 8));
   var top = a.bottom - s.top + 5;
   if (top + panel.offsetHeight > s.height - 8 && a.top - s.top - panel.offsetHeight - 5 >= 8) top = a.top - s.top - panel.offsetHeight - 5;
@@ -3994,14 +4110,14 @@ function reproOpenBuildMenu(chip) {
   if (open && open.dataset.target === chip.dataset.value) { reproCloseBuildMenu(true); return; }
   reproCloseFloats(false);
   var stage = chip.closest('#view-reproduction') && chip.closest('#view-reproduction').querySelector('.repro-stage');
-  if (!stage || !_reproData) return;
+  if (!_reproData) return;
   var target = chip.dataset.value, hash = target.indexOf('#'), busy = _reproBuild.running;
   var title = hash >= 0 ? target.slice(hash + 1) : reproTaskTitle(target === '.' ? '' : target);
   var noun = hash >= 0 ? 'step' : 'task';
   var items = [['', 'Build with producers'], ['only', 'Build only this ' + noun], ['force', 'Force rebuild this ' + noun]];
   var menu = document.createElement('div');
   menu.id = 'rp-build-menu';
-  menu.className = 'rp-menu-body rp-float';
+  menu.className = 'rp-menu-body rp-float' + (stage ? '' : ' rp-float-fixed');
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', 'Build ' + title);
   menu.dataset.target = target;
@@ -4013,8 +4129,10 @@ function reproOpenBuildMenu(chip) {
   menu.onkeydown = function(e) {
     var items = Array.from(menu.querySelectorAll('button:not([disabled])')), at = items.indexOf(document.activeElement);
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (items.length) items[(at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus(); }
+    else if (e.key === 'Escape' && !stage) { e.stopPropagation(); reproCloseBuildMenu(true); }
   };
-  stage.appendChild(menu);
+  /* Outside the graph (the reader's Freshness section) the menu floats over the page. */
+  if (stage) stage.appendChild(menu); else { menu.onclick = onReproClick; document.body.appendChild(menu); }
   chip.setAttribute('aria-expanded', 'true');
   reproPlaceFloat(menu, chip, stage);
   var first = menu.querySelector('button:not([disabled])');
@@ -4098,7 +4216,7 @@ function reproPaintBuild() {
     node.classList.toggle('is-running', reproIsRunning(name, entry));
     if (state) state.textContent = state.dataset.base + reproNodeMeta(name, entry);
   });
-  container.querySelectorAll('.rp-build-chip').forEach(function(chip) {
+  document.querySelectorAll('.rp-build-chip').forEach(function(chip) {
     var building = _reproBuild.running && job && job.alive && job.target === chip.dataset.value;
     chip.classList.toggle('is-building', building);
     if (!chip.classList.contains('rp-build-chip-step')) chip.textContent = building ? 'Building…' : chip.dataset.label;
@@ -4186,8 +4304,8 @@ function reproCloseExplain(force) {
   if (card) card.remove();
 }
 function reproExplainRow(row, withStep, pinned) {
-  return '<li><code>' + escapeHtml(row.node) + '</code> <span class="repro-hint">' + escapeHtml(row.kind) + (withStep ? ' · ' + escapeHtml(row.step) : '') + '</span>'
-    + (row.evidence ? '<div class="rp-explain-evidence">' + escapeHtml(row.evidence) + '</div>' : '')
+  return '<li>' + (row.kind === 'spec' ? '<code>' + escapeHtml(row.node) + '</code>' : reproFileLink(row.node)) + ' <span class="repro-hint">' + escapeHtml(row.kind) + '</span>' + (withStep ? ' · ' + reproStepLink(row.step) : '')
+    + (row.evidence ? '<div class="rp-explain-evidence">' + reproLinkStepNames(row.evidence) + '</div>' : '')
     + (pinned && row.diff ? '<pre class="repro-log">' + escapeHtml(row.diff) + '</pre>' : pinned && row.diffstat ? '<div class="repro-hint">' + escapeHtml(row.diffstat) + '</div>' : '') + '</li>';
 }
 function reproRenderExplain(card, result) {
@@ -4195,7 +4313,7 @@ function reproRenderExplain(card, result) {
   if (hash >= 0) {
     var entry = statuses[target.slice(hash + 1)], ch = reproChannels(entry);
     head = '<p class="rp-float-head"><span class="repro-step-state ' + ch.cls + '"><span class="repro-glyph">' + ch.glyph + '</span> ' + escapeHtml(ch.label) + '</span> '
-      + escapeHtml(target.slice(hash + 1)) + '</p><p class="rp-explain-reason">' + escapeHtml(entry ? entry.reason : '') + '</p>';
+      + escapeHtml(target.slice(hash + 1)) + '</p><div class="rp-explain-reason">' + reproCausesHTML(entry, pinned, statuses) + '</div>';
   } else {
     var path = target === '.' ? '' : target, steps = (_reproData.graph.steps || []).filter(function(s) { return reproWithin(s.task, path); });
     var stale = steps.filter(function(s) { return reproStateOf(statuses[s.name]) !== 'fresh'; });
@@ -4209,9 +4327,9 @@ function reproRenderExplain(card, result) {
       return '<section><h4>' + escapeHtml(group.hint || group.cause) + '</h4><ul>' + (pinned?group.rows:group.rows.slice(0,1)).map(function(row) { return reproExplainRow(row, hash < 0, pinned); }).join('') + '</ul></section>';
     }).join('');
     var bare = (result.steps || []).filter(function(s) { return s.status !== 'fresh' && (!s.rows.length || s.status === 'failed'); });
-    if (hash < 0 && bare.length) body += '<section><h4>Status (no hash to resolve)</h4><ul>' + (pinned?bare:bare.slice(0,1)).map(function(s) { return '<li><code>' + escapeHtml(s.name) + '</code> <span class="repro-hint">' + escapeHtml(s.status + ' · ' + s.reason) + '</span></li>'; }).join('') + '</ul></section>';
+    if (hash < 0 && bare.length) body += '<section><h4>Status (no hash to resolve)</h4><ul>' + (pinned?bare:bare.slice(0,1)).map(function(s) { return '<li>' + reproStepLink(s.name) + ' <span class="repro-hint">' + escapeHtml(s.status) + '</span>' + reproCausesHTML(s, pinned, statuses) + '</li>'; }).join('') + '</ul></section>';
     if (result.errors && result.errors.length) body += '<section><h4>Graph errors · build refuses these steps</h4><ul>' + (pinned?result.errors:result.errors.slice(0,1)).map(function(f) { return '<li>' + escapeHtml(f.message) + '</li>'; }).join('') + '</ul></section>';
-    if (!body) body = '<p class="repro-hint">No changed file to trace; the reason above is the whole story.</p>';
+    if (!body) body = '<p class="repro-hint">No changed file to trace; the causes above are the whole story.</p>';
   }
   if(pinned||result&&!result.error)body += '<div class="rp-explain-actions">' + (pinned ? reproButton('Close', 'explain-close') : reproButton('Show details', 'explain-pin')) + '</div>';
   card.innerHTML = head + '<div class="rp-explain-body">' + body + '</div>';
@@ -4267,7 +4385,7 @@ function renderReproStepTable(renderedMd, taskPath) {
         + (s.kind === 'check' ? ' <span class="repro-check-tag">✓</span>' : '') + '</td>'
         + '<td><span class="repro-step-state ' + ch.cls + '"><span class="repro-glyph">'
         + ch.glyph + '</span>' + escapeHtml(ch.label) + '</span></td>'
-        + '<td>' + escapeHtml(entry ? entry.reason : 'runner state unavailable') + '</td>'
+        + '<td>' + reproCausesHTML(entry, false, byName) + '</td>'
         + '<td class="repro-outs">' + (outs || '—') + '</td></tr>';
     }).join('');
     var old = renderedMd.querySelector(':scope > .repro-steps');

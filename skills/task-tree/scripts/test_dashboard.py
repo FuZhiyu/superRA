@@ -7098,7 +7098,10 @@ class TestReproBuildRoutes:
         assert task.status_code == 200 and task.json()["kind"] == "task"
         assert [s["name"] for s in task.json()["steps"]] == ["merge-panel"]
         assert step.status_code == 200 and step.json()["steps"][0]["status"] == "missing"
-        assert path.status_code == 400 and unknown.status_code == 400
+        assert path.status_code == 200 and path.json()["kind"] == "path"
+        assert path.json()["consumers"] == ["01-ingest#fetch-crsp"] and path.json()["producer"] is None
+        assert path.json()["current_evidence"]
+        assert unknown.status_code == 400
         assert not (plan.parent / ".superra-repro").exists()
 
 

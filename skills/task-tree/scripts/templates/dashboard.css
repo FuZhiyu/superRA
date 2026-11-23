@@ -1738,6 +1738,23 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .repro-online-summary .repro-glyph { color: var(--rp-unverified-t); }
 .repro-files .repro-cloud-tag, .repro-node-name .repro-cloud-tag { margin-left: 8px; }
 
+/* Causes: linked sentences wherever a step's reason shows (reproCausesHTML). */
+.rp-causes { margin: 0; padding-left: 16px; color: var(--text-mid); overflow-wrap: anywhere; }
+.rp-causes li { margin: 2px 0; }
+.rp-causes:has(> li:only-child) { padding-left: 0; list-style: none; }
+.repro-status-line .rp-causes { flex: 1 1 240px; }
+.rp-causes .hc-btn, .rp-fresh-step .hc-btn, .rp-fresh-readers .hc-btn, .rp-fresh-recorded .hc-btn { height: auto; padding: 0 5px; font-family: var(--font-mono); font-size: inherit; vertical-align: baseline; }
+.rp-causes-more summary { cursor: pointer; color: var(--text-mute); font-size: var(--fs-meta); }
+.rp-change-tag { display: inline-block; padding: 0 5px; border-radius: 3px; background: var(--rp-stale); color: var(--rp-stale-t); font-size: var(--fs-micro); font-weight: 600; }
+.rp-port-row.is-changed .rp-port-name { font-weight: 600; }
+.repro-freshness { font-size: var(--fs-meta); }
+.repro-freshness .rp-causes { margin-bottom: 8px; }
+.rp-fresh-step p { margin: 6px 0 2px; }
+.rp-fresh-readers, .rp-fresh-recorded { margin: 0 0 8px; padding-left: 16px; }
+.rp-fresh-readers li, .rp-fresh-recorded li { margin: 3px 0; overflow-wrap: anywhere; }
+.rp-fresh-evidence h4 { margin-top: 10px; }
+.rp-build-chip.rp-build-chip-reader { opacity: 1; margin-left: 6px; vertical-align: baseline; }
+
 /* Steps and task prose occupy the same reader, with the task breadcrumb retained. */
 .step-reading #active-node { display:none; }
 #task-preview:has(#repro-detail[data-file]) :is(#crumbs,#selection-filter-notice) { display:none; }
@@ -2408,6 +2425,7 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 @keyframes rp-running { 50% { box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .repro-node.is-running { animation:none;outline:2px dashed var(--accent);outline-offset:1px; } }
 .rp-float { position:absolute;top:auto;right:auto;z-index:7;width:300px;max-width:calc(100% - 16px); }
+.rp-float.rp-float-fixed { position:fixed;z-index:60; }
 .rp-menu-body .rp-float-head { margin:4px 8px 6px;font:600 var(--fs-meta)/1.4 var(--font-text);color:var(--text); }
 .rp-menu-body > .rp-build-item { display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:6px 8px; }
 .rp-build-item code { font:var(--fs-micro) var(--font-mono);color:var(--text-mid);overflow-wrap:anywhere; }

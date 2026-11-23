@@ -1881,7 +1881,8 @@ class TestFileTracingBrowser:
             assert first_groups == ["out|consumer-1", "out|consumer-2", "out|01-build",
                                     "out|consumer-0", "out|consumer-3", "out|consumer-4"]
             assert page.locator('.fn-out .fn-step:visible').count() == 0
-            assert page.locator('#repro-detail [data-rp-action="related"]').count() == 0
+            assert page.locator('#repro-detail .repro-file-connections [data-rp-action="related"]').count() == 0
+            assert page.locator('#repro-detail .repro-freshness').inner_text().count("40 of its 40 readers are not fresh") == 1
             search = page.get_by_role("searchbox", name="Find a connected step or task")
             search.fill("Consumer 9")
             assert page.locator('.fn-step:visible code').all_text_contents() == [f"read-9-{j}" for j in range(4)]
@@ -2072,8 +2073,8 @@ class TestFileTracingBrowser:
                 assert page.locator('.wf-chip.is-lineage').count() == 0
                 assert page.locator('.wf-chip').count() == 1
                 headings = page.locator('.repro-file-detail h2, .repro-file-detail h3').all_inner_texts()
-                assert headings[0] == 'table.tex' and headings[1].startswith('Written by')
-                assert headings[2].startswith('Read by') and headings[3] == 'Preview'
+                assert headings[:2] == ['table.tex', 'Freshness'] and headings[2].startswith('Written by')
+                assert headings[3].startswith('Read by') and headings[4] == 'Preview'
                 page.locator('.repro-canvas').click(position={'x': 2, 'y': 2})
                 assert page.locator('.rp-wire.is-file-lit').count() == 1
                 page.reload()

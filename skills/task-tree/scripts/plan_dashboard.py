@@ -2299,7 +2299,7 @@ async def repro_build_stop(request: Request):
 
 
 def _repro_explain_sync(state: WorktreeState, target: str, diff: bool = False) -> dict:
-    from _repro_provenance import explain, resolve_target, target_ref
+    from _repro_provenance import explain, label, resolve_target, target_ref
     from _repro_state import HashCache
     project_root = Path(state.project_root)
     graph = _repro_graph(state)
@@ -2309,8 +2309,9 @@ def _repro_explain_sync(state: WorktreeState, target: str, diff: bool = False) -
     except ReproStateError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     if kind == "path":
-        raise HTTPException(status_code=400, detail="Explain takes a task or step")
-    names = [value] if kind == "step" else value[1]
+        names = [s.name for s in ([value["producer"]] if value["producer"] else []) + value["consumers"]]
+    else:
+        names = [value] if kind == "step" else value[1]
     cache = HashCache(paths.cache_file)
     try:
         report = compute_status(graph, paths, targets=[target_ref(graph.step(n)) for n in names],
@@ -2319,12 +2320,14 @@ def _repro_explain_sync(state: WorktreeState, target: str, diff: bool = False) -
     except ReproStateError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     cache.flush()
+    if kind == "path":
+        result["current_evidence"] = label(result["current_sources"])
     return result
 
 
 @app.get("/api/repro/explain")
 async def repro_explain(request: Request, target: str, diff: bool = False):
-    """`superra repro explain <target> --json [--diff]` for a task or step: why it is not fresh."""
+    """`superra repro explain <target> --json [--diff]` for a task, step, or declared file: why it is not fresh."""
     state = await resolve_worktree(request)
     if state.root_task is None:
         raise HTTPException(status_code=500, detail="Task tree not initialized")

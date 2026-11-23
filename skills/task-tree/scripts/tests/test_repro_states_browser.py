@@ -185,9 +185,11 @@ def test_panel_names_the_own_evidence_the_origin_and_each_online_only_file(brows
     page = open_view(browser, states, '02-panel-model', layout='tree', selected='vendor-join')
     page.wait_for_selector('#repro-detail .repro-own-line')
     own = page.locator('#repro-detail .repro-own-line')
-    assert own.inner_text().startswith('Own evidence: unverified — dependency Data/vendor.csv is online-only here. '
-                                       "A build runs it only if a producer's rerun changes its inputs, and then needs its online-only files here.")
-    assert own.locator('[data-rp-action=related]').inner_text() == 'clean'
+    assert own.inner_text() == ("Own evidence: unverified. A build runs it only if a producer's rerun changes its inputs, "
+                                'and then needs its online-only files here.')
+    causes = page.locator('#repro-detail .repro-status-line .rp-causes li').all_inner_texts()
+    assert [' '.join(c.split()) for c in causes] == ['Stale because upstream step clean is stale.', 'Data/vendor.csv is online-only here (2.3 MiB).']
+    assert page.locator('#repro-detail .repro-status-line [data-rp-action=related]').inner_text() == 'clean'
     summary = page.locator('#repro-detail .repro-online-summary').inner_text()
     assert '1 file online-only here (2.3 MiB).' in summary
     online = page.locator('#repro-detail .rp-port-row.is-online-only')
