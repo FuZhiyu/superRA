@@ -8,6 +8,7 @@ online-only input, and an accepted step. Online-only files are simulated as in
 test_repro_states_browser.py.
 """
 import json
+import os
 import socket
 import sys
 import threading
@@ -21,7 +22,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _repro_state
 import repro_run
-from test_repro_states_browser import simulate_online_only
 from test_dag_workspace_browser import UNLINKED_NAMES
 
 pytest.importorskip('playwright.sync_api')
@@ -42,8 +42,18 @@ TASKS = {
     '03-archive': ('Archive the tables', [
         {'name': 'tables', 'cmd': 'cp Data/notes.csv out/tables.txt', 'deps': ['Data/notes.csv'], 'outs': ['out/tables.txt']},
         {'name': 'summary', 'cmd': 'wc -l Data/codebook.csv > out/summary.txt', 'deps': ['Data/codebook.csv'], 'outs': ['out/summary.txt']},
+        {'name': 'appendix', 'cmd': 'cp Data/notes.csv out/appendix.txt', 'deps': ['Data/notes.csv'], 'outs': ['out/appendix.txt']},
+    ]),
+    '04-wide': ('Read the survey widely', [
+        {'name': f'wide-{i}', 'cmd': f'cp Data/survey.csv out/wide-{i}.txt', 'deps': ['Data/survey.csv'], 'outs': [f'out/wide-{i}.txt']}
+        for i in range(1, 9)
+    ]),
+    '05-cloud': ('Count the archive', [
+        {'name': 'archive-rows', 'cmd': 'wc -l Data/archive.csv > out/archive-rows.txt', 'deps': ['Data/archive.csv'], 'outs': ['out/archive-rows.txt']},
     ]),
 }
+NEVER_BUILT = 'appendix'
+DATALESS = ('Data/vendor.csv', 'Data/archive.csv')  # vendor.csv is unhashed here; archive.csv keeps its cached hash
 ACCEPT_REASON = 'Relabelled codebook leaves the row count unchanged'
 SENTENCES = {
     'clean': ['Data/survey.csv changed since this step last ran.'],
@@ -52,6 +62,17 @@ SENTENCES = {
     'vendor-join': ['Stale because upstream step clean is stale.', 'Data/vendor.csv is online-only here (2.3 MiB).'],
     'tables': ['Output out/tables.txt is missing.'],
     'summary': [f'Accepted after review, without a rerun: {ACCEPT_REASON}.'],
+    'appendix': ['Never built.'],
+    'archive-rows': ['Up to date.'],
+}
+WIDE = ', '.join(['clean'] + [f'wide-{i}' for i in range(1, 6)]) + ' and 3 more'
+EXTERNAL = 'No step writes it: it is an external input.'
+FRESHNESS = {  # what Freshness says of each input, from each reader's own evidence
+    'Data/survey.csv': [f'Changed since {WIDE} last ran.', EXTERNAL],
+    'Data/codebook.csv': ['Changed since summary last ran; accepted after review, without a rerun.', EXTERNAL],
+    'Data/notes.csv': ['Not compared by tables, whose output is missing.', 'Not yet read: appendix has never run.', EXTERNAL],
+    'Data/vendor.csv': ['Online-only here (2.3 MiB), so vendor-join cannot check it on this machine.', EXTERNAL],
+    'Data/archive.csv': ['Unchanged since archive-rows last ran.', EXTERNAL],
 }
 LINKS = {  # what each step's sentences link: (action, value)
     'clean': [('file-open', 'Data/survey.csv')],
@@ -77,19 +98,31 @@ def build_fixture(base: Path) -> Path:
     (base / 'Data/notes.csv').write_text('note\nfirst\n')
     (base / 'Data/codebook.csv').write_text('var,label\ny,outcome\n')
     (base / 'Data/vendor.csv').write_bytes(b'v\n' * 1_200_000)
+    (base / 'Data/archive.csv').write_text('row\n1\n2\n')
 
     def run(*args):
         try:
             repro_run.main(['--plan-root', str(root), *args])
         except SystemExit as exc:
             assert not exc.code, args
-    run('build', '.')
+    run('build', '--only', *[f'{t}#{s["name"]}' for t, (_, steps) in TASKS.items() for s in steps if s['name'] != NEVER_BUILT])
     (base / 'Data/survey.csv').write_text('id,y\n1,3\n')        # clean: a changed input; merge, report: upstream
     (base / 'out/tables.txt').unlink()                         # tables: a missing output
     (base / 'Data/codebook.csv').write_text('var,label\ny,the outcome\n')
     run('accept', '03-archive#summary', '--reason', ACCEPT_REASON)  # summary: accepted
     _repro_state.runner_paths(base).cache_file.unlink(missing_ok=True)
+    try:  # cache archive.csv's hash, so it stays checkable once online-only
+        repro_run.main(['--plan-root', str(root), 'status', '05-cloud#archive-rows'])
+    except SystemExit:
+        pass
     return root
+
+
+def simulate_dataless(base: Path, patch) -> None:
+    """Make the DATALESS files read as `SF_DATALESS` in this process."""
+    stats = [os.stat(base / p) for p in DATALESS]
+    dataless = {(s.st_dev, s.st_ino) for s in stats}
+    patch.setattr(_repro_state, 'file_flags', lambda st: _repro_state.SF_DATALESS if (st.st_dev, st.st_ino) in dataless else 0)
 
 
 @pytest.fixture(scope='module')
@@ -109,7 +142,7 @@ def site(tmp_path_factory):
     base = tmp_path_factory.mktemp('readable-staleness')
     root = build_fixture(base)
     patch = pytest.MonkeyPatch()
-    simulate_online_only(base, patch)
+    simulate_dataless(base, patch)
     patch.setattr(dashboard, 'DOC_MODE', False)
     previous = dashboard.PLAN_ROOT
     dashboard.PLAN_ROOT = root
@@ -222,7 +255,7 @@ def test_reason_file_freshness_writer_loop_and_back(browser, site, layout):
     page.locator('#repro-detail .repro-status-line [data-value="Data/survey.csv"]').click()
     at_file(page, 'Data/survey.csv')
     fresh = page.locator('#repro-detail .repro-freshness')
-    assert causes(fresh) == ['Changed since clean last ran.', 'No step writes it: it is an external input.']
+    assert causes(fresh) == FRESHNESS['Data/survey.csv']
     assert fresh.locator('.rp-fresh-readers li').all_inner_texts()[0].split()[0] == 'clean'
     fresh.locator('.rp-causes [data-rp-action=related][data-value=clean]').click()
     at_step(page, 'clean')
@@ -245,6 +278,35 @@ def test_reason_file_freshness_writer_loop_and_back(browser, site, layout):
     page.close()
 
 
+def test_freshness_reads_each_readers_own_evidence(browser, site):
+    page = open_page(browser, site['url'], '01-clean')
+    for path, expected in FRESHNESS.items():
+        page.evaluate("p => inspectFile(p, true)", path)
+        at_file(page, path)
+        assert causes(page.locator('#repro-detail .repro-freshness')) == expected, path
+    page.close()
+
+
+def test_freshness_lists_many_stale_readers_with_build_menus(browser, site):
+    page = open_page(browser, site['url'], '01-clean', file='Data/survey.csv')
+    at_file(page, 'Data/survey.csv')
+    fresh = page.locator('#repro-detail .repro-freshness')
+    assert fresh.locator('h4').first.inner_text().split() == ['Readers', 'not', 'fresh', '9']
+    shown = fresh.locator(':scope > .rp-fresh-readers > li')
+    assert [li.split()[0] for li in shown.all_inner_texts()] == ['clean'] + [f'wide-{i}' for i in range(1, 6)]
+    assert shown.locator('.rp-build-chip-reader').count() == 6
+    more = fresh.locator('.rp-causes-more')
+    assert more.locator('summary').inner_text() == '3 more'
+    more.locator('summary').click()
+    rest = more.locator('li')
+    assert [li.split()[0] for li in rest.all_inner_texts()] == ['wide-6', 'wide-7', 'wide-8']
+    assert rest.locator('.rp-build-chip-reader').evaluate_all('els => els.map(e => e.dataset.value)') == [
+        '04-wide#wide-6', '04-wide#wide-7', '04-wide#wide-8']
+    rest.locator('[data-rp-action=related][data-value="wide-8"]').click()
+    at_step(page, 'wide-8')
+    page.close()
+
+
 def test_freshness_build_menu_and_explain_evidence(browser, site):
     page = open_page(browser, site['url'], '01-clean', file='Data/survey.csv')
     at_file(page, 'Data/survey.csv')
@@ -253,7 +315,7 @@ def test_freshness_build_menu_and_explain_evidence(browser, site):
     assert evidence.locator('p').first.inner_text().startswith('Current bytes ')
     row = ' '.join(evidence.locator('.rp-fresh-recorded li').first.inner_text().split())
     assert row.startswith('clean recorded ') and 'as its input' in row
-    chip = page.locator('#repro-detail .rp-fresh-readers .rp-build-chip-reader')
+    chip = page.locator('#repro-detail .rp-fresh-readers .rp-build-chip-reader').first
     assert chip.get_attribute('data-value') == '01-clean#clean'
     chip.click()
     menu = page.locator('#rp-build-menu')
@@ -275,6 +337,6 @@ def test_standalone_export_shows_sentences_without_evidence(browser, site, tmp_p
     page = browser.new_page(viewport={'width': 1440, 'height': 900})
     page.goto(export.as_uri() + '#/01-clean?repro=' + quote(json.dumps({'layout': 'tree', 'file': 'Data/survey.csv'})))
     at_file(page, 'Data/survey.csv')
-    assert causes(page.locator('#repro-detail .repro-freshness'))[0] == 'Changed since clean last ran.'
+    assert causes(page.locator('#repro-detail .repro-freshness')) == FRESHNESS['Data/survey.csv']
     assert page.locator('#repro-detail .rp-fresh-evidence, #repro-detail .rp-build-chip').count() == 0
     page.close()

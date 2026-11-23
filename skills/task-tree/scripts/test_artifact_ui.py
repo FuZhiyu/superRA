@@ -1882,7 +1882,9 @@ class TestFileTracingBrowser:
                                     "out|consumer-0", "out|consumer-3", "out|consumer-4"]
             assert page.locator('.fn-out .fn-step:visible').count() == 0
             assert page.locator('#repro-detail .repro-file-connections [data-rp-action="related"]').count() == 0
-            assert page.locator('#repro-detail .repro-freshness').inner_text().count("40 of its 40 readers are not fresh") == 1
+            fresh = page.locator('#repro-detail .repro-freshness')
+            assert fresh.locator(':scope > .rp-fresh-readers [data-rp-action="related"]').count() == 6
+            assert fresh.locator('.rp-causes-more summary').inner_text() == "34 more"
             search = page.get_by_role("searchbox", name="Find a connected step or task")
             search.fill("Consumer 9")
             assert page.locator('.fn-step:visible code').all_text_contents() == [f"read-9-{j}" for j in range(4)]

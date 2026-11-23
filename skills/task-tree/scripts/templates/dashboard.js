@@ -3604,34 +3604,58 @@ function renderReproFile(host) {
     }
   }).catch(function(e){if(card.isConnected)card.lastChild.firstChild.textContent=e.message;});
 }
-/* The file page's Freshness section, from the status payload: whether the file
-   changed since its readers last ran, whether its writer is out of date and why,
-   and the readers not fresh, each step with a Build menu. Past FILE_NEIGHBOR_CAP
-   readers it counts them instead, as the grouped neighborhood below does. The
-   recorded and current evidence comes from explain on a live server (reproFileEvidence). */
+/* The steps that read or write *f*, grouped by what each one's status entry says
+   about the file: its own `files` row (`outcome`) and `changes`. A step that did
+   not compare the file (never run, or stopped at a missing output) says nothing
+   about its bytes. `unknown` also takes the writer, and keeps one row for its size. */
+function reproFileReaderGroups(f, statuses) {
+  var groups={unknown:[],changed:[],accepted:[],missing:[],added:[],unbaselined:[],blocked:[],never:[],unchanged:[]};
+  f.producers.concat(f.readers).forEach(function(n,i){
+    var entry=statuses[n];if(!entry)return;
+    var writer=i<f.producers.length,row=(entry.files||[]).find(function(r){return r.node===f.logical&&r.role===(writer?'output':'dependency');});
+    var change=(entry.changes||[]).find(function(c){return c.node===f.logical&&c.kind!=='output';});
+    if(row&&row.outcome==='unknown'){if(groups.unknown.indexOf(n)<0)groups.unknown.push(n);groups.unknown.row=row;return;}
+    if(writer)return;
+    var own=entry.local_status||entry.status,outcome=row&&row.outcome;
+    var key=change&&change.change==='added'?'added':change&&change.change==='unbaselined'?'unbaselined'
+      :outcome==='changed'||change&&change.change==='changed'?(entry.acceptance?'accepted':'changed'):outcome==='absent'||change&&change.change==='missing'?'missing'
+      :outcome==='matches'?'unchanged':own==='missing'&&!(entry.changes||[]).length?'never'
+      :(entry.changes||[]).some(function(c){return c.kind==='output'&&c.change==='missing';})?'blocked':'';
+    if(key&&groups[key].indexOf(n)<0)groups[key].push(n);
+  });
+  return groups;
+}
+/* The file page's Freshness section, from the status payload: what each reader's
+   evidence says about the file, whether its writer is out of date and why, and
+   the readers not fresh, each step with a Build menu, past FILE_NEIGHBOR_CAP
+   behind a disclosure. The recorded and current evidence comes from explain on
+   a live server (reproFileEvidence). */
 function reproFileFreshnessHTML(f) {
   var statuses=reproStatusIndex(_reproData),lines=[];
   function chip(name){var s=(_reproData.graph.steps||[]).find(function(x){return x.name===name;});return s?reproChipHTML(reproStepTarget(s),'▶ Build','rp-build-chip-reader',name):'';}
-  function names(list){return list.map(reproStepLink).join(', ');}
-  var online=null;f.producers.concat(f.readers).forEach(function(n){((statuses[n]||{}).files||[]).forEach(function(r){if(r.node===f.logical&&r.online_only)online=r;});});
-  var changedFor=f.readers.filter(function(n){return ((statuses[n]||{}).changes||[]).some(function(c){return c.node===f.logical&&c.kind!=='output';});});
-  if(online)lines.push('Online-only here'+(online.size!=null?' ('+formatArtifactBytes(online.size)+')':'')+', so no step can check it on this machine.');
-  if(changedFor.length)lines.push('Changed since '+(changedFor.length>FILE_NEIGHBOR_CAP?changedFor.length+' of its readers':names(changedFor))+' last ran.');
-  else if(f.readers.length&&!online)lines.push('Unchanged since its readers last ran.');
+  function names(list){return list.slice(0,FILE_NEIGHBOR_CAP).map(reproStepLink).join(', ')+(list.length>FILE_NEIGHBOR_CAP?' and '+(list.length-FILE_NEIGHBOR_CAP)+' more':'');}
+  var groups=reproFileReaderGroups(f,statuses),online=groups.unknown.length&&groups.unknown.row.online_only;
+  if(groups.unknown.length)lines.push((online?'Online-only here'+(groups.unknown.row.size!=null?' ('+formatArtifactBytes(groups.unknown.row.size)+')':''):'Unreadable here')+', so '+names(groups.unknown)+' cannot check it on this machine.');
+  [['changed','Changed since %s last ran.'],['accepted','Changed since %s last ran; accepted after review, without a rerun.'],['missing','Missing here, and %s read it when it last ran.'],
+   ['added','Became an input of %s since it last ran.'],['unbaselined','%s needs a full-byte baseline of it.'],['blocked','Not compared by %s, whose output is missing.'],
+   ['never','Not yet read: %s has never run.'],['unchanged','Unchanged since %s last ran.']].forEach(function(g){
+    if(groups[g[0]].length)lines.push(g[1].replace('%s',names(groups[g[0]])));
+  });
   var writers=f.producers.map(function(n){
     var entry=statuses[n],ch=reproChannels(entry);
     return '<div class="rp-fresh-step"><p>Written by '+reproStepLink(n)+', which is '+(ch.state==='fresh'?'up to date.':escapeHtml(ch.state)+':')+chip(n)+'</p>'+(ch.state==='fresh'?'':reproCausesHTML(entry,false,statuses))+'</div>';
   }).join('');
   if(!f.producers.length){
     var external=(_reproData.graph.external_inputs||[]).find(function(e){return e.logical===f.logical;});
-    lines.push('No step writes it: it is an external input'+(external&&!external.exists&&!online?', and it is not on disk here.':'.'));
+    lines.push('No step writes it: it is an external input'+(external&&!external.exists&&!groups.unknown.length?', and it is not on disk here.':'.'));
   }
   var stale=f.readers.filter(function(n){return reproStateOf(statuses[n])!=='fresh';});
-  var readers=!stale.length?'':stale.length>FILE_NEIGHBOR_CAP?'<p>'+stale.length+' of its '+f.readers.length+' readers are not fresh; find each under Read by below.</p>'
-    :'<h4>Readers not fresh <span>'+stale.length+'</span></h4><ul class="rp-fresh-readers">'+stale.map(function(n){
-      var ch=reproChannels(statuses[n]);
-      return '<li>'+reproStepLink(n)+' <span class="repro-step-state '+ch.cls+'"><span class="repro-glyph">'+ch.glyph+'</span> '+escapeHtml(ch.label)+'</span>'+chip(n)+'</li>';
-    }).join('')+'</ul>';
+  function reader(n){
+    var ch=reproChannels(statuses[n]);
+    return '<li>'+reproStepLink(n)+' <span class="repro-step-state '+ch.cls+'"><span class="repro-glyph">'+ch.glyph+'</span> '+escapeHtml(ch.label)+'</span>'+chip(n)+'</li>';
+  }
+  var readers=!stale.length?'':'<h4>Readers not fresh <span>'+stale.length+'</span></h4><ul class="rp-fresh-readers">'+stale.slice(0,FILE_NEIGHBOR_CAP).map(reader).join('')+'</ul>'
+    +(stale.length>FILE_NEIGHBOR_CAP?'<details class="rp-causes-more"><summary>'+(stale.length-FILE_NEIGHBOR_CAP)+' more</summary><ul class="rp-fresh-readers">'+stale.slice(FILE_NEIGHBOR_CAP).map(reader).join('')+'</ul></details>':'');
   return '<section class="repro-detail-section repro-freshness"><h3>Freshness</h3>'+(lines.length?'<ul class="rp-causes">'+lines.map(function(l){return '<li>'+l+'</li>';}).join('')+'</ul>':'')
     +writers+readers+(window.STANDALONE?'':'<div class="rp-fresh-evidence"><h4>Evidence</h4><p class="repro-hint">Loading…</p></div>')+'</section>';
 }
