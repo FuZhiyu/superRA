@@ -118,7 +118,7 @@
 
   {#- Master-detail workspace: persistent sidebar nav-tree + drill-down main panel.
       Region content is loaded client-side by the activePath router (sidebar-nav
-      fills #nav-tree; main-panel fills #active-node / #children-dag). -#}
+      fills #nav-tree; main-panel fills #active-node). -#}
   <div id="workspace" class="workspace sb-pinned">
     {#- Layout spacer the detail panel flows beside; the sidebar overlays it. -#}
     <div class="sidebar-spacer" aria-hidden="true"></div>
@@ -167,8 +167,11 @@
         <summary></summary>
         <div id="task-files"></div>
       </details>
+      <details id="task-subtasks" data-reader-section="subtasks" onclick="onReproClick(event)" open hidden>
+        <summary></summary>
+        <ul></ul>
+      </details>
       <div id="active-node" class="active-node"></div>
-      <div id="children-dag" class="children-dag"></div>
     </main>
     {#- Drawer backdrop (narrow screens): inside the workspace so the
         .sb-drawer-open mode class reaches it; fixed-position covers the page. -#}

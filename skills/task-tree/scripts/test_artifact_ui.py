@@ -381,10 +381,6 @@ class TestAttachmentSurfaceServer:
                 for entry in manifest["files"]
             )
             assert "model.py" not in client.get("/kanban").text
-            graph = client.get(
-                "/api/children-graph", params={"root": "01-reader"}
-            ).json()
-            assert "model.py" not in json.dumps(graph)
         standalone = plan_dashboard.render_standalone_html(root)
         assert "var STANDALONE_ARTIFACTS =" in standalone
         assert "function loadActiveArtifact" in standalone
@@ -510,7 +506,7 @@ class TestAttachmentSurfaceBrowser:
                 )
                 assert "path=attachments%2Fnotes%2Freport.md" in report_href
                 assert "path=attachments%2Fimages%2Ftiny.png" in image_src
-                assert page.locator("#children-dag").inner_html() == ""
+                assert page.locator("#task-subtasks").is_hidden()
                 assert page.locator(
                     '.attachment-file-row[data-artifact-path="attachments/note.md"].nav-active'
                 ).count() == 1
@@ -1636,7 +1632,8 @@ class TestFileTracingBrowser:
             reader.get_by_role('button', name='Open in Tree', exact=True).click()
             assert page.locator('.repro-canvas').is_hidden()
             assert page.locator('#btn-workspace.active').count() == 1
-            page.go_back()
+            assert title.inner_text() == 'Read'
+            page.locator('#btn-reproduction').click()
             page.wait_for_selector('.repro-canvas', state='visible')
             wire.press("Enter")
             evidence.locator('.rp-port[data-value="out/f25.csv"]').click()

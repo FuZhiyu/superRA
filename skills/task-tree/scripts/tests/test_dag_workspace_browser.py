@@ -176,7 +176,153 @@ def test_reader_back_returns_to_the_previous_selection(browser, workspace):
     page.wait_for_function("activePath === 'analysis-1'")
     assert page.locator('.rp-task.is-selected').get_attribute('data-task') == 'analysis-1'
     page.locator('#dag-reader-controls [data-rp-action=show-selected]').evaluate('e => e.hidden = false')
-    assert page.locator('.reader-topline').evaluate('e => e.offsetHeight') < 50
+    assert page.locator('.reader-topline').evaluate('e => e.offsetHeight + parseFloat(getComputedStyle(e).marginTop)') < 50
+    page.close()
+
+
+def reader_text(page):
+    """The reader's visible text once it stops changing, less the Graph-only controls."""
+    script = """() => { const c = document.getElementById('dag-reader-controls'), d = c.style.display;
+      c.style.display = 'none'; const t = document.getElementById('task-preview').innerText; c.style.display = d; return t; }"""
+    text, previous = page.evaluate(script), None
+    while text != previous:
+        page.wait_for_timeout(250)
+        previous, text = text, page.evaluate(script)
+    return text
+
+
+@pytest.mark.parametrize('width,height', [(1400, 900), (390, 850)])
+def test_one_reader_shows_the_same_record_in_both_layouts(browser, workspace, width, height):
+    records = {
+        'task with connections': ('analysis-2', {}),
+        'task with subtasks': ('analysis-0', {}),
+        'step': ('analysis-1', {'selected': 'step-1-2'}),
+        'file': ('analysis-1', {'file': 'out/1-3.txt'}),
+    }
+    ready = {'task with connections': '#dag-task-relations:not([hidden])', 'task with subtasks': '#task-subtasks:not([hidden])',
+             'step': '#repro-detail[data-step="step-1-2"]', 'file': '#repro-detail[data-file="out/1-3.txt"]'}
+    for record, (path, state) in records.items():
+        seen = {}
+        for layout in ('tree', 'graph'):
+            page = browser.new_page(viewport={'width': width, 'height': height})
+            page.goto(workspace['url'] + f'#/{path}?repro=' + quote(json.dumps({**state, 'layout': layout})))
+            page.wait_for_selector(ready[record])
+            assert page.locator('#btn-workspace' if layout == 'tree' else '#btn-reproduction').get_attribute('class').endswith('active')
+            assert page.locator('#task-preview').is_visible()
+            assert page.locator('#dag-reader-controls').is_visible() == (layout == 'graph')
+            seen[layout] = reader_text(page)
+            page.close()
+        assert seen['tree'] == seen['graph'], record
+
+
+def test_one_reader_tree_links_open_in_place_and_back_retraces(browser, workspace):
+    page = browser.new_page(viewport={'width': 1400, 'height': 900})
+    page.goto(workspace['url'] + '#/analysis-2')
+    relations = page.locator('#dag-task-relations')
+    relations.locator('> summary').click()
+    back = page.locator('#reader-back [data-rp-action=history-back]')
+    title = page.locator('#active-node .active-node-title')
+
+    relations.get_by_role('button', name='Analysis 1 with a readable research question').click()
+    page.wait_for_function("activePath === 'analysis-1'")
+    assert title.inner_text() == 'Analysis 1 with a readable research question'
+    back.click()
+    page.wait_for_function("activePath === 'analysis-2'")
+    assert title.inner_text() == 'Analysis 2 with a readable research question'
+
+    page.locator('#crumbs .crumb', has_text='root').click()
+    page.wait_for_function("activePath === ''")
+    page.locator('#task-subtasks [data-value="analysis-0"]').click()
+    page.wait_for_function("activePath === 'analysis-0'")
+    page.locator('#task-subtasks [data-value="analysis-0/phase-a"]').click()
+    page.wait_for_function("activePath === 'analysis-0/phase-a'")
+    back.click()
+    page.wait_for_function("activePath === 'analysis-0'")
+
+    page.locator('#task-subtasks [data-value="analysis-0/phase-a"]').click()
+    page.wait_for_function("activePath === 'analysis-0/phase-a'")
+    page.locator('#task-subtasks [data-value="analysis-0/phase-a/leaf"]').click()
+    page.wait_for_function("activePath === 'analysis-0/phase-a/leaf'")
+    back.click()
+    back.click()
+    page.wait_for_function("activePath === 'analysis-0'")
+
+    page.evaluate("setActive('analysis-1')")
+    relations.locator('> summary').click()
+    route = relations.locator('.rp-dep-task', has=page.locator('[data-value="analysis-3"]')).locator('.rp-dep-evidence')
+    route.locator('> summary').click()
+    route.locator('.rp-dep-file[data-value="out/1-3.txt"]').click()
+    assert page.locator('#repro-detail .repro-detail-name').inner_text() == 'out/1-3.txt'
+    assert page.locator('#btn-workspace.active').count() == 1
+    page.locator('#repro-detail [data-rp-action=file-step][data-value="step-1-3"], #repro-detail .fn-step[data-value="step-1-3"]').first.click()
+    page.wait_for_selector('#repro-detail[data-step="step-1-3"]')
+    page.locator('#reader-back').get_by_role('button', name='← Back to file').click()
+    page.wait_for_selector('#repro-detail[data-file="out/1-3.txt"]')
+    page.locator('#reader-back [data-rp-action=file-close]').click()
+    page.wait_for_function("!document.querySelector('#repro-detail[data-file]')")
+    assert title.inner_text() == 'Analysis 1 with a readable research question'
+    page.locator('.repro-outs [data-value="out/1-2.txt"]').click()
+    page.wait_for_selector('#repro-detail[data-file="out/1-2.txt"]')
+    page.locator('#reader-back [data-rp-action=file-close]').click()
+    page.wait_for_function("!document.querySelector('#repro-detail[data-file]')")
+    page.locator('.repro-step-name[data-step="step-1-0"]').click()
+    page.wait_for_selector('#repro-detail[data-step="step-1-0"]')
+    owner = page.locator('#crumbs .crumb.active')
+    assert owner.inner_text() == 'Analysis 1 with a readable research question' and owner.is_enabled()
+    owner.click()
+    page.wait_for_function("!document.querySelector('#repro-detail[data-step]')")
+    assert title.is_visible() and page.locator('#btn-workspace.active').count() == 1
+    page.close()
+
+
+def test_one_reader_names_are_links(browser, workspace):
+    """Outside the record's own heading and code blocks, every task, step, and file the reader names is a control."""
+    plain = """() => {
+      const g = _reproData.graph, names = new Set();
+      g.steps.forEach(s => { names.add(s.name); (s.outs || []).forEach(o => names.add(o.path.logical)); (s.deps || []).forEach(d => names.add(d.logical)); });
+      Object.keys(pathTitles).forEach(p => p && names.add(pathTitles[p]));
+      const found = [], walker = document.createTreeWalker(document.getElementById('task-preview'), NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const el = walker.currentNode.parentElement, text = walker.currentNode.textContent;
+        if (!el.getClientRects().length || el.closest('a,button,summary,pre,.active-node-title,.repro-detail-name,#dag-reader-controls')) continue;
+        names.forEach(name => { if (text.includes(name)) found.push(name); });
+      }
+      return found;
+    }"""
+    for path, state in [('analysis-1', {}), ('analysis-1', {'selected': 'step-1-3'}), ('analysis-1', {'file': 'out/1-3.txt'})]:
+        page = browser.new_page(viewport={'width': 1400, 'height': 900})
+        page.goto(workspace['url'] + f'#/{path}?repro=' + quote(json.dumps({**state, 'layout': 'tree'})))
+        page.wait_for_load_state('networkidle')
+        page.evaluate("document.querySelectorAll('#task-preview details').forEach(d => d.open = true)")
+        page.wait_for_selector('#active-node .repro-steps, #repro-detail[data-step], #repro-detail[data-file]')
+        assert page.evaluate(plain) == [], state
+        page.close()
+
+
+@pytest.mark.parametrize('first,second', [('#btn-workspace', '#btn-reproduction'), ('#btn-reproduction', '#btn-workspace')])
+def test_one_reader_layout_switch_keeps_place_and_back(browser, workspace, first, second):
+    page = browser.new_page(viewport={'width': 1400, 'height': 900})
+    page.goto(workspace['url'] + '#/analysis-1')
+    page.locator(first).click()
+    page.wait_for_selector('#active-node .active-node-title')
+    page.evaluate("reproFollowTask('analysis-0')")
+    page.wait_for_function("document.querySelector('#active-node .active-node-title').textContent.startsWith('Analysis 0')")
+    page.wait_for_selector('#active-node .repro-steps')
+    page.wait_for_load_state('networkidle')
+    assert page.locator('#task-preview').evaluate('el => (el.scrollTop = 260, el.scrollTop)') == 260
+    marker = """() => { const bar = document.querySelector('.reader-topline').getBoundingClientRect(), pane = document.getElementById('task-preview');
+      window._anchor = window._anchor || document.elementFromPoint(pane.getBoundingClientRect().left + pane.clientWidth / 2, bar.bottom + 8);
+      return [window._anchor.textContent.slice(0, 40), Math.round(window._anchor.getBoundingClientRect().top - bar.bottom), pane.scrollTop]; }"""
+    text, offset, _ = page.evaluate(marker)
+    page.locator(second).click()
+    page.wait_for_timeout(400)
+    after_text, after_offset, scroll = page.evaluate(marker)
+    assert (after_text, scroll > 0) == (text, True)
+    assert abs(after_offset - offset) <= 2
+    assert page.evaluate('activePath') == 'analysis-0'
+    page.locator('#reader-back [data-rp-action=history-back]').click()
+    page.wait_for_function("activePath === 'analysis-1'")
+    assert page.locator(second + '.active').count() == 1
     page.close()
 
 

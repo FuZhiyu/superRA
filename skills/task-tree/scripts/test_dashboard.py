@@ -159,9 +159,7 @@ def client(plan_root):
 def flow_plan_root(tmp_path):
     """A plan tree with one parent whose direct children form a branching
     dependency chain (a -> b, a -> c, b -> d) and a second parent whose
-    children have no inter-child dependency.  Exercises the GET
-    /api/children-graph?root= data contract that base.html's children panel
-    renders into cards.
+    children have no inter-child dependency.
 
     Statuses are deliberately varied so per-child fill colors are testable.
     """
@@ -249,7 +247,7 @@ class TestServerRoutes:
         assert 'id="nav-tree"' in text
         assert 'id="crumbs"' in text
         assert 'id="active-node"' in text
-        assert 'id="children-dag"' in text
+        assert 'id="task-subtasks"' in text
         # Workspace toggle; the standalone DAG button is removed.
         assert 'id="btn-workspace"' in text
         assert 'id="btn-dag"' not in text
@@ -2122,15 +2120,6 @@ class TestTemplateRendering:
 # ---------------------------------------------------------------------------
 
 
-# ---------------------------------------------------------------------------
-# Children-panel data contract (GET /api/children-graph?root=<path>)
-#
-# base.html's children panel renders straight off this JSON payload: nodes
-# (path, slug, title, status) plus edges (childPath -> [depPath, …]).  These
-# tests pin the server-side half of that contract so the cards keep rendering
-# correctly with no client-side text parsing involved.
-# ---------------------------------------------------------------------------
-
 # base.html carries page structure + a small Jinja-templated config script; its
 # CSS and JS live in the extracted dashboard.css/dashboard.js static files (see
 # template-split). BASE_HTML concatenates all three template sources (in their
@@ -2144,91 +2133,11 @@ BASE_HTML = (
 )
 
 
-class TestChildrenDagContract:
-    def test_branching_parent_node_paths_are_direct_children_only(self, flow_client):
-        resp = flow_client.get("/api/children-graph", params={"root": "00-flow"})
-        assert resp.status_code == 200
-        body = resp.json()
-        assert {c["path"] for c in body["children"]} == {
-            "00-flow/a", "00-flow/b", "00-flow/c", "00-flow/d",
-        }
-
-    def test_branching_parent_per_child_status(self, flow_client):
-        resp = flow_client.get("/api/children-graph", params={"root": "00-flow"})
-        status_by_path = {c["path"]: c["status"] for c in resp.json()["children"]}
-        assert status_by_path == {
-            "00-flow/a": "approved",
-            "00-flow/b": "in-progress",
-            "00-flow/c": "not-started",
-            "00-flow/d": "not-started",
-        }
-
-    def test_branching_parent_edges_direction(self, flow_client):
-        """edges[childPath] lists the sibling paths that child depends on."""
-        resp = flow_client.get("/api/children-graph", params={"root": "00-flow"})
-        assert resp.json()["edges"] == {
-            "00-flow/b": ["00-flow/a"],
-            "00-flow/c": ["00-flow/a"],
-            "00-flow/d": ["00-flow/b"],
-        }
-
-    def test_no_dependency_parent_has_no_edges(self, flow_client):
-        resp = flow_client.get("/api/children-graph", params={"root": "01-flat"})
-        body = resp.json()
-        assert {c["path"] for c in body["children"]} == {"01-flat/x", "01-flat/y"}
-        assert body["edges"] == {}
-
-    def test_leaf_parent_has_empty_child_set(self, flow_client):
-        """A leaf (no children) yields an empty node set and no edges."""
-        resp = flow_client.get("/api/children-graph", params={"root": "00-flow/a"})
-        body = resp.json()
-        assert body["children"] == []
-        assert body["edges"] == {}
-
-    def test_unknown_root_404s(self, flow_client):
-        resp = flow_client.get("/api/children-graph", params={"root": "no-such-task"})
-        assert resp.status_code == 404
-
-    def test_title_with_standalone_arrow_line_does_not_corrupt_edges(self, tmp_path):
-        """A regression for the old mermaid-source regex parse: a task title
-        that is itself a standalone ` --> ` line could forge a bogus edge when
-        scraped as text. The JSON payload carries titles as a plain field, so a
-        title's content can never be mistaken for graph structure."""
-        from starlette.testclient import TestClient
-
-        root = tmp_path / "superRA"
-        root.mkdir()
-        _write_task_md(root / "task.md", "Test Project", "not-started",
-                       objective="A test plan.")
-        parent = root / "00-parent"
-        parent.mkdir()
-        _write_task_md(parent / "task.md", "Parent", "in-progress",
-                       objective="Parent.")
-        a = parent / "a"
-        a.mkdir()
-        _write_task_md(a / "task.md", "-->", "not-started",
-                       objective="Adversarial title.")
-        b = parent / "b"
-        b.mkdir()
-        _write_task_md(b / "task.md", "Child B", "not-started",
-                       depends_on=["a"], objective="Depends on a.")
-
-        plan_dashboard.PLAN_ROOT = root
-        plan_dashboard._jinja_env = None
-        plan_dashboard.rebuild_tree()
-        with TestClient(plan_dashboard.app, raise_server_exceptions=True) as c:
-            resp = c.get("/api/children-graph", params={"root": "00-parent"})
-        body = resp.json()
-        titles_by_path = {c["path"]: c["title"] for c in body["children"]}
-        assert titles_by_path == {"00-parent/a": "-->", "00-parent/b": "Child B"}
-        assert body["edges"] == {"00-parent/b": ["00-parent/a"]}
-
-
 # ---------------------------------------------------------------------------
 # Mermaid-removal regression
 #
-# The children panel was reworked from a clickable mermaid DAG to flat/layered
-# `.child-card`s; mermaid and its click-wiring were removed.  One descriptive
+# The children panel was a clickable mermaid DAG; mermaid and its click-wiring
+# were removed.  One descriptive
 # `mermaid` token survives in a comment and the `.mermaid` div is the line-based
 # parser source, so we assert the *live* references are gone, not the bare word.
 # ---------------------------------------------------------------------------
@@ -2388,12 +2297,8 @@ class TestTouchPolish:
         assert "env(safe-area-inset-right)" in BASE_HTML
 
     def test_scroll_ergonomics(self):
-        """overscroll containment on the scroll regions, plus a horizontal-scroll
-        affordance (mask edge-fade + kanban scroll-snap) under coarse pointer."""
+        """overscroll containment on the scroll regions."""
         assert "overscroll-behavior: contain;" in BASE_HTML
-        assert "overscroll-behavior-x: contain;" in BASE_HTML
-        coarse = BASE_HTML.split("@media (pointer: coarse)", 1)[1]
-        assert "mask-image: linear-gradient(to right" in coarse
 
     def test_served_page_carries_polish_primitives(self, client):
         """The polish primitives survive the live render (server path): markup
@@ -2577,7 +2482,7 @@ class TestCommentActionsRendered:
 class TestFrontendPolishRendered:
     """Browser-driven regressions for the 2026-07-19 frontend-polish fixes:
     a live task: SSE event's title change must reach the breadcrumb and the
-    root children panel without a reload, and a burst of task: events must
+    root's Subtasks list without a reload, and a burst of task: events must
     collapse into a single /api/comments/summary fetch.
 
     Both tests broadcast synthetic `task:<path>` SSE events directly (the
@@ -2644,10 +2549,9 @@ class TestFrontendPolishRendered:
 
         asyncio.run_coroutine_threadsafe(_do(), loop).result(timeout=5)
 
-    def test_title_edit_propagates_to_breadcrumb_and_children_panel(self, tmp_path):
-        """A live title edit (no reload) must reach both consumers of the
-        pathTitles cache: the root children panel (rootChildrenFromNav, which
-        has no server fetch of its own) and the breadcrumb of a task whose
+    def test_title_edit_propagates_to_breadcrumb_and_subtasks(self, tmp_path):
+        """A live title edit (no reload) must reach the root's Subtasks list,
+        read off the swapped sidebar row, and the breadcrumb of a task whose
         ancestor was renamed."""
         from playwright.sync_api import sync_playwright
 
@@ -2668,13 +2572,13 @@ class TestFrontendPolishRendered:
                 b = p.chromium.launch()
                 pg = b.new_page()
                 pg.goto(f"http://127.0.0.1:{port}/", wait_until="domcontentloaded")
-                pg.wait_for_selector('.child-card[data-path="01-parent"]', timeout=5000)
-                assert "Original Parent" in pg.inner_text('.child-card[data-path="01-parent"]')
+                pg.wait_for_selector('#task-subtasks [data-value="01-parent"]', timeout=5000)
+                assert "Original Parent" in pg.inner_text('#task-subtasks [data-value="01-parent"]')
 
                 # No navigation or reload follows — just the task: SSE event.
                 self._broadcast_title_edit(loop, "01-parent", "Renamed Parent")
                 pg.wait_for_function(
-                    "document.querySelector('.child-card[data-path=\\\"01-parent\\\"]')"
+                    "document.querySelector('#task-subtasks [data-value=\\\"01-parent\\\"]')"
                     ".textContent.indexOf('Renamed Parent') >= 0",
                     timeout=5000,
                 )
@@ -2754,12 +2658,10 @@ class TestFrontendPolishRendered:
 
 
 # ---------------------------------------------------------------------------
-# Children-panel client logic (node-backed)
+# Node-backed client logic
 #
-# The flat-grid-vs-layered-flow decision and the topological tiering live only
-# in base.html's JS.  These tests extract the pure builder functions and run
-# them under node so the genuinely new client logic is exercised, not just the
-# server contract above.  Skipped when node is unavailable.
+# Tests below extract pure client functions from the dashboard JS and run them
+# under node.  Skipped when node is unavailable.
 # ---------------------------------------------------------------------------
 
 _NODE = shutil.which("node")
@@ -2791,71 +2693,6 @@ def _extract_js_defs(names):
     assert not missing, f"definitions not found in base.html: {missing}"
     # Preserve source order so functions referencing earlier ones resolve.
     return "\n".join(wanted[n] for n in order)
-
-
-def _run_node(harness_body):
-    """Run extracted client builders + a harness body under node; the body
-    prints a JSON line we parse back.  Returns the decoded object."""
-    defs = _extract_js_defs([
-        "childrenSig", "childCardHTML", "SUBTASK_HEADER",
-        "buildChildGrid", "escapeHtml", "escapeAttr",
-    ])
-    script = defs + "\n" + harness_body
-    proc = subprocess.run(
-        [_NODE, "-e", script],
-        capture_output=True, text=True, timeout=20,
-    )
-    assert proc.returncode == 0, f"node failed:\n{proc.stderr}"
-    return json.loads(proc.stdout.strip().splitlines()[-1])
-
-
-@pytest.mark.skipif(_NODE is None, reason="node not available")
-class TestChildFlowClientLogic:
-    def test_extracted_builders_run_under_node(self):
-        """Smoke test: the extracted functions evaluate and a flat grid builds."""
-        out = _run_node(
-            "var kids=[{path:'p/a',slug:'a',title:'A',status:'approved'}];"
-            "var html=buildChildGrid(kids);"
-            "console.log(JSON.stringify({"
-            "  hasCard: html.indexOf('child-card')>=0,"
-            "  hasGrid: html.indexOf('child-grid')>=0}));"
-        )
-        assert out["hasCard"] and out["hasGrid"]
-
-    def test_children_sig_busts_on_status_change(self):
-        out = _run_node(
-            "var k1=[{path:'a',status:'not-started'},{path:'b',status:'approved'}];"
-            "var k2=[{path:'a',status:'in-progress'},{path:'b',status:'approved'}];"
-            "var e={};"
-            "console.log(JSON.stringify({"
-            "  same: childrenSig(k1,e)===childrenSig(k1,e),"
-            "  busted: childrenSig(k1,e)!==childrenSig(k2,e)}));"
-        )
-        assert out["same"] and out["busted"]
-
-    def test_children_sig_busts_on_dependency_change(self):
-        out = _run_node(
-            "var kids=[{path:'a',status:'approved'},{path:'b',status:'not-started'}];"
-            "var e1={b:['a']};"
-            "var e2={};"
-            "console.log(JSON.stringify({"
-            "  busted: childrenSig(kids,e1)!==childrenSig(kids,e2)}));"
-        )
-        assert out["busted"]
-
-    def test_children_sig_busts_on_title_change(self):
-        """A title-only edit (path/status/deps unchanged) must still bust the
-        cache — otherwise a renamed child keeps showing its old title in a
-        cached children-panel render."""
-        out = _run_node(
-            "var k1=[{path:'a',status:'not-started',title:'Old'}];"
-            "var k2=[{path:'a',status:'not-started',title:'New'}];"
-            "var e={};"
-            "console.log(JSON.stringify({"
-            "  same: childrenSig(k1,e)===childrenSig(k1,e),"
-            "  busted: childrenSig(k1,e)!==childrenSig(k2,e)}));"
-        )
-        assert out["same"] and out["busted"]
 
 
 # ---------------------------------------------------------------------------
@@ -4208,10 +4045,9 @@ class TestDashboard:
     def test_generate_embeds_fragments_inline(self, plan_root):
         """Every fragment the standalone client fetches is pre-rendered inline."""
         html = plan_dashboard.generate_dashboard(plan_root).read_text("utf-8")
-        # Nav tree, per-node bodies, and per-node children graphs.
+        # Nav tree and per-node bodies.
         assert "/nav" in html
         assert "/node/01-first" in html
-        assert "/api/children-graph?root=02-second" in html
         # The embedded data carries the section markdown payloads.
         assert "Found 100 rows" in html
 
@@ -4333,51 +4169,6 @@ class TestDashboard:
         with TestClient(plan_dashboard.app) as c:
             assert fragments["/nav"] == c.get("/nav").text
             assert fragments["/node/01-first"] == c.get("/node/01-first").text
-            assert (
-                fragments["/api/children-graph?root=02-second"]
-                == c.get("/api/children-graph", params={"root": "02-second"}).json()
-            )
-
-    def test_standalone_children_graph_resolves_for_nested_path(self, plan_with_branches):
-        """The children-graph fragment for a multi-segment (nested) task must be
-        reachable under the exact URL the standalone client builds.
-
-        The client fetches '/api/children-graph?root=' + encodeURIComponent(path);
-        for a nested path encodeURIComponent escapes '/' to %2F, so the request
-        URL differs from the bare map key. The fetch shim decodes before the map
-        lookup — this test locks that decode-then-lookup against the byte-identical
-        server route, reproducing the %2F mismatch a single-segment path hides.
-        """
-        pytest.importorskip("httpx")
-        from urllib.parse import quote
-
-        from fastapi.testclient import TestClient
-
-        plan_dashboard.PLAN_ROOT = plan_with_branches
-        plan_dashboard.generate_dashboard(plan_with_branches)
-        state = plan_dashboard.WorktreeState(
-            wt_id="", plan_root=plan_with_branches,
-            project_root=str(plan_with_branches.resolve().parent),
-            root_task=plan_dashboard.walk_plan(plan_with_branches),
-        )
-        fragments = plan_dashboard._build_standalone_fragments(state)
-
-        nested = "01-data-prep/02-merge"
-        # The exact URL string the standalone client builds (JS encodeURIComponent
-        # escapes '/' to %2F; quote(safe='') matches it for slug characters).
-        client_url = "/api/children-graph?root=" + quote(nested, safe="")
-        assert "%2F" in client_url  # guard: the nested path really is encoded.
-        assert client_url not in fragments  # the map is keyed by the bare path.
-
-        # The shim decodes the client URL before the lookup; that must hit.
-        decoded_url = "/api/children-graph?root=" + nested
-        assert decoded_url in fragments
-
-        with TestClient(plan_dashboard.app) as c:
-            assert (
-                fragments[decoded_url]
-                == c.get("/api/children-graph", params={"root": nested}).json()
-            )
 
     def test_standalone_embeds_root_node_body(self, plan_with_branches):
         """The root's OWN /node/ body must be embedded, not just descendants'.
@@ -4841,7 +4632,7 @@ class TestDocMode:
         for selector in (
             "html[data-doc-mode] .badge",
             "html[data-doc-mode] #summary-bar",
-            "html[data-doc-mode] .children-dag",
+            "html[data-doc-mode] #task-subtasks",
         ):
             assert selector in html, f"missing doc-mode rule: {selector}"
 
@@ -5304,10 +5095,7 @@ class TestServerSideEscaping:
         rows and the kanban card are delivered as pre-rendered HTML fragments
         embedded via `| tojson` for client-side swap-in, so their HTML-escaped
         text is additionally JSON-string-encoded (`<` -> `\\u003c` etc.)
-        rather than appearing as a literal `&lt;` substring. The children-graph
-        JSON fragment carries the title as a plain (unescaped) string field
-        instead — JSON-encoded once, not HTML-escaped-then-JSON-encoded —
-        since it is consumed as data (`textContent`), never as markup."""
+        rather than appearing as a literal `&lt;` substring."""
         out = tmp_path / "export.html"
         plan_dashboard.generate_dashboard(adversarial_plan_root, out)
         html = out.read_text("utf-8")
@@ -5322,10 +5110,6 @@ class TestServerSideEscaping:
         # TestClientSearch — not asserted here).
         escaped_leaf_title = "\\u0026lt;script\\u0026gt;alert(2)\\u0026lt;/script\\u0026gt;"
         assert html.count(escaped_leaf_title) == 1  # nav row
-
-        # The children-graph payload's title field is single JSON-escaped —
-        # still script-safe with no HTML-escape round trip.
-        assert "\\u003cscript\\u003ealert(2)\\u003c/script\\u003e" in html
 
         # The x-markdown payload (client DOMPurify gate) stays raw even inside
         # the JSON-embedded fragment — only JSON-string-encoded, not
@@ -5512,11 +5296,10 @@ class TestMasterDetailPartials:
             assert 'class="task-row"' not in r.text
             assert 'class="task-children"' not in r.text
 
-    def test_node_meta_pills(self, tmp_path):
+    def test_node_has_no_depends_pill(self, tmp_path):
+        """Prerequisites read in the reader's Connections, not a body pill."""
         with self._client(self._deep_plan(tmp_path)) as c:
-            r = c.get("/node/02-b")
-            assert 'class="task-meta"' in r.text
-            assert "<strong>depends:</strong> 01-a" in r.text
+            assert 'class="task-meta"' not in c.get("/node/02-b").text
 
     def test_node_missing_404(self, tmp_path):
         with self._client(self._deep_plan(tmp_path)) as c:

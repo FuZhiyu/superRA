@@ -2,8 +2,7 @@
 
     render_task_body(task, project_root)
       The body half of a task: collapsible `## ` sections (each a data-section
-      block with its lazy <script type="text/x-markdown"> payload) plus the
-      metadata pills.  Sole source of body markup, shared by the GET
+      block with its lazy <script type="text/x-markdown"> payload).  Sole source of body markup, shared by the GET
       /node/{path} active-node partial (node_body.html).
 
     Usage:
@@ -59,11 +58,4 @@
   </div>
   {% endif %}
   {% endfor %}
-
-  {#- Metadata pills -#}
-  {% if task.depends_on %}
-  <div class="task-meta">
-    <span class="meta-pill"><strong>depends:</strong> {{ task.depends_on | join(', ') }}</span>
-  </div>
-  {% endif %}
 {% endmacro %}
