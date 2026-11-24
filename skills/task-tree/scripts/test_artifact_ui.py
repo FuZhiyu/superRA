@@ -25,7 +25,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 import _artifacts
 import plan_dashboard
 from _worktree_discovery import WorktreeInfo
-from conftest import _write_task_md, _write_tiny_png
+from conftest import REF_TEXT, _write_task_md, _write_tiny_png
 
 
 def _attachment_tree(tmp_path: Path, *, label: str = "A") -> Path:
@@ -1622,10 +1622,10 @@ class TestFileTracingBrowser:
             assert page.locator('#crumbs .crumb.active').inner_text() == 'Read'
             route.get_by_role('button', name='Inspect raw/prices.csv').press('Enter')
             assert page.locator('.repro-detail-name').inner_text() == 'raw/prices.csv'
-            assert page.locator('.rp-file-context').inner_text() == 'Output of write · Read by read'
+            assert page.locator('.rp-file-context').evaluate(REF_TEXT) == 'Output of write · Read by read'
             assert page.locator('.fn-step[aria-pressed=true]').count() == 2
             page.locator('.fn-step[data-value="read"]').press('Enter')
-            assert page.locator('.rp-file-context').inner_text() == 'Reads raw/prices.csv'
+            assert page.locator('.rp-file-context').evaluate(REF_TEXT) == 'Reads prices.csv'
             assert page.locator('.is-context-file > .rp-port').first.get_attribute('data-value') == 'raw/prices.csv'
             page.get_by_role('button', name='← Back to file').click()
             page.locator('[data-rp-action=file-close]').click()
@@ -1703,7 +1703,7 @@ class TestFileTracingBrowser:
         from playwright.sync_api import sync_playwright
 
         export = _file_tracing_export(tmp_path)
-        rows = "rows => rows.map(r => r.firstChild.dataset.value + ' ' + r.querySelector('.rp-port-meta').textContent)"
+        rows = f"rows => rows.map(r => r.firstChild.dataset.value + ' ' + ({REF_TEXT})(r.querySelector('.rp-port-meta')))"
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": 1400, "height": 900})
@@ -1720,7 +1720,7 @@ class TestFileTracingBrowser:
             page.reload()
             page.wait_for_selector("#repro-detail .repro-file-rows")
             first = page.locator("#repro-detail .rp-port-row").first
-            assert first.locator('.rp-port-meta [data-rp-action="related"]').inner_text() == "use-a"
+            assert first.locator('.rp-port-meta [data-rp-action="related"] .ref-name').inner_text() == "use-a"
             assert first.locator(".rp-port-more-steps").inner_text() == "+1"
             assert "out/" in page.locator("#repro-detail .rp-port-note").first.inner_text()
             # Live, the reader previews at the default delay; the graph's rows wait 1.5 s.
@@ -1752,7 +1752,7 @@ class TestFileTracingBrowser:
             page.goto(f"{export.as_uri()}#/01-build?repro={quote(json.dumps(state))}")
             page.wait_for_selector("#repro-detail .repro-file-rows")
             out = page.locator("#repro-detail .repro-file-rows").first.locator(".rp-port-row").first
-            assert out.locator('[data-rp-action="related"]').inner_text() == "report"
+            assert out.locator('[data-rp-action="related"] .ref-name').inner_text() == "report"
             assert "Hidden from navigation" in out.locator(".rp-port-meta").inner_text()
             browser.close()
 
@@ -1956,12 +1956,12 @@ class TestFileTracingBrowser:
                     page.locator('#dag-task-relations > summary').click()
                     page.locator('#task-files [data-side="in"] .rp-dep-rest > summary').click()
                 page.locator(location + ' ' + port).click()
-                assert page.locator('.rp-file-context').inner_text() == "Input to Consumer 0"
+                assert page.locator('.rp-file-context').evaluate(REF_TEXT) == "Input to Consumer 0"
                 assert sorted(page.locator('.repro-node.is-file-primary').evaluate_all(
                     'els=>els.map(e=>e.dataset.step)')) == ['read-0-1', 'read-0-3']
                 assert page.locator('.fn-out .fn-step[aria-pressed=true] code').all_text_contents() == ['read-0-1', 'read-0-3']
                 page.reload()
-                assert page.locator('.rp-file-context').inner_text() == "Input to Consumer 0"
+                assert page.locator('.rp-file-context').evaluate(REF_TEXT) == "Input to Consumer 0"
                 page.locator('.fn-step[data-value="read-2-3"]').click()
                 assert page.locator('.repro-node.is-file-primary').get_attribute('data-step') == 'read-2-3'
                 page.go_back()

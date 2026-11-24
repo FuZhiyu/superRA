@@ -7223,7 +7223,8 @@ def _run_repro_render_node(harness_body):
         "workspaceFilterCount", "workspaceStepIndex", "workspaceStepMatches", "workspaceFiltersForHash", "reproScopeHTML",
         "reproTasks", "reproStronglyConnected", "reproCycleMembers", "reproHierarchy",
         "reproHierarchyLayout", "reproGraphHTML", "reproEdgeLabel", "reproLogicalOnly", "parentPath",
-        "reproLegendHTML", "reproFindingsHTML", "reproNodeId", "reproDuration", "reproOutLabel",
+        "reproLegendHTML", "reproFindingsHTML", "reproNodeId", "reproDuration",
+        "reproRef", "reproTaskMark", "reproTaskStatus", "reproTaskLink", "navRowStatus", "navNodeId", "workspaceTaskTitle",
         "onReproClick", "reproNavigate", "reproHash", "fileFocusAnchor", "_projectMap",
         "_reproBuild", "reproActionsOn", "reproExplainable", "reproStepTarget", "reproTaskTarget",
         "reproIsRunning", "reproNodeMeta", "reproChipHTML", "reproBuildStatusHTML",
@@ -7235,7 +7236,7 @@ def _run_repro_render_node(harness_body):
     # supplies just enough DOM and module state for the pure render path.
     shim = (
         "var _workspaceFilters={status:{neg:false,values:[]},steps:[],scope:{in:[],out:[]},lineage:[]};\n"
-        "var _reproSelected='', _reproData=null, pathTitles={};\n"
+        "var _reproSelected='', _reproData=null, pathTitles={}, SEARCH_INDEX=[];\n"
         "var window={}; var _reproNav={selected:'',expanded:[]};\n"
         "var _reproNotice='', _reproLayoutCache=null, _reproViewNext='open', _reproPreserve='';\n"
         "var activeArtifactPath='',currentView='reproduction',activePath='', ACTIVE_WT='fixture', location={hash:''};\n"

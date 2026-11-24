@@ -18,6 +18,11 @@ from pathlib import Path
 import pytest
 
 SCRIPTS_DIR = Path(__file__).parent
+
+# An element's text as a reader reads it: each reference chip as its name,
+# without its marker or change tag, and whitespace collapsed.
+REF_TEXT = r"""el => { const c = el.cloneNode(true); c.querySelectorAll('.ref').forEach(r => r.replaceWith(r.querySelector('.ref-name').textContent));
+  return c.textContent.replace(/\s+/g, ' ').trim(); }"""
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 

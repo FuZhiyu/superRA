@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _repro_state
 import repro_run
+from conftest import REF_TEXT
 from test_dag_workspace_browser import UNLINKED_NAMES
 
 pytest.importorskip('playwright.sync_api')
@@ -58,15 +59,15 @@ NEVER_BUILT = ('appendix', 'appendix-index')
 DATALESS = ('Data/vendor.csv', 'Data/archive.csv')  # vendor.csv is unhashed here; archive.csv keeps its cached hash
 ACCEPT_REASON = 'Relabelled codebook leaves the row count unchanged'
 SENTENCES = {
-    'clean': ['Data/survey.csv changed since this step last ran.'],
+    'clean': ['survey.csv changed since this step last ran.'],
     'merge': ['Stale because upstream step clean is stale.'],
     'report': ['Stale because upstream step clean is stale.'],
-    'vendor-join': ['Stale because upstream step clean is stale.', 'Data/vendor.csv is online-only here (2.3 MiB).'],
-    'tables': ['Output out/tables.txt is missing.'],
+    'vendor-join': ['Stale because upstream step clean is stale.', 'vendor.csv is online-only here (2.3 MiB).'],
+    'tables': ['Output tables.txt is missing.'],
     'summary': [f'Accepted after review, without a rerun: {ACCEPT_REASON}.'],
     'appendix': ['Never built.'],
     'appendix-index': ['Never built.'],
-    'gone-rows': ['Data/gone.csv is not on disk, and no step produces it.'],
+    'gone-rows': ['gone.csv is not on disk, and no step produces it.'],
     'archive-rows': ['Up to date.'],
 }
 WIDE = ', '.join(['clean'] + [f'wide-{i}' for i in range(1, 6)]) + ' and 3 more'
@@ -181,8 +182,12 @@ def open_page(browser, url, path='', **nav):
     return page
 
 
+def texts(locator):
+    return locator.evaluate_all(f'els => els.map({REF_TEXT})')
+
+
 def causes(locator):
-    return [' '.join(t.split()) for t in locator.locator(':scope > .rp-causes > li').all_inner_texts()]
+    return texts(locator.locator(':scope > .rp-causes > li'))
 
 
 def links(locator):
@@ -266,7 +271,7 @@ def test_reason_file_freshness_writer_loop_and_back(browser, site, layout):
     at_file(page, 'Data/survey.csv')
     fresh = page.locator('#repro-detail .repro-freshness')
     assert causes(fresh) == FRESHNESS['Data/survey.csv']
-    assert fresh.locator('.rp-fresh-readers li').all_inner_texts()[0].split()[0] == 'clean'
+    assert texts(fresh.locator('.rp-fresh-readers li'))[0].split()[0] == 'clean'
     fresh.locator('.rp-causes [data-rp-action=related][data-value=clean]').click()
     at_step(page, 'clean')
     for record in (('file', 'Data/survey.csv'), ('step', 'clean'), ('step', 'merge')):
@@ -277,9 +282,9 @@ def test_reason_file_freshness_writer_loop_and_back(browser, site, layout):
     at_file(page, 'out/clean.csv')
     fresh = page.locator('#repro-detail .repro-freshness')
     writer = fresh.locator('.rp-fresh-step')
-    assert ' '.join(writer.locator('p').inner_text().split()).startswith('Written by clean, which is stale:')
+    assert texts(writer.locator('p'))[0].startswith('Written by clean, which is stale:')
     assert causes(writer) == SENTENCES['clean']
-    assert [li.split()[0] for li in fresh.locator('.rp-fresh-readers li').all_inner_texts()] == ['merge', 'vendor-join']
+    assert [li.split()[0] for li in texts(fresh.locator('.rp-fresh-readers li'))] == ['merge', 'vendor-join']
     writer.locator('p [data-rp-action=related]').click()
     at_step(page, 'clean')
     page.go_back()
@@ -302,7 +307,7 @@ def test_unverified_labels_name_their_cause(browser, site):
     page = open_page(browser, site['url'], '05-cloud', file='Data/gone.csv')
     at_file(page, 'Data/gone.csv')
     reader = page.locator('#repro-detail .rp-fresh-readers li', has=page.locator('[data-value="gone-rows"]'))
-    assert ' '.join(reader.locator('.repro-step-state').inner_text().split()).endswith(' unverified · not on disk')
+    assert reader.locator('.repro-step-state').inner_text() == 'unverified · not on disk'
     assert 'rp-hatched' not in reader.locator('.repro-step-state').get_attribute('class')
     page.evaluate("revealReproStep('gone-rows')")
     at_step(page, 'gone-rows')
@@ -323,13 +328,13 @@ def test_freshness_lists_many_stale_readers_with_build_menus(browser, site):
     fresh = page.locator('#repro-detail .repro-freshness')
     assert fresh.locator('h4').first.inner_text().split() == ['Readers', 'not', 'fresh', '9']
     shown = fresh.locator(':scope > .rp-fresh-readers > li')
-    assert [li.split()[0] for li in shown.all_inner_texts()] == ['clean'] + [f'wide-{i}' for i in range(1, 6)]
+    assert [li.split()[0] for li in texts(shown)] == ['clean'] + [f'wide-{i}' for i in range(1, 6)]
     assert shown.locator('.rp-build-chip-reader').count() == 6
     more = fresh.locator('.rp-causes-more')
     assert more.locator('summary').inner_text() == '3 more'
     more.locator('summary').click()
     rest = more.locator('li')
-    assert [li.split()[0] for li in rest.all_inner_texts()] == ['wide-6', 'wide-7', 'wide-8']
+    assert [li.split()[0] for li in texts(rest)] == ['wide-6', 'wide-7', 'wide-8']
     assert rest.locator('.rp-build-chip-reader').evaluate_all('els => els.map(e => e.dataset.value)') == [
         '04-wide#wide-6', '04-wide#wide-7', '04-wide#wide-8']
     rest.locator('[data-rp-action=related][data-value="wide-8"]').click()
@@ -343,7 +348,7 @@ def test_freshness_build_menu_and_explain_evidence(browser, site):
     evidence = page.locator('#repro-detail .rp-fresh-evidence')
     page.wait_for_selector('#repro-detail .rp-fresh-evidence .rp-fresh-recorded li')
     assert evidence.locator('p').first.inner_text().startswith('Current bytes ')
-    row = ' '.join(evidence.locator('.rp-fresh-recorded li').first.inner_text().split())
+    row = texts(evidence.locator('.rp-fresh-recorded li'))[0]
     assert row.startswith('clean recorded ') and 'as its input' in row
     chip = page.locator('#repro-detail .rp-fresh-readers .rp-build-chip-reader').first
     assert chip.get_attribute('data-value') == '01-clean#clean'
