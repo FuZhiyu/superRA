@@ -79,6 +79,8 @@ def audit(page, names=True):
         assert row['tag'] is None or row['tag'] >= 4.5, row
         assert row['line'] is None or row['height'] <= row['line'] + .5, row
         assert row.get('baseline') is None or abs(row['baseline']) <= 1, row
+    assert page.locator('#task-preview .repro-step-name:not(.ref-step)').count() == 0
+    assert page.evaluate("[...document.querySelectorAll('#task-preview .rp-causes li')].filter(li => li.getClientRects().length && li.innerText.trim().includes('\\n')).length") == 0
     reference_buttons = ','.join(f'#task-preview .hc-btn[data-rp-action="{a}"]' for a in REFERENCE_ACTIONS)
     assert page.locator(reference_buttons).count() == 0
     assert page.locator('#task-preview .hc-btn[data-rp-action=task]:not(#reader-back *)').count() == 0
@@ -132,7 +134,7 @@ FILE_KINDS = r"""paths => paths.map(p => { const box = document.createElement('d
 def test_each_kind_shows_its_marker_and_state(browser, site):
     page = open_page(browser, site['url'], '02-model')
     page.wait_for_selector('#active-node .repro-steps')
-    assert page.evaluate(STEP_KINDS) == {state: [state, glyph, glyph + 'merge'] for state, glyph in [
+    assert page.evaluate(STEP_KINDS) == {state: [state, glyph, glyph + ' merge'] for state, glyph in [
         ('fresh', '●'), ('stale', '◐'), ('missing', '○'), ('failed', '✕'), ('unverified', CLOUD)]}
     files = page.evaluate(FILE_KINDS, ['out/archive-rows.txt', 'out/clean.csv', 'out/tables.txt', 'out/appendix.txt',
                                        'Data/survey.csv', 'Data/notes.csv', 'Data/gone.csv', 'Data/vendor.csv'])
@@ -165,7 +167,7 @@ def test_long_names_truncate_inside_a_narrow_reader(browser, site):
     got = page.evaluate("""() => { const host = document.createElement('p'); host.style.width = '160px';
       host.innerHTML = 'Written by ' + reproTaskLink('02-model', 'A task title long enough to need an ellipsis in a narrow reader');
       document.getElementById('task-preview').appendChild(host); const chip = host.querySelector('.ref'), name = chip.querySelector('.ref-name');
-      const r = [chip.getBoundingClientRect().width <= 160, name.scrollWidth > name.clientWidth, getComputedStyle(name).textOverflow, chip.title];
+      const r = [chip.getBoundingClientRect().width <= 160, chip.scrollWidth > chip.clientWidth, getComputedStyle(chip).textOverflow, chip.title];
       host.remove(); return r; }""")
     assert got == [True, True, 'ellipsis', 'A task title long enough to need an ellipsis in a narrow reader · in-progress']
     page.close()
@@ -227,3 +229,39 @@ def test_screenshots(browser, site, theme, viewport):
         page.wait_for_timeout(300)
         page.screenshot(path=str(out / f'hover-card-{suffix}.png'))
         page.close()
+
+
+# Stand-alone rows keep a 40 px touch target; chips inside sentences keep the line height.
+TOUCH_ROWS = '.rp-dep-task > .ref, .rp-dep-file, .fn-step, .fn-task, .repro-related > .ref, .rp-subtask'
+
+
+def test_touch_rows_keep_a_40px_target(browser, site):
+    context = browser.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True)
+    page = context.new_page()
+    page.goto(site['url'] + '/#/02-model?repro=' + quote(json.dumps({'layout': 'tree', 'expanded': ['02-model']})))
+    page.wait_for_selector('#active-node .repro-steps')
+    assert page.evaluate("matchMedia('(pointer: coarse)').matches")
+    open_details(page)
+    page.wait_for_selector('#task-preview .rp-dep-task .ref-task')
+    heights = lambda: page.evaluate(f"[...document.querySelectorAll('#task-preview :is({TOUCH_ROWS})')].filter(e => e.getClientRects().length).map(e => [e.className, e.getBoundingClientRect().height])")
+    rows = heights()
+    page.evaluate("inspectFile('Data/survey.csv', true)")
+    at_file(page, 'Data/survey.csv')
+    open_details(page)
+    rows += heights()
+    classes = ' '.join(cls for cls, _ in rows).split()
+    assert {'fn-step', 'fn-task', 'rp-dep-file', 'ref-task'} <= set(classes), classes
+    assert all(h >= 40 for _, h in rows), rows
+    inline = page.evaluate("[...document.querySelectorAll('#task-preview .rp-causes .ref')].map(e => e.getBoundingClientRect().height)")
+    assert inline and all(h < 24 for h in inline)
+    context.close()
+
+
+def test_file_shapes_differ_from_step_glyphs(browser, site):
+    page = open_page(browser, site['url'], '02-model')
+    page.wait_for_selector('#active-node .repro-steps')
+    got = page.evaluate("""() => ['figure', 'other'].map(t => { const box = document.createElement('div'); box.innerHTML = reproFileTypeTag(t);
+      document.body.appendChild(box); const s = getComputedStyle(box.firstChild); const r = [s.clipPath, s.transform, s.borderRadius]; box.remove(); return r; })""")
+    assert got[0][0].startswith('polygon') and got[0][2] == '0px'      # figure: a filled triangle
+    assert got[1][1] != 'none' and got[1][2] == '0px'                  # other: a hollow diamond
+    page.close()

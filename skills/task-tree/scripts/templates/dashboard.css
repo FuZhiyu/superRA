@@ -1744,7 +1744,7 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .rp-causes:has(> li:only-child) { padding-left: 0; list-style: none; }
 .repro-status-line .rp-causes { flex: 1 1 240px; }
 .rp-causes-more summary { cursor: pointer; color: var(--text-mute); font-size: var(--fs-meta); }
-.rp-change-tag { display: inline-block; padding: 0 5px; border-radius: 3px; background: var(--rp-stale); color: var(--rp-stale-t); font-size: var(--fs-micro); font-weight: 600; }
+.rp-change-tag { display: inline-block; padding: 0 5px; border-radius: 3px; background: var(--rp-stale); color: var(--text); font-size: var(--fs-micro); font-weight: 600; }
 .rp-port-row.is-changed .rp-port-name { font-weight: 600; }
 .repro-freshness { font-size: var(--fs-meta); }
 .repro-freshness .rp-causes { margin-bottom: 8px; }
@@ -1756,26 +1756,28 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
    One soft token per step, file or task a reader names: a hairline-bordered
    tint at the surrounding text's size, sitting on its baseline and no taller
    than the line. The marker says the kind: a state glyph (step), the graph's
-   type shape (file), a status bar (task); their inks clear 3:1 on the tint. */
-.ref, .rendered-md a.ref { box-sizing:border-box;display:inline-flex;align-items:baseline;gap:5px;max-width:100%;min-width:0;margin:0 1px;padding:0 6px 0 5px;border:0;border-radius:4px;background:var(--bg-alt);box-shadow:inset 0 0 0 1px var(--border);color:var(--text);font:400 1em/1.4 var(--font-mono);vertical-align:baseline;white-space:nowrap;text-align:left;text-decoration:none;cursor:pointer;transition:background-color .12s ease,box-shadow .12s ease,color .12s ease; }
-.ref-task { font-family:var(--font-text); }
-.ref-name { min-width:0;overflow:hidden;text-overflow:ellipsis; }
+   type shape (file), a status bar (task); their inks clear 3:1 on the tint.
+   Inline content, not flex items, so a copied sentence keeps each chip on its
+   line; baseline-source keeps the clipped box on the text baseline. */
+.ref, .rendered-md a.ref { box-sizing:border-box;display:inline-block;max-width:100%;margin:0 1px;padding:0 6px 0 5px;overflow:hidden;text-overflow:ellipsis;baseline-source:first;border:0;border-radius:4px;background:var(--bg-alt);box-shadow:inset 0 0 0 1px var(--border);color:var(--text);font:400 1em/1.4 var(--font-mono);vertical-align:baseline;white-space:nowrap;word-spacing:-.3em;text-align:left;text-decoration:none;cursor:pointer;transition:background-color .12s ease,box-shadow .12s ease,color .12s ease; }
+.ref-task { font-family:var(--font-text);word-spacing:.1em; }
+.ref-name, .ref-tag { word-spacing:normal; }
 .ref:hover, .ref:focus-visible, .rendered-md a.ref:hover { background:var(--bg-card);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent),0 1px 3px rgba(0,0,0,.16);text-decoration:none; }
 .ref:focus-visible { outline:2px solid var(--accent);outline-offset:1px; }
 .ref .rp-ft { margin:0; }
 .ref small { color:var(--text-mute);font-size:var(--fs-micro); }
 .ref .repro-cloud { font-size:.9em; }
-.ref-glyph { flex:none;font:1em/1 var(--font-text);color:var(--text-mute); }
+.ref-glyph { font:1em/1 var(--font-text);color:var(--text-mute); }
 .ref-glyph[data-state=fresh] { color:var(--rp-fresh-t); } .ref-glyph[data-state=stale] { color:var(--rp-stale-t); }
 .ref-glyph[data-state=missing] { color:var(--rp-missing-t); } .ref-glyph[data-state=failed] { color:var(--rp-failed-t); }
 .ref-glyph[data-state=unverified] { color:var(--rp-unverified-t); }
-.ref-status { flex:none;display:inline-block;width:4px;height:.8em;border-radius:2px;background:var(--text-mute); }
+.ref-status { display:inline-block;width:4px;height:.8em;border-radius:2px;background:var(--text-mute); }
 .ref-status[data-status=not-started] { background:var(--st-ns-t); } .ref-status[data-status=in-progress] { background:var(--st-ip-t); }
 .ref-status[data-status=implemented] { background:var(--st-impl-t); } .ref-status[data-status=revise] { background:var(--st-rev-t); }
 .ref-status[data-status=approved] { background:var(--st-ok-t); } .ref-status[data-status=archived] { background:var(--st-arch-t); }
 .ref-status[data-status=postponed] { background:var(--st-post-t); }
 html[data-doc-mode] .ref-status { background:var(--text-mute); }
-.ref-tag { flex:none;padding:0 4px;border-radius:3px;background:var(--rp-stale);color:var(--text);font:600 var(--fs-micro)/1.4 var(--font-text); }
+.ref-tag { padding:0 4px;border-radius:3px;background:var(--rp-stale);color:var(--text);font:600 var(--fs-micro)/1.4 var(--font-text); }
 .ref-tag[data-tag=missing] { background:var(--rp-missing); }
 .rp-fresh-evidence h4 { margin-top: 10px; }
 .rp-build-chip.rp-build-chip-reader { opacity: 1; margin-left: 6px; vertical-align: baseline; }
@@ -1861,16 +1863,6 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
   vertical-align: top;
   color: var(--text-mid);
 }
-.repro-steps .repro-step-name {
-  font-family: var(--font-mono);
-  color: var(--accent);
-  background: none;
-  border: 0;
-  padding: 0;
-  font-size: var(--fs-meta);
-  cursor: pointer;
-}
-.repro-steps .repro-step-name:hover { text-decoration: underline; }
 .repro-steps .repro-step-state {
   color: var(--text);
   display: inline-flex;
@@ -2530,8 +2522,8 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .rp-dep-evidence > summary { padding:3px 0;cursor:pointer; }
 .rp-dep-route,.rp-dep-declaration { margin:5px 0 8px 3px;padding-left:10px;border-left:2px solid var(--border-lt); }
 .rp-dep-route p,.rp-dep-declaration { overflow-wrap:anywhere;font:var(--fs-micro)/1.5 var(--font-mono);color:var(--text-mute); }
-.rp-dep-route p { margin:0 0 3px; }
-.rp-dep-file { display:flex;width:fit-content;margin:4px 0; }
+.rp-dep-route p { margin:0 0 3px;font-size:var(--fs-meta); }
+.rp-dep-file { display:block;width:fit-content;margin:4px 0; }
 #task-subtasks { margin:0 0 14px;border-bottom:1px solid var(--border-lt);font:var(--fs-meta)/1.45 var(--font-text); }
 #task-subtasks > summary { padding:8px 2px;color:var(--text-mid);cursor:pointer; }
 #task-subtasks ul { margin:0;padding:0 6px 10px 13px;list-style:none; }
@@ -2540,7 +2532,9 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .rp-subtask .badge { flex:none; }
 .rp-subtask .ref-mark { align-self:center; }
 @media (pointer:coarse) {
-  :is(#dag-reader-controls,#reader-back) .hc-btn,.rp-dep-evidence > summary,.rp-subtask { min-height:40px; }
+  :is(#dag-reader-controls,#reader-back) .hc-btn,.rp-dep-evidence > summary,.rp-subtask,.fn-step { min-height:40px; }
+  /* Chips that stand as their own row; chips inside sentences keep the line height. */
+  .rp-dep-task > .ref,.rp-dep-file,.repro-related > .ref,.fn-task { min-height:40px;line-height:40px; }
 }
 
 @media(max-width:620px) { .header-title { min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere; } }
@@ -2723,11 +2717,11 @@ html[data-doc-mode] .task-row-more { display:none !important; }
 /* ── Files in the reproduction graph ──
    A file type is a neutral shape, never a hue: hue belongs to step states. */
 .rp-ft { --ft-ink:var(--text-mute);flex:none;display:inline-block;box-sizing:border-box;width:8px;height:8px;margin-right:6px;vertical-align:baseline;background:var(--ft-ink); }
-.rp-ft-figure { border-radius:50%; }
+.rp-ft-figure { width:9px;clip-path:polygon(50% 0,100% 100%,0 100%); }
 .rp-ft-text { background:repeating-linear-gradient(var(--ft-ink) 0 2px,transparent 2px 3px); }
 .rp-ft-code { width:7px;height:7px;transform:rotate(45deg); }
 .rp-ft-folder { background:transparent;border:1.5px solid var(--ft-ink); }
-.rp-ft-other { background:transparent;border:1.5px solid var(--ft-ink);border-radius:50%; }
+.rp-ft-other { width:7px;height:7px;background:transparent;border:1.5px solid var(--ft-ink);transform:rotate(45deg); }
 /* A file's state colours its type shape: an output takes its writer's state. */
 .rp-ft[data-state=fresh] { --ft-ink:var(--rp-fresh-t); } .rp-ft[data-state=stale] { --ft-ink:var(--rp-stale-t); }
 .rp-ft[data-state=missing] { --ft-ink:var(--rp-missing-t); } .rp-ft[data-state=failed] { --ft-ink:var(--rp-failed-t); }

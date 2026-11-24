@@ -459,7 +459,7 @@ function proseStepRef(a, name) {
   var label=document.createElement('span');label.className='ref-name';
   while(a.firstChild)label.appendChild(a.firstChild);
   a.classList.add('ref','ref-step');a.dataset.refStep=name;
-  a.insertAdjacentHTML('afterbegin',reproStepMark('unknown'));a.appendChild(label);
+  a.insertAdjacentHTML('afterbegin',reproStepMark('unknown')+' ');a.appendChild(label);
   setProseStepState(a);
 }
 function setProseStepState(a) {
@@ -1658,17 +1658,17 @@ function reproRef(kind, action, value, mark, name, o) {
   o = o || {};
   return '<button type="button" class="ref ref-' + kind + (o.cls ? ' ' + o.cls : '') + '" data-rp-action="' + action + '" data-value="' + escapeAttr(value || '') + '"'
     + (o.state ? ' data-state="' + o.state + '"' : '') + (o.status != null ? ' data-status="' + escapeAttr(o.status) + '"' : '')
-    + (o.label ? ' aria-label="' + escapeAttr(o.label) + '"' : '') + ' title="' + escapeAttr(o.title || name) + '">'
-    + mark + '<span class="ref-name">' + escapeHtml(name) + '</span>' + (o.tail || '') + '</button>';
+    + (o.label ? ' aria-label="' + escapeAttr(o.label) + '"' : '') + ' title="' + escapeAttr(o.title || name) + '"' + (o.attrs || '') + '>'
+    + mark + ' <span class="ref-name">' + escapeHtml(name) + '</span>' + (o.tail || '') + '</button>';
 }
 function reproStepMark(state) { return '<span class="ref-mark ref-glyph" data-state="' + state + '" aria-hidden="true">' + (REPRO_GLYPHS[state] || '?') + '</span>'; }
 function reproTaskMark(status) { return '<span class="ref-mark ref-status" data-status="' + escapeAttr(status) + '" aria-hidden="true"></span>'; }
 /* A step reference; *action* and *value* default to opening the step. */
-function reproStepLink(name, action, value) {
+function reproStepLink(name, action, value, o) {
   var index = workspaceStepIndex();
   if (!index || !Object.prototype.hasOwnProperty.call(index.state, name)) return '<code>' + escapeHtml(name) + '</code>';
   var state = index.state[name];
-  return reproRef('step', action || 'related', value != null ? value : name, reproStepMark(state), name, { state: state, title: name + ' · ' + state });
+  return reproRef('step', action || 'related', value != null ? value : name, reproStepMark(state), name, Object.assign({ state: state, title: name + ' · ' + state }, o));
 }
 /* A declared file's state: an output takes its writer's reported state; an
    external input stays neutral ('none') unless a status entry names it changed
@@ -1692,7 +1692,8 @@ function reproFileState(path) {
   } else if (tag) state = tag === 'missing' ? 'missing' : 'stale';
   return { state: state, tag: tag, cloud: memo.cloud[path] };
 }
-/* A file reference: the leaf name, the full path in its title and accessible name. */
+/* A file reference: the leaf name, the full path in its title and accessible name.
+   *o.noTag* drops the change tag where the sentence's verb already states the change. */
 function reproFileLink(path, action, value, label, o) {
   var files = reproFiles();
   if (!files || !files[path]) return '<code>' + escapeHtml(path) + '</code>';
@@ -1700,7 +1701,7 @@ function reproFileLink(path, action, value, label, o) {
   o = o || {};
   return reproRef('file', action || 'file-open', value != null ? value : path, reproFileTypeTag(files[path].type, s.state, 'ref-mark'), reproLeaf(path) || path, {
     state: s.state, label: label || 'Show ' + path, title: path, cls: o.cls,
-    tail: (o.tail || '') + (s.tag ? '<span class="ref-tag" data-tag="' + escapeAttr(s.tag) + '">' + escapeHtml(s.tag) + '</span>' : '') + (s.cloud ? REPRO_CLOUD_HTML : '') });
+    tail: (o.tail ? ' ' + o.tail : '') + (s.tag && !o.noTag ? ' <span class="ref-tag" data-tag="' + escapeAttr(s.tag) + '">' + escapeHtml(s.tag) + '</span>' : '') + (s.cloud ? ' ' + REPRO_CLOUD_HTML : '') });
 }
 /* A task's workflow status: its sidebar row, else the search index. */
 function reproTaskStatus(path) {
@@ -1713,7 +1714,7 @@ function reproTaskLink(path, title, cls) {
   return reproRef('task', 'task', path, reproTaskMark(status), title, { status: status, title: title + (status ? ' · ' + status : ''), cls: cls });
 }
 function reproChangeSentence(c) {
-  var f = reproFileLink(c.node);
+  var f = reproFileLink(c.node, null, null, null, { noTag: true });
   if (c.kind === 'spec') return ({ resolved: 'The resolved command', cleaners: 'The output cleaners' }[c.change] || 'The step definition') + ' changed since this step last ran.';
   if (c.kind === 'output') return 'Output ' + f + (c.change === 'missing' ? ' is missing.' : ' changed since this step wrote it.');
   if (c.kind === 'boundary') return 'Saved input ' + f + (c.change === 'unbaselined' ? ' needs a full-byte baseline.' : c.change === 'missing' ? ' is missing.' : ' changed since this step last ran.');
@@ -1721,7 +1722,7 @@ function reproChangeSentence(c) {
 }
 /* A file this machine cannot check: online-only, an absent external input, or unreadable. */
 function reproUnreadSentence(row) {
-  var f = (row.role === 'output' ? 'Output ' : '') + reproFileLink(row.node);
+  var f = (row.role === 'output' ? 'Output ' : '') + reproFileLink(row.node, null, null, null, { noTag: true });
   if (row.online_only) return f + ' is online-only here' + (row.size != null ? ' (' + formatArtifactBytes(row.size) + ')' : '') + '.';
   return f + (reproAbsentExternal(row.node) ? ' is not on disk, and no step produces it.' : ' is unreadable here.');
 }
@@ -4478,8 +4479,7 @@ function renderReproStepTable(renderedMd, taskPath) {
       var entry = byName[s.name];
       var ch = reproChannels(entry);
       var outs = (s.outs || []).map(function(o) { return reproFileLink(o.path.logical) + (o.sidecar ? ' <span class="repro-hint">hashed via ' + escapeHtml(o.sidecar.logical) + '</span>' : ''); }).join(' ');
-      return '<tr id="step-'+escapeAttr(s.name)+'"><td><button class="repro-step-name" type="button" data-step="'
-        + escapeAttr(s.name) + '">' + escapeHtml(s.name) + '</button>'
+      return '<tr id="step-'+escapeAttr(s.name)+'"><td>' + reproStepLink(s.name, null, null, { cls: 'repro-step-name', attrs: ' data-step="' + escapeAttr(s.name) + '"' })
         + (s.kind === 'check' ? ' <span class="repro-check-tag">✓</span>' : '') + '</td>'
         + '<td><span class="repro-step-state ' + ch.cls + '"><span class="repro-glyph">'
         + ch.glyph + '</span>' + escapeHtml(ch.label) + '</span></td>'

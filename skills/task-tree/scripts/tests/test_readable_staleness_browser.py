@@ -238,7 +238,7 @@ def test_step_table_lists_every_cause(browser, site):
     page = open_page(browser, site['url'], '02-model')
     page.wait_for_selector('#active-node .repro-steps')
     rows = page.locator('#active-node .repro-steps tbody tr')
-    got = {rows.nth(i).locator('.repro-step-name').inner_text(): causes(rows.nth(i).locator('td').nth(2))
+    got = {rows.nth(i).locator('.repro-step-name .ref-name').inner_text(): causes(rows.nth(i).locator('td').nth(2))
            for i in range(rows.count())}
     assert got == {name: SENTENCES[name] for name in ('merge', 'report', 'vendor-join')}
     rows.filter(has_text='vendor-join').locator('[data-rp-action=related][data-value=clean]').click()

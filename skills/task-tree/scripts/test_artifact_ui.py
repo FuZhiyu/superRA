@@ -1347,7 +1347,7 @@ class TestFileTracingBrowser:
             assert page.locator('.is-file-end').count() == 3
             assert page.locator('.fn-in .fn-step code').all_text_contents() == ['make-data']
             assert page.locator('.fn-out .fn-step code').all_text_contents() == ['use-a', 'use-b']
-            assert page.locator('.fn-out .repro-related small').first.inner_text() == 'Build'
+            assert page.locator('.fn-out .repro-related small .ref-name').first.inner_text() == 'Build'
             page.locator('.fn-step[data-value="use-a"]').click()
             inputs = page.locator('#repro-detail [data-detail-section=inputs]')
             assert inputs.get_attribute('open') is not None
