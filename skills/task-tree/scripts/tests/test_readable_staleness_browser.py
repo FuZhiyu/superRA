@@ -148,10 +148,8 @@ def browser():
         browser.close()
 
 
-@pytest.fixture(scope='module')
-def site(tmp_path_factory):
-    base = tmp_path_factory.mktemp('readable-staleness')
-    root = build_fixture(base)
+def serve(base: Path, root: Path):
+    """Serve the fixture at *root* with its online-only files simulated; yields the site."""
     patch = pytest.MonkeyPatch()
     simulate_dataless(base, patch)
     patch.setattr(dashboard, 'DOC_MODE', False)
@@ -173,6 +171,12 @@ def site(tmp_path_factory):
     thread.join(5)
     dashboard.PLAN_ROOT = previous
     patch.undo()
+
+
+@pytest.fixture(scope='module')
+def site(tmp_path_factory):
+    base = tmp_path_factory.mktemp('readable-staleness')
+    yield from serve(base, build_fixture(base))
 
 
 def open_page(browser, url, path='', **nav):
@@ -271,7 +275,7 @@ def test_reason_file_freshness_writer_loop_and_back(browser, site, layout):
     at_file(page, 'Data/survey.csv')
     fresh = page.locator('#repro-detail .repro-freshness')
     assert causes(fresh) == FRESHNESS['Data/survey.csv']
-    assert texts(fresh.locator('.rp-fresh-readers li'))[0].split()[0] == 'clean'
+    assert texts(fresh.locator('.fn-out .fn-group > summary'))[0] == 'Clean the survey 1'
     fresh.locator('.rp-causes [data-rp-action=related][data-value=clean]').click()
     at_step(page, 'clean')
     for record in (('file', 'Data/survey.csv'), ('step', 'clean'), ('step', 'merge')):
@@ -281,11 +285,12 @@ def test_reason_file_freshness_writer_loop_and_back(browser, site, layout):
     page.evaluate("inspectFile('out/clean.csv', true)")
     at_file(page, 'out/clean.csv')
     fresh = page.locator('#repro-detail .repro-freshness')
-    writer = fresh.locator('.rp-fresh-step')
-    assert texts(writer.locator('p'))[0].startswith('Written by clean, which is stale:')
-    assert causes(writer) == SENTENCES['clean']
-    assert [li.split()[0] for li in texts(fresh.locator('.rp-fresh-readers li'))] == ['merge', 'vendor-join']
-    writer.locator('p [data-rp-action=related]').click()
+    writer = fresh.locator('.fn-in .fn-row')
+    assert writer.locator('.fn-step').get_attribute('data-value') == 'clean'
+    assert writer.locator('.repro-step-state').inner_text() == 'stale'
+    assert causes(writer.locator('.fn-causes')) == SENTENCES['clean']
+    assert fresh.locator('.fn-out .fn-step').evaluate_all('els => els.map(e => e.dataset.value)') == ['merge', 'vendor-join']
+    writer.locator('.fn-step').click()
     at_step(page, 'clean')
     page.go_back()
     at_file(page, 'out/clean.csv')
@@ -306,12 +311,12 @@ def test_unverified_labels_name_their_cause(browser, site):
     """A deleted external input reads `unverified · not on disk`, unhatched; online-only files keep their label and hatch."""
     page = open_page(browser, site['url'], '05-cloud', file='Data/gone.csv')
     at_file(page, 'Data/gone.csv')
-    reader = page.locator('#repro-detail .rp-fresh-readers li', has=page.locator('[data-value="gone-rows"]'))
+    reader = page.locator('#repro-detail .fn-out .fn-row', has=page.locator('[data-value="gone-rows"]'))
     assert reader.locator('.repro-step-state').inner_text() == 'unverified · not on disk'
     assert 'rp-hatched' not in reader.locator('.repro-step-state').get_attribute('class')
     page.evaluate("revealReproStep('gone-rows')")
     at_step(page, 'gone-rows')
-    assert ' '.join(page.locator('#repro-detail .repro-status-line .repro-step-state').inner_text().split()).endswith(' unverified · not on disk')
+    assert ' '.join(page.locator('#repro-detail .reader-head .repro-step-state').inner_text().split()).endswith(' unverified · not on disk')
     page.close()
     page = open_page(browser, site['url'], '05-cloud', layout='graph')
     gone = page.locator('#repro-node-gone-rows')
@@ -322,22 +327,21 @@ def test_unverified_labels_name_their_cause(browser, site):
     page.close()
 
 
-def test_freshness_lists_many_stale_readers_with_build_menus(browser, site):
+def test_freshness_lists_every_reader_with_build_menus(browser, site):
+    """Freshness names every reader once with its state, grouped by task past the cap and searchable."""
     page = open_page(browser, site['url'], '01-clean', file='Data/survey.csv')
     at_file(page, 'Data/survey.csv')
     fresh = page.locator('#repro-detail .repro-freshness')
-    assert fresh.locator('h4').first.inner_text().split() == ['Readers', 'not', 'fresh', '9']
-    shown = fresh.locator(':scope > .rp-fresh-readers > li')
-    assert [li.split()[0] for li in texts(shown)] == ['clean'] + [f'wide-{i}' for i in range(1, 6)]
-    assert shown.locator('.rp-build-chip-reader').count() == 6
-    more = fresh.locator('.rp-causes-more')
-    assert more.locator('summary').inner_text() == '3 more'
-    more.locator('summary').click()
-    rest = more.locator('li')
-    assert [li.split()[0] for li in texts(rest)] == ['wide-6', 'wide-7', 'wide-8']
-    assert rest.locator('.rp-build-chip-reader').evaluate_all('els => els.map(e => e.dataset.value)') == [
-        '04-wide#wide-6', '04-wide#wide-7', '04-wide#wide-8']
-    rest.locator('[data-rp-action=related][data-value="wide-8"]').click()
+    assert fresh.locator('.fn-out h4').inner_text().split() == ['Read', 'by', '9', 'steps', 'across', '2', 'tasks']
+    assert texts(fresh.locator('.fn-out .fn-group > summary')) == ['Clean the survey 1', 'Read the survey widely 8']
+    fresh.locator('.fn-group').nth(1).locator('summary').click()
+    rows = fresh.locator('.fn-group').nth(1).locator('.fn-row')
+    assert rows.locator('.fn-step').evaluate_all('els => els.map(e => e.dataset.value)') == [f'wide-{i}' for i in range(1, 9)]
+    assert rows.locator('.repro-step-state').all_inner_texts() == ['stale'] * 8
+    assert rows.locator('.rp-build-chip-reader').evaluate_all('els => els.map(e => e.dataset.value)') == [f'04-wide#wide-{i}' for i in range(1, 9)]
+    page.locator('#repro-detail .fn-search').fill('wide-8')
+    assert fresh.locator('.fn-step:visible').evaluate_all('els => els.map(e => e.dataset.value)') == ['wide-8']
+    fresh.locator('.fn-step[data-value="wide-8"]').click()
     at_step(page, 'wide-8')
     page.close()
 
@@ -350,7 +354,8 @@ def test_freshness_build_menu_and_explain_evidence(browser, site):
     assert evidence.locator('p').first.inner_text().startswith('Current bytes ')
     row = texts(evidence.locator('.rp-fresh-recorded li'))[0]
     assert row.startswith('clean recorded ') and 'as its input' in row
-    chip = page.locator('#repro-detail .rp-fresh-readers .rp-build-chip-reader').first
+    page.locator('#repro-detail .fn-search').fill('clean')
+    chip = page.locator('#repro-detail .fn-out .rp-build-chip-reader').first
     assert chip.get_attribute('data-value') == '01-clean#clean'
     chip.click()
     menu = page.locator('#rp-build-menu')

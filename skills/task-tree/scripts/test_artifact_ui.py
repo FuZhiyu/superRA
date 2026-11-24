@@ -1262,9 +1262,9 @@ class TestFileTracingBrowser:
                 row = pane.locator('.rp-port-row').filter(has=page.locator(
                     '.rp-port[data-value="out/b.csv"]'))
                 row.locator('.rp-port[data-rp-action="file-open"]').tap()
-                button = page.get_by_role("button", name="Preview rows")
+                button = page.get_by_role("button", name="Preview out/b.csv")
                 button.wait_for()
-                assert not any("/api/data-preview" in url for url in requests)
+                assert not any("/api/data-preview" in url or "/api/file-peek" in url for url in requests)
                 button.click()
                 table = page.get_by_role("region", name="Data preview")
                 table.wait_for()
@@ -1293,7 +1293,7 @@ class TestFileTracingBrowser:
                     "limit_reason": "This file exceeds the 64 MiB preview input budget.",
                 }))
                 page.reload()
-                page.get_by_role("button", name="Preview rows").click()
+                page.get_by_role("button", name="Preview out/b.csv").click()
                 page.get_by_text("Showing column schema", exact=False).wait_for()
                 assert page.get_by_text("64 MiB preview input budget", exact=False).is_visible()
                 assert table.locator("thead th").all_text_contents() == ["column_00", "string"]
@@ -1770,7 +1770,8 @@ class TestFileTracingBrowser:
             page.wait_for_selector('.search-result[aria-selected="true"]:has-text("raw/in.csv")')
             page.keyboard.press('Enter')
             page.wait_for_selector('.repro-file-detail')
-            assert 'External input' in page.locator('.fn-in').inner_text()
+            assert 'no step produces it' in page.locator('.repro-freshness .rp-causes').inner_text()
+            assert page.locator('.fn-in').count() == 0
             assert page.locator('.fn-out .fn-step code').all_text_contents() == ['make-data']
             page.get_by_role('button', name='Back from file inspection').click()
             assert page.evaluate('currentView') == 'workspace'
@@ -1882,9 +1883,7 @@ class TestFileTracingBrowser:
                                     "out|consumer-0", "out|consumer-3", "out|consumer-4"]
             assert page.locator('.fn-out .fn-step:visible').count() == 0
             assert page.locator('#repro-detail .repro-file-connections [data-rp-action="related"]').count() == 0
-            fresh = page.locator('#repro-detail .repro-freshness')
-            assert fresh.locator(':scope > .rp-fresh-readers [data-rp-action="related"]').count() == 6
-            assert fresh.locator('.rp-causes-more summary').inner_text() == "34 more"
+            assert page.locator('#repro-detail .repro-freshness .fn-out').count() == 1
             search = page.get_by_role("searchbox", name="Find a connected step or task")
             search.fill("Consumer 9")
             assert page.locator('.fn-step:visible code').all_text_contents() == [f"read-9-{j}" for j in range(4)]
@@ -1946,7 +1945,7 @@ class TestFileTracingBrowser:
             page.reload()
             page.wait_for_selector('.fn-out .fn-step')
             assert page.locator('.fn-out .fn-step:visible code').all_text_contents() == expected
-            assert "External input" in page.locator('.fn-in').inner_text()
+            assert 'no step produces it' in page.locator('.repro-freshness .rp-causes').inner_text()
             # A task can contribute several direct readers of the same external file.
             nav = {"layout": "graph", "expanded": ["consumer-0", "consumer-2"], "selected": ""}
             page.goto(f"{export.as_uri()}#/consumer-0?repro={quote(json.dumps(nav))}")
@@ -2074,9 +2073,9 @@ class TestFileTracingBrowser:
                 assert page.locator('.rp-expanded').count() == 0
                 assert page.locator('.wf-chip.is-lineage').count() == 0
                 assert page.locator('.wf-chip').count() == 1
-                headings = page.locator('.repro-file-detail h2, .repro-file-detail h3').all_inner_texts()
-                assert headings[:2] == ['table.tex', 'Freshness'] and headings[2].startswith('Written by')
-                assert headings[3].startswith('Read by') and headings[4] == 'Preview'
+                headings = page.locator('.repro-file-detail :is(h2, h3, h4)').all_inner_texts()
+                assert headings[:3] == ['table.tex', 'Preview', 'Freshness'] and headings[3].startswith('Written by')
+                assert headings[4].startswith('Read by')
                 page.locator('.repro-canvas').click(position={'x': 2, 'y': 2})
                 assert page.locator('.rp-wire.is-file-lit').count() == 1
                 page.reload()

@@ -181,14 +181,16 @@ def test_reader_back_returns_to_the_previous_selection(browser, workspace):
 
 
 def reader_text(page):
-    """The reader's visible text once it stops changing, less the Graph-only controls."""
-    script = """() => { const c = document.getElementById('dag-reader-controls'), d = c.style.display;
-      c.style.display = 'none'; const t = document.getElementById('task-preview').innerText; c.style.display = d; return t; }"""
+    """The reader's visible words once they stop changing, less the Graph-only controls and
+    the step table's column heads, which a narrow reader stacks away."""
+    script = """() => { const hide = [document.getElementById('dag-reader-controls'), ...document.querySelectorAll('#task-preview .repro-steps thead')];
+      const d = hide.map(e => e.style.display); hide.forEach(e => e.style.display = 'none');
+      const t = document.getElementById('task-preview').innerText; hide.forEach((e, i) => e.style.display = d[i]); return t; }"""
     text, previous = page.evaluate(script), None
     while text != previous:
         page.wait_for_timeout(250)
         previous, text = text, page.evaluate(script)
-    return text
+    return ' '.join(text.split())
 
 
 @pytest.mark.parametrize('width,height', [(1400, 900), (390, 850)])
@@ -265,7 +267,7 @@ def test_one_reader_tree_links_open_in_place_and_back_retraces(browser, workspac
     route.locator('.rp-dep-file[data-value="out/1-3.txt"]').click()
     page.wait_for_selector('#repro-detail[data-file="out/1-3.txt"]')
     assert page.locator('#btn-workspace.active').count() == 1
-    page.locator('#repro-detail .fn-step[data-value="step-1-3"]').click()
+    page.locator('#repro-detail .fn-in .fn-step[data-value="step-1-3"]').click()
     page.wait_for_selector('#repro-detail[data-step="step-1-3"]')
     page.locator('#reader-back').get_by_role('button', name='← Back to file').click()
     page.wait_for_selector('#repro-detail[data-file="out/1-3.txt"]')
@@ -296,7 +298,7 @@ UNLINKED_NAMES = """() => {
   const found = [], walker = document.createTreeWalker(document.getElementById('task-preview'), NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {
     const el = walker.currentNode.parentElement, text = walker.currentNode.textContent;
-    if (!el.getClientRects().length || el.closest('a,button,pre,.active-node-title,.repro-detail-title,.repro-detail-name,#dag-reader-controls')) continue;
+    if (!el.getClientRects().length || el.closest('a,button,pre,.reader-title,.reader-slug,#dag-reader-controls')) continue;
     names.forEach(name => { if (text.includes(name)) found.push(name); });
   }
   return found;

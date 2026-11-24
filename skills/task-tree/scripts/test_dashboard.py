@@ -3962,7 +3962,7 @@ console.log(JSON.stringify([
         body = fn.group(0)
         assert "var openNative = window.LOCAL_OPEN && !REPO_FILE_BASE;" in body
         assert "openNative ? 'Open' : 'VS Code'" in body
-        assert "((openNative || REPO_FILE_BASE || window.STANDALONE) ? '<a class=\"open-btn\"" in body
+        assert "((openNative || REPO_FILE_BASE || window.STANDALONE) ? '<a class=\"open-btn reader-btn\"" in body
         assert "openNative ? OPEN_ICON : EDITOR_ICON" in body
         assert "taskFileOpenPath(path)" in body
 

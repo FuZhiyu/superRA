@@ -1742,15 +1742,14 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .rp-causes { margin: 0; padding-left: 16px; color: var(--text-mid); overflow-wrap: anywhere; }
 .rp-causes li { margin: 2px 0; }
 .rp-causes:has(> li:only-child) { padding-left: 0; list-style: none; }
-.repro-status-line .rp-causes { flex: 1 1 240px; }
 .rp-causes-more summary { cursor: pointer; color: var(--text-mute); font-size: var(--fs-meta); }
 .rp-change-tag { display: inline-block; padding: 0 5px; border-radius: 3px; background: var(--rp-stale); color: var(--text); font-size: var(--fs-micro); font-weight: 600; }
 .rp-port-row.is-changed .rp-port-name { font-weight: 600; }
 .repro-freshness { font-size: var(--fs-meta); }
 .repro-freshness .rp-causes { margin-bottom: 8px; }
 .rp-fresh-step p { margin: 6px 0 2px; }
-.rp-fresh-readers, .rp-fresh-recorded { margin: 0 0 8px; padding-left: 16px; }
-.rp-fresh-readers li, .rp-fresh-recorded li { margin: 3px 0; overflow-wrap: anywhere; }
+.rp-fresh-recorded { margin: 0 0 8px; padding-left: 16px; }
+.rp-fresh-recorded li { margin: 3px 0; overflow-wrap: anywhere; }
 
 /* ── Reference chips ──
    One soft token per step, file or task a reader names: a hairline-bordered
@@ -1780,21 +1779,12 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .ref-tag { padding:0 4px;border-radius:3px;background:var(--rp-stale);color:var(--text);font:600 var(--fs-micro)/1.4 var(--font-text); }
 .ref-tag[data-tag=missing] { background:var(--rp-missing); }
 .rp-fresh-evidence h4 { margin-top: 10px; }
-.rp-build-chip.rp-build-chip-reader { opacity: 1; margin-left: 6px; vertical-align: baseline; }
 
 /* Steps and task prose occupy the same reader, with the task breadcrumb retained. */
 .step-reading #active-node { display:none; }
 #task-preview:has(#repro-detail[data-file]) :is(#crumbs,#selection-filter-notice) { display:none; }
 .repro-detail { max-width:720px;margin:0 auto;padding:0 0 24px; color:var(--text); font-family:var(--font-text); font-size:var(--fs-body); line-height:1.55; }
-.repro-detail-context, .repro-detail-actions, .repro-section-head { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap; }
-.repro-detail-context { padding:4px 0 18px;color:var(--text-mute);font-size:var(--fs-meta); }
-.repro-detail-head { margin-bottom:16px; }
-.repro-detail-title { font-family:var(--font-display);font-size:var(--fs-title);font-weight:600;line-height:1.25;margin:0 0 8px;overflow-wrap:anywhere; }
-.repro-detail-name { display:block;font-family:var(--font-mono);font-size:var(--fs-meta);color:var(--text-mute);overflow-wrap:anywhere; }
-.repro-status-line { display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;color:var(--text-mid);margin-bottom:16px;overflow-wrap:anywhere; }
-.repro-status-line .repro-step-state { padding:3px 8px;border-radius:4px; }
-.repro-detail-actions { justify-content:flex-start;padding-bottom:20px;border-bottom:1px solid var(--border); }
-.repro-detail h3 { font:600 var(--fs-emph) var(--font-text);margin:0; }
+.repro-status-line { margin:10px 0 0;color:var(--text-mid);overflow-wrap:anywhere; }
 .repro-detail h3 span, .repro-disclosure summary > span { color:var(--text-mute);font-size:var(--fs-meta);font-weight:400;margin-left:6px; }
 .repro-detail h4 { font:600 var(--fs-body) var(--font-text);margin:0 0 8px; }
 .repro-detail-section { padding:20px 0;border-bottom:1px solid var(--border-lt); }
@@ -1877,7 +1867,6 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
   color: var(--text-mute);
-  word-break: break-all;
 }
 
 /* ── Tree View ── */
@@ -2458,13 +2447,12 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .rp-task-summary[data-rp-explain] { pointer-events:auto;cursor:help;text-decoration:underline dotted;text-underline-offset:2px; }
 .rp-explain { width:360px;max-height:min(420px,70%);cursor:pointer; }
 .rp-explain.is-pinned { cursor:auto; }
-.rp-menu-body .rp-explain-reason { margin:0 8px 6px;color:var(--text-mid); }
+.rp-menu-body .rp-explain-reason { margin:0 8px 6px;color:var(--text-mid);font-family:var(--font-text); }
 .rp-explain h4 { margin:8px 8px 4px;font:600 var(--fs-micro)/1.4 var(--font-text);color:var(--text-mid); }
 .rp-explain ul { margin:0 8px;padding-left:16px;font-size:var(--fs-meta); }
 .rp-explain li { margin:3px 0;overflow-wrap:anywhere; }
 .rp-explain-evidence { color:var(--text-mute);font-size:var(--fs-micro); }
 .rp-explain .repro-log { max-height:180px;overflow:auto;margin:4px 0;font-size:var(--fs-micro); }
-.rp-explain .rp-float-head .repro-step-state { margin-right:6px; }
 .rp-explain-actions { display:flex;justify-content:flex-end;margin:6px 8px 2px; }
 .rp-explain-actions:empty { display:none; }
 .file-peek { position:fixed;right:auto;z-index:300;width:340px;max-height:min(460px,70vh);overflow:hidden;pointer-events:none; }
@@ -2516,7 +2504,7 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .rp-port-row.is-context-file { background:var(--accent-soft);box-shadow:inset 2px 0 var(--accent); }
 .rp-file-context { margin:0 0 12px;padding-left:9px;border-left:2px solid var(--accent);color:var(--text-mid);overflow-wrap:anywhere;font-size:var(--fs-meta); }
 .rp-dep-group { padding:5px 6px 10px 13px; }
-.rp-dep-group h3 { margin:0 0 4px;color:var(--text-mute);font:var(--fs-micro)/1.4 var(--font-mono);text-transform:uppercase;letter-spacing:.06em; }
+.rp-dep-group h3 { margin:0 0 4px;color:var(--text-mid);font:600 var(--fs-meta)/1.4 var(--font-text); }
 .rp-dep-task + .rp-dep-task { margin-top:6px; }
 .rp-dep-evidence { color:var(--text-mid); }
 .rp-dep-evidence > summary { padding:3px 0;cursor:pointer; }
@@ -2741,15 +2729,11 @@ html[data-doc-mode] .task-row-more { display:none !important; }
 .rp-port-row { display:flex;align-items:stretch;border-radius:4px; }
 .rp-port-row .rp-port { flex:1 1 auto;min-width:0; }
 .rp-port-row:hover,.rp-port-row:focus-within { background:var(--bg-hover); }
-.repro-file-detail .repro-detail-title .rp-ft { width:11px;height:11px;margin-right:10px; }
-.repro-file-preview .file-peek-body img { max-height:none;width:100%;margin:8px 0 0;border:1px solid var(--border-lt); }
-.repro-file-preview .file-peek-text { max-height:420px;overflow:auto; }
 .data-preview-scroll { max-width:100%;max-height:360px;overflow:auto;border:1px solid var(--border); }
 .data-preview-scroll table { width:max-content;min-width:100%;border-collapse:separate;border-spacing:0;font:var(--fs-meta) var(--font-mono); }
 .data-preview-scroll th,.data-preview-scroll td { padding:6px 9px;text-align:left;white-space:pre;border-bottom:1px solid var(--border); }
 .data-preview-scroll thead { position:sticky;top:0;background:var(--bg-card); }
 .data-preview-scroll thead tr + tr { color:var(--text-mute); }
-.repro-file-detail a.hc-btn { display:inline-flex;align-items:center;text-decoration:none; }
 .rp-port-fold { flex:none;width:22px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--text-mute);font:inherit;cursor:pointer; }
 .rp-port-fold:hover,.rp-port-fold:focus-visible { background:var(--bg-hover);color:var(--text); }
 .rp-port-members { margin:0 0 4px 9px;padding-left:6px;border-left:1px solid var(--border); }
@@ -2792,3 +2776,77 @@ html[data-doc-mode] .task-row-more { display:none !important; }
 .fn-step:hover,.fn-step:focus-visible { background:var(--bg-hover);color:var(--accent); }
 .fn-step[aria-pressed=true] { box-shadow:inset 2px 0 var(--accent); }
 .repro-file-connections .fn-search { width:100%;box-sizing:border-box; }
+
+/* ── One reader anatomy ──
+   The task, step and file readers and the explain card share one header (kind,
+   title, slug or path, state), one action row in one button style, and one
+   section heading with a count and one disclosure chevron. Scoped by ID so it
+   outranks the older per-reader rules. */
+:root { --reader-btn-h: 30px; }
+@media (pointer:coarse) { :root { --reader-btn-h: 40px; } }
+.active-node-head.reader-head { display:block; }
+:is(#task-preview,#view-reproduction) .reader-head { margin:0 0 14px; }
+:is(#task-preview,#view-reproduction) .reader-kind { margin:0 0 4px;font:500 var(--fs-micro)/1.4 var(--font-text);letter-spacing:.06em;text-transform:uppercase;color:var(--text-mute); }
+:is(#task-preview,#view-reproduction) .reader-title { margin:0;font:600 var(--fs-title)/1.25 var(--font-display);color:var(--text);overflow-wrap:anywhere; }
+:is(#task-preview,#view-reproduction) .reader-title:focus { outline:none; }
+:is(#task-preview,#view-reproduction) .reader-meta { display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:6px 0 0; }
+:is(#task-preview,#view-reproduction) .reader-slug { display:inline;min-width:0;font:var(--fs-meta)/1.4 var(--font-mono);color:var(--text-mute);overflow-wrap:anywhere; }
+:is(#task-preview,#view-reproduction) .reader-meta .badge { align-self:center; }
+.reader-state { display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-left:3px solid transparent;border-radius:4px;font:var(--fs-meta)/1.4 var(--font-text);color:var(--text);white-space:nowrap; }
+.reader-state.rp-none { background:var(--bg-alt);border-left-color:var(--border); }
+.reader-state .rp-ft { margin:0; }
+.reader-head .rp-file-context { margin:10px 0 0; }
+.reader-head .repro-own-line { margin:8px 0 0; }
+/* The explain card: the same header at card size. */
+#view-reproduction .reader-head-card { margin:4px 8px 6px; }
+#view-reproduction .reader-head-card .reader-title { font-size:var(--fs-head); }
+#view-reproduction .reader-head-card .reader-meta { margin-top:4px; }
+:is(#task-preview,#view-reproduction) .reader-actions { display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 16px;padding-bottom:16px;border-bottom:1px solid var(--border); }
+:is(#task-preview,#view-reproduction) .reader-btn { box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:var(--reader-btn-h);min-height:0;max-width:100%;margin:0;padding:0 10px;
+  border:1px solid var(--border);border-radius:4px;background:var(--bg-card);color:var(--text-mid);font:500 var(--fs-meta)/1 var(--font-text);white-space:nowrap;text-align:center;text-decoration:none;opacity:1;cursor:pointer;vertical-align:middle; }
+:is(#task-preview,#view-reproduction) .reader-btn:hover { background:var(--accent-soft);border-color:var(--accent);color:var(--accent); }
+:is(#task-preview,#view-reproduction) .reader-btn:disabled { opacity:.45;cursor:default; }
+:is(#task-preview,#view-reproduction) .reader-btn svg { width:14px;height:14px; }
+:is(#task-preview,#view-reproduction) .reader-btn.is-building { color:var(--accent);border-color:var(--accent); }
+:is(#task-preview,#view-reproduction) .reader-btn[hidden] { display:none; }
+.reader-actions .repro-copy-status:empty { display:none; }
+#repro-detail .reader-actions { margin-bottom:0; }
+html[data-doc-mode] .active-node-actions:not(:has(> :not(.open-btn,.share-btn))) { display:none; }
+/* Section headings: one face and size; a count where the section lists records. */
+#task-preview .reader-section-title { margin:0;font:600 var(--fs-emph)/1.35 var(--font-text);color:var(--text); }
+#task-preview .reader-count { margin-left:6px;font:400 var(--fs-meta)/1.35 var(--font-text);color:var(--text-mute); }
+#task-preview .repro-steps > .reader-section-title { margin:2px 0 8px; }
+/* One disclosure chevron wherever a reader section or list collapses. */
+#task-preview :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.fn-group > summary,.rp-dep-evidence > summary) { display:block;list-style:none;cursor:pointer; }
+#task-preview :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.fn-group > summary,.rp-dep-evidence > summary)::-webkit-details-marker { display:none; }
+#task-preview :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.fn-group > summary,.rp-dep-evidence > summary)::before {
+  content:'';display:inline-block;width:.38em;height:.38em;margin:0 .6em .15em .1em;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s ease;vertical-align:middle; }
+#task-preview details[open] > :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.fn-group > summary,.rp-dep-evidence > summary)::before { transform:rotate(45deg); }
+#task-preview summary.reader-disclosure { font:500 var(--fs-meta)/1.4 var(--font-text);color:var(--text-mid);padding:8px 0; }
+/* The file page: the preview slot keeps its top and height through loading. */
+.reader-preview .repro-file-preview { box-sizing:border-box;display:flex;flex-direction:column;height:260px;margin:10px 0 0;overflow:hidden;border:1px solid var(--border-lt);border-radius:5px;background:var(--bg-alt); }
+.repro-file-preview > .file-peek-body { display:flex;flex-direction:column;flex:1;min-height:0;padding:8px 10px; }
+.repro-file-preview > .file-peek-body.is-idle { align-items:center;justify-content:center;gap:10px;text-align:center; }
+.repro-file-preview .repro-hint, .reader-preview-meta { margin:0 0 6px;color:var(--text-mute);font-size:var(--fs-meta); }
+.repro-file-preview .is-idle .repro-hint { max-width:44ch;margin:0; }
+.repro-file-preview .file-peek-body img { flex:1;min-height:0;width:100%;max-height:none;margin:0;object-fit:contain;background:none;border:0; }
+.repro-file-preview .file-peek-text { flex:1;min-height:0;max-height:none;margin:0;overflow:auto; }
+.repro-file-preview .data-preview-scroll { flex:1;min-height:0;max-height:none;background:var(--bg); }
+.repro-freshness .repro-file-connections { margin:10px 0 0; }
+.repro-freshness .fn-in, .repro-freshness .fn-out { margin:12px 0 0; }
+.fn-row { display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px; }
+.fn-row .repro-step-state { padding:1px 7px;border-left:3px solid transparent;border-radius:4px;font-size:var(--fs-micro);color:var(--text); }
+.fn-row .repro-hint { margin:0; }
+.fn-causes { flex-basis:100%;padding-left:18px; }
+/* The step table fits the reader: below 600 px each step stacks as a card,
+   names and paths truncating inside their chips, reasons wrapping between words. */
+.repro-steps { container-type:inline-size; }
+.repro-steps td, .repro-steps .rp-causes { overflow-wrap:break-word; }
+@container (max-width: 600px) {
+  .repro-steps :is(table,thead,tbody,tr,td) { display:block; }
+  .repro-steps thead { display:none; }
+  .repro-steps tr { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:8px 0;border-bottom:1px solid var(--border-lt); }
+  .repro-steps td { min-width:0;padding:0;border:0; }
+  .repro-steps td:nth-child(3), .repro-steps td.repro-outs { grid-column:1 / -1; }
+  .repro-steps td.repro-outs::before { content:attr(data-label) ' ';color:var(--text-mute);font:var(--fs-micro) var(--font-text);text-transform:uppercase;letter-spacing:.04em; }
+}
