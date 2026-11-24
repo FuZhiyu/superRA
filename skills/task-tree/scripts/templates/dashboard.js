@@ -2842,7 +2842,7 @@ function initReaderHistory(){
 }
 
 var FILE_NEIGHBOR_CAP=6;
-function fileNeighborhoodSide(names, visible, owners, query, side, state) {
+function fileNeighborhoodSide(names, visible, owners, query, side, state, evidence) {
   var title=side==='in'?'Written by':'Read by', groups=new Map(), shown=0;
   var matches=names.filter(function(name){
     if(!visible.has(name))return false;
@@ -2869,6 +2869,7 @@ function fileNeighborhoodSide(names, visible, owners, query, side, state) {
     var state=workspaceStepIndex().state[name]||'unknown',ch=reproChannels(statuses[name]);
     return '<div class="repro-related fn-row"><button type="button" class="fn-step" data-rp-action="file-step" data-value="'+escapeAttr(name)+'" data-state="'+state+'" aria-pressed="'+!!inOrigin+'" title="'+escapeAttr(name+' · '+state)+'">'+reproStepMark(state)+'<code>'+escapeHtml(name)+'</code></button>'
       +' <span class="repro-step-state '+ch.cls+'">'+escapeHtml(ch.label)+'</span>'
+      +(evidence[name]?' <span class="fn-evidence">'+escapeHtml(evidence[name])+'</span>':'')
       +(withOwner?' <small class="repro-hint">'+reproTaskLink(owners.get(name),null,'fn-task')+'</small>':'')+(ch.state==='fresh'?'':reproStepBuildChip(name))
       +(side==='in'&&ch.state!=='fresh'?'<div class="fn-causes">'+reproCausesHTML(statuses[name],false,statuses)+'</div>':'')+'</div>';
   }
@@ -2907,9 +2908,9 @@ function renderFileConnections(container, file, direction){
   container.innerHTML=(searchable?'<input type="search" class="wf-pop-search fn-search" aria-label="Find a connected step or task" placeholder="Find a step or task…" value="'+escapeAttr(state.query)+'">':'')+'<div class="file-relationships"></div>';
   var map=container.querySelector('.file-relationships');
   function render(){
-    var query=state.query.trim().toLowerCase();
-    map.innerHTML=(hasWriters?fileNeighborhoodSide(file.producers,visible,owners,query,'in',state):'')
-      +(hasReaders?fileNeighborhoodSide(file.readers,visible,owners,query,'out',state):'');
+    var query=state.query.trim().toLowerCase(),evidence=reproFileRowEvidence(file,reproStatusIndex(_reproData));
+    map.innerHTML=(hasWriters?fileNeighborhoodSide(file.producers,visible,owners,query,'in',state,evidence):'')
+      +(hasReaders?fileNeighborhoodSide(file.readers,visible,owners,query,'out',state,evidence):'');
     map.querySelectorAll('.fn-group').forEach(function(group){
       group.ontoggle=function(){
         if(!group.isConnected||query)return;
@@ -3689,6 +3690,7 @@ function renderReproFile(host) {
   var f=reproFiles()[_reproFile],step=(_reproData.graph.steps||[]).find(function(s){return s.name===_reproSelected;});
   var anchor=_workspaceFilters.lineage.find(function(a){return a.file===f.logical;});
   document.getElementById('task-preview').classList.add('step-reading');
+  var loaded=host.dataset.file===f.logical&&host.querySelector('.repro-file-preview[data-stamp]');
   host.dataset.step='';host.dataset.file=f.logical;
   reproReaderBack(readerButton('← Back','file-close',null,'Back from file inspection'));
   var origin=reproFileOriginSteps(f,_fileOverview).length&&(_fileOverview.originStep||reproTaskTitle(_fileOverview.originTask));
@@ -3702,6 +3704,7 @@ function renderReproFile(host) {
     +readerPreviewHTML(f)
     +reproFileFreshnessHTML(f)
     +(f.members.length?'<section class="repro-detail-section"><h3 class="reader-section-title">Declared files inside <span class="reader-count">'+f.members.length+'</span></h3>'+f.members.map(function(p){return '<div class="repro-related">'+reproFileLink(p)+'</div>';}).join('')+'</section>':'')+'</article>';
+  if(loaded)readerKeepPreview(host,loaded);
   renderFileConnections(host.querySelector('.repro-file-connections'),f,anchor?anchor.direction:'both');
   if(window.STANDALONE)return;
   reproFileEvidence(host,f);
@@ -3721,6 +3724,25 @@ function readerPreviewHTML(f) {
     :readerButton('Preview','file-preview',f.logical,'Preview '+f.logical);
   return '<section class="repro-detail-section reader-preview"><h3 class="reader-section-title">Preview</h3><div class="repro-file-preview"><div class="file-peek-body is-idle"><p class="reader-preview-meta">'+escapeHtml(meta)+'</p>'+body+'</div></div></section>';
 }
+function readerPeek(path){
+  return fetch(wtUrl('/api/file-peek?path='+encodeURIComponent(path))).then(function(resp){
+    if(!resp.ok)throw new Error(resp.status===403?'Outside the project — no preview.':'Preview unavailable ('+resp.status+').');
+    return resp.json();
+  });
+}
+function readerPeekStamp(peek){return [peek.exists,peek.size,peek.mtime_ns].join(':');}
+/* A redraw of the same file page puts its loaded preview back, and resets it
+   only once a fresh stat shows the file's size or mtime changed. */
+function readerKeepPreview(host, old) {
+  var fresh=host.querySelector('.repro-file-preview'),logical=host.dataset.file;
+  if(!fresh)return;
+  var focused=old.contains(document.activeElement);
+  fresh.replaceWith(old);
+  if(focused)old.focus({preventScroll:true});
+  readerPeek(reproFiles()[logical].resolved).then(function(peek){
+    if(old.isConnected&&host.dataset.file===logical&&readerPeekStamp(peek)!==old.dataset.stamp)old.replaceWith(fresh);
+  },function(){if(old.isConnected)old.replaceWith(fresh);});
+}
 function readerLoadPreview(button) {
   var host=document.getElementById('repro-detail'),logical=host.dataset.file,f=reproFiles()[logical],slot=button.closest('.repro-file-preview');
   if(!f||!slot)return;
@@ -3728,11 +3750,12 @@ function readerLoadPreview(button) {
   function live(){return slot.isConnected&&host.dataset.file===logical;}
   body.classList.remove('is-idle');
   body.innerHTML='<p class="repro-hint" role="status">Loading…</p>';
-  fetch(wtUrl('/api/file-peek?path='+encodeURIComponent(path))).then(function(resp){
-    if(!resp.ok)throw new Error(resp.status===403?'Outside the project — no preview.':'Preview unavailable ('+resp.status+').');
-    return resp.json();
-  }).then(function(peek){
+  /* The button goes with the idle body: focus moves to the slot it filled. */
+  slot.tabIndex=-1;slot.setAttribute('aria-label','Preview of '+logical);
+  if(button.contains(document.activeElement)||document.activeElement===document.body||!document.activeElement)slot.focus({preventScroll:true});
+  readerPeek(path).then(function(peek){
     if(!live())return;
+    slot.dataset.stamp=readerPeekStamp(peek);
     filePeekRender(slot,path,peek,token);
     /* Keep the slot's own type label rather than the peek's kind. */
     if(meta&&peek.exists&&!peek.online_only)body.firstChild.textContent=meta+' · modified '+new Date(peek.mtime_ns/1e6).toLocaleString();
@@ -3768,6 +3791,24 @@ function reproFileReaderGroups(f, statuses) {
   });
   return groups;
 }
+/* What each reader's evidence says about a file: the Freshness summary (from a
+   count of readers) and the fragment beside each reader's row. */
+var REPRO_FILE_EVIDENCE={
+  changed:[function(c){return 'Changed since '+c+' last ran.';},'changed since it last ran'],
+  accepted:[function(c){return 'Changed since '+c+' last ran; accepted after review, without a rerun.';},'changed since it last ran; accepted after review, without a rerun'],
+  missing:[function(c){return 'Missing here, and '+c+' read it when last run.';},'missing here; read it when it last ran'],
+  added:[function(c){return 'Became an input of '+c+' since the last run.';},'became its input since it last ran'],
+  unbaselined:[function(c,pl){return c+(pl?' need':' needs')+' a full-byte baseline of it.';},'needs a full-byte baseline of it'],
+  blocked:[function(c){return 'Not compared by '+c+' with a missing output.';},'not compared: its output is missing'],
+  never:[function(c,pl){return 'Not yet read: '+c+(pl?' have':' has')+' never run.';},'not yet read: it has never run'],
+  unchanged:[function(c){return 'Unchanged since '+c+' last ran.';},'unchanged since it last ran']
+};
+function reproFileRowEvidence(f, statuses){
+  var groups=reproFileReaderGroups(f,statuses),out={};
+  groups.unknown.forEach(function(n){out[n]='cannot check it on this machine';});
+  Object.keys(REPRO_FILE_EVIDENCE).forEach(function(key){groups[key].forEach(function(n){out[n]=REPRO_FILE_EVIDENCE[key][1];});});
+  return out;
+}
 /* A step's Build menu trigger in a reader row. */
 function reproStepBuildChip(name){var s=(_reproData.graph.steps||[]).find(function(x){return x.name===name;});return s?reproChipHTML(reproStepTarget(s),'▶ Build','reader-btn rp-build-chip-reader',name):'';}
 /* The file page's Freshness section, from the status payload: what each reader's
@@ -3777,13 +3818,12 @@ function reproStepBuildChip(name){var s=(_reproData.graph.steps||[]).find(functi
    (reproFileEvidence). */
 function reproFileFreshnessHTML(f) {
   var statuses=reproStatusIndex(_reproData),lines=[];
-  function names(list){return list.slice(0,FILE_NEIGHBOR_CAP).map(function(n){return reproStepLink(n);}).join(', ')+(list.length>FILE_NEIGHBOR_CAP?' and '+(list.length-FILE_NEIGHBOR_CAP)+' more':'');}
+  function count(list,noun){return list.length+' '+noun+(list.length===1?'':'s');}
   var groups=reproFileReaderGroups(f,statuses),row=groups.unknown.row,absent=!!row&&!row.online_only&&reproAbsentExternal(f.logical);
-  if(row)lines.push((row.online_only?'Online-only here'+(row.size!=null?' ('+formatArtifactBytes(row.size)+')':''):absent?'Not on disk here, and no step produces it':'Unreadable here')+', so '+names(groups.unknown)+' cannot check it on this machine.');
-  [['changed','Changed since %s last ran.'],['accepted','Changed since %s last ran; accepted after review, without a rerun.'],['missing','Missing here, and %s read it when it last ran.'],
-   ['added','Became an input of %s since it last ran.'],['unbaselined','%s needs a full-byte baseline of it.'],['blocked','Not compared by %s, whose output is missing.'],
-   ['never','Not yet read: %s has never run.'],['unchanged','Unchanged since %s last ran.']].forEach(function(g){
-    if(groups[g[0]].length)lines.push(g[1].replace('%s',names(groups[g[0]])));
+  /* Counts only: the writer and reader rows below name each step with its own evidence. */
+  if(row)lines.push((row.online_only?'Online-only here'+(row.size!=null?' ('+formatArtifactBytes(row.size)+')':''):absent?'Not on disk here, and no step produces it':'Unreadable here')+', so '+count(groups.unknown,'step')+' cannot check it on this machine.');
+  Object.keys(REPRO_FILE_EVIDENCE).forEach(function(key){
+    var list=groups[key];if(list.length)lines.push(REPRO_FILE_EVIDENCE[key][0](count(list,'reader'),list.length>1));
   });
   if(!f.producers.length&&!absent)lines.push('No step writes it: it is an external input'+(reproAbsentExternal(f.logical)?', and it is not on disk here.':'.'));
   return '<section class="repro-detail-section repro-freshness"><h3 class="reader-section-title">Freshness</h3>'+(lines.length?'<ul class="rp-causes">'+lines.map(function(l){return '<li>'+l+'</li>';}).join('')+'</ul>':'')

@@ -70,16 +70,24 @@ SENTENCES = {
     'gone-rows': ['gone.csv is not on disk, and no step produces it.'],
     'archive-rows': ['Up to date.'],
 }
-WIDE = ', '.join(['clean'] + [f'wide-{i}' for i in range(1, 6)]) + ' and 3 more'
 EXTERNAL = 'No step writes it: it is an external input.'
 FRESHNESS = {  # what Freshness says of each input, from each reader's own evidence
-    'Data/survey.csv': [f'Changed since {WIDE} last ran.', EXTERNAL],
-    'Data/codebook.csv': ['Changed since summary last ran; accepted after review, without a rerun.', EXTERNAL],
-    'Data/notes.csv': ['Not compared by tables, whose output is missing.', 'Not yet read: appendix has never run.', EXTERNAL],
-    'Data/vendor.csv': ['Online-only here (2.3 MiB), so vendor-join cannot check it on this machine.', EXTERNAL],
-    'Data/archive.csv': ['Unchanged since archive-rows last ran.', EXTERNAL],
-    'Data/gone.csv': ['Not on disk here, and no step produces it, so gone-rows cannot check it on this machine.'],
-    'out/appendix.txt': ['Not yet read: appendix-index has never run.'],
+    'Data/survey.csv': ['Changed since 9 readers last ran.', EXTERNAL],
+    'Data/codebook.csv': ['Changed since 1 reader last ran; accepted after review, without a rerun.', EXTERNAL],
+    'Data/notes.csv': ['Not compared by 1 reader with a missing output.', 'Not yet read: 1 reader has never run.', EXTERNAL],
+    'Data/vendor.csv': ['Online-only here (2.3 MiB), so 1 step cannot check it on this machine.', EXTERNAL],
+    'Data/archive.csv': ['Unchanged since 1 reader last ran.', EXTERNAL],
+    'Data/gone.csv': ['Not on disk here, and no step produces it, so 1 step cannot check it on this machine.'],
+    'out/appendix.txt': ['Not yet read: 1 reader has never run.'],
+}
+ROW_EVIDENCE = {  # what each reader's row says of the file, beside its name
+    'Data/survey.csv': {'clean': 'changed since it last ran'},
+    'Data/codebook.csv': {'summary': 'changed since it last ran; accepted after review, without a rerun'},
+    'Data/notes.csv': {'tables': 'not compared: its output is missing', 'appendix': 'not yet read: it has never run'},
+    'Data/vendor.csv': {'vendor-join': 'cannot check it on this machine'},
+    'Data/archive.csv': {'archive-rows': 'unchanged since it last ran'},
+    'Data/gone.csv': {'gone-rows': 'cannot check it on this machine'},
+    'out/appendix.txt': {'appendix-index': 'not yet read: it has never run'},
 }
 
 LINKS = {  # what each step's sentences link: (action, value)
@@ -276,7 +284,8 @@ def test_reason_file_freshness_writer_loop_and_back(browser, site, layout):
     fresh = page.locator('#repro-detail .repro-freshness')
     assert causes(fresh) == FRESHNESS['Data/survey.csv']
     assert texts(fresh.locator('.fn-out .fn-group > summary'))[0] == 'Clean the survey 1'
-    fresh.locator('.rp-causes [data-rp-action=related][data-value=clean]').click()
+    fresh.locator('.fn-group').first.locator('summary').click()
+    fresh.locator('.fn-step[data-value=clean]').click()
     at_step(page, 'clean')
     for record in (('file', 'Data/survey.csv'), ('step', 'clean'), ('step', 'merge')):
         page.go_back()
@@ -304,6 +313,9 @@ def test_freshness_reads_each_readers_own_evidence(browser, site):
         page.evaluate("p => inspectFile(p, true)", path)
         at_file(page, path)
         assert causes(page.locator('#repro-detail .repro-freshness')) == expected, path
+        for name, said in ROW_EVIDENCE[path].items():
+            row = page.locator('#repro-detail .fn-row', has=page.locator(f'.fn-step[data-value="{name}"]'))
+            assert row.locator('.fn-evidence').text_content() == said, (path, name)
     page.close()
 
 

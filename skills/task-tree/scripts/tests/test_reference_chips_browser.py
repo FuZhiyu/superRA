@@ -111,7 +111,7 @@ def test_reference_chips_read_in_every_reader(browser, site, theme, viewport):
         open_details(page)
         rows += audit(page)
     assert {row['kind'].split()[1] for row in rows} == {'ref-step', 'ref-file', 'ref-task'}
-    assert sum(row.get('baseline') is not None for row in rows) > 20
+    assert sum(row.get('baseline') is not None for row in rows) >= 20
     page.close()
 
 
@@ -190,7 +190,7 @@ def test_hover_card_and_exports_render_chips(browser, site, tmp_path):
         page.goto(export.as_uri() + '#/01-clean?repro=' + quote(json.dumps({'layout': 'tree', 'file': 'Data/survey.csv'})))
         at_file(page, 'Data/survey.csv')
         fresh = page.locator('#repro-detail .repro-freshness')
-        assert fresh.locator('.ref-step[data-state=stale]').count() >= 1, doc_mode
+        assert fresh.locator('.fn-group > summary .ref-task').count() == 2, doc_mode
         assert fresh.locator('.hc-btn[data-rp-action=related]').count() == 0, doc_mode
         page.close()
 

@@ -8,6 +8,7 @@ set, also saves screenshots of the three readers and the hover card.
 """
 import json
 import os
+import re
 import struct
 import sys
 import zlib
@@ -97,6 +98,13 @@ def test_screenshots(browser, site, theme, viewport, layout):
         load_preview(page)
         page.wait_for_timeout(300)
         page.screenshot(path=str(out / f'file-reader-{name}-preview-{suffix}.png'))
+    # An output's Freshness: the writer and each reader once, with its own evidence.
+    page.evaluate("inspectFile('out/clean.csv', true)")
+    at_file(page, 'out/clean.csv')
+    page.wait_for_selector('#repro-detail .rp-fresh-evidence p:not(.repro-hint), #repro-detail .rp-fresh-evidence .rp-fresh-recorded')
+    page.evaluate("document.querySelector('#repro-detail .repro-freshness').scrollIntoView({block: 'start'})")
+    page.wait_for_timeout(300)
+    page.screenshot(path=str(out / f'file-reader-freshness-{suffix}.png'))
     page.close()
     if layout == 'graph':
         page = open_page(browser, site['url'], '02-model', theme, viewport, layout='graph')
@@ -169,8 +177,15 @@ def test_readers_share_one_header_action_row_and_section_style(browser, site, la
         page.close()
 
 
+# Every step name Freshness shows, outside the writer's causes and the hash evidence.
+FRESHNESS_NAMES = r"""() => [...document.querySelectorAll('#repro-detail .repro-freshness :is(.fn-step, [data-rp-action=related])')]
+  .filter(e => !e.closest('.fn-causes, .rp-fresh-evidence')).map(e => e.dataset.value)"""
+
+
 def test_file_page_states_each_fact_once(browser, site):
     """Header, actions, Preview, Freshness; the writer and every reader listed once, inside Freshness."""
+    evidence = {'out/clean.csv': {'merge': 'unchanged since it last ran', 'vendor-join': 'unchanged since it last ran'},
+                'Data/survey.csv': {'clean': 'changed since it last ran', 'wide-8': 'changed since it last ran'}}
     page = open_page(browser, site['url'], '02-model')
     page.wait_for_selector('#active-node .repro-steps')
     for path, writers, readers in [('out/clean.csv', ['clean'], ['merge', 'vendor-join']),
@@ -186,6 +201,14 @@ def test_file_page_states_each_fact_once(browser, site):
         assert page.locator('#repro-detail .fn-in .fn-step').evaluate_all('els => els.map(e => e.dataset.value)') == writers
         assert page.locator('#repro-detail .repro-freshness .fn-step').count() == len(steps)
         assert page.locator('#repro-detail .rp-fresh-readers, #repro-detail > article > .fn-in, #repro-detail > article > .fn-out').count() == 0
+        # Freshness names each step once: the summary counts, and each row carries its own evidence.
+        named = page.evaluate(FRESHNESS_NAMES)
+        assert len(named) == len(set(named)) and sorted(named) == sorted(writers + readers), named
+        summary = page.locator('#repro-detail .repro-freshness > .rp-causes').inner_text()
+        assert not [n for n in writers + readers if re.search(rf'\b{re.escape(n)}\b', summary)], summary
+        for name, said in evidence[path].items():
+            row = page.locator('#repro-detail .fn-row', has=page.locator(f'.fn-step[data-value="{name}"]'))
+            assert row.locator('.fn-evidence').inner_text() == said, (path, name)
     page.close()
 
 
@@ -216,6 +239,8 @@ def test_preview_loads_on_click_into_a_fixed_slot(browser, site, viewport):
         assert page.evaluate(SLOT) == before, path
         assert page.evaluate("document.getElementById('task-preview').scrollTop") == scroll
         assert any('/api/file-peek' in u for u in requests)
+        # Keyboard focus moves into the slot the button filled.
+        assert page.evaluate("document.activeElement.closest('#repro-detail .repro-file-preview') !== null"), path
         requests.clear()
     # An online-only file shows its note in place of the button, and reads nothing.
     page.evaluate("inspectFile('Data/vendor.csv', true)")
@@ -224,6 +249,28 @@ def test_preview_loads_on_click_into_a_fixed_slot(browser, site, viewport):
     assert 'Online-only here (2.3 MiB)' in slot.inner_text() and slot.get_by_role('button').count() == 0
     page.close()
     assert not [u for u in requests if any(p in u for p in PREVIEW_REQUESTS)]
+
+
+def test_live_refresh_keeps_a_preview_until_the_file_changes(browser, site):
+    page = open_page(browser, site['url'], '02-model')
+    page.wait_for_selector('#active-node .repro-steps')
+    page.evaluate("inspectFile('out/report.txt', true)")
+    at_file(page, 'out/report.txt')
+    load_preview(page)
+    loaded = '#repro-detail .repro-file-preview .file-peek-text'
+    page.evaluate('renderReproView(true)')
+    page.wait_for_timeout(500)
+    assert page.locator(loaded).count() == 1
+    path = site['root'].parent / 'out/report.txt'
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+    try:
+        page.evaluate('renderReproView(true)')
+        page.wait_for_selector('#repro-detail .repro-file-preview [data-rp-action=file-preview]')
+        assert page.locator(loaded).count() == 0
+    finally:
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    page.close()
 
 
 def test_standalone_export_says_no_preview_offline(browser, site, tmp_path):
@@ -244,7 +291,7 @@ STEP_TABLE = r"""() => {
   host.querySelectorAll('tbody td').forEach(td => {
     const walker = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
-      const node = walker.currentNode, re = /S+/g; let m;
+      const node = walker.currentNode, re = /\S+/g; let m;
       if (!node.parentElement.getClientRects().length) continue;
       while ((m = re.exec(node.textContent))) {
         const range = document.createRange(); range.setStart(node, m.index); range.setEnd(node, m.index + m[0].length);

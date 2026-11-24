@@ -2822,6 +2822,11 @@ html[data-doc-mode] .active-node-actions:not(:has(> :not(.open-btn,.share-btn)))
 #task-preview :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.fn-group > summary,.rp-dep-evidence > summary)::before {
   content:'';display:inline-block;width:.38em;height:.38em;margin:0 .6em .15em .1em;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s ease;vertical-align:middle; }
 #task-preview details[open] > :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.fn-group > summary,.rp-dep-evidence > summary)::before { transform:rotate(45deg); }
+/* The task page's own sections take the same chevron in place of the ▸ glyph. */
+#task-preview .section-icon { font-size:0;color:var(--text-mid);transform:none;transition:none; }
+#task-preview .section-icon::before { content:'';display:inline-block;font-size:var(--fs-emph);width:.38em;height:.38em;margin-bottom:.15em;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s ease;vertical-align:middle; }
+#task-preview .section-icon.expanded { transform:none; }
+#task-preview .section-icon.expanded::before { transform:rotate(45deg); }
 #task-preview summary.reader-disclosure { font:500 var(--fs-meta)/1.4 var(--font-text);color:var(--text-mid);padding:8px 0; }
 /* The file page: the preview slot keeps its top and height through loading. */
 .reader-preview .repro-file-preview { box-sizing:border-box;display:flex;flex-direction:column;height:260px;margin:10px 0 0;overflow:hidden;border:1px solid var(--border-lt);border-radius:5px;background:var(--bg-alt); }
@@ -2837,6 +2842,9 @@ html[data-doc-mode] .active-node-actions:not(:has(> :not(.open-btn,.share-btn)))
 .fn-row { display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px; }
 .fn-row .repro-step-state { padding:1px 7px;border-left:3px solid transparent;border-radius:4px;font-size:var(--fs-micro);color:var(--text); }
 .fn-row .repro-hint { margin:0; }
+.fn-row .fn-evidence { font-size:var(--fs-meta);color:var(--text-mid); }
+.reader-preview .repro-file-preview:focus { outline:none; }
+.reader-preview .repro-file-preview:focus-visible { outline:2px solid var(--accent);outline-offset:2px; }
 .fn-causes { flex-basis:100%;padding-left:18px; }
 /* The step table fits the reader: below 600 px each step stacks as a card,
    names and paths truncating inside their chips, reasons wrapping between words. */
