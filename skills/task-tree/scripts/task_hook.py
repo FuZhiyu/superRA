@@ -79,8 +79,9 @@ REPRO_MARKER_SUBDIR = "hook-markers"
 # The `implemented` reminder tracks a status transition rather than a session,
 # so its markers live under one fixed key instead of a per-session one.
 IMPLEMENTED_MARKER_KEY = "transitions"
-# A call slower than this appends one JSON line to SLOW_CALL_LOG in the state folder
-# (`superRA/.repro/local/`, or `.superra-repro/` before `migrate`; beside `logs/`, never inside it), rotated to `<name>.1` past SLOW_CALL_LOG_BYTES.
+# A call slower than this appends one JSON line to SLOW_CALL_LOG in the state
+# folder (`superRA/.repro/local/`, or `.superra-repro/` before `migrate`;
+# beside `logs/`, never inside it), rotated to `<name>.1` past SLOW_CALL_LOG_BYTES.
 SLOW_CALL_SECONDS = 2.0
 SLOW_CALL_LOG = "slow-calls.log"
 SLOW_CALL_LOG_BYTES = 256 << 10
