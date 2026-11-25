@@ -1747,7 +1747,6 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .rp-port-row.is-changed .rp-port-name { font-weight: 600; }
 .repro-freshness { font-size: var(--fs-meta); }
 .repro-freshness .rp-causes { margin-bottom: 8px; }
-.rp-fresh-step p { margin: 6px 0 2px; }
 .rp-fresh-recorded { margin: 0 0 8px; padding-left: 16px; }
 .rp-fresh-recorded li { margin: 3px 0; overflow-wrap: anywhere; }
 
@@ -2765,7 +2764,6 @@ html[data-doc-mode] .task-row-more { display:none !important; }
 .rp-type-row .rp-ft { margin-right:0; }
 .rp-type-row b { font-weight:400;color:var(--text-mute); }
 .wf-v .rp-ft { margin-right:6px; }
-.wf-path { display:block;margin-top:2px;font:var(--fs-micro) var(--font-mono);color:var(--text-mute);overflow-wrap:anywhere; }
 .search-result { position:relative; }
 .file-peek-text code { display:block;padding:0;background:none;font:inherit;white-space:inherit; }
 

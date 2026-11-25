@@ -1418,8 +1418,8 @@ async def sse_events(request: Request):
 #
 # Two read-only payloads behind the Reproduction view: the graph the tasks
 # declare (`_repro.graph_to_dict`) and the freshness the committed lock records
-# (`_repro_state.compute_status(...).to_dict()`).  Neither creates
-# `.superra-repro/` — only `ensure_state_dir`, which the runner owns, does that,
+# (`_repro_state.compute_status(...).to_dict()`).  Neither creates the state
+# folder (`superRA/.repro/local/`, or `.superra-repro/` before `migrate`) — only `ensure_state_dir`, which the runner owns, does that,
 # so a project that has never built stays untouched.  Both run off the event
 # loop: building the graph resolves `${VAR}`, which runs any `shell:` var the
 # project configured, and computing status hashes files.
