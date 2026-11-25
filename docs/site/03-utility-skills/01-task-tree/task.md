@@ -125,7 +125,7 @@ Ask the agent to "open the dashboard"; it starts a local server and refreshes as
 ![The live Graph view after an edit to 02_analysis.py: build-panel reads fresh, estimate-test-plot reads stale with a hover card naming the changed file, and check-grs-headline reads stale through it. Task and step cards carry Build buttons; the analysis task's figures fill the reading pane.](../../01-quickstart/attachments/showcase-graph.webp)
 
 - **Select a task or step** to see its inputs and outputs beside it on the map. The reading pane shows the selected task record or step details. Use the task’s expand control to see its children and steps.
-- **Choose a file** to highlight its connections on the map. The reading pane lists the steps that write and read it, with their owning tasks, above the file preview. Widely used files group readers by task. Search the readers to find one inside a collapsed group. Select a reader to inspect its inputs and outputs, then choose **Explore downstream** to follow its results.
+- **Choose a file** to highlight its connections on the map. The reading pane shows the file's state, a preview that loads when you click **Preview**, and the steps that write and read it, with their owning tasks. Widely used files group readers by task. Search the readers to find one inside a collapsed group. Select a reader to inspect its inputs and outputs, then choose **Explore downstream** to follow its results.
 - **Select an arrow** to see the files passed between steps in the reading pane. A dashed arrow marks a `depends_on` prerequisite.
 - **Hover a step that is not fresh** to see why; select it for its inputs, outputs, last run, and any acceptance reason.
 
