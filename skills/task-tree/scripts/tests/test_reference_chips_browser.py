@@ -161,6 +161,36 @@ def test_each_kind_shows_its_marker_and_state(browser, site):
     page.close()
 
 
+FILE_REDO = r"""() => {
+  const saved = _reproData, path = 'out/archive-rows.txt', writer = reproFiles()[path].producers[0], out = {};
+  const run = (state, row) => {
+    const data = JSON.parse(JSON.stringify(saved)), entry = data.status.steps.find(e => e.name === writer);
+    entry.status = entry.local_status = state;
+    if (row) entry.files = (entry.files || []).filter(r => r.node !== path).concat([Object.assign({ node: path, role: 'output' }, row)]);
+    _reproData = data; const s = reproFileState(path); return [s.state, !!s.cloud];
+  };
+  out.unverifiedWriter = run('unverified', { outcome: 'matches', online_only: false });
+  out.unreadOutput = run('unverified', { outcome: 'unknown', online_only: true, size: 10 });
+  out.staleWriter = run('stale', { outcome: 'matches', online_only: false });
+  out.failedWriter = run('failed');
+  _reproData = saved;
+  return out;
+}"""
+
+
+def test_file_state_says_whether_a_build_would_redo_it(browser, site):
+    """An output reads its writer's state only when a build rewrites it; otherwise its own check."""
+    page = open_page(browser, site['url'], '02-model')
+    page.wait_for_selector('#active-node .repro-steps')
+    assert page.evaluate(FILE_REDO) == {
+        'unverifiedWriter': ['fresh', False],    # checked here, and a build leaves it as it is
+        'unreadOutput': ['unverified', True],    # the output itself is online-only
+        'staleWriter': ['stale', False],         # matches its record, but a build rewrites it
+        'failedWriter': ['failed', False],
+    }
+    page.close()
+
+
 def test_long_names_truncate_inside_a_narrow_reader(browser, site):
     page = open_page(browser, site['url'], '02-model', viewport='narrow')
     page.wait_for_selector('#active-node .repro-steps')

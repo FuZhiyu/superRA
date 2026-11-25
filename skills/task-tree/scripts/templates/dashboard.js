@@ -1670,25 +1670,29 @@ function reproStepLink(name, action, value, o) {
   var state = index.state[name];
   return reproRef('step', action || 'related', value != null ? value : name, reproStepMark(state), name, Object.assign({ state: state, title: name + ' · ' + state }, o));
 }
-/* A declared file's state: an output takes its writer's reported state; an
-   external input stays neutral ('none') unless a status entry names it changed
-   or it is missing. *tag* is the change tag, *cloud* an online-only file row. */
-var _reproFileStateMemo = null, REPRO_TAG_RANK = ['missing', 'changed', 'new input', 'needs baseline'];
+/* A declared file's state: whether a build would redo it. An output takes its
+   writer's state when that state rewrites it (`stale`, `missing`, `failed`);
+   otherwise its own check: `unverified` when no status entry can read it here,
+   else `fresh`. An external input stays neutral ('none') unless a status entry
+   names it changed or it is missing. *tag* is the change tag, *cloud* an
+   online-only file row. */
+var _reproFileStateMemo = null, REPRO_REWRITES = ['failed', 'missing', 'stale'], REPRO_TAG_RANK = ['missing', 'changed', 'new input', 'needs baseline'];
 function reproFileState(path) {
   if (!_reproFileStateMemo || _reproFileStateMemo.data !== _reproData) {
-    var tags = {}, cloud = {};
+    var tags = {}, cloud = {}, unread = {};
     (_reproData.status.steps || []).forEach(function(e) {
       var marks = reproChangedFiles(e);
       Object.keys(marks).forEach(function(p) { if (!tags[p] || REPRO_TAG_RANK.indexOf(marks[p]) < REPRO_TAG_RANK.indexOf(tags[p])) tags[p] = marks[p]; });
-      (e.files || []).forEach(function(r) { if (r.online_only) cloud[r.node] = r; });
+      (e.files || []).forEach(function(r) { if (r.online_only) cloud[r.node] = r; if (r.outcome === 'unknown') unread[r.node] = true; });
     });
     (_reproData.graph.external_inputs || []).forEach(function(x) { if (!x.exists && !cloud[x.logical]) tags[x.logical] = 'missing'; });
-    _reproFileStateMemo = { data: _reproData, tags: tags, cloud: cloud };
+    _reproFileStateMemo = { data: _reproData, tags: tags, cloud: cloud, unread: unread };
   }
   var memo = _reproFileStateMemo, f = reproFiles()[path], states = workspaceStepIndex().state, tag = memo.tags[path] || '', state = 'none';
   if (f && f.producers.length) {
     var writers = f.producers.map(function(n) { return states[n] || 'unknown'; });
-    state = writers.find(function(s) { return s !== 'fresh'; }) || 'fresh';
+    state = writers.find(function(s) { return REPRO_REWRITES.indexOf(s) >= 0; })
+      || (writers.indexOf('unknown') >= 0 ? 'unknown' : memo.unread[path] ? 'unverified' : 'fresh');
   } else if (tag) state = tag === 'missing' ? 'missing' : 'stale';
   return { state: state, tag: tag, cloud: memo.cloud[path] };
 }
@@ -2070,7 +2074,7 @@ function readerHeadHTML(kind, title, slug, state, o) {
 function readerStepState(ch) {
   return '<span class="repro-step-state reader-state ' + ch.cls + '"><span class="repro-glyph">' + ch.glyph + '</span> ' + escapeHtml(ch.label) + '</span>';
 }
-/* A file's state as the reference chips read it: its writer's state, or an external input's change. */
+/* A file's state as the reference chips read it (reproFileState), or an external input's change. */
 function readerFileState(f) {
   var s = reproFileState(f.logical), words = [f.producers.length ? s.state : 'external input'];
   if (s.tag && s.tag !== s.state) words.push(s.tag);
