@@ -78,7 +78,7 @@
   <div class="header-spacer"></div>
   <div class="header-controls">
     <button class="hc-btn workspace-search" id="btn-find" type="button" aria-haspopup="dialog"
-            title="Search tasks, steps, files, and task text (/ or Ctrl-K)" onclick="openSearchPalette()">Search tasks, steps, files…</button>
+            title="Search tasks, steps, files, and task text (/ or Ctrl-K)" aria-label="Find a task, step, or file" onclick="openSearchPalette()"><span class="search-label-full">Find a task, step, or file…</span><span class="search-label-short">Find</span></button>
     <button class="hc-btn" id="filter-trigger" type="button" aria-haspopup="dialog" onclick="openWorkspaceFilter(this)">Filter</button>
     <button class="hc-btn active" id="btn-workspace" onclick="showView('workspace')">Tree</button>
     <button class="hc-btn" id="btn-reproduction" onclick="showView('reproduction')">Graph</button>
@@ -95,15 +95,15 @@
     Hidden until opened; works identically in server and standalone modes. -#}
 <div class="search-palette-backdrop" id="search-palette-backdrop" onclick="closeSearchPalette()"></div>
 <div class="search-palette" id="search-palette" role="dialog" aria-modal="true"
-     aria-label="Search tasks and pages">
+     aria-label="Find a task, step, or file">
   <input type="text" class="search-palette-input" id="search-palette-input"
          role="combobox" aria-expanded="false" aria-autocomplete="list"
          aria-controls="search-palette-results" autocomplete="off"
-         placeholder="Search tasks and pages..." oninput="onSearchPaletteInput()"
+         placeholder="Find a task, step, or file…" oninput="onSearchPaletteInput()"
          onkeydown="onSearchPaletteKeydown(event)">
   <ul class="search-palette-results" id="search-palette-results" role="listbox"
       aria-label="Search results"></ul>
-  <div class="search-palette-foot"><span class="wf-kbd">↑↓</span> move <span class="wf-kbd">↵</span> open <span class="wf-kbd">⇧↵</span> filter to file <span class="wf-kbd">esc</span> close</div>
+  <div class="search-palette-foot"><span class="wf-kbd">↑↓</span> move <span class="wf-kbd">↵</span> open <span class="wf-kbd">esc</span> close</div>
 </div>
 
 <!-- ── Content ── -->
@@ -118,7 +118,7 @@
 
   {#- Master-detail workspace: persistent sidebar nav-tree + drill-down main panel.
       Region content is loaded client-side by the activePath router (sidebar-nav
-      fills #nav-tree; main-panel fills #active-node / #children-dag). -#}
+      fills #nav-tree; main-panel fills #active-node). -#}
   <div id="workspace" class="workspace sb-pinned">
     {#- Layout spacer the detail panel flows beside; the sidebar overlays it. -#}
     <div class="sidebar-spacer" aria-hidden="true"></div>
@@ -156,11 +156,22 @@
     <button class="dag-preview-resizer" id="dag-preview-resizer" type="button" role="separator" aria-orientation="vertical" aria-label="Resize task preview width" aria-controls="task-preview" aria-valuemin="300" aria-valuenow="420"></button>
     <main class="detail-panel" id="task-preview">
       <div id="selection-filter-notice" role="status" hidden></div>
-      <div id="dag-reader-controls" class="hidden" onclick="onReproClick(event)"></div>
-      <nav id="crumbs" class="crumbs" aria-label="Breadcrumb"></nav>
+      <div class="reader-topline">
+        <div id="reader-back" onclick="onReproClick(event)"></div>
+        <nav id="crumbs" class="crumbs" aria-label="Breadcrumb"></nav>
+        <div id="dag-reader-controls" class="hidden" onclick="onReproClick(event)"></div>
+      </div>
+      <section id="repro-edge-detail" aria-label="Connection details" onclick="onReproClick(event)"></section>
       <aside id="repro-detail" aria-label="Step details" onclick="onReproClick(event)"></aside>
+      <details id="dag-task-relations" data-reader-section="connections" onclick="onReproClick(event)" hidden>
+        <summary class="reader-section-title"></summary>
+        <div id="task-files"></div>
+      </details>
+      <details id="task-subtasks" data-reader-section="subtasks" onclick="onReproClick(event)" open hidden>
+        <summary class="reader-section-title"></summary>
+        <ul></ul>
+      </details>
       <div id="active-node" class="active-node"></div>
-      <div id="children-dag" class="children-dag"></div>
     </main>
     {#- Drawer backdrop (narrow screens): inside the workspace so the
         .sb-drawer-open mode class reaches it; fixed-position covers the page. -#}

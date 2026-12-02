@@ -136,7 +136,7 @@ assert.deepEqual(sorted(union.steps),['fit','other','raw','report','tidy']);
 
 
 FILTER_DEFS = ['reproWithin', 'reproTasks', 'reproLineageKey', 'reproLineage', 'parentPath', 'REPRO_CLOUD', 'REPRO_STATES', 'REPRO_GLYPHS',
-    'reproStatusIndex', 'reproStateOf', 'reproChannels', 'reproTaskTitle', 'WORKSPACE_STATUSES', 'emptyWorkspaceFilters',
+    'reproStatusIndex', 'reproStateOf', 'reproChannels', 'reproUnverifiedCause', 'reproAbsentExternal', 'reproTaskTitle', 'WORKSPACE_STATUSES', 'emptyWorkspaceFilters',
     'workspaceStrings', 'workspaceScopeRoots', 'workspaceScopeFromSelection', 'normalizeWorkspaceFilters', 'workspaceAnchorKey',
     'normalizeLineageFilter', 'workspaceFilterCount', 'workspaceFiltersForHash', 'workspaceLineage', 'workspaceStepIndex',
     'lineageAnchorLabel', 'workspaceTaskTitle', 'workspaceScopeAdd', 'workspaceTasks', 'workspaceStepMatches',

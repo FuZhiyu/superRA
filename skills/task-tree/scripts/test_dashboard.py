@@ -19,6 +19,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import textwrap
 import threading
 import time
 from io import StringIO
@@ -51,6 +52,21 @@ from conftest import _launch_state, _write_task_md, _write_tiny_png, _serve_plan
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
+
+def _arrow_preview_worker(tmp_path, body):
+    reader = SCRIPTS_DIR / "data_preview_arrow.py"
+    worker = tmp_path / reader.name
+    header = reader.read_text().partition("# ///\n")[0]
+    worker.write_text(header + "# ///\n" + f"""
+import sys
+from pathlib import Path
+sys.path.insert(0, {str(SCRIPTS_DIR)!r})
+import _data_preview as p
+from data_preview_arrow import read_arrow
+""" + textwrap.dedent(body))
+    shutil.copyfile(str(reader) + ".lock", str(worker) + ".lock")
+    return worker
+
 
 @pytest.fixture
 def plan_root(tmp_path):
@@ -143,9 +159,7 @@ def client(plan_root):
 def flow_plan_root(tmp_path):
     """A plan tree with one parent whose direct children form a branching
     dependency chain (a -> b, a -> c, b -> d) and a second parent whose
-    children have no inter-child dependency.  Exercises the GET
-    /api/children-graph?root= data contract that base.html's children panel
-    renders into cards.
+    children have no inter-child dependency.
 
     Statuses are deliberately varied so per-child fill colors are testable.
     """
@@ -233,7 +247,7 @@ class TestServerRoutes:
         assert 'id="nav-tree"' in text
         assert 'id="crumbs"' in text
         assert 'id="active-node"' in text
-        assert 'id="children-dag"' in text
+        assert 'id="task-subtasks"' in text
         # Workspace toggle; the standalone DAG button is removed.
         assert 'id="btn-workspace"' in text
         assert 'id="btn-dag"' not in text
@@ -453,6 +467,234 @@ class TestServerRoutes:
                                             "mtime_ns": os.stat(root / "cloud" / "vendor.csv").st_mtime_ns}
         assert peek("cloud/folder")["online_only"] and peek("cloud/folder")["size"] is None
         assert peek("cloud/placeholder.csv")["online_only"] and peek("cloud/placeholder.csv")["size"] is None
+        assert client.post("/api/data-preview", json={"path": "cloud/vendor.csv"}).status_code == 409
+
+    def test_data_preview_limits_csv_rows_columns_and_cells(self, client, plan_root):
+        columns = [f"col{i}" for i in range(40)]
+        sample = '"<b>quoted, text</b>","line one\nline two",' + "x" * 500
+        path = plan_root.parent / "table.csv"
+        path.write_text(",".join(columns) + "\n" + (sample + "\n") * 60)
+
+        response = client.post("/api/data-preview", json={"path": "table.csv"})
+        assert response.status_code == 200
+        data = response.json()
+        assert data["column_count"] == len(columns)
+        assert data["columns"] == columns[:24]
+        assert len(data["rows"]) == 50
+        assert data["rows"][0][:2] == ["<b>quoted, text</b>", "line one\nline two"]
+        assert len(data["rows"][0][2]) == 160 and data["rows"][0][2].endswith("…")
+
+        path.write_text('a,b\n1,"unclosed\n')
+        assert client.post("/api/data-preview", json={"path": "table.csv"}).status_code == 422
+
+    def test_data_preview_csv_types_and_bounded_records(self, client, plan_root):
+        import _data_preview
+
+        path = plan_root.parent / "table.csv"
+        path.write_bytes(b"id,n,b,empty,mix,code\r1,2.5,true,,5,001\r2,3,FALSE,,word,002\r")
+        post = lambda: client.post("/api/data-preview", json={"path": path.name})
+        data = post().json()
+        assert data["types"] == ["integer", "number", "boolean", "unknown", "text", "text"]
+        assert data["inferred_types"] and data["rows"][0] == ["1", "2.5", "true", "", "5", "001"]
+        path.write_bytes(b"value\n" + b"x" * 150_000 + b"\n")
+        data = post().json()
+        assert not data["input_limited"] and data["rows"] == [["x" * 159 + "…"]]
+        for ending in (b"\r", b"\n", b"\r\n"):
+            path.write_bytes(ending.join((b"value", b'"a' + ending + b'b"', b'x' * _data_preview.CSV_BYTES)))
+            data = post().json()
+            assert data["rows"] == [["a" + ending.decode() + "b"]] and data["input_limited"]
+            path.write_bytes(b"v" + ending + (b"1" + ending) * _data_preview.CSV_BYTES)
+            data = post().json()
+            assert len(data["rows"]) == 50 and not data["input_limited"]
+
+    def test_data_preview_caps_input_and_response_bytes(self, client, plan_root, monkeypatch):
+        import _data_preview
+
+        path = plan_root.parent / "table.csv"
+        path.write_text("id\n12345\n")
+        monkeypatch.setattr(_data_preview, "BINARY_BYTES", 4)
+        with pytest.raises(_data_preview.PreviewError, match="input budget"):
+            with _data_preview.decoder_input(path) as source:
+                assert source.read(3) == b"id\n"
+                source.seek(0)
+                source.read(3)
+        monkeypatch.setattr(_data_preview, "RESPONSE_BYTES", 16)
+        response = client.post("/api/data-preview", json={"path": path.name})
+        assert response.status_code == 422 and "response budget" in response.json()["detail"]
+
+    def test_data_preview_checks_json_origin_before_opening_file(self, client, monkeypatch):
+        def unexpected(*args):
+            pytest.fail("Rejected request reached the file resolver")
+        monkeypatch.setattr(plan_dashboard, "_project_path", unexpected)
+        url = "/api/data-preview"
+        assert client.get(url).status_code == 405
+        assert client.post(url, data={"path": "panel.arrow"}).status_code == 415
+        for headers in ({"host": "untrusted.invalid"}, {"sec-fetch-site": "cross-site"}):
+            assert client.post(url, json={"path": "panel.arrow"}, headers=headers).status_code == 403
+
+    @pytest.mark.parametrize("extension", [".parquet", ".arrow", ".arrows", ".feather", ".dta"])
+    def test_data_preview_real_binary_readers(self, client, plan_root, extension):
+        fixtures = SCRIPTS_DIR.parents[2] / "tests" / "fixtures" / "data-preview"
+        # Format comes from the project entry, while authorization follows the link.
+        target = plan_root.parent / "data"
+        shutil.copyfile(fixtures / ("panel" + extension), target)
+        link = plan_root.parent / ("table" + extension)
+        link.symlink_to(target)
+        response = client.post("/api/data-preview", json={"path": link.name})
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert len(data["rows"]) == 50
+        if extension == ".dta":
+            assert data["types"] == ["int32", "string"]
+            assert data["rows"][-1] == ["49", "label"]
+        else:
+            field = "element" if extension == ".parquet" else "item"
+            assert data["types"] == ["int64", "string", f"list<{field}: int64>"]
+            assert data["rows"][0] == ["0", None, "<2 items>"]
+            assert data["rows"][-1] == ["49", "café", "<2 items>"]
+
+    def test_data_preview_arrow_large_batches_and_partial_results(self, client, plan_root, tmp_path, monkeypatch):
+        import _data_preview
+
+        worker = _arrow_preview_worker(tmp_path, """
+            if sys.argv[1] == "--fixtures":
+                import random
+                import pyarrow as pa
+                import pyarrow.ipc as ipc
+                import pyarrow.parquet as parquet
+
+                def array(dtype, rows, data):
+                    return pa.Array.from_buffers(dtype, rows, [None, pa.py_buffer(data)])
+
+                def write(name, *batches, compression=None):
+                    options = ipc.IpcWriteOptions(compression=compression)
+                    with ipc.new_file(Path(sys.argv[2]) / name, batches[0].schema, options=options) as writer:
+                        for batch in batches:
+                            writer.write_batch(batch)
+
+                names = [f"id{i}" for i in range(24)]
+                numeric = array(pa.int64(), 100_000, bytes(800_000))
+                write("numeric.arrow", pa.record_batch([numeric] * 24, names=names))
+                large_rows = (12 << 20) // 8
+                large = array(pa.int64(), large_rows, bytes(large_rows * 8))
+                codes = array(pa.int8(), large_rows, bytes(large_rows))
+                category = pa.DictionaryArray.from_arrays(codes, pa.array(["category"]))
+                write("mapped.feather", pa.record_batch([large, category], names=["id", "label"]))
+
+                small = pa.record_batch([pa.array([7, 8])], names=["id"])
+                noise = array(pa.int64(), 1 << 18, random.Random(123).randbytes(2 << 20))
+                write("partial.arrow", small, pa.record_batch([noise], names=["id"]), compression="zstd")
+
+                flags = array(pa.bool_(), 12_288, bytes(1_536))
+                skipped = array(pa.binary(1024), 12_288, bytes(12 << 20))
+                table = pa.table([flags] * 24 + [skipped], names=names + ["skipped"])
+                parquet.write_table(table, Path(sys.argv[2]) / "wide.parquet", use_dictionary=False)
+            else:
+                if Path(sys.argv[1]).name != "numeric.arrow":
+                    p.BINARY_BYTES = 1 << 20
+                    p.VM_HEADROOM = 8 << 20
+                p.run_reader(read_arrow)
+        """)
+        subprocess.run(["uv", "run", "--locked", "--no-build", "--script", str(worker),
+                        "--fixtures", str(plan_root.parent)], check=True, timeout=45)
+        monkeypatch.setattr(_data_preview, "__file__", str(tmp_path / "_data_preview.py"))
+
+        def sample(name):
+            response = client.post("/api/data-preview", json={"path": name})
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        numeric = sample("numeric.arrow")
+        assert len(numeric["rows"]) == 50 and len(numeric["columns"]) == 24
+        mapped = sample("mapped.feather")
+        assert mapped["rows"] == [["0", "category"]] * 50 and "limit_reason" not in mapped
+        partial = sample("partial.arrow")
+        assert partial["columns"] == ["id"] and partial["types"] == ["int64"]
+        assert partial["rows"] == [["7"], ["8"]]
+        assert "1 MiB preview input budget" in partial["limit_reason"]
+        wide = sample("wide.parquet")
+        assert wide["column_count"] == 25 and wide["rows"] == [["False"] * 24] * 50
+
+    def test_data_preview_serves_requests_during_native_decode(self, client, plan_root, tmp_path, monkeypatch):
+        from concurrent.futures import ThreadPoolExecutor
+        import _data_preview
+
+        # Run the real locked worker with a small decode budget. Pause its first file read
+        # so the concurrent request has a deterministic window inside the decoder.
+        ready, release = tmp_path / "reading", tmp_path / "continue"
+        _arrow_preview_worker(tmp_path, f"""
+import time
+p.VM_HEADROOM = 8 << 20
+original = p.LimitedInput.read
+def read(self, size=-1):
+    if not Path({str(ready)!r}).exists():
+        Path({str(ready)!r}).touch()
+        deadline = time.monotonic() + 12
+        while not Path({str(release)!r}).exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+    return original(self, size)
+p.LimitedInput.read = read
+p.run_reader(read_arrow)
+""")
+        monkeypatch.setattr(_data_preview, "__file__", str(tmp_path / "_data_preview.py"))
+        fixtures = SCRIPTS_DIR.parents[2] / "tests" / "fixtures" / "data-preview"
+        shutil.copyfile(fixtures / "groups.feather", plan_root.parent / "groups.feather")
+        (plan_root.parent / "status.csv").write_text("ok\n1\n")
+        with ThreadPoolExecutor(2) as pool:
+            pending = pool.submit(client.post, "/api/data-preview", json={"path": "groups.feather"})
+            try:
+                deadline = time.monotonic() + _data_preview.READER_SECONDS
+                while not ready.exists() and not pending.done() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                assert ready.exists(), pending.result(timeout=1).text
+                peek = pool.submit(client.get, "/api/file-peek", params={"path": "status.csv"})
+                assert peek.result(timeout=3).json()["head"] == "ok\n1\n"
+                busy = client.post("/api/data-preview", json={"path": "groups.feather"})
+                assert busy.status_code == 422 and "Another data preview" in busy.json()["detail"]
+                assert not pending.done()
+            finally:
+                release.touch()
+            response = pending.result(timeout=12)
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["columns"] and data["types"] and data["rows"] == []
+        assert "8 MiB preview decode memory budget" in data["limit_reason"]
+        assert not _data_preview._reader_slot.locked()
+
+    def test_data_preview_reports_cpu_limit(self):
+        import signal
+        from unittest.mock import Mock
+        import _data_preview
+
+        for code in (-signal.SIGXCPU, 128 + signal.SIGXCPU):
+            process = Mock(returncode=code)
+            process.communicate.return_value = (b"", None)
+            with pytest.raises(_data_preview.PreviewError, match="CPU budget"):
+                _data_preview._read_until_limit(process)
+
+    def test_data_preview_kills_over_budget_reader_and_releases_slot(self, monkeypatch):
+        import subprocess
+        from pathlib import Path
+        from unittest.mock import MagicMock
+
+        import _data_preview
+
+        process = MagicMock()
+        process.pid = 42
+        process.poll.return_value = None
+        process.communicate.side_effect = subprocess.TimeoutExpired("reader", 0.2)
+        popen = MagicMock()
+        popen.return_value.__enter__.return_value = process
+        kill = MagicMock()
+        monkeypatch.setattr(_data_preview.shutil, "which", lambda _: "/bin/uv")
+        monkeypatch.setattr(subprocess, "Popen", popen)
+        monkeypatch.setattr(_data_preview.os, "killpg", kill)
+        monkeypatch.setattr(_data_preview, "_group_rss_kib", lambda _: _data_preview.READER_RSS_KIB + 1)
+
+        with pytest.raises(_data_preview.PreviewError, match="memory budget"):
+            _data_preview.read_binary(Path("wide.parquet"), ".parquet")
+        kill.assert_called_once_with(42, _data_preview.signal.SIGKILL)
+        assert not _data_preview._reader_slot.locked()
 
     def test_symlinked_folders_and_declared_external_paths_are_readable(self, plan_root, tmp_path_factory):
         """A symlink inside the project is the researcher's own inclusion, and a path
@@ -1878,15 +2120,6 @@ class TestTemplateRendering:
 # ---------------------------------------------------------------------------
 
 
-# ---------------------------------------------------------------------------
-# Children-panel data contract (GET /api/children-graph?root=<path>)
-#
-# base.html's children panel renders straight off this JSON payload: nodes
-# (path, slug, title, status) plus edges (childPath -> [depPath, …]).  These
-# tests pin the server-side half of that contract so the cards keep rendering
-# correctly with no client-side text parsing involved.
-# ---------------------------------------------------------------------------
-
 # base.html carries page structure + a small Jinja-templated config script; its
 # CSS and JS live in the extracted dashboard.css/dashboard.js static files (see
 # template-split). BASE_HTML concatenates all three template sources (in their
@@ -1900,91 +2133,11 @@ BASE_HTML = (
 )
 
 
-class TestChildrenDagContract:
-    def test_branching_parent_node_paths_are_direct_children_only(self, flow_client):
-        resp = flow_client.get("/api/children-graph", params={"root": "00-flow"})
-        assert resp.status_code == 200
-        body = resp.json()
-        assert {c["path"] for c in body["children"]} == {
-            "00-flow/a", "00-flow/b", "00-flow/c", "00-flow/d",
-        }
-
-    def test_branching_parent_per_child_status(self, flow_client):
-        resp = flow_client.get("/api/children-graph", params={"root": "00-flow"})
-        status_by_path = {c["path"]: c["status"] for c in resp.json()["children"]}
-        assert status_by_path == {
-            "00-flow/a": "approved",
-            "00-flow/b": "in-progress",
-            "00-flow/c": "not-started",
-            "00-flow/d": "not-started",
-        }
-
-    def test_branching_parent_edges_direction(self, flow_client):
-        """edges[childPath] lists the sibling paths that child depends on."""
-        resp = flow_client.get("/api/children-graph", params={"root": "00-flow"})
-        assert resp.json()["edges"] == {
-            "00-flow/b": ["00-flow/a"],
-            "00-flow/c": ["00-flow/a"],
-            "00-flow/d": ["00-flow/b"],
-        }
-
-    def test_no_dependency_parent_has_no_edges(self, flow_client):
-        resp = flow_client.get("/api/children-graph", params={"root": "01-flat"})
-        body = resp.json()
-        assert {c["path"] for c in body["children"]} == {"01-flat/x", "01-flat/y"}
-        assert body["edges"] == {}
-
-    def test_leaf_parent_has_empty_child_set(self, flow_client):
-        """A leaf (no children) yields an empty node set and no edges."""
-        resp = flow_client.get("/api/children-graph", params={"root": "00-flow/a"})
-        body = resp.json()
-        assert body["children"] == []
-        assert body["edges"] == {}
-
-    def test_unknown_root_404s(self, flow_client):
-        resp = flow_client.get("/api/children-graph", params={"root": "no-such-task"})
-        assert resp.status_code == 404
-
-    def test_title_with_standalone_arrow_line_does_not_corrupt_edges(self, tmp_path):
-        """A regression for the old mermaid-source regex parse: a task title
-        that is itself a standalone ` --> ` line could forge a bogus edge when
-        scraped as text. The JSON payload carries titles as a plain field, so a
-        title's content can never be mistaken for graph structure."""
-        from starlette.testclient import TestClient
-
-        root = tmp_path / "superRA"
-        root.mkdir()
-        _write_task_md(root / "task.md", "Test Project", "not-started",
-                       objective="A test plan.")
-        parent = root / "00-parent"
-        parent.mkdir()
-        _write_task_md(parent / "task.md", "Parent", "in-progress",
-                       objective="Parent.")
-        a = parent / "a"
-        a.mkdir()
-        _write_task_md(a / "task.md", "-->", "not-started",
-                       objective="Adversarial title.")
-        b = parent / "b"
-        b.mkdir()
-        _write_task_md(b / "task.md", "Child B", "not-started",
-                       depends_on=["a"], objective="Depends on a.")
-
-        plan_dashboard.PLAN_ROOT = root
-        plan_dashboard._jinja_env = None
-        plan_dashboard.rebuild_tree()
-        with TestClient(plan_dashboard.app, raise_server_exceptions=True) as c:
-            resp = c.get("/api/children-graph", params={"root": "00-parent"})
-        body = resp.json()
-        titles_by_path = {c["path"]: c["title"] for c in body["children"]}
-        assert titles_by_path == {"00-parent/a": "-->", "00-parent/b": "Child B"}
-        assert body["edges"] == {"00-parent/b": ["00-parent/a"]}
-
-
 # ---------------------------------------------------------------------------
 # Mermaid-removal regression
 #
-# The children panel was reworked from a clickable mermaid DAG to flat/layered
-# `.child-card`s; mermaid and its click-wiring were removed.  One descriptive
+# The children panel was a clickable mermaid DAG; mermaid and its click-wiring
+# were removed.  One descriptive
 # `mermaid` token survives in a comment and the `.mermaid` div is the line-based
 # parser source, so we assert the *live* references are gone, not the bare word.
 # ---------------------------------------------------------------------------
@@ -2144,12 +2297,8 @@ class TestTouchPolish:
         assert "env(safe-area-inset-right)" in BASE_HTML
 
     def test_scroll_ergonomics(self):
-        """overscroll containment on the scroll regions, plus a horizontal-scroll
-        affordance (mask edge-fade + kanban scroll-snap) under coarse pointer."""
+        """overscroll containment on the scroll regions."""
         assert "overscroll-behavior: contain;" in BASE_HTML
-        assert "overscroll-behavior-x: contain;" in BASE_HTML
-        coarse = BASE_HTML.split("@media (pointer: coarse)", 1)[1]
-        assert "mask-image: linear-gradient(to right" in coarse
 
     def test_served_page_carries_polish_primitives(self, client):
         """The polish primitives survive the live render (server path): markup
@@ -2333,7 +2482,7 @@ class TestCommentActionsRendered:
 class TestFrontendPolishRendered:
     """Browser-driven regressions for the 2026-07-19 frontend-polish fixes:
     a live task: SSE event's title change must reach the breadcrumb and the
-    root children panel without a reload, and a burst of task: events must
+    root's Subtasks list without a reload, and a burst of task: events must
     collapse into a single /api/comments/summary fetch.
 
     Both tests broadcast synthetic `task:<path>` SSE events directly (the
@@ -2400,10 +2549,9 @@ class TestFrontendPolishRendered:
 
         asyncio.run_coroutine_threadsafe(_do(), loop).result(timeout=5)
 
-    def test_title_edit_propagates_to_breadcrumb_and_children_panel(self, tmp_path):
-        """A live title edit (no reload) must reach both consumers of the
-        pathTitles cache: the root children panel (rootChildrenFromNav, which
-        has no server fetch of its own) and the breadcrumb of a task whose
+    def test_title_edit_propagates_to_breadcrumb_and_subtasks(self, tmp_path):
+        """A live title edit (no reload) must reach the root's Subtasks list,
+        read off the swapped sidebar row, and the breadcrumb of a task whose
         ancestor was renamed."""
         from playwright.sync_api import sync_playwright
 
@@ -2424,13 +2572,13 @@ class TestFrontendPolishRendered:
                 b = p.chromium.launch()
                 pg = b.new_page()
                 pg.goto(f"http://127.0.0.1:{port}/", wait_until="domcontentloaded")
-                pg.wait_for_selector('.child-card[data-path="01-parent"]', timeout=5000)
-                assert "Original Parent" in pg.inner_text('.child-card[data-path="01-parent"]')
+                pg.wait_for_selector('#task-subtasks [data-value="01-parent"]', timeout=5000)
+                assert "Original Parent" in pg.inner_text('#task-subtasks [data-value="01-parent"]')
 
                 # No navigation or reload follows — just the task: SSE event.
                 self._broadcast_title_edit(loop, "01-parent", "Renamed Parent")
                 pg.wait_for_function(
-                    "document.querySelector('.child-card[data-path=\\\"01-parent\\\"]')"
+                    "document.querySelector('#task-subtasks [data-value=\\\"01-parent\\\"]')"
                     ".textContent.indexOf('Renamed Parent') >= 0",
                     timeout=5000,
                 )
@@ -2510,12 +2658,10 @@ class TestFrontendPolishRendered:
 
 
 # ---------------------------------------------------------------------------
-# Children-panel client logic (node-backed)
+# Node-backed client logic
 #
-# The flat-grid-vs-layered-flow decision and the topological tiering live only
-# in base.html's JS.  These tests extract the pure builder functions and run
-# them under node so the genuinely new client logic is exercised, not just the
-# server contract above.  Skipped when node is unavailable.
+# Tests below extract pure client functions from the dashboard JS and run them
+# under node.  Skipped when node is unavailable.
 # ---------------------------------------------------------------------------
 
 _NODE = shutil.which("node")
@@ -2547,71 +2693,6 @@ def _extract_js_defs(names):
     assert not missing, f"definitions not found in base.html: {missing}"
     # Preserve source order so functions referencing earlier ones resolve.
     return "\n".join(wanted[n] for n in order)
-
-
-def _run_node(harness_body):
-    """Run extracted client builders + a harness body under node; the body
-    prints a JSON line we parse back.  Returns the decoded object."""
-    defs = _extract_js_defs([
-        "childrenSig", "childCardHTML", "SUBTASK_HEADER",
-        "buildChildGrid", "escapeHtml", "escapeAttr",
-    ])
-    script = defs + "\n" + harness_body
-    proc = subprocess.run(
-        [_NODE, "-e", script],
-        capture_output=True, text=True, timeout=20,
-    )
-    assert proc.returncode == 0, f"node failed:\n{proc.stderr}"
-    return json.loads(proc.stdout.strip().splitlines()[-1])
-
-
-@pytest.mark.skipif(_NODE is None, reason="node not available")
-class TestChildFlowClientLogic:
-    def test_extracted_builders_run_under_node(self):
-        """Smoke test: the extracted functions evaluate and a flat grid builds."""
-        out = _run_node(
-            "var kids=[{path:'p/a',slug:'a',title:'A',status:'approved'}];"
-            "var html=buildChildGrid(kids);"
-            "console.log(JSON.stringify({"
-            "  hasCard: html.indexOf('child-card')>=0,"
-            "  hasGrid: html.indexOf('child-grid')>=0}));"
-        )
-        assert out["hasCard"] and out["hasGrid"]
-
-    def test_children_sig_busts_on_status_change(self):
-        out = _run_node(
-            "var k1=[{path:'a',status:'not-started'},{path:'b',status:'approved'}];"
-            "var k2=[{path:'a',status:'in-progress'},{path:'b',status:'approved'}];"
-            "var e={};"
-            "console.log(JSON.stringify({"
-            "  same: childrenSig(k1,e)===childrenSig(k1,e),"
-            "  busted: childrenSig(k1,e)!==childrenSig(k2,e)}));"
-        )
-        assert out["same"] and out["busted"]
-
-    def test_children_sig_busts_on_dependency_change(self):
-        out = _run_node(
-            "var kids=[{path:'a',status:'approved'},{path:'b',status:'not-started'}];"
-            "var e1={b:['a']};"
-            "var e2={};"
-            "console.log(JSON.stringify({"
-            "  busted: childrenSig(kids,e1)!==childrenSig(kids,e2)}));"
-        )
-        assert out["busted"]
-
-    def test_children_sig_busts_on_title_change(self):
-        """A title-only edit (path/status/deps unchanged) must still bust the
-        cache — otherwise a renamed child keeps showing its old title in a
-        cached children-panel render."""
-        out = _run_node(
-            "var k1=[{path:'a',status:'not-started',title:'Old'}];"
-            "var k2=[{path:'a',status:'not-started',title:'New'}];"
-            "var e={};"
-            "console.log(JSON.stringify({"
-            "  same: childrenSig(k1,e)===childrenSig(k1,e),"
-            "  busted: childrenSig(k1,e)!==childrenSig(k2,e)}));"
-        )
-        assert out["same"] and out["busted"]
 
 
 # ---------------------------------------------------------------------------
@@ -3881,7 +3962,7 @@ console.log(JSON.stringify([
         body = fn.group(0)
         assert "var openNative = window.LOCAL_OPEN && !REPO_FILE_BASE;" in body
         assert "openNative ? 'Open' : 'VS Code'" in body
-        assert "((openNative || REPO_FILE_BASE || window.STANDALONE) ? '<a class=\"open-btn\"" in body
+        assert "((openNative || REPO_FILE_BASE || window.STANDALONE) ? '<a class=\"open-btn reader-btn\"" in body
         assert "openNative ? OPEN_ICON : EDITOR_ICON" in body
         assert "taskFileOpenPath(path)" in body
 
@@ -3964,10 +4045,9 @@ class TestDashboard:
     def test_generate_embeds_fragments_inline(self, plan_root):
         """Every fragment the standalone client fetches is pre-rendered inline."""
         html = plan_dashboard.generate_dashboard(plan_root).read_text("utf-8")
-        # Nav tree, per-node bodies, and per-node children graphs.
+        # Nav tree and per-node bodies.
         assert "/nav" in html
         assert "/node/01-first" in html
-        assert "/api/children-graph?root=02-second" in html
         # The embedded data carries the section markdown payloads.
         assert "Found 100 rows" in html
 
@@ -4089,51 +4169,6 @@ class TestDashboard:
         with TestClient(plan_dashboard.app) as c:
             assert fragments["/nav"] == c.get("/nav").text
             assert fragments["/node/01-first"] == c.get("/node/01-first").text
-            assert (
-                fragments["/api/children-graph?root=02-second"]
-                == c.get("/api/children-graph", params={"root": "02-second"}).json()
-            )
-
-    def test_standalone_children_graph_resolves_for_nested_path(self, plan_with_branches):
-        """The children-graph fragment for a multi-segment (nested) task must be
-        reachable under the exact URL the standalone client builds.
-
-        The client fetches '/api/children-graph?root=' + encodeURIComponent(path);
-        for a nested path encodeURIComponent escapes '/' to %2F, so the request
-        URL differs from the bare map key. The fetch shim decodes before the map
-        lookup — this test locks that decode-then-lookup against the byte-identical
-        server route, reproducing the %2F mismatch a single-segment path hides.
-        """
-        pytest.importorskip("httpx")
-        from urllib.parse import quote
-
-        from fastapi.testclient import TestClient
-
-        plan_dashboard.PLAN_ROOT = plan_with_branches
-        plan_dashboard.generate_dashboard(plan_with_branches)
-        state = plan_dashboard.WorktreeState(
-            wt_id="", plan_root=plan_with_branches,
-            project_root=str(plan_with_branches.resolve().parent),
-            root_task=plan_dashboard.walk_plan(plan_with_branches),
-        )
-        fragments = plan_dashboard._build_standalone_fragments(state)
-
-        nested = "01-data-prep/02-merge"
-        # The exact URL string the standalone client builds (JS encodeURIComponent
-        # escapes '/' to %2F; quote(safe='') matches it for slug characters).
-        client_url = "/api/children-graph?root=" + quote(nested, safe="")
-        assert "%2F" in client_url  # guard: the nested path really is encoded.
-        assert client_url not in fragments  # the map is keyed by the bare path.
-
-        # The shim decodes the client URL before the lookup; that must hit.
-        decoded_url = "/api/children-graph?root=" + nested
-        assert decoded_url in fragments
-
-        with TestClient(plan_dashboard.app) as c:
-            assert (
-                fragments[decoded_url]
-                == c.get("/api/children-graph", params={"root": nested}).json()
-            )
 
     def test_standalone_embeds_root_node_body(self, plan_with_branches):
         """The root's OWN /node/ body must be embedded, not just descendants'.
@@ -4597,7 +4632,7 @@ class TestDocMode:
         for selector in (
             "html[data-doc-mode] .badge",
             "html[data-doc-mode] #summary-bar",
-            "html[data-doc-mode] .children-dag",
+            "html[data-doc-mode] #task-subtasks",
         ):
             assert selector in html, f"missing doc-mode rule: {selector}"
 
@@ -5060,10 +5095,7 @@ class TestServerSideEscaping:
         rows and the kanban card are delivered as pre-rendered HTML fragments
         embedded via `| tojson` for client-side swap-in, so their HTML-escaped
         text is additionally JSON-string-encoded (`<` -> `\\u003c` etc.)
-        rather than appearing as a literal `&lt;` substring. The children-graph
-        JSON fragment carries the title as a plain (unescaped) string field
-        instead — JSON-encoded once, not HTML-escaped-then-JSON-encoded —
-        since it is consumed as data (`textContent`), never as markup."""
+        rather than appearing as a literal `&lt;` substring."""
         out = tmp_path / "export.html"
         plan_dashboard.generate_dashboard(adversarial_plan_root, out)
         html = out.read_text("utf-8")
@@ -5078,10 +5110,6 @@ class TestServerSideEscaping:
         # TestClientSearch — not asserted here).
         escaped_leaf_title = "\\u0026lt;script\\u0026gt;alert(2)\\u0026lt;/script\\u0026gt;"
         assert html.count(escaped_leaf_title) == 1  # nav row
-
-        # The children-graph payload's title field is single JSON-escaped —
-        # still script-safe with no HTML-escape round trip.
-        assert "\\u003cscript\\u003ealert(2)\\u003c/script\\u003e" in html
 
         # The x-markdown payload (client DOMPurify gate) stays raw even inside
         # the JSON-embedded fragment — only JSON-string-encoded, not
@@ -5142,8 +5170,8 @@ class TestClientSearch:
         assert 'id="search-palette"' in src
         assert "function runSearch" in src
         assert "function scoreSearchRecord" in src
-        # chooseSearchResult navigates through the same setActive router.
-        assert "reproSelectTask(rec.path" in src
+        # Graph search follows task links through the same router as the reader.
+        assert "reproFollowTask(rec.path" in src
 
     def test_search_keyboard_affordances(self):
         """Keyboard: focus shortcut ('/' or Ctrl/Cmd-K), arrow navigation, Enter
@@ -5268,11 +5296,10 @@ class TestMasterDetailPartials:
             assert 'class="task-row"' not in r.text
             assert 'class="task-children"' not in r.text
 
-    def test_node_meta_pills(self, tmp_path):
+    def test_node_has_no_depends_pill(self, tmp_path):
+        """Prerequisites read in the reader's Connections, not a body pill."""
         with self._client(self._deep_plan(tmp_path)) as c:
-            r = c.get("/node/02-b")
-            assert 'class="task-meta"' in r.text
-            assert "<strong>depends:</strong> 01-a" in r.text
+            assert 'class="task-meta"' not in c.get("/node/02-b").text
 
     def test_node_missing_404(self, tmp_path):
         with self._client(self._deep_plan(tmp_path)) as c:
@@ -7081,7 +7108,10 @@ class TestReproBuildRoutes:
         assert task.status_code == 200 and task.json()["kind"] == "task"
         assert [s["name"] for s in task.json()["steps"]] == ["merge-panel"]
         assert step.status_code == 200 and step.json()["steps"][0]["status"] == "missing"
-        assert path.status_code == 400 and unknown.status_code == 400
+        assert path.status_code == 200 and path.json()["kind"] == "path"
+        assert path.json()["consumers"] == ["01-ingest#fetch-crsp"] and path.json()["producer"] is None
+        assert path.json()["current_evidence"]
+        assert unknown.status_code == 400
         assert not (plan.parent / ".superra-repro").exists() and not (plan / ".repro").exists()
 
 
@@ -7091,7 +7121,7 @@ class TestReproBuildRoutes:
     def test_menu_estimate_and_command_follow_the_selection(self):
         defs = _extract_js_defs([
             "REPRO_STATES", "REPRO_GLYPHS", "REPRO_CLOUD", "_reproBuild", "reproStatusIndex", "reproStateOf",
-            "reproChannels", "reproWithin", "reproDuration", "reproShellWord", "reproBuildCommand", "reproBuildScope",
+            "reproChannels", "reproUnverifiedCause", "reproAbsentExternal", "reproWithin", "reproDuration", "reproShellWord", "reproBuildCommand", "reproBuildScope",
             "reproBuildEstimate", "reproGatedFiles", "formatArtifactBytes",
         ])
         # a (stale) -> b (fresh, stale through a) and y (unverified, stale through a); c missing; x unverified.
@@ -7281,13 +7311,14 @@ class TestReproLockWatch:
 def _run_repro_render_node(harness_body):
     defs = _extract_js_defs([
         "REPRO_STATES", "REPRO_GLYPHS", "REPRO_CLOUD",
-        "reproStatusIndex", "reproStateOf", "reproChannels", "reproRollup", "reproTaskTitle", "reproHeadHTML",
+        "reproStatusIndex", "reproStateOf", "reproChannels", "reproUnverifiedCause", "reproAbsentExternal", "reproRollup", "reproTaskTitle", "reproHeadHTML",
         "reproProject", "reproWithin", "reproButton", "workspaceGraph", "workspaceTaskMatches", "workspaceLineage",
         "workspaceFilterCount", "workspaceStepIndex", "workspaceStepMatches", "workspaceFiltersForHash", "reproScopeHTML",
-        "reproControlsHTML", "reproTasks", "reproStronglyConnected", "reproCycleMembers", "reproHierarchy",
+        "reproTasks", "reproStronglyConnected", "reproCycleMembers", "reproHierarchy",
         "reproHierarchyLayout", "reproGraphHTML", "reproEdgeLabel", "reproLogicalOnly", "parentPath",
-        "reproLegendHTML", "reproFindingsHTML", "reproNodeId", "reproDuration", "reproOutLabel",
-        "onReproClick", "reproNavigate", "reproHash",
+        "reproLegendHTML", "reproFindingsHTML", "reproNodeId", "reproDuration",
+        "reproRef", "reproTaskMark", "reproTaskStatus", "reproTaskLink", "navRowStatus", "navNodeId", "workspaceTaskTitle",
+        "onReproClick", "reproNavigate", "reproHash", "fileFocusAnchor", "_projectMap",
         "_reproBuild", "reproActionsOn", "reproExplainable", "reproStepTarget", "reproTaskTarget",
         "reproIsRunning", "reproNodeMeta", "reproChipHTML", "reproBuildStatusHTML",
         "REPRO_FILE_TYPES", "REPRO_TYPE_OF", "reproLeaf", "reproFileType", "reproFileTypeTag",
@@ -7298,12 +7329,13 @@ def _run_repro_render_node(harness_body):
     # supplies just enough DOM and module state for the pure render path.
     shim = (
         "var _workspaceFilters={status:{neg:false,values:[]},steps:[],scope:{in:[],out:[]},lineage:[]};\n"
-        "var _reproSelected='', _reproData=null, pathTitles={};\n"
+        "var _reproSelected='', _reproData=null, pathTitles={}, SEARCH_INDEX=[];\n"
         "var window={}; var _reproNav={selected:'',expanded:[]};\n"
         "var _reproNotice='', _reproLayoutCache=null, _reproViewNext='open', _reproPreserve='';\n"
         "var activeArtifactPath='',currentView='reproduction',activePath='', ACTIVE_WT='fixture', location={hash:''};\n"
         "var history={pushState:function(s,t,url){location.hash=url;}};\n"
         "var document={getElementById:function(id){return id==='view-reproduction'?box:null;}};\n"
+        "function reproPortOwner(){return null;}\n"
         "function reproReaderControls(){}\n"
         "function reproBindViewport(){}\n"
         "function reproBindEdges(){}\n"
@@ -7311,7 +7343,6 @@ def _run_repro_render_node(harness_body):
         "function reproFit(){}\n"
         "function reproOpen(){}\n"
         "function reproTransform(){}\n"
-        "function reproRevealPorts(){}\n"
         "function reproBindHead(){}\n"
         "function reproBindExplain(){}\n"
         "function renderReproDetail(){}\n"
