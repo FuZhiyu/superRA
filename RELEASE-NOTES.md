@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- **A normal dashboard launch automatically tries Tailscale Serve.** The local URL stays available. With verified HTTPS, the host owner's Tailscale account can [pair a browser](docs/site/03-utility-skills/01-task-tree/task.md#open-the-dashboard-from-another-device) using a private, single-use link valid for five minutes. That browser can read files, comment and run builds across enabled worktrees for seven days. Use `dashboard --local` to keep the server local or `dashboard revoke all` to cancel access.
+- **Set dashboard and reproduction defaults across projects** in `~/.config/superra/config.yaml`. [Project settings](docs/site/03-utility-skills/01-task-tree/task.md#set-user-defaults-and-project-overrides) take precedence, so a project can enable automatic serving even when your default is `off`.
+
 ## [0.6.0] - 2026-12-02
 
 ### Added
