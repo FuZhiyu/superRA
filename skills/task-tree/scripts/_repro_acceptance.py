@@ -649,29 +649,41 @@ def revoke(graph, paths, targets):
     return {'revoked': removed}
 
 
-def _config_origins(graph, step) -> list[dict]:
-    """What in `config.yaml` the step's definition draws on: its runner, variables, and `env_deps`."""
+def _config_origins(graph, step, *, user=False) -> list[dict]:
+    """Attribute each effective setting to the layer that supplies it."""
     from _repro import VAR_REF_RE
-    origins = [{'kind': 'config', 'via': f'runner {step.runner}'}] if step.runner else []
+    origins = []
+
+    def add(key, name, label):
+        if ((key, name) in graph.config.user_keys) == user:
+            origins.append({'kind': 'config', 'via': label})
+
+    if step.runner:
+        add('runners', step.runner, f'runner {step.runner}')
     texts = [step.cmd_logical] + [d.logical for d in step.deps] + [
         ref.logical for out in step.outs for ref in (out.path, out.sidecar) if ref is not None]
-    names = sorted({name for text in texts for name in VAR_REF_RE.findall(text)})
-    origins += [{'kind': 'config', 'via': f'variable {name}'} for name in names]
+    for name in sorted({name for text in texts for name in VAR_REF_RE.findall(text)}):
+        add('vars', name, f'variable {name}')
     if graph.config.env_deps:
-        origins.append({'kind': 'config', 'via': 'env_deps'})
+        add('env_deps', None, 'env_deps')
+    if step.outs:
+        for pattern in graph.config.normalize:
+            add('normalize', pattern, f'normalize {pattern}')
     return origins
 
 
 def impact(graph, paths, files, scope=(), config_file=None):
     """Steps a change to *files* would make stale: direct readers, their descendants, and recorded durations."""
-    from _repro import CONFIG_FILENAME, overlaps
+    from _config import CONFIG_FILENAME, user_config_path
+    from _repro import overlaps
     from _repro_signals import downstream_steps, step_durations
     selected, unknown = select_steps(graph, scope, include_ancestors=False)
     if unknown:
         raise ReproStateError('unknown scope: ' + ', '.join(unknown))
     resolved = {p: str(absolute(paths.project_root, p).resolve()) for p in files}
     config_file = str(Path(config_file or paths.project_root / 'superRA' / CONFIG_FILENAME).resolve())
-    configs = [p for p, path in resolved.items() if path == config_file]
+    user_config = str(user_config_path().resolve())
+    configs = [p for p, path in resolved.items() if path in (config_file, user_config)]
     direct = []
     root = str(paths.project_root.resolve())
     relative = [os.path.relpath(p, root) if p.startswith(root + os.sep) else p for p in resolved.values()]
@@ -685,9 +697,10 @@ def impact(graph, paths, files, scope=(), config_file=None):
                 hit = any(overlaps(path, p, glob=False) for p in resolved.values())
             if dep.logical in files or hit:
                 reasons.append({'path': dep.logical, 'origins': step.dependency_origins.get(dep.logical, [])})
-        origins = _config_origins(graph, step) if configs else []
-        if origins:
-            reasons.append({'path': configs[0], 'origins': origins})
+        for path in configs:
+            origins = _config_origins(graph, step, user=resolved[path] == user_config)
+            if origins:
+                reasons.append({'path': path, 'origins': origins})
         if reasons:
             direct.append({'step': step.name, 'task': step.task_path, 'reasons': reasons,
                            'in_scope': not scope or step.name in selected})
@@ -740,21 +753,29 @@ def _origin_text(origin) -> str:
 def source_signature(root, cache=None):
     """Graph declarations only: human prose and active status rollups are independent."""
     from _task_io import VALID_STATUSES, iter_task_markdown_files, parse_body_sections, parse_task
+    from _config import config_paths
     from _repro import extract_repro_block, load_project_config, parse_yaml_subset
     cache = {} if cache is None else cache
     hashes = cache.setdefault('_hashes', HashCache())
     result = {}
+
+    def fingerprint(path):
+        digest = hashes.file_hash(path)
+        return f'unread:{digest.why}' if unread(digest) else digest
+
     for path in iter_task_markdown_files(root) + [root / 'config.yaml']:
         key = str(path.relative_to(root))
-        digest = hashes.file_hash(path)
-        digest = f'unread:{digest.why}' if unread(digest) else digest
+        digest = tuple(map(fingerprint, config_paths(root))) if key == 'config.yaml' else fingerprint(path)
         cached = cache.get(key)
         if cached and cached[0] == digest:
             result[key] = cached[1]
             continue
         try:
             if key == 'config.yaml':
-                declaration = load_project_config(root)
+                settings, errors = load_project_config(root)
+                # identity sorts mapping keys, but cleaner order decides the first match.
+                rules = settings.get('normalize')
+                declaration = (settings, errors, list(rules) if isinstance(rules, dict) else [])
             else:
                 task = parse_task(path, root)
                 section = parse_body_sections(task.body).get('Reproduction')

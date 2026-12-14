@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from _checkout_scope import is_foreign
+from _config import config_paths, user_config_path
 from _repro_layout import self_ignore as _self_ignore, state_dir as _state_dir
 from _task_io import SKIP_DIRS
 
@@ -145,10 +146,7 @@ def plan_roots(
 def _tree_files(plan_root: Path) -> list[str] | None:
     """Markdown, scripts, and `config.yaml` under the task root; None when the
     directory is too large to be a task tree."""
-    found: list[str] = []
-    config = plan_root / "config.yaml"
-    if config.is_file():
-        found.append(str(config))
+    found = [str(path) for path in config_paths(plan_root) if path.is_file()]
     for parent, dirnames, filenames in os.walk(plan_root):
         dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in SKIP_DIRS]
         for name in filenames:
@@ -310,7 +308,8 @@ def detect(
 
     tree_set = set(tree)
     tree_prefix = str(plan_root) + os.sep
-    removed = [p for p in old_files if p.startswith(tree_prefix) and p not in tree_set]
+    user_config = str(user_config_path())
+    removed = [p for p in old_files if (p.startswith(tree_prefix) or p == user_config) and p not in tree_set]
     structure_moved = seeding or any(
         os.path.basename(path) in _STRUCTURE_NAMES for path in changed + removed
     )
