@@ -91,6 +91,7 @@ def https_dashboard(tmp_path, monkeypatch):
     git("worktree", "add", "-qb", "other", str(worktree))
     backend = _port()
     paths = []
+    reject_origin = threading.Event()
     target = tmp_path / "target"
     class Proxy(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.0"
@@ -109,6 +110,9 @@ def https_dashboard(tmp_path, monkeypatch):
             try:
                 headers = dict(self.headers)
                 headers["Tailscale-User-Login"] = "fixture-owner"
+                if self.path == "/auth/pair" and reject_origin.is_set():
+                    headers = {k: v for k, v in headers.items() if k.lower() != "origin"}
+                    headers["Origin"] = "null"
                 connection.request(self.command, self.path, body=body, headers=headers)
                 response = connection.getresponse()
                 self.send_response(response.status)
@@ -174,6 +178,7 @@ pd.main()
         record = json.loads(descriptor.read_text())
         grants = dashboard_auth.Grants(repo_id=record["scope"], **{k: record[k] for k in ("origin", "owner", "node_id", "run_id")})
         yield dict(origin=origin, backend=backend, grants=grants, paths=paths, worktree=worktree,
+                   reject_origin=reject_origin,
                    certificate_pin=certificate_pin, descriptor=descriptor, target=target)
     finally:
         process.terminate()
@@ -274,6 +279,23 @@ def test_browser_https_full_access_reconnect_and_revocation(https_dashboard, mon
         try:
             for path in ("/api/worktrees", "/files/build.py", "/events", "/export"):
                 assert context.request.get(origin + path).status == 401
+            # A rejected Origin must leave the same link usable and explain the refusal.
+            fixture["reject_origin"].set()
+            page.goto(link)
+            page.get_by_text("could not verify the request", exact=False).wait_for()
+            assert not fixture["grants"].browsers()
+            fixture["reject_origin"].clear()
+            if kind == "chromium":
+                # Model WebKit's null Origin for non-CORS writes under no-referrer.
+                context.service_workers[0].evaluate("""() => {
+                    const forward = self.fetch.bind(self);
+                    self.fetch = (req, init) => {
+                        const request = new Request(req, init);
+                        if (!['GET', 'HEAD'].includes(request.method) && request.mode !== 'cors')
+                            return Promise.resolve(new Response(null, {status:403}));
+                        return forward(request);
+                    };
+                }""")
             page.goto(link)
             page.locator("#logout").wait_for(state="attached")
             assert "#pair=" not in page.url and "/auth/link" not in page.url

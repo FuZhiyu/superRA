@@ -12,9 +12,10 @@ async function prepare() {
     form.hidden = true;
     error.textContent = "Opening dashboard…";
   }
-  await navigator.serviceWorker.register("/auth/worker.js", {scope: "/"});
-  await navigator.serviceWorker.ready;
-  if (!navigator.serviceWorker.controller) {
+  // Wait for the updated worker to take over from versions that lost Safari's Origin.
+  const worker = new URL("/auth/worker.js?v=2", location.origin);
+  await navigator.serviceWorker.register(worker, {scope: "/"});
+  while (navigator.serviceWorker.controller?.scriptURL !== worker.href) {
     await new Promise(resolve => navigator.serviceWorker.addEventListener("controllerchange", resolve, {once: true}));
   }
   if (token) return pair(token);
@@ -43,7 +44,15 @@ async function pair(token) {
       location.reload();
       return;
     }
-    error.textContent = response.status === 429 ? "Try again in one minute." : "Link or token invalid or expired. Run superra dashboard again for a new link.";
+    if (response.status === 401) {
+      error.textContent = "Link or token invalid or expired. Run superra dashboard again for a new link.";
+    } else if (response.status === 403) {
+      error.textContent = "The dashboard could not verify the request. Check the Tailscale account and reopen the original HTTPS link.";
+    } else if (response.status === 429) {
+      error.textContent = "Try again in one minute.";
+    } else {
+      error.textContent = "Pairing failed. Check the connection and browser storage.";
+    }
   } catch (_) {
     error.textContent = "Could not pair. Check your connection and browser storage.";
   }

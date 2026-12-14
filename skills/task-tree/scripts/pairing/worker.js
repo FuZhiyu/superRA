@@ -23,16 +23,19 @@ function grant(value) {
 async function dashboard(request, path) {
   // A blocked storage API must still let the user see the login page.
   const value = await grant().catch(() => null);
+  const pairing = path === "/auth/pair" && request.method === "POST";
+  if (!value && !pairing) return fetch(request);
   const headers = new Headers(request.headers);
   if (value) headers.set("Authorization", "Bearer " + value);
-  if (path === "/auth/pair" && request.method === "POST") {
-    const response = await fetch(request, {headers, mode: "same-origin", redirect: "error"});
+  // WebKit sends Origin: null for same-origin mode writes under no-referrer.
+  // The fetch listener restricts destinations to this origin and redirects fail closed.
+  const mode = ["GET", "HEAD"].includes(request.method) ? "same-origin" : "cors";
+  const response = await fetch(request, {headers, mode, redirect: "error"});
+  if (pairing) {
     if (!response.ok || response.status === 204) return response;
     await grant((await response.json()).grant);
     return new Response(null, {status: 204});
   }
-  if (!value) return fetch(request);
-  const response = await fetch(request, {headers, mode: "same-origin", redirect: "error"});
   if ((path === "/auth/logout" && response.ok && request.method === "POST") ||
       response.status === 401 || response.headers.get("X-SuperRA-Pair") === "required") {
     await grant(null);
