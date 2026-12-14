@@ -21,17 +21,17 @@ function grant(value) {
 }
 
 async function dashboard(request, path) {
+  // A blocked storage API must still let the user see the login page.
+  const value = await grant().catch(() => null);
+  const headers = new Headers(request.headers);
+  if (value) headers.set("Authorization", "Bearer " + value);
   if (path === "/auth/pair" && request.method === "POST") {
-    const response = await fetch(request, {redirect: "error"});
-    if (!response.ok) return response;
+    const response = await fetch(request, {headers, mode: "same-origin", redirect: "error"});
+    if (!response.ok || response.status === 204) return response;
     await grant((await response.json()).grant);
     return new Response(null, {status: 204});
   }
-  // A blocked storage API must still let the user see the login page.
-  const value = await grant().catch(() => null);
   if (!value) return fetch(request);
-  const headers = new Headers(request.headers);
-  headers.set("Authorization", "Bearer " + value);
   const response = await fetch(request, {headers, mode: "same-origin", redirect: "error"});
   if ((path === "/auth/logout" && response.ok && request.method === "POST") ||
       response.status === 401 || response.headers.get("X-SuperRA-Pair") === "required") {

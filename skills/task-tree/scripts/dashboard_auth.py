@@ -68,12 +68,13 @@ class Grants:
                        (_digest(token), self.run_id, int(time.time()) + PAIR_SECONDS))
         return token
 
-    def redeem(self, token: str) -> str | None:
+    def redeem(self, token: str, *, paired: bool = False) -> str | None:
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             now = int(time.time())
-            if not db.execute("DELETE FROM pending WHERE digest=? AND run=? AND expires>?",
-                              (_digest(token), self.run_id, now)).rowcount:
+            consumed = db.execute("DELETE FROM pending WHERE digest=? AND run=? AND expires>?",
+                                  (_digest(token), self.run_id, now)).rowcount
+            if paired or not consumed:
                 return None
             grant = secrets.token_urlsafe(32)
             db.execute("DELETE FROM browser WHERE expires<=?", (now,))
@@ -171,15 +172,15 @@ class DashboardAuth:
             if path == "/auth/worker.js":
                 response.headers["Service-Worker-Allowed"] = "/"
             return response
-        if path == "/auth/pair" and request.method == "POST":
-            return await self._pair(request)
         auth = _single(headers, "authorization")
         grant = auth[7:] if auth.startswith("Bearer ") else ""
         browser_id = await asyncio.to_thread(self.grants.identify, grant)
-        if not browser_id:
+        if path == "/auth/pair" and request.method == "POST":
+            return await self._pair(request, paired=bool(browser_id))
+        if not browser_id or path == "/auth/link":
             if request.method == "GET" and "text/html" in headers.get("accept", ""):
                 return HTMLResponse(self.assets["login.html"], headers={
-                    "X-SuperRA-Pair": "required",
+                    "X-SuperRA-Pair": "paired" if browser_id else "required",
                     "Content-Security-Policy":
                     "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'unsafe-inline'; "
                     "connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"})
@@ -189,7 +190,7 @@ class DashboardAuth:
             return Response(status_code=204)
         return grant
 
-    async def _pair(self, request):
+    async def _pair(self, request, *, paired):
         now = time.monotonic()
         if len(self.attempts) == self.attempts.maxlen and now - self.attempts[0] < 60:
             return Response(status_code=429)
@@ -207,7 +208,10 @@ class DashboardAuth:
             return Response(status_code=400)
         if not isinstance(token, str) or not token.isascii():
             return Response(status_code=400)
-        grant = await asyncio.to_thread(self.grants.redeem, token)
+        grant = await asyncio.to_thread(self.grants.redeem, token, paired=paired)
+        if paired:
+            # A returning browser keeps its original grant even if the link expired.
+            return Response(status_code=204)
         return JSONResponse({"grant": grant}) if grant else Response(status_code=401)
 
     async def _stream(self, scope, receive, send, grant):

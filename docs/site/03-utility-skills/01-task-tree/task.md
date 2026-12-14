@@ -139,10 +139,12 @@ Ask the agent to "open the dashboard"; it starts a local server and refreshes as
 
 **A normal launch can make the dashboard available on Tailscale.** The local URL still works. When the host is connected to Tailscale and [Serve](https://tailscale.com/docs/features/tailscale-serve) can verify its HTTPS route, superRA also prints a private HTTPS URL. Only the host owner's Tailscale account can pair a browser. Tagged devices without a user identity cannot pair.
 
-1. On the host, run `./superRA/superra dashboard` from the project. Add `--keep-alive` to keep serving after five minutes without an open tab. The host must stay awake.
-2. Connect your phone or other device to Tailscale with the same account and open the printed HTTPS URL in a browser. On iPhone, use Safari with site storage and service workers enabled.
-3. Run `./superRA/superra dashboard pair` in a private terminal on the host. Enter the token on the pairing page within five minutes. Each token works once. Issuing another cancels the previous unused token. If you started a foreground server on a custom local port, use `dashboard pair --port PORT`.
-4. The browser stays paired for seven days, including across dashboard restarts. Use **Sign out**, or run `./superRA/superra dashboard browsers` and then `./superRA/superra dashboard revoke ID`. Use `revoke all` to cancel every pairing and pending token for that dashboard.
+1. On the host, run `./superRA/superra dashboard` from the project in a private terminal. Add `--keep-alive` to keep serving after five minutes without an open tab. The host must stay awake.
+2. Connect your other device to Tailscale with the same account and open the printed HTTPS link within five minutes. The browser pairs automatically and removes the token from the address bar. Bookmark the resulting dashboard URL. On iPhone, use Safari with site storage and service workers enabled.
+
+**Keep the link private.** It works once and can remain in terminal scrollback or clipboard history. Each interactive launch issues a fresh link and cancels the previous unused token, even when the server is already running. Redirected output carries only the dashboard URL. For manual pairing, run `./superRA/superra dashboard pair` in a private terminal and enter the token on the pairing page. For a foreground server on a custom local port, use `dashboard pair --port PORT`.
+
+**Pairing lasts seven days** across dashboard restarts. Opening another link in the same browser consumes it without extending access. Use **Sign out**, or run `./superRA/superra dashboard browsers` and then `./superRA/superra dashboard revoke ID`. Use `revoke all` to cancel every pairing and pending token for that dashboard.
 
 **Pair only browsers you trust.** A paired browser can read files, including linked directories and declared external inputs, download exports, post comments and run builds with your host privileges across enabled worktrees. Desktop Open and VS Code stay local. Keep that HTTPS hostname and port dedicated to this dashboard, even while stopped. Other services on the exact same origin can read browser storage. Restrict access to the port with [tailnet grants](https://tailscale.com/docs/features/access-control/grants) as an additional precaution.
 

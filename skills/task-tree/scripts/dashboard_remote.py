@@ -55,8 +55,16 @@ def descriptor(repo_id: str, pid: int) -> Path:
     return _directory() / f"{repo_id}-{pid}.json"
 
 
-def announce(repo_id, pid, url, *, local=False, keep_alive=False, enabled=True, new=False):
-    """Read only the winning server's descriptor. Never put pairing data in URLs."""
+def _grants(record):
+    from dashboard_auth import Grants
+
+    if not record.get("origin"):
+        raise ValueError("No active Tailscale dashboard")
+    return Grants(repo_id=record["scope"], **{k: record[k] for k in ("origin", "owner", "node_id", "run_id")})
+
+
+def announce(repo_id, pid, url, *, local=False, keep_alive=False, enabled=True, new=False, launch=True):
+    """Only an interactive launch can issue a link for the winning server."""
     if os.name != "posix" or os.environ.get("SUPERRA_DASHBOARD_LOCAL") == "1":
         return 0
     try:
@@ -69,7 +77,8 @@ def announce(repo_id, pid, url, *, local=False, keep_alive=False, enabled=True, 
             if record and (not local or record.get("local")):
                 break
             if time.monotonic() >= deadline:
-                print("Dashboard settings unconfirmed. Stop and relaunch the server.", file=sys.stderr)
+                print("The running dashboard did not confirm its Tailscale status. "
+                      "Run superra dashboard stop, then superra dashboard.", file=sys.stderr)
                 return 1
             time.sleep(.1)
         if keep_alive and not record.get("keep_alive"):
@@ -81,8 +90,13 @@ def announce(repo_id, pid, url, *, local=False, keep_alive=False, enabled=True, 
             print("Local only: remote access disabled for this worktree", file=sys.stderr)
         elif record.get("origin"):
             query = url[url.index("?"):] if "?" in url else ""
-            print("Tailscale: " + record["origin"] + "/" + query)
-            print("Pair a browser locally with superra dashboard pair")
+            if (launch and record.get("pair_links") and sys.stdin.isatty() and sys.stdout.isatty()):
+                token = _grants(record).pair()
+                print("Tailscale: " + record["origin"] + "/auth/link" + query + "#pair=" + token)
+                print("Private link · one use · expires in 5 minutes")
+            else:
+                print("Tailscale: " + record["origin"] + "/" + query)
+                print("Pair a browser locally with superra dashboard pair")
         elif record.get("reason"):
             print("Local only: " + record["reason"], file=sys.stderr)
         return 0
@@ -92,13 +106,8 @@ def announce(repo_id, pid, url, *, local=False, keep_alive=False, enabled=True, 
 
 
 def manage(repo_id, pid, command, browser_id, show_all):
-    from dashboard_auth import Grants
-
     def database(path):
-        record = json.loads(path.read_text())
-        if not record.get("origin"):
-            raise ValueError("No active Tailscale dashboard")
-        return Grants(repo_id=record["scope"], **{k: record[k] for k in ("origin", "owner", "node_id", "run_id")})
+        return _grants(json.loads(path.read_text()))
 
     if command == "pair":
         grants = database(descriptor(repo_id, pid))
@@ -148,7 +157,7 @@ class Remote:
             return False
 
     def report(self, **fields):
-        data = dict(local=self.local, keep_alive=self.keep_alive, **fields)
+        data = dict(local=self.local, keep_alive=self.keep_alive, pair_links=True, **fields)
         if self.last != data:
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(data))
@@ -157,8 +166,9 @@ class Remote:
                 tmp.write_text(json.dumps(data))
                 digest = hashlib.sha256(data["origin"].encode()).hexdigest()
                 tmp.replace(self.path.parent / f"{self.repo_id}-{digest}.last")
+            initial = self.last is None
             self.last = data
-            announce(self.repo_id, os.getpid(), self.url)
+            announce(self.repo_id, os.getpid(), self.url, launch=initial)
 
     async def open(self, transport):
         import uvicorn

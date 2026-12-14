@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.client
+import io
 import json
 import os
 import shlex
@@ -162,7 +163,8 @@ pd.main()
     repo_id = pd._repo_id(str(repo / ".git"), root)
     process = subprocess.Popen([sys.executable, "-c", program, str(Path(pd.__file__).resolve().parent),
                                 origin, str(target), "dashboard", "--foreground", "--root", str(root),
-                                "--port", str(backend), "--keep-alive", "--no-open"], cwd=repo)
+                                "--port", str(backend), "--keep-alive", "--no-open"], cwd=repo,
+                               stdin=subprocess.DEVNULL)
     try:
         descriptor = remote.descriptor(repo_id, process.pid)
         deadline = time.monotonic() + 15
@@ -226,13 +228,33 @@ def test_local_and_remote_are_separate(https_dashboard):
         assert client.get(local).status_code == 200
 
 
-def test_browser_https_full_access_reconnect_and_revocation(https_dashboard):
+def _launch_link(fixture, monkeypatch, *, interactive=True, new=False):
+    # Keep disposable pairing links in memory, including on assertion failures.
+    repo_id, pid = fixture["descriptor"].stem.split("-")
+    target = "http://localhost/?wt=" + quote(fixture["worktree"].name, safe="")
+    with monkeypatch.context() as ctx:
+        ctx.delenv("SUPERRA_DASHBOARD_LOCAL", raising=False)
+        output = io.StringIO()
+        ctx.setattr(sys, "stdout", output)
+        ctx.setattr(sys, "stdin", io.StringIO())
+        ctx.setattr(sys.stdin, "isatty", lambda: True)
+        ctx.setattr(output, "isatty", lambda: interactive)
+        assert remote.announce(repo_id, int(pid), target, new=new) == 0
+    return output.getvalue().splitlines()[0].removeprefix("Tailscale: ")
+
+
+def test_browser_https_full_access_reconnect_and_revocation(https_dashboard, monkeypatch):
     from playwright.sync_api import sync_playwright
     fixture = https_dashboard
     origin = fixture["origin"]
-    token = fixture["grants"].pair()
+    first = _launch_link(fixture, monkeypatch, new=True)
+    link = _launch_link(fixture, monkeypatch)
+    token = link.split("#pair=")[1]
+    assert fixture["grants"].redeem(first.split("#pair=")[1]) is None
     wt = fixture["worktree"].name
     query = "?wt=" + quote(wt, safe="")
+    assert _launch_link(fixture, monkeypatch, interactive=False) == origin + "/" + query
+    assert token not in fixture["descriptor"].read_text()
     with sync_playwright() as playwright:
         kind = os.environ.get("SUPERRA_HTTPS_BROWSER", "chromium")
         options = {"headless": True}
@@ -252,10 +274,16 @@ def test_browser_https_full_access_reconnect_and_revocation(https_dashboard):
         try:
             for path in ("/api/worktrees", "/files/build.py", "/events", "/export"):
                 assert context.request.get(origin + path).status == 401
-            page.goto(origin + "/" + query)
-            page.locator("#token").fill(token)
-            page.locator("#login button").click()
+            page.goto(link)
             page.locator("#logout").wait_for(state="attached")
+            assert "#pair=" not in page.url and "/auth/link" not in page.url
+            assert fixture["grants"].redeem(token) is None
+            before = fixture["grants"].browsers()
+            again = _launch_link(fixture, monkeypatch)
+            page.goto(again)
+            page.locator("#logout").wait_for(state="attached")
+            assert fixture["grants"].browsers() == before
+            assert fixture["grants"].redeem(again.split("#pair=")[1]) is None
             assert not context.cookies()
             page.reload()
             page.locator("#logout").wait_for(state="attached")
@@ -329,6 +357,12 @@ def test_browser_https_full_access_reconnect_and_revocation(https_dashboard):
             page.locator("#login").wait_for(timeout=8000)
             assert not fixture["grants"].browsers()
             assert all(token not in path for path in fixture["paths"])
+            page.goto(link)
+            page.get_by_text("Link or token invalid", exact=False).wait_for()
+            assert "#pair=" not in page.url and not fixture["grants"].browsers()
+            page.locator("#token").fill(fixture["grants"].pair())
+            page.locator("#login button").click()
+            page.locator("#logout").wait_for(state="attached")
         finally:
             context.close()
             browser.close()

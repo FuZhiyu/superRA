@@ -137,6 +137,23 @@ def test_logout(client, dashboard):
     assert client.get("/").status_code == 401
 
 
+def test_link_preserves_existing_grant_and_requires_owner(client, dashboard):
+    pair(client, dashboard)
+    before = dashboard.grants.browsers()
+    token = dashboard.grants.pair()
+    other = {"Tailscale-User-Login": "other"}
+    assert client.get("/auth/link", headers={**other, "Accept": "text/html"}).status_code == 403
+    assert client.post("/auth/pair", json={"token": token}, headers=other).status_code == 403
+    page = client.get("/auth/link", headers={"Accept": "text/html"})
+    assert page.headers["x-superra-pair"] == "paired"
+    assert client.post("/auth/pair", json={"token": token}).status_code == 204
+    assert dashboard.grants.redeem(token) is None
+    assert client.post("/auth/pair", json={"token": token}).status_code == 204
+    assert dashboard.grants.browsers() == before
+    del client.headers["Authorization"]
+    assert client.post("/auth/pair", json={"token": token}).status_code == 401
+
+
 @pytest.mark.parametrize("idle", [True, False])
 def test_revocation_interrupts_stream(dashboard, idle):
     async def events(scope, receive, send):
