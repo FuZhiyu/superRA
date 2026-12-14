@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pair this browser · superRA</title>
+<style>
+:root { color-scheme: light dark; font: 17px/1.5 system-ui; }
+body { margin: 14vh auto; padding: 0 1.5rem; max-width: 24rem; }
+input, button { display: block; box-sizing: border-box; width: 100%; margin: .5rem 0; padding: .7rem; border: 1px solid #888; border-radius: 6px; font: inherit; }
+button { background: #22584e; border: none; color: white; cursor: pointer; }
+button:disabled { opacity: .65; }
+</style>
+<script src="/auth/login.js" defer></script>
+</head><body>
+<main>
+<strong>superRA</strong>
+<h1>Pair this browser</h1>
+<p>On the host, run <code>superra dashboard pair</code> in the project. Enter the one-time token within five minutes.</p>
+<p>Pairing grants access to files, comments and builds for seven days.</p>
+<form id="login" method="post" autocomplete="off">
+<label for="token">Pairing token</label>
+<input id="token" type="password" autocomplete="off" spellcheck="false" required>
+<button disabled>Pair browser</button>
+</form>
+<p id="error" role="alert"></p>
+<noscript>Enable JavaScript to pair.</noscript>
+</main></body></html>
