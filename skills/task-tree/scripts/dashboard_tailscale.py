@@ -8,6 +8,7 @@ import re
 import select
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -28,6 +29,7 @@ class Candidate:
     node_id: str
     hostname: str
     port: int
+    repo_id: str = ""
 
     @property
     def origin(self) -> str:
@@ -60,7 +62,7 @@ def _status(cli: str, *prefix: str) -> dict:
     raise Unavailable("Cannot verify Tailscale status")
 
 
-def _identity(cli: str, port: int) -> Candidate:
+def _identity(cli: str, port: int, repo_id: str) -> Candidate:
     status = _status(cli)
     try:
         me = status["Self"]
@@ -75,7 +77,7 @@ def _identity(cli: str, port: int) -> Candidate:
                 or not isinstance(certs, list) or host not in certs):
             raise Unavailable("Tailscale HTTPS certificates unavailable")
         if all(isinstance(s, str) and s and s.isprintable() and s == s.strip() for s in (node, owner)):
-            return Candidate(cli, owner, node, host, port)
+            return Candidate(cli, owner, node, host, port, repo_id)
     except (KeyError, AttributeError, TypeError):
         pass
     raise Unavailable("Cannot verify Tailscale owner")
@@ -100,13 +102,53 @@ def _route(cli: str, port: int) -> dict | None:
         raise Unavailable("Cannot verify Tailscale Serve routes") from None
 
 
+def _reservation(candidate: Candidate, *, create: bool = False) -> None:
+    """A browser worker can outlive the route. Never reassign its HTTPS origin."""
+    if not candidate.repo_id:
+        raise Unavailable("Dashboard repository identity missing")
+    origin = hashlib.sha256(candidate.origin.lower().encode()).hexdigest()
+    identity = json.dumps([candidate.repo_id, candidate.node_id, candidate.owner]).encode()
+    binding = hashlib.sha256(identity).digest()
+    directory = Path.home() / ".local" / "state" / "superra" / "dashboard"
+    path = directory / (origin + ".origin")
+    try:
+        if create:
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = directory.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o700):
+            raise Unavailable("Dashboard state must be owner-only")
+        if create:
+            try:
+                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            except FileExistsError:
+                pass
+            else:
+                with os.fdopen(fd, "wb") as file:
+                    file.write(binding)
+                    file.flush()
+                    os.fsync(fd)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or stat.S_IMODE(info.st_mode) != 0o600
+                    or os.read(fd, len(binding) + 1) != binding):
+                raise Unavailable("Dashboard HTTPS origin reserved or invalid")
+        finally:
+            os.close(fd)
+    except OSError:
+        raise Unavailable("Cannot verify dashboard HTTPS origin reservation") from None
+
+
 def discover(repo_id: str) -> Candidate:
     """Keep each repository on a stable origin across launches."""
     cli = _cli()
     port = 20000 + int(hashlib.sha256(repo_id.encode()).hexdigest(), 16) % 10000
-    candidate = _identity(cli, port)
+    candidate = _identity(cli, port, repo_id)
     if _route(cli, port) is not None:
         raise Unavailable("Dashboard HTTPS port already in use")
+    _reservation(candidate, create=True)
     return candidate
 
 
@@ -129,7 +171,8 @@ class Handle:
     def healthy(self) -> bool:
         c = self.candidate
         try:
-            return (self.alive() and _identity(c.cli, c.port) == c
+            _reservation(c)
+            return (self.alive() and _identity(c.cli, c.port, c.repo_id) == c
                     and _matches(c, self.target) and self.alive())
         except Unavailable:
             return False
@@ -149,7 +192,8 @@ def start(candidate: Candidate, listener: socket.socket) -> Handle:
         host, port = listener.getsockname()
         if host != "127.0.0.1" or not port or listener.type != socket.SOCK_STREAM:
             raise Unavailable("Private dashboard listener required")
-        if _identity(candidate.cli, candidate.port) != candidate:
+        _reservation(candidate)
+        if _identity(candidate.cli, candidate.port, candidate.repo_id) != candidate:
             raise Unavailable("Tailscale owner changed during startup")
         target = f"http://127.0.0.1:{port}"
         fd = listener.fileno()

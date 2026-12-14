@@ -50,6 +50,7 @@ else:
     path.chmod(0o700)
     monkeypatch.setattr(ts, "_cli", lambda: str(path))
     monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / "identity.json").write_text(json.dumps({
         "BackendState": "Running",
         "Self": {"ID": "node", "DNSName": "node.example.", "UserID": 1, "Online": True},
@@ -150,3 +151,35 @@ def test_process_holds_port_until_dashboard_disappears(cli, listener):
     finally:
         handle.close()
     assert json.loads(cli.read_text()) == before
+
+
+def test_origin_remains_reserved_after_stop(cli, listener):
+    # Both repository IDs map to 22673. A terminated route looks available to Serve.
+    candidate = ts.discover("repo82")
+    assert candidate.port == 22673
+    ts.start(candidate, listener).close()
+    assert ts.discover("repo82") == candidate
+    before = cli.read_bytes()
+    with pytest.raises(ts.Unavailable, match="reserved"):
+        ts.discover("repo99")
+    assert cli.read_bytes() == before
+    assert ts.discover("repo82") == candidate
+
+    identity = cli.with_name("identity.json")
+    data = identity.read_text()
+    identity.write_text(data.replace("owner@", "other@"))
+    with pytest.raises(ts.Unavailable, match="reserved"):
+        ts.discover("repo82")
+    identity.write_text(data.replace("node.example", "other.example"))
+    assert ts.discover("repo99").origin == "https://other.example:22673"
+
+
+def test_invalid_reservation_never_replaced(cli, listener, tmp_path):
+    candidate = ts.discover("repo")
+    record, = tmp_path.rglob("*.origin")
+    record.write_bytes(b"")
+    with pytest.raises(ts.Unavailable, match="reserved"):
+        ts.start(candidate, listener)
+    with pytest.raises(ts.Unavailable, match="reserved"):
+        ts.discover("repo")
+    assert record.read_bytes() == b""
