@@ -948,23 +948,28 @@ def build_graph(
     if not isinstance(runners, dict):
         _finding("", "error", section.error("runners", "'runners' must be a mapping"))
         runners = {}
-    normalize = raw_config.get("normalize") or {}
-    if isinstance(normalize, dict):  # the parser reads a bare `off` as false
-        normalize = {k: "off" if v is False else v for k, v in normalize.items()}
-    if not isinstance(normalize, dict) or any(not isinstance(v, str) or not v.strip() for v in normalize.values()):
-        _finding("", "error", section.error("normalize", "'normalize' must map each file glob to "
-                                              "builtin:pdf, a command, or off"))
-        normalize = {}
     from _repro_normalize import config_errors, step_cleaners  # deferred: it imports _repro_state, which imports this module
-    for glob, action in normalize.items():
-        for message in config_errors({glob: action}):
-            _finding("", "error", section.error("normalize", message, glob))
+    normalize = {}
+    raw_rules = raw_config.get("normalize")
+    if raw_rules is not None and not isinstance(raw_rules, dict):
+        _finding("", "error", section.error("normalize", "'normalize' must be a mapping"))
+    elif raw_rules:
+        for glob, action in raw_rules.items():
+            if action is False:  # The YAML parser reads a bare off as false.
+                action = "off"
+            if not isinstance(action, str) or not action.strip():
+                message = f"normalize entry {glob!r} must be builtin:pdf, a command, or off"
+                _finding("", "error", section.error("normalize", message, glob))
+                continue
+            normalize[glob] = action.strip()
+            for message in config_errors({glob: normalize[glob]}):
+                _finding("", "error", section.error("normalize", message, glob))
     graph.config = ReproConfig(
         variables=variables,
         user_keys=section.user_keys,
         runners={str(k): str(v) for k, v in runners.items()},
         env_deps=[_norm(p) for p in _string_list(raw_config.get("env_deps"))],
-        normalize={str(k): v.strip() for k, v in normalize.items()},
+        normalize=normalize,
     )
     if resolve_vars:
         for raw in graph.config.env_deps:

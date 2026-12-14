@@ -155,3 +155,62 @@ def test_launch_never_quotes_invalid_content(root):
     with pytest.raises(ValueError, match="user settings") as error:
         dashboard_mode(root)
     assert "unrelated" not in str(error.value)
+
+
+def test_impact_selects_matching_cleaners_by_source(root):
+    user, project = config_paths(root)
+    user.write_text('reproduction:\n  normalize:\n    "*.pdf": builtin:pdf\n    "elsewhere/*": off\n')
+    project.write_text('reproduction:\n  normalize:\n    "charts/*.pdf": off\n    "*.txt": off\n')
+    (root.parent / "tables" / "nested").mkdir(parents=True)
+    (root.parent / "tables" / "nested" / "report.pdf").touch()
+    (root.parent / "tables" / "notes.txt").touch()
+    (root / "task.md").write_text("""---
+title: Example
+status: not-started
+depends_on: []
+---
+
+## Objective
+
+Example.
+
+## Reproduction
+
+```yaml
+steps:
+  - name: text
+    cmd: echo
+    outs: [summary.txt]
+  - name: pdf
+    cmd: echo
+    outs: [report.pdf]
+  - name: chart
+    cmd: echo
+    outs: [charts/figure.pdf]
+  - name: directory
+    cmd: echo
+    outs: [tables]
+```
+""")
+    graph = build_graph(root)
+    result = impact(graph, runner_paths(root.parent, root), [str(user), str(project)])
+    assert {
+        step["step"]: {reason["path"]: [origin["via"] for origin in reason["origins"]]
+                       for reason in step["reasons"]}
+        for step in result["direct"]
+    } == {
+        "text": {str(project): ["normalize *.txt"]},
+        "pdf": {str(user): ["normalize *.pdf"]},
+        "chart": {str(project): ["normalize charts/*.pdf"]},
+        "directory": {str(user): ["normalize *.pdf"], str(project): ["normalize *.txt"]},
+    }
+
+
+@pytest.mark.parametrize("bad", ["[]", '""', "builtin:unknown"])
+def test_normalization_errors_name_the_source_of_the_invalid_rule(root, bad):
+    user, project = config_paths(root)
+    user.write_text(f'reproduction:\n  normalize:\n    "*.pdf": {bad}\n')
+    project.write_text('reproduction:\n  normalize:\n    "*.txt": off\n')
+    findings = [f.message for f in build_graph(root).findings if f.severity == "error"]
+    assert len(findings) == 1
+    assert "*.pdf" in findings[0] and "user settings" in findings[0]
