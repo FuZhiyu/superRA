@@ -259,6 +259,8 @@ def test_browser_https_full_access_reconnect_and_revocation(https_dashboard):
             assert not context.cookies()
             page.reload()
             page.locator("#logout").wait_for(state="attached")
+            # The router initializes after the authenticated sidebar request.
+            page.locator('#nav-tree .task-node[data-path="01-a"]').wait_for(state="attached")
             assert "wt=" + wt in page.url
             assert page.evaluate("fetch('/api/worktrees').then(r=>r.status)") == 200
             with page.expect_download() as download:
@@ -330,6 +332,29 @@ def test_browser_https_full_access_reconnect_and_revocation(https_dashboard):
         finally:
             context.close()
             browser.close()
+
+
+def test_running_server_rejects_replaced_checkouts(https_dashboard):
+    fixture = https_dashboard
+    grants = fixture["grants"]
+    headers = {"Authorization": "Bearer " + grants.redeem(grants.pair())}
+    linked = fixture["worktree"]
+    with httpx.Client(base_url=fixture["origin"], headers=headers, trust_env=False,
+                      verify=False, timeout=5) as client:
+        for tree, query in [(linked, "?wt=" + linked.name), (linked.parent / "project", "")]:
+            assert client.get("/" + query).status_code == 200
+            with client.stream("GET", "/events" + query) as stream:
+                lines = stream.iter_lines()
+                assert next(lines) == ": heartbeat"
+                tree.rename(tree.with_name(tree.name + "-old"))
+                subprocess.run(["git", "init", "-q", str(tree)], check=True)
+                (tree / "superRA").mkdir()
+                deadline = time.monotonic() + 5
+                for line in lines:
+                    assert time.monotonic() < deadline, "stale stream still open"
+            assert client.get("/" + query).status_code == 403
+            assert client.get("/export" + query).status_code == 403
+            assert tree.name not in {item["wt_id"] for item in client.get("/api/worktrees").json()["worktrees"]}
 
 
 def test_replacement_checkout_does_not_inherit_access(tmp_path):

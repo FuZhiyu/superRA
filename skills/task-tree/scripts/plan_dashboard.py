@@ -1211,7 +1211,7 @@ def _discovered_worktree_map(worktrees: list | None = None) -> dict[str, Path]:
 async def resolve_worktree(request: Request) -> WorktreeState:
     state = await _resolve_worktree(request)
     if request.scope.get("superra.remote"):
-        if not await asyncio.to_thread(dashboard_remote.allowed, state.plan_root):
+        if not await asyncio.to_thread(_remote.permits, state.plan_root):
             raise HTTPException(status_code=403, detail="Remote dashboard disabled")
     return state
 
@@ -1432,7 +1432,7 @@ async def sse_events(request: Request):
                         return
                 except asyncio.TimeoutError:
                     message = ": heartbeat\n\n"
-                if remote and not await asyncio.to_thread(dashboard_remote.allowed, state.plan_root):
+                if remote and not await asyncio.to_thread(_remote.permits, state.plan_root):
                     return
                 yield message
         finally:
@@ -2789,7 +2789,7 @@ async def list_worktrees(request: Request):
     if request.scope.get("superra.remote"):
         def visible(entry):
             root = entry.get("plan_root") or Path(entry["path"]) / TASK_ROOT_DIRNAME
-            return dashboard_remote.allowed(Path(root))
+            return _remote.permits(Path(root))
         result["worktrees"] = await asyncio.to_thread(lambda: list(filter(visible, result["worktrees"])))
     return result
 
@@ -4186,7 +4186,7 @@ def main(argv: list[str] | None = None) -> None:
                     and os.environ.get("SUPERRA_DASHBOARD_LOCAL") != "1"):
                 try:
                     _remote = dashboard_remote.Remote(app, PLAN_ROOT, REPO_ID, args.local, IDLE_TIMEOUT == 0, url, git_common_dir)
-                except (ValueError, OSError):
+                except (ValueError, OSError, subprocess.SubprocessError):
                     print("Local only: check dashboard state permissions", file=sys.stderr)
             if args.port is None:
                 source = git_common_dir if git_common_dir else str(PLAN_ROOT)

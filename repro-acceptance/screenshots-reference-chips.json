@@ -1,16 +1,16 @@
 {
   "basis": "reviewed",
   "boundary_inputs": [],
-  "id": "defc3667e0dce48fe55eb5dfc1357d6fdd262caa45e9e9202519d6ca99bda111",
+  "id": "3e367e3196cd79f336c0301be02767724c805e7154a819ba130ca1d58adb0be2",
   "lock": "8b59a010168fd9f0816913c3e937a5ac96a969e2a583423b91518f0eef433a42",
-  "reason": "Reran all seven screenshot cases in temporary directories. Reviewed mobile reader and desktop graph samples against the saved examples. Branch names, file timestamps and build timings vary. The new remote controls are absent from these local views, and the related reader checks passed.",
+  "reason": "The latest diff changes only remote access checks and remote startup exception handling. Neither runs in the local screenshot cases. All seven cases previously passed in temporary directories, and reviewed samples differed only in branch names, timestamps and timings.",
   "reviews": {},
   "state": {
     "deps": {
       "screenshots-reference-chips::spec": "b18dbea02330e2245df372883a7f8692b9314be1ee6f564724befac63ca007ed:b9ffed63bd0ad9b64790b25d31dedcd173451907aba4d04227cd5a1fafe323dc",
       "skills/task-tree/scripts/_repro_provenance.py": "2b1f15c6e2ba926409f748d438a425920df090e4225828d16cdd655423f2608f",
       "skills/task-tree/scripts/conftest.py": "09531573132c75cffc3b407bdaa62e6d96ac742d2a524e077a4488b8ec5ec6f3",
-      "skills/task-tree/scripts/plan_dashboard.py": "b84e636c353342bf87814fce41cdb7de49aafb29576bf32c2ab71ddb639be87d",
+      "skills/task-tree/scripts/plan_dashboard.py": "0f14f5725d5afb7f3406ee3b8f632116d3f5020bfde099da16d2c2e815f881c8",
       "skills/task-tree/scripts/templates/base.html": "a64b0262031566d2ae8e9ce26fe16312d202e79b14cd42089e8c82e511460ec8",
       "skills/task-tree/scripts/templates/dashboard.css": "3582080afe12dea01f9301ad869fddd7365ef23de6a7caf5654f70b3b8bf455f",
       "skills/task-tree/scripts/templates/dashboard.js": "f5f7438aeb039b24737fa3554505080c780641bbed504bb65a786b04e77d1ca2",

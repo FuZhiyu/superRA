@@ -21,8 +21,10 @@ def grant_scope(root: Path, common: str | None) -> str:
     """Replacing a checkout at the same path must not transfer its browser grants."""
     identity = Path(common) if common else root
     if common:
+        env = {key: value for key, value in os.environ.items()
+               if key not in {"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"}}
         result = subprocess.run(["git", "-C", str(root), "rev-parse", "--git-common-dir"],
-                                capture_output=True, text=True, timeout=3)
+                                capture_output=True, text=True, timeout=3, env=env)
         if result.returncode or (root / result.stdout.strip()).resolve() != identity.resolve():
             raise ValueError("Launch from the project owning the requested task tree")
     info = identity.stat()
@@ -129,6 +131,7 @@ class Remote:
         self.app, self.root, self.repo_id = app, root, repo_id
         self.local, self.keep_alive, self.url = local, keep_alive, url
         self.common = common
+        self.scope = grant_scope(root, common)
         self.path = descriptor(repo_id, os.getpid())
         self.veto = self.path.with_suffix(".local")
         self.path.unlink(missing_ok=True)
@@ -136,6 +139,13 @@ class Remote:
         self.stop = asyncio.Event()
         self.handle = self.server = self.task = None
         self.last = None
+
+    def permits(self, root: Path) -> bool:
+        """Cached paths can start pointing at a different checkout while serving."""
+        try:
+            return grant_scope(root, self.common) == self.scope and allowed(root)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return False
 
     def report(self, **fields):
         data = dict(local=self.local, keep_alive=self.keep_alive, **fields)
@@ -158,7 +168,7 @@ class Remote:
             # Only the primary listener owns process signal handlers.
             capture_signals = staticmethod(nullcontext)
 
-        scope = await asyncio.to_thread(grant_scope, self.root, self.common)
+        scope = self.scope
         target = await asyncio.to_thread(transport.discover, scope)
         fields = dict(owner=target.owner, origin=target.origin, node_id=target.node_id,
                       run_id=secrets.token_hex(16))
@@ -204,6 +214,8 @@ class Remote:
                         raise transport.Unavailable("Serve stopped")
                     elif time.monotonic() >= check_at:
                         check_at = time.monotonic() + 20
+                        if await asyncio.to_thread(grant_scope, self.root, self.common) != self.scope:
+                            raise transport.Unavailable("Launch checkout changed. Restart the dashboard.")
                         if not self.handle:
                             await self.open(transport)
                         elif not await asyncio.to_thread(self.handle.healthy):
