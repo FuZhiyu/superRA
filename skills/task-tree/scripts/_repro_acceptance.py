@@ -649,9 +649,10 @@ def revoke(graph, paths, targets):
     return {'revoked': removed}
 
 
-def _config_origins(graph, step, *, user=False) -> list[dict]:
+def _config_origins(graph, step, project_root, *, user=False) -> list[dict]:
     """Attribute each effective setting to the layer that supplies it."""
     from _repro import VAR_REF_RE
+    from _repro_normalize import cleaner_patterns
     origins = []
 
     def add(key, name, label):
@@ -666,9 +667,8 @@ def _config_origins(graph, step, *, user=False) -> list[dict]:
         add('vars', name, f'variable {name}')
     if graph.config.env_deps:
         add('env_deps', None, 'env_deps')
-    if step.outs:
-        for pattern in graph.config.normalize:
-            add('normalize', pattern, f'normalize {pattern}')
+    for pattern in cleaner_patterns(step.outs, graph.config.normalize, project_root):
+        add('normalize', pattern, f'normalize {pattern}')
     return origins
 
 
@@ -698,7 +698,7 @@ def impact(graph, paths, files, scope=(), config_file=None):
             if dep.logical in files or hit:
                 reasons.append({'path': dep.logical, 'origins': step.dependency_origins.get(dep.logical, [])})
         for path in configs:
-            origins = _config_origins(graph, step, user=resolved[path] == user_config)
+            origins = _config_origins(graph, step, paths.project_root, user=resolved[path] == user_config)
             if origins:
                 reasons.append({'path': path, 'origins': origins})
         if reasons:

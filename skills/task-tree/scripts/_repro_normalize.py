@@ -55,12 +55,32 @@ def rules(configured: dict[str, str]) -> list[tuple[str, str]]:
     return list(configured.items()) + [(g, a) for g, a in DEFAULT_RULES.items() if g not in configured]
 
 
-def cleaner_for(logical: str, rule_list: list[tuple[str, str]]) -> str | None:
+def _first_rule(logical: str, rule_list: list[tuple[str, str]]) -> tuple[str, str] | None:
     name = logical.rsplit("/", 1)[-1]
     for pattern, action in rule_list:
         if fnmatch.fnmatchcase(logical if "/" in pattern else name, pattern):
-            return None if action == OFF else action
+            return pattern, action
     return None
+
+
+def cleaner_for(logical: str, rule_list: list[tuple[str, str]]) -> str | None:
+    rule = _first_rule(logical, rule_list)
+    return rule[1] if rule and rule[1] != OFF else None
+
+
+def cleaner_patterns(outs, configured: dict[str, str], project_root: Path) -> list[str]:
+    """Configured rules for impact, including explicit off and possible future directory contents."""
+    if not configured:
+        return []
+    entries = list(configured.items())
+    used = set()
+    for out in outs:
+        logical = out.path.logical
+        if absolute(project_root, out.path.resolved).is_dir():
+            used.update(g for g in configured if _may_match_under(g, logical))
+        elif rule := _first_rule(logical, entries):
+            used.add(rule[0])
+    return [g for g in configured if g in used]
 
 
 def step_cleaners(outs, configured: dict[str, str], project_root: Path) -> dict[str, object]:
