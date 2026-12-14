@@ -1,0 +1,27 @@
+{
+  "basis": "reviewed",
+  "boundary_inputs": [],
+  "id": "53d8f90230383fb37f770da689c8b38572fdea0842d02cb02a2552eb1b212200",
+  "lock": "9c3fe9c2dc4d931b886d2c0d30b57b4fd94dacbf25191c473216f7f58bca99c2",
+  "reason": "Reran all seven screenshot cases in temporary directories. Reviewed mobile reader and desktop graph samples against the saved examples. Branch names, file timestamps and build timings vary. The new remote controls are absent from these local views, and the related reader checks passed.",
+  "reviews": {},
+  "state": {
+    "deps": {
+      "screenshots-reader-anatomy::spec": "4679b1e2672f68f94af2b632ecb477b75874c58e9e2f717ad62954d12c87b454:fa63ffdfb1fdcd0e3edd4c418e4db68d1ac1d2c2487fd7559c0f7ae75bf43bc3",
+      "skills/task-tree/scripts/_repro_provenance.py": "2b1f15c6e2ba926409f748d438a425920df090e4225828d16cdd655423f2608f",
+      "skills/task-tree/scripts/conftest.py": "09531573132c75cffc3b407bdaa62e6d96ac742d2a524e077a4488b8ec5ec6f3",
+      "skills/task-tree/scripts/plan_dashboard.py": "b84e636c353342bf87814fce41cdb7de49aafb29576bf32c2ab71ddb639be87d",
+      "skills/task-tree/scripts/templates/base.html": "a64b0262031566d2ae8e9ce26fe16312d202e79b14cd42089e8c82e511460ec8",
+      "skills/task-tree/scripts/templates/dashboard.css": "3582080afe12dea01f9301ad869fddd7365ef23de6a7caf5654f70b3b8bf455f",
+      "skills/task-tree/scripts/templates/dashboard.js": "f5f7438aeb039b24737fa3554505080c780641bbed504bb65a786b04e77d1ca2",
+      "skills/task-tree/scripts/tests/test_dag_workspace_browser.py": "c000c2d3751078c9e081160f27a7dc49875eab58bdbe784864a9e1b573f9ac6f",
+      "skills/task-tree/scripts/tests/test_readable_staleness_browser.py": "879893fbc5c62ad7f8e5ec424ce315416c34ac3c3a2d630e8930059abec3a96b",
+      "skills/task-tree/scripts/tests/test_reader_anatomy_browser.py": "93f5cbe01ac0773264f68dbea63957f727b114dc8b70682973e91dc24cf52e42",
+      "tests/run_tests.py": "ea12a8eadfddaf5c27cd4df937554167275b98ca69f12f54b6a6c32951f19127",
+      "tests/run_tests.py.lock": "1cf375f86172a70d62cc2a60500c99ea647f167984c89eba5763b337372f80cf"
+    },
+    "products": {
+      "superRA/reproducibility/04-dashboard-view/10-reader-anatomy/attachments/screenshots/after": "dir:355a1b8b112dcd2adcf4dbe6d031f82694fb5b1b1a695ebd43be1781efbea7de"
+    }
+  }
+}

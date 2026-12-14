@@ -1,0 +1,358 @@
+"""Browser and Serve lifecycle tests against a disposable HTTPS proxy."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import http.client
+import json
+import os
+import shlex
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import quote
+
+import httpx
+import pytest
+
+import dashboard_auth
+import plan_dashboard as pd
+from conftest import _write_task_md
+import dashboard_remote as remote
+
+
+def _write_tiny_pdf(path: Path) -> bytes:
+    """Write a valid one-page PDF for file/iframe response checks."""
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>",
+               b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+               b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R >>"]
+    drawing = b"0 0 1 rg 20 20 160 60 re f"
+    objects.append(b"<< /Length %d >>\nstream\n%s\nendstream" % (len(drawing), drawing))
+    raw, offsets = bytearray(b"%PDF-1.4\n"), []
+    for index, body in enumerate(objects, 1):
+        offsets.append(len(raw))
+        raw += b"%d 0 obj\n%s\nendobj\n" % (index, body)
+    xref = len(raw)
+    raw += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    raw += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    raw += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(raw)
+    return bytes(raw)
+
+
+def _port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@pytest.fixture
+def https_dashboard(tmp_path, monkeypatch):
+    if not shutil.which("openssl"):
+        pytest.skip("HTTPS browser fixture requires openssl")
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", os.environ.get("PLAYWRIGHT_BROWSERS_PATH",
+        str(Path.home() / ("Library/Caches/ms-playwright" if sys.platform == "darwin" else ".cache/ms-playwright"))))
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    user = tmp_path / ".config/superra/config.yaml"
+    user.parent.mkdir(parents=True)
+    user.write_text("reproduction:\n  vars:\n    UNUSED: unused-private-default\n")
+    repo = tmp_path / "project"
+    repo.mkdir()
+    root = repo / "superRA"
+    task = root / "01-a"
+    task.mkdir(parents=True)
+    (repo / "build.py").write_text("from pathlib import Path\nPath('built.txt').write_text('built through HTTPS')\n")
+    _write_task_md(task / "task.md", "HTTPS task", "not-started", objective="Browser proxy fixture.", reproduction=f"""steps:
+  - name: browser-build
+    cmd: {shlex.quote(sys.executable)} build.py
+    deps: [build.py]
+    outs: [built.txt]
+""")
+    attachments = task / "attachments"
+    attachments.mkdir()
+    (attachments / "download.txt").write_text("private download")
+    _write_tiny_pdf(attachments / "preview.pdf")
+    (attachments / "index.html").write_text("<h1>Private interactive page</h1>")
+    def git(*args):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    git("init", "-q")
+    git("add", "superRA", "build.py")
+    git("-c", "user.name=Dashboard Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "test fixture")
+    worktree = tmp_path / "other-worktree"
+    git("worktree", "add", "-qb", "other", str(worktree))
+    backend = _port()
+    paths = []
+    target = tmp_path / "target"
+    class Proxy(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.0"
+        def do_GET(self):
+            self.forward()
+        def do_POST(self):
+            self.forward()
+        def do_PATCH(self):
+            self.forward()
+        def do_DELETE(self):
+            self.forward()
+        def forward(self):
+            paths.append(self.path)
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            connection = http.client.HTTPConnection("127.0.0.1", int(target.read_text()), timeout=30)
+            try:
+                headers = dict(self.headers)
+                headers["Tailscale-User-Login"] = "fixture-owner"
+                connection.request(self.command, self.path, body=body, headers=headers)
+                response = connection.getresponse()
+                self.send_response(response.status)
+                for key, value in response.getheaders():
+                    if key.lower() not in ("connection", "transfer-encoding", "server", "date"):
+                        self.send_header(key, value)
+                self.end_headers()
+                while chunk := response.read1(65536):
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, TimeoutError, http.client.HTTPException):
+                pass
+            finally:
+                connection.close()
+        def log_message(self, *args):
+            pass
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+    certificate, key = tmp_path / "cert.pem", tmp_path / "key.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                    "-keyout", str(key), "-out", str(certificate), "-subj", "/CN=localhost"],
+                   check=True, capture_output=True)
+    public_key = subprocess.run(["openssl", "x509", "-in", str(certificate), "-pubkey", "-noout"],
+                                check=True, capture_output=True).stdout
+    der_key = subprocess.run(["openssl", "pkey", "-pubin", "-outform", "der"], input=public_key,
+                             check=True, capture_output=True).stdout
+    certificate_pin = base64.b64encode(hashlib.sha256(der_key).digest()).decode()
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificate, key)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    origin = f"https://localhost:{server.server_port}"
+
+    # Replace only the external Serve CLI. The real launcher starts both listeners.
+    program = """
+import os, sys
+from pathlib import Path
+from types import SimpleNamespace
+sys.path.insert(0, sys.argv.pop(1))
+import plan_dashboard as pd
+import dashboard_tailscale as ts
+os.environ.pop("SUPERRA_DASHBOARD_LOCAL", None)
+origin = sys.argv.pop(1)
+target = Path(sys.argv.pop(1))
+ts.discover = lambda _: SimpleNamespace(owner="fixture-owner", node_id="node", origin=origin)
+def start(candidate, listener):
+    target.write_text(str(listener.getsockname()[1]))
+    return SimpleNamespace(healthy=lambda:True, alive=lambda:True, close=lambda:target.unlink(missing_ok=True))
+ts.start = start
+pd.main()
+"""
+    repo_id = pd._repo_id(str(repo / ".git"), root)
+    process = subprocess.Popen([sys.executable, "-c", program, str(Path(pd.__file__).resolve().parent),
+                                origin, str(target), "dashboard", "--foreground", "--root", str(root),
+                                "--port", str(backend), "--keep-alive", "--no-open"], cwd=repo)
+    try:
+        descriptor = remote.descriptor(repo_id, process.pid)
+        deadline = time.monotonic() + 15
+        while not descriptor.exists():
+            assert process.poll() is None and time.monotonic() < deadline
+            time.sleep(.1)
+        record = json.loads(descriptor.read_text())
+        grants = dashboard_auth.Grants(repo_id=record["scope"], **{k: record[k] for k in ("origin", "owner", "node_id", "run_id")})
+        yield dict(origin=origin, backend=backend, grants=grants, paths=paths, worktree=worktree,
+                   certificate_pin=certificate_pin, descriptor=descriptor, target=target)
+    finally:
+        process.terminate()
+        process.wait(timeout=15)
+        server.shutdown()
+        server.server_close()
+
+
+def test_local_and_remote_are_separate(https_dashboard):
+    f = https_dashboard
+    local = "http://127.0.0.1:" + str(f["backend"])
+    with httpx.Client(trust_env=False, verify=False) as client:
+        assert client.get(local).status_code == 200
+        assert client.get(local, headers={"Tailscale-User-Login":"fixture-owner"}).status_code == 403
+        assert client.get(f["origin"] + "/api/worktrees").status_code == 401
+        assert client.get(f["origin"] + "/healthz").status_code == 403
+        grants = f["grants"]
+        headers = {"Authorization": "Bearer " + grants.redeem(grants.pair())}
+        request = lambda path: client.get(f["origin"] + path, headers=headers)
+        assert request("/api/worktrees").status_code == 200
+        assert "config" not in request("/api/repro/graph").json()
+        export = request("/export")
+        assert export.status_code == 200 and "unused-private-default" not in export.text
+        tree = f["worktree"]
+        (tree / "superRA/config.yaml").write_text("dashboard:\n  tailscale: off\n")
+        assert tree.name not in request("/api/worktrees").text
+        assert request("/?wt=" + tree.name).status_code == 403
+        assert request("/export?wt=" + tree.name).status_code == 403
+        assert request("/").status_code == 200
+        # Both config files are live. A project override can re-enable a user default.
+        user = Path.home() / ".config/superra/config.yaml"
+        user.write_text("dashboard:\n  tailscale: off\n")
+        deadline = time.monotonic() + 8
+        while f["target"].exists():
+            assert time.monotonic() < deadline
+            time.sleep(.1)
+        root = tree.parent / "project/superRA"
+        (root / "config.yaml").write_text("dashboard:\n  tailscale: auto\n")
+        deadline = time.monotonic() + 8
+        while not f["target"].exists():
+            assert time.monotonic() < deadline
+            time.sleep(.1)
+        assert request("/").status_code == 200
+        call = subprocess.run([sys.executable, str(Path(pd.__file__).resolve()), "dashboard",
+                               "pair", "--port", str(f["backend"])], cwd=root.parent, capture_output=True)
+        assert call.returncode and b"private interactive terminal" in call.stderr
+        f["descriptor"].with_suffix(".local").touch()
+        deadline = time.monotonic() + 8
+        while f["target"].exists():
+            assert time.monotonic() < deadline
+            time.sleep(.1)
+        assert client.get(local).status_code == 200
+
+
+def test_browser_https_full_access_reconnect_and_revocation(https_dashboard):
+    from playwright.sync_api import sync_playwright
+    fixture = https_dashboard
+    origin = fixture["origin"]
+    token = fixture["grants"].pair()
+    wt = fixture["worktree"].name
+    query = "?wt=" + quote(wt, safe="")
+    with sync_playwright() as playwright:
+        kind = os.environ.get("SUPERRA_HTTPS_BROWSER", "chromium")
+        options = {"headless": True}
+        if kind == "chromium":
+            options["args"] = ["--ignore-certificate-errors-spki-list=" + fixture["certificate_pin"]]
+        if executable := os.environ.get("SUPERRA_BROWSER_EXECUTABLE"):
+            options["executable_path"] = executable
+        try:
+            browser = getattr(playwright, kind).launch(**options)
+        except Exception as exc:
+            if "Executable doesn't exist" in str(exc) and not os.environ.get("SUPERRA_HTTPS_BROWSER"):
+                pytest.skip("Playwright browser unavailable")
+            raise
+        context = browser.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844})
+        page = context.new_page()
+        page.set_default_timeout(10000)
+        try:
+            for path in ("/api/worktrees", "/files/build.py", "/events", "/export"):
+                assert context.request.get(origin + path).status == 401
+            page.goto(origin + "/" + query)
+            page.locator("#token").fill(token)
+            page.locator("#login button").click()
+            page.locator("#logout").wait_for(state="attached")
+            assert not context.cookies()
+            page.reload()
+            page.locator("#logout").wait_for(state="attached")
+            assert "wt=" + wt in page.url
+            assert page.evaluate("fetch('/api/worktrees').then(r=>r.status)") == 200
+            with page.expect_download() as download:
+                page.evaluate("""url => {const a=document.createElement('a');a.href=url;document.body.append(a);a.click();a.remove();}""",
+                    origin + "/api/artifact" + query + "&task=01-a&path=attachments/download.txt&download=true")
+            assert Path(download.value.path()).read_text() == "private download"
+            # Exercise the reading pane's actual sandboxed PDF iframe. Native
+            # PDF painting is not available in every headless browser engine.
+            frame_errors = []
+            page.on("console", lambda message: frame_errors.append(message.text))
+            with page.expect_response(lambda response: "/api/artifact" in response.url
+                                      and "preview.pdf" in response.url) as preview:
+                page.evaluate("setActive('01-a', 'attachments/preview.pdf')")
+                page.locator("iframe.artifact-pdf-preview").wait_for(state="attached")
+            assert preview.value.status == 200
+            assert preview.value.headers["content-type"] == "application/pdf"
+            assert preview.value.headers["x-frame-options"] == "SAMEORIGIN"
+            assert page.locator("iframe.artifact-pdf-preview").get_attribute("sandbox") == ""
+            assert not any("x-frame-options" in message.lower() and "deny" in message.lower()
+                           for message in frame_errors)
+
+            html = page.evaluate("""query=>fetch('/api/artifact-frame'+query+'&task=01-a&path=attachments/index.html')
+                .then(async r=>[r.status,r.headers.get('content-security-policy'),await r.text()])""",query)
+            assert html[0] == 200 and "sandbox" in html[1] and "allow-same-origin" not in html[1]
+            assert "Private interactive page" in html[2]
+            page.evaluate("setActive('01-a', 'attachments/index.html')")
+            page.frame_locator("iframe.artifact-html-frame").get_by_text("Private interactive page").wait_for()
+            assert page.evaluate("""query => fetch('/api/task/01-a/comment'+query,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({body:'HTTPS browser comment'})}).then(r=>r.status)""", query) == 200
+            assert "HTTPS browser comment" in page.evaluate("q=>fetch('/api/task/01-a/comments'+q).then(r=>r.text())", query)
+            assert page.evaluate("""async q => {
+                const url = '/api/task/01-a/comment';
+                const [item] = await (await fetch(url+'s'+q)).json();
+                const update = await fetch(url+'/'+item.id+q, {method:'PATCH',
+                    headers:{'Content-Type':'application/json'},body:JSON.stringify({body:'edited'})});
+                return (await update.json()).body;
+            }""", query) == "edited"
+            # A watcher event crosses the TLS proxy and reaches EventSource.
+            page.evaluate("""query => { window.testEventSeen=false; window.testEvents=new EventSource('/events'+query);['task:01-a','summary-updated','repro-updated','full-reload'].forEach(name=>window.testEvents.addEventListener(name,()=>window.testEventSeen=true)); }""", query)
+            page.wait_for_function("window.testEvents.readyState===1")
+            time.sleep(.5)  # allow the native filesystem watcher to finish attaching
+            taskfile = fixture["worktree"] / "superRA/01-a/task.md"
+            taskfile.write_text(taskfile.read_text().replace("Browser proxy fixture.", "Live change through HTTPS."))
+            page.wait_for_function("window.testEventSeen", timeout=15000)
+            # A full build starts on this worktree and writes its real output.
+            assert page.evaluate("""query => fetch('/api/repro/build'+query,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target:'01-a'})}).then(r=>r.status)""", query) == 200
+            deadline = time.monotonic() + 15
+            output = fixture["worktree"] / "built.txt"
+            while not output.exists() and time.monotonic() < deadline:
+                time.sleep(.1)
+            assert output.exists(), "authenticated build did not produce its output"
+            assert output.read_text() == "built through HTTPS"
+            page.wait_for_function("async q => !(await (await fetch('/api/repro/build'+q)).json()).running", arg=query)
+            (output.parent / "build.py").write_text("import time\ntime.sleep(12)\n")
+            assert page.evaluate("""async q => {
+                const post = (path, body) => fetch('/api/repro/build'+path+q,{method:'POST',
+                    headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+                const start = await post('', {target:'01-a', force:true});
+                return start.ok && (await post('/stop', {})).ok;
+            }""", query)
+            page.wait_for_function("async q => !(await (await fetch('/api/repro/build'+q)).json()).running", arg=query)
+
+            page.close()
+            page = context.new_page()
+            page.goto(origin + "/" + query)
+            page.locator("#logout").click(timeout=8000)
+            page.locator("#login").wait_for(timeout=8000)
+            assert not fixture["grants"].browsers()
+            assert all(token not in path for path in fixture["paths"])
+        finally:
+            context.close()
+            browser.close()
+
+
+def test_replacement_checkout_does_not_inherit_access(tmp_path):
+    root = tmp_path / "superRA"
+    root.mkdir()
+    original = remote.grant_scope(root, None)
+    assert original == remote.grant_scope(root, None)
+    root.rename(tmp_path / "old")
+    root.mkdir()
+    assert original != remote.grant_scope(root, None)
+
+
+def test_revoke_all_covers_previous_origins(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    repo_id = "a" * 16
+    for i in range(2):
+        listener = remote.Remote(None, tmp_path, repo_id, False, False, "")
+        listener.report(origin=f"https://node{i}.example", owner=f"owner{i}", node_id=str(i),
+                        scope=repo_id, run_id="run")
+        grants = dashboard_auth.Grants(origin=f"https://node{i}.example", owner=f"owner{i}",
+                                      node_id=str(i), repo_id=repo_id, run_id="run")
+        assert grants.redeem(grants.pair())
+        if not i:
+            old = grants
+    remote.manage(repo_id, 0, "revoke", "all", False)
+    assert not old.browsers() and not grants.browsers()

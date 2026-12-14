@@ -77,6 +77,9 @@
   </div>
   <div class="header-spacer"></div>
   <div class="header-controls">
+    {%- if remote %}
+    <button class="hc-btn" id="logout" type="button" onclick="fetch('/auth/logout', {method:'POST'}).then(r => { if (r.ok) location.reload(); })">Sign out</button>
+    {%- endif %}
     <button class="hc-btn workspace-search" id="btn-find" type="button" aria-haspopup="dialog"
             title="Search tasks, steps, files, and task text (/ or Ctrl-K)" aria-label="Find a task, step, or file" onclick="openSearchPalette()"><span class="search-label-full">Find a task, step, or file…</span><span class="search-label-short">Find</span></button>
     <button class="hc-btn" id="filter-trigger" type="button" aria-haspopup="dialog" onclick="openWorkspaceFilter(this)">Filter</button>
@@ -214,6 +217,7 @@ window.DOC_MODE = {{ 'true' if doc_mode else 'false' }};
    is sitting at (POST /api/open). Decided per request: true only when this browser
    runs on the server's machine (live, non-doc-mode); elsewhere a file link opens
    the file in the reading pane instead. False for a standalone export. #}
+window.REMOTE_DASHBOARD = {{ 'true' if remote else 'false' }};
 window.LOCAL_OPEN = {{ 'true' if local_open else 'false' }};
 {# Reproduction actions: the Build menu on graph cards (POST /api/repro/build) and
    the explain hover card. True for a live server outside doc-mode; false for a

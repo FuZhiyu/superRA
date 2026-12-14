@@ -10,6 +10,7 @@ is collected too, but the canonical home for new tests is the scripts/ level.
 
 from __future__ import annotations
 
+import os
 import struct
 import sys
 import zlib
@@ -17,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+# Test fixtures must never publish a project on the developer's real tailnet.
+os.environ["SUPERRA_DASHBOARD_LOCAL"] = "1"
 SCRIPTS_DIR = Path(__file__).parent
 
 # An element's text as a reader reads it: each reference chip as its name,
