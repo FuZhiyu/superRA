@@ -76,6 +76,17 @@ function highlightFence(code, lang) {
 }
 var md = window.markdownit({ html: true, linkify: true, highlight: highlightFence });
 md.use(texmath, { engine: katex, delimiters: 'dollars' });
+/* Only top-level, flush-left repro fences participate in Details indexing.
+   markdown-it also gives e.g. "repro example" the class language-repro. */
+var reproFenceAttr = 'data-repro-' + Math.random().toString(36).slice(2);
+md.core.ruler.push('repro-fences', function(state) {
+  var lines, n = 0;
+  state.tokens.forEach(function(token) {
+    if (token.type !== 'fence' || token.level || token.info.trim() !== 'repro') return;
+    if (!lines) lines = state.src.split('\n');
+    if (lines[token.map[0]].startsWith(token.markup)) token.attrSet(reproFenceAttr, n++);
+  });
+});
 
 /* ── Active worktree (the ?wt= dimension of the URL) ──
    The active worktree is carried in location.search as `?wt=<id>`, separate from
@@ -703,13 +714,17 @@ function workspaceStepIndex() {
   if (!_reproData) return null;
   if (!_workspaceStepMemo || _workspaceStepMemo.data !== _reproData) {
     var statuses = reproStatusIndex(_reproData);
-    var state = Object.create(null), byTask = Object.create(null), byName = Object.create(null);
+    var state = Object.create(null), byTask = Object.create(null), byName = Object.create(null), counts = new Map();
     (_reproData.graph.steps || []).forEach(function(step) {
       byName[step.name] = step;
       state[step.name] = reproChannels(statuses[step.name]).state;
       (byTask[step.task] || (byTask[step.task] = [])).push(step.name);
+      for (var path = step.task; ; path = parentPath(path)) {
+        counts.set(path, (counts.get(path) || 0) + 1);
+        if (!path) break;
+      }
     });
-    _workspaceStepMemo = {data: _reproData, state: state, byTask: byTask, byName: byName};
+    _workspaceStepMemo = {data: _reproData, state: state, byTask: byTask, byName: byName, counts: counts};
   }
   return _workspaceStepMemo;
 }
@@ -2035,6 +2050,7 @@ async function loadReproData(force) {
     var loaded = { graph: await g.json(), status: await s.json() };
     if (seq === _reproLoadSeq) {
       _reproData = loaded;
+      refreshReproCards();
       refreshProseRefs();
       syncTreeRollups();
       applyWorkspaceFilters(false);
@@ -2209,7 +2225,7 @@ function reproHierarchy(graph, nav, project) {
     return node;
   }
   var roots = paths.filter(function(p) { return p && (parentPath(p) === '' || !tasks[parentPath(p)]); }).sort();
-  (own[''] || []).forEach(function(s) { stepNode(s, null); });
+  (own[nav.root || ''] || []).forEach(function(s) { stepNode(s, null); });
   if (!roots.length && tasks[''] && !(own[''] || []).length) roots.push('');
   roots.forEach(function(p) { visit(p,null); });
   var bundled = {};
@@ -2264,6 +2280,9 @@ function reproShowWire(wire,focus){
    bands of connected siblings, and sized bottom-up. Edges then route through
    the gutter beside each card and the track above each band. */
 function reproHierarchyLayout(model) {
+  /* On narrow readers, transpose rank coordinates after routing. Text
+     stays upright, and each expanded group's header stays above its steps. */
+  var vertical = model.vertical, pad = vertical ? 10 : 24;
   var HEAD = 108; /* task header height, and a leaf card's minimum height */
   var pos = {}, byId = {}, nodeParent = {}, levels = {}, routes = [], ports = {};
   model.nodes.forEach(function(n) { byId[n.id] = n; nodeParent[n.id] = n.parent; });
@@ -2350,7 +2369,7 @@ function reproHierarchyLayout(model) {
     bands.forEach(function(band, i) {
       band.tracks = [];
       band.channels = {left: {}, right: {}};
-      band.showLabel = bands.length > 1 || band.isolated;
+      band.showLabel = !vertical && (bands.length > 1 || band.isolated);
       band.label = band.isolated ? 'No connections in this view'
         : connected > 1 ? 'Dependency group ' + (i + 1) : 'Connected dependencies';
     });
@@ -2413,30 +2432,30 @@ function reproHierarchyLayout(model) {
   var right=railOwner&&!stacked&&inspection.outs?panelWidth+gap:0;
   var railHeight=inspection?46+24*Math.min(REPRO_PORT_CAP,Math.max(inspection.ins,inspection.outs)):0;
   var inset=railOwner&&stacked?railHeight+gap:0;
-  function contentTop(id){return HEAD+(railOwner&&id===railOwner.id?inset:0);}
+  function contentTop(id){return vertical ? 0 : HEAD+(railOwner&&id===railOwner.id?inset:0);}
   /* Isolated siblings: a grid of up to three columns. */
   function placeGrid(band, top, offset) {
-    var columns = Math.min(3, band.ids.length), rowY = 0, x = 24;
+    var columns = Math.min(vertical ? 6 : 3, band.ids.length), rowY = 0, x = pad;
     for (var start = 0; start < band.ids.length; start += columns) {
-      var rowHeight = 0, rowX = 24;
+      var rowHeight = 0, rowX = pad;
       band.ids.slice(start, start + columns).forEach(function(id) {
         var n = byId[id];
         n.x = rowX+(n===railOwner?left:0);
         n.y = offset + top + rowY;
         n.routeLeft = n.x - 10;
         n.routeRight = n.x + n.width + 10;
-        rowX += n.slotWidth + 24;
+        rowX += n.slotWidth + pad;
         rowHeight = Math.max(rowHeight, n.slotHeight);
       });
       x = Math.max(x, rowX);
-      rowY += rowHeight + 24;
+      rowY += rowHeight + pad;
     }
     band.height = top + rowY;
     band.width = x;
   }
   /* Connected siblings: one column per rank, widened by its gutter channels. */
   function placeRanks(band, info, top, offset) {
-    var widths = {}, heights = {}, xs = {}, x = 24;
+    var widths = {}, heights = {}, xs = {}, x = pad;
     band.ids.forEach(function(id) {
       var r = info.rank[id];
       widths[r] = Math.max(widths[r] || 0, byId[id].slotWidth);
@@ -2444,7 +2463,7 @@ function reproHierarchyLayout(model) {
     Object.keys(widths).map(Number).sort(function(a, b) { return a - b; }).forEach(function(r) {
       x += 12 + band.channels.left[r].length * 5;
       xs[r] = x;
-      x += widths[r] + 12 + band.channels.right[r].length * 5 + 24;
+      x += widths[r] + 12 + band.channels.right[r].length * 5 + pad;
     });
     band.ids.forEach(function(id) {
       var n = byId[id], r = info.rank[id];
@@ -2452,7 +2471,7 @@ function reproHierarchyLayout(model) {
       n.y = offset + top + (heights[r] || 0);
       n.routeRight = xs[r] + widths[r] + 10;
       n.routeLeft = xs[r] - 10;
-      heights[r] = (heights[r] || 0) + n.slotHeight + 28;
+      heights[r] = (heights[r] || 0) + n.slotHeight + (vertical ? 14 : 28);
     });
     band.height = top + Math.max(0, ...Object.values(heights)) + 12;
     band.width = x;
@@ -2460,10 +2479,11 @@ function reproHierarchyLayout(model) {
   /* Size bottom-up: a leaf card grows with its ports; a container wraps its bands. */
   function size(parent) {
     var info = levels[parent || ''], offset = 0;
-    info.width = 320;
+    info.width = vertical ? 120 : 320;
     info.items.forEach(function(n) {
       if (n.children.length) size(n.id);
-      else { n.width = 260; n.height = HEAD; }
+      else if (vertical) { n.width = n.type === 'task' ? HEAD : 96; n.height = 178; }
+      else { n.width = model.local ? 226 : 260; n.height = HEAD; }
       n.height = Math.max(n.height, 80 + 7 * (ports[n.id + '|left'] || []).length,
         47 + 7 * (ports[n.id + '|right'] || []).length);
       n.slotWidth=n.width;
@@ -2475,7 +2495,7 @@ function reproHierarchyLayout(model) {
       }
     });
     info.bands.forEach(function(band) {
-      var top = (band.showLabel ? 48 : 24) + band.tracks.length * 6;
+      var top = (band.showLabel ? 48 : pad) + band.tracks.length * 6;
       band.y = offset;
       band.trackTop = offset + (band.showLabel ? 36 : 12);
       ['left', 'right'].forEach(function(side) {
@@ -2487,16 +2507,16 @@ function reproHierarchyLayout(model) {
       if (band.isolated) placeGrid(band, top, offset);
       else placeRanks(band, info, top, offset);
       info.width = Math.max(info.width, band.width);
-      offset += band.height + 36;
+      offset += band.height + (model.local ? 0 : 36);
     });
     info.height = Math.max(48, offset);
-    if (parent) { byId[parent].width = info.width; byId[parent].height = contentTop(parent) + info.height; }
+    if (parent) { byId[parent].width = info.width + (vertical ? HEAD : 0); byId[parent].height = contentTop(parent) + info.height; }
   }
   size(null);
   function place(n, x, y) {
     pos[n.id] = {x: x + n.x, y: y + n.y, width: n.width, height: n.height,
       routeRight: x + n.routeRight, routeLeft: x + n.routeLeft};
-    n.children.forEach(function(c) { place(c, x + n.x, y + n.y + contentTop(n.id)); });
+    n.children.forEach(function(c) { place(c, x + n.x + (vertical ? HEAD : 0), y + n.y + contentTop(n.id)); });
   }
   model.nodes.filter(function(n) { return !n.parent; }).forEach(function(n) { place(n, 0, 0); });
 
@@ -2535,6 +2555,7 @@ function reproHierarchyLayout(model) {
     points = points.filter(function(p, j) {
       return !j || p[0] !== points[j - 1][0] || p[1] !== points[j - 1][1];
     });
+    if (vertical) points = points.map(function(p) { return [p[1],p[0]]; });
     var d = points.map(function(p, j) { return (j ? 'L' : 'M') + p[0] + ',' + p[1]; }).join(' ');
     return Object.assign({}, e, {points: points, d: d});
   });
@@ -2547,6 +2568,13 @@ function reproHierarchyLayout(model) {
         width: band.width - 48, height: band.height});
     });
   });
+  if (vertical) {
+    Object.values(pos).forEach(function(p) {
+      [p.x,p.y,p.width,p.height] = [p.y,p.x,p.height,p.width];
+    });
+    var root = levels[''];
+    [root.width,root.height] = [root.height,root.width];
+  }
   var railBoxes=null;
   if(railOwner){
     var p=pos[railOwner.id],top=p.y+panelTop;
@@ -2623,14 +2651,17 @@ function reproPortOwner(){
   var step=graph&&_reproSelected&&workspaceStepIndex().byName[_reproSelected];
   if(step)return {id:step.name,name:step.name,ins:(step.deps||[]).map(function(d){return d.logical;}),outs:(step.outs||[]).map(function(o){return o.path.logical;})};
   if(_reproSelected||!activePath||!graph)return null;
+  return reproBoundaryFiles(steps,activePath);
+}
+function reproBoundaryFiles(steps,path){
   var files=reproFiles(),inside=Object.create(null),ins=new Set(),outs=[];
-  steps.forEach(function(s){if(reproWithin(s.task,activePath))inside[s.name]=true;});
+  steps.forEach(function(s){if(reproWithin(s.task,path))inside[s.name]=true;});
   steps.forEach(function(s){
     if(!inside[s.name])return;
     (s.deps||[]).forEach(function(d){var f=files[d.logical];if(f&&!f.producers.some(function(n){return inside[n];}))ins.add(d.logical);});
     (s.outs||[]).forEach(function(o){var f=files[o.path.logical];if(f&&(!f.readers.length||f.readers.some(function(n){return !inside[n];})))outs.push(o.path.logical);});
   });
-  return {id:'task:'+activePath,name:reproTaskTitle(activePath),ins:Array.from(ins),outs:outs};
+  return {id:'task:'+path,name:reproTaskTitle(path),ins:Array.from(ins),outs:outs};
 }
 function reproPortsHTML(owner,side,box){
   var files=reproFiles();
@@ -2752,28 +2783,29 @@ var reproReader=document.getElementById('task-preview');
 ['pointerover','pointerout','focusin','focusout'].forEach(function(type){
   reproReader.addEventListener(type,function(event){
     var row=event.target.closest('.rp-port-row, .step-io .file-target');
-    if(currentView!=='reproduction'||!row||row.contains(event.relatedTarget))return;
+    if(currentView!=='reproduction'||!row||row.closest('.task-graph')||row.contains(event.relatedTarget))return;
     var entering=type==='pointerover'||type==='focusin';
     reproHighlightFile(document.getElementById('view-reproduction'),entering?(row.dataset.value || row.querySelector('.rp-port').dataset.value):_reproFile);
   });
 });
-function reproGraphHTML(lay,statuses) {
-  var html='<svg class="repro-edges" width="'+lay.width+'" height="'+lay.height+'"><defs><marker id="rp-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"/></marker><marker id="rp-arrow-cycle" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z"/></marker><marker id="rp-arrow-active" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z"/></marker></defs>';
-  html+=lay.edges.map(function(e,i){return '<path class="rp-wire-halo" d="'+e.d+'"/><path class="rp-wire'+(reproLogicalOnly(e)?' is-logical':'')+(e.cycle?' is-cycle':'')+'" id="rp-edge-'+escapeAttr(encodeURIComponent(JSON.stringify([e.from,e.to])))+'" tabindex="0" role="button" aria-label="'+escapeAttr(reproEdgeLabel(lay,e))+'" data-rp-action="edge" aria-pressed="false" data-value="'+i+'" data-from="'+escapeAttr(e.from)+'" data-to="'+escapeAttr(e.to)+'" d="'+e.d+'" marker-end="url(#rp-arrow)"><title>'+escapeHtml(reproEdgeLabel(lay,e)+' · '+e.evidence.length+' connections')+'</title></path>';}).join('')+'</svg>';
+function reproGraphHTML(lay,statuses,local) {
+  var prefix=local?'local-':'', selected=local?local.selected:_reproSelected;
+  var html='<svg class="repro-edges" width="'+lay.width+'" height="'+lay.height+'"><defs><marker id="'+prefix+'rp-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"/></marker><marker id="'+prefix+'rp-arrow-cycle" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z"/></marker><marker id="'+prefix+'rp-arrow-active" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z"/></marker></defs>';
+  html+=lay.edges.map(function(e,i){return '<path class="rp-wire-halo" d="'+e.d+'"/><path class="rp-wire'+(reproLogicalOnly(e)?' is-logical':'')+(e.cycle?' is-cycle':'')+'" id="'+prefix+'rp-edge-'+escapeAttr(encodeURIComponent(JSON.stringify([e.from,e.to])))+'" tabindex="0" role="button" aria-label="'+escapeAttr(reproEdgeLabel(lay,e))+'" data-rp-action="edge" aria-pressed="false" data-value="'+i+'" data-from="'+escapeAttr(e.from)+'" data-to="'+escapeAttr(e.to)+'" d="'+e.d+'" marker-end="url(#'+prefix+'rp-arrow)"><title>'+escapeHtml(reproEdgeLabel(lay,e)+' · '+e.evidence.length+' connections')+'</title></path>';}).join('')+'</svg>';
   html+=lay.bands.filter(function(b){return b.label;}).map(function(b){return '<div class="rp-component-label" role="heading" aria-level="3" data-component-parent="'+escapeAttr(b.parent||'')+'" data-component-kind="'+(b.isolated?'isolated':'connected')+'" style="left:'+b.x+'px;top:'+b.y+'px;width:'+b.width+'px">'+escapeHtml(b.label)+'</div>';}).join('');
   html+=lay.model.nodes.map(function(n){var p=lay.pos[n.id],style='left:'+p.x+'px;top:'+p.y+'px;width:'+p.width+'px;height:'+p.height+'px';
     if(n.type==='step') {var entry=statuses[n.id],ch=reproChannels(entry),st=ch.state,code=reproStepCode(n.step),base=ch.label+(n.cycle?' · '+n.cycleKind:'')+(n.step.kind==='check'?' · check':''),target=reproStepTarget(n.step);
-      return '<button class="repro-node '+ch.cls+(code.length?' has-code':'')+(n.step.kind==='check'?' is-check':'')+(n.cycle?' is-cycle':'')+(reproIsRunning(n.id,entry)?' is-running':'')+'" data-rp-action="select" aria-controls="task-preview" data-value="'+escapeAttr(n.id)+'" data-node-id="'+escapeAttr(n.id)+'" data-step="'+escapeAttr(n.id)+'"'+(reproExplainable(st)?' data-rp-explain="'+escapeAttr(target)+'"':'')+' id="'+reproNodeId(n.id)+'" style="'+style+'"><span class="repro-node-name'+(n.step.title?' has-title':'')+'" title="'+escapeAttr([n.step.title,n.id,n.step.description].filter(Boolean).join(' · '))+'">'+escapeHtml(n.step.title||n.id)+(ch.cloud?'<span class="repro-cloud-tag" title="Online-only here">'+REPRO_CLOUD_HTML+' online-only</span>':'')+'</span>'+(code.length?'<span class="repro-node-code" title="'+escapeAttr(code.map(function(d){return d.logical;}).join('\n'))+'">'+reproFileTypeTag('code', '', '', reproFileState(code[0].logical).cloud)+escapeHtml(reproLeaf(code[0].logical))+(code.length>1?' +'+(code.length-1):'')+'</span>':'')+'<span class="repro-node-state"><span class="repro-glyph">'+ch.glyph+'</span> <span class="repro-node-label" data-base="'+escapeAttr(base)+'">'+escapeHtml(base+reproNodeMeta(n.id,entry))+'</span></span></button>'
-        +reproChipHTML(target,'▶','rp-build-chip-step',n.id,'left:'+(p.x+p.width-26)+'px;top:'+(p.y+4)+'px');}
+      return '<button class="repro-node '+ch.cls+(code.length?' has-code':'')+(n.step.kind==='check'?' is-check':'')+(n.cycle?' is-cycle':'')+(reproIsRunning(n.id,entry)?' is-running':'')+'" data-rp-action="select" aria-controls="'+(local?'local-step-files':'task-preview')+'" data-value="'+escapeAttr(n.id)+'" data-node-id="'+escapeAttr(n.id)+'" data-step="'+escapeAttr(n.id)+'"'+(!local&&reproExplainable(st)?' data-rp-explain="'+escapeAttr(target)+'"':'')+' id="'+prefix+reproNodeId(n.id)+'" style="'+style+'"><span class="repro-node-name'+(n.step.title?' has-title':'')+'" title="'+escapeAttr([n.step.title,n.id,n.step.description].filter(Boolean).join(' · '))+'">'+escapeHtml(n.step.title||n.id)+(ch.cloud?'<span class="repro-cloud-tag" title="Online-only here">'+REPRO_CLOUD_HTML+' online-only</span>':'')+'</span>'+(code.length?'<span class="repro-node-code" title="'+escapeAttr(code.map(function(d){return d.logical;}).join('\n'))+'">'+reproFileTypeTag('code', '', '', reproFileState(code[0].logical).cloud)+escapeHtml(reproLeaf(code[0].logical))+(code.length>1?' +'+(code.length-1):'')+'</span>':'')+'<span class="repro-node-state"><span class="repro-glyph">'+ch.glyph+'</span> <span class="repro-node-label" data-base="'+escapeAttr(base)+'">'+escapeHtml(base+reproNodeMeta(n.id,entry))+'</span></span></button>'
+        +(local?'':reproChipHTML(target,'▶','rp-build-chip-step',n.id,'left:'+(p.x+p.width-26)+'px;top:'+(p.y+4)+'px'));}
     var total=0,explain=false;n.steps.forEach(function(s){var e=statuses[s.name];if(e&&e.duration!=null)total+=e.duration;if(reproExplainable(reproStateOf(e)))explain=true;});
-    var containsSelected=!n.expanded&&n.steps.some(function(s){return s.name===_reproSelected;}),rollup=reproRollup(n.steps,statuses);
+    var containsSelected=!n.expanded&&n.steps.some(function(s){return s.name===selected;}),rollup=reproRollup(n.steps,statuses);
     var tail=total?' · '+reproDuration(total):'',summary=n.steps.length+' steps'+(n.steps.length?' · ':'')+rollup.text+tail;
     var errorLabel=n.errors+' error'+(n.errors===1?'':'s');
     var title=n.title||reproTaskTitle(n.task),taskAction=' data-rp-action="task" data-value="'+escapeAttr(n.task)+'"';
     var header='<button type="button" class="rp-task-title" aria-controls="task-preview"'+taskAction+' title="'+escapeAttr(title)+'" aria-label="View task '+escapeAttr(title)+'"><span class="rp-task-name">'+escapeHtml(title)+'</span></button>';
     var foldLabel=n.expanded?'Collapse':'Expand';
     var disclosure=n.expandable?'<button type="button" class="rp-task-fold" data-rp-action="fold" data-value="'+escapeAttr(n.task)+'" aria-expanded="'+n.expanded+'" aria-label="'+foldLabel+' '+escapeAttr(title)+'" title="'+foldLabel+'"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>':'';
-    return '<section class="rp-task'+(rollup.hatched?' rp-hatched':'')+(n.cycle?' is-cycle':'')+(n.errors?' is-error':'')+(n.expanded&&n.expandable?' rp-expanded':'')+(!_reproSelected&&n.task===activePath?' is-selected':'')+'" data-node-id="'+escapeAttr(n.id)+'" data-task="'+escapeAttr(n.task)+'" style="'+style+'"><div class="rp-task-head"'+taskAction+'>'+header+'<span class="rp-task-actions">'+(n.steps.length?reproChipHTML(reproTaskTarget(n.task),'▶ Build','',n.title||reproTaskTitle(n.task)):'')+disclosure+'</span></div><div class="rp-task-meta"'+taskAction+'><span class="badge badge-'+escapeAttr(n.status)+'">'+escapeHtml(n.status)+'</span> <span class="rp-task-freshness" title="'+escapeAttr(summary)+'">'+(n.cycle?'<span class="rp-cycle-label" aria-label="'+escapeAttr(n.cycleKind)+'" title="'+escapeAttr(n.cycleKind)+'">↻ Cycle · </span>':'')+(n.errors?'<button class="rp-error-link" data-rp-action="finding" data-value="'+escapeAttr(n.task)+'" title="Show '+errorLabel+'">✕ '+errorLabel+'</button> · ':'')+'<span class="rp-task-summary"'+(containsSelected?' hidden':'')+(explain&&reproActionsOn()?' tabindex="0" data-rp-explain="'+escapeAttr(reproTaskTarget(n.task))+'"':'')+'>'+escapeHtml(n.steps.length+' steps'+(n.steps.length?' · ':''))+rollup.html+escapeHtml(tail)+'</span><span class="rp-selected-inside"'+(containsSelected?'':' hidden')+'>Contains selected step</span></span>'+'</div></section>';
+    return '<section class="rp-task'+(rollup.hatched?' rp-hatched':'')+(n.cycle?' is-cycle':'')+(n.errors?' is-error':'')+(n.expanded&&n.expandable?' rp-expanded':'')+(!local&&!selected&&n.task===activePath?' is-selected':'')+'" data-node-id="'+escapeAttr(n.id)+'" data-task="'+escapeAttr(n.task)+'" style="'+style+'"><div class="rp-task-head"'+taskAction+'>'+header+'<span class="rp-task-actions">'+(!local&&n.steps.length?reproChipHTML(reproTaskTarget(n.task),'▶ Build','',n.title||reproTaskTitle(n.task)):'')+disclosure+'</span></div><div class="rp-task-meta"'+taskAction+'><span class="badge badge-'+escapeAttr(n.status)+'">'+escapeHtml(n.status)+'</span> <span class="rp-task-freshness" title="'+escapeAttr(summary)+'">'+(n.cycle?'<span class="rp-cycle-label" aria-label="'+escapeAttr(n.cycleKind)+'" title="'+escapeAttr(n.cycleKind)+'">↻ Cycle · </span>':'')+(n.errors?'<button class="rp-error-link" data-rp-action="finding" data-value="'+escapeAttr(n.task)+'" title="Show '+errorLabel+'">✕ '+errorLabel+'</button> · ':'')+'<span class="rp-task-summary"'+(containsSelected?' hidden':'')+(!local&&explain&&reproActionsOn()?' tabindex="0" data-rp-explain="'+escapeAttr(reproTaskTarget(n.task))+'"':'')+'>'+escapeHtml(n.steps.length+' steps'+(n.steps.length?' · ':''))+rollup.html+escapeHtml(tail)+'</span><span class="rp-selected-inside"'+(containsSelected?'':' hidden')+'>Contains selected step</span></span>'+'</div></section>';
   }).join('');return html;
 }
 function reproHeadHTML() {
@@ -3201,12 +3233,13 @@ async function reproOpenDeclaration() {
   var path=activePath;
   await loadActiveNode(path);
   if(activePath!==path)return;
-  var section=document.querySelector('#active-node [data-section="Reproduction"]');
+  var step=workspaceStepIndex().byName[selected], owner=document.querySelector('#active-node .active-node-body');
+  var section=owner&&step&&stepSection(owner,step);
   if(!section)return;
   revealCardSection(section,path);
-  var source=section.querySelector('.repro-source');
-  if(source)source.open=true;
   var card=document.getElementById('step-'+selected);
+  var source=card?card.parentElement.nextElementSibling:section.querySelector('.repro-source');
+  if(source)source.open=true;
   if(card)card.classList.add('is-selected');
   (source||section).scrollIntoView({block:'start'});
 }
@@ -3214,11 +3247,12 @@ function reproRevealOwner(path){
   var expanded=new Set(_reproNav.expanded||[]);var p=path;expanded.add(p);while(p){p=parentPath(p);expanded.add(p);}_reproNav.expanded=Array.from(expanded);
 }
 function reproFollowTask(path){
-  if(currentView!=='reproduction'){setActive(path);return;}
+  if(currentView!=='reproduction')return setActive(path);
   reproRevealOwner(parentPath(path)||'');
-  reproSelectTask(path);
+  var loading=reproSelectTask(path);
   drawReproView(document.getElementById('view-reproduction'),_reproData);
   reproBringSelectionIntoView();
+  return loading;
 }
 function reproSelectTask(path){
   var leaving=leaveFileNeighborhood();
@@ -3227,15 +3261,16 @@ function reproSelectTask(path){
     if(currentView==='reproduction'&&_reproReaderClosed)reproSetReader(true);
   }
   _reproNav.selected='';_reproSelected='';_reproFile='';_reproInspectorClosed=false;
-  setActive(path);renderReproDetail('');reproReaderControls();
+  var loading=setActive(path);renderReproDetail('');reproReaderControls();
   if(leaving&&currentView==='reproduction')drawReproView(document.getElementById('view-reproduction'),_reproData);
   _reproNotice='';
-  document.querySelectorAll('.rp-task').forEach(function(n){
+  document.querySelectorAll('#view-reproduction .rp-task').forEach(function(n){
     n.classList.toggle('is-selected',n.dataset.task===path);
     var indicator=n.querySelector('.rp-selected-inside'),summary=n.querySelector('.rp-task-summary');
     if(indicator)indicator.hidden=true;if(summary)summary.hidden=false;
   });
   reproApplySelection();
+  return loading;
 }
 
 var _reproReaderPreference=null, _reproReaderSizes={side:420,bottom:300}, _reproReaderPlacement='side', _reproReaderCompact=false;
@@ -3401,14 +3436,19 @@ function reproRevealPortRows(){
   }
   _reproViewport.x+=shift('left','right');_reproViewport.y+=shift('top','bottom');reproTransform();
 }
-function reproZoomAt(canvas, zoom, x, y) {
+function reproZoomAt(canvas, zoom, x, y, camera) {
+  var viewport = camera ? camera.viewport : _reproViewport;
   zoom=Math.max(0.05,Math.min(3,zoom));
-  var ratio=zoom/_reproViewport.zoom;
-  _reproViewport.x=x-(x-_reproViewport.x)*ratio;
-  _reproViewport.y=y-(y-_reproViewport.y)*ratio;
-  _reproViewport.zoom=zoom;reproTransform();
+  var ratio=zoom/viewport.zoom;
+  viewport.x=x-(x-viewport.x)*ratio;
+  viewport.y=y-(y-viewport.y)*ratio;
+  viewport.zoom=zoom;
+  if(camera)camera.transform();else reproTransform();
 }
-function reproBindViewport(container) {
+function reproBindViewport(container,camera) {
+  function view(){return camera?camera.viewport:_reproViewport;}
+  function transform(){if(camera)camera.transform();else reproTransform();}
+  function zoomAt(scale,x,y){reproZoomAt(canvas,scale,x,y,camera);}
   var canvas = container.querySelector('.repro-canvas');
   if (!canvas || canvas._rpBound) return;
   canvas._rpBound=true;
@@ -3419,11 +3459,12 @@ function reproBindViewport(container) {
       y:Number.isFinite(e.clientY)?e.clientY-rect.top:canvas.clientHeight/2};
   }
   canvas.addEventListener('wheel',function(e){
+    if(camera&&!e.ctrlKey)return;
     e.preventDefault();
     if(gesture)return;
     var unit=e.deltaMode===1?16:e.deltaMode===2?canvas.clientHeight:1;
-    if(e.ctrlKey){var at=point(e);reproZoomAt(canvas,_reproViewport.zoom*Math.exp(-e.deltaY*unit*0.01),at.x,at.y);}
-    else{_reproViewport.x-=e.deltaX*unit;_reproViewport.y-=e.deltaY*unit;reproTransform();}
+    if(e.ctrlKey){var at=point(e);zoomAt(view().zoom*Math.exp(-e.deltaY*unit*0.01),at.x,at.y);}
+    else{view().x-=e.deltaX*unit;view().y-=e.deltaY*unit;transform();}
   },{passive:false});
   /* Use the contacts' midpoint for touch zoom and pan. Safari also emits
      gesture events for trackpads, which have no touch contacts. */
@@ -3438,39 +3479,39 @@ function reproBindViewport(container) {
   canvas.addEventListener('touchcancel',resetTouch);
   canvas.addEventListener('touchmove',function(e){
     var next=contacts(e.touches);
-    if(!touch||!next)return;
+    if(!touch||!next||(camera&&e.touches.length===1))return;
     e.preventDefault();
-    _reproViewport.x+=next.x-touch.x;
-    _reproViewport.y+=next.y-touch.y;
-    if(touch.distance&&next.distance)reproZoomAt(canvas,_reproViewport.zoom*next.distance/touch.distance,next.x,next.y);
-    else reproTransform();
+    view().x+=next.x-touch.x;
+    view().y+=next.y-touch.y;
+    if(touch.distance&&next.distance)zoomAt(view().zoom*next.distance/touch.distance,next.x,next.y);
+    else transform();
     touch=next;
   },{passive:false});
   canvas.addEventListener('gesturestart',function(e){
     e.preventDefault();if(touch)return;
-    gesture={zoom:_reproViewport.zoom,scale:e.scale||1};drag=null;
+    gesture={zoom:view().zoom,scale:e.scale||1};drag=null;
   },{passive:false});
   canvas.addEventListener('gesturechange',function(e){
     e.preventDefault();if(!gesture)return;
-    var at=point(e);reproZoomAt(canvas,gesture.zoom*e.scale/gesture.scale,at.x,at.y);
+    var at=point(e);zoomAt(gesture.zoom*e.scale/gesture.scale,at.x,at.y);
   },{passive:false});
   canvas.addEventListener('gestureend',function(e){e.preventDefault();gesture=null;},{passive:false});
   canvas.onpointerdown = function(e) {
     if(e.pointerType==='touch'||e.button!==0||e.target.closest('button, [data-rp-action]'))return;
-    drag={id:e.pointerId,x:e.clientX,y:e.clientY,panX:_reproViewport.x,panY:_reproViewport.y};
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY,panX:view().x,panY:view().y};
     canvas.setPointerCapture(e.pointerId);canvas.focus({preventScroll:true});canvas.classList.add('is-panning');
   };
   canvas.onpointermove=function(e){if(drag&&drag.id===e.pointerId){
-    _reproViewport.x=drag.panX+e.clientX-drag.x;_reproViewport.y=drag.panY+e.clientY-drag.y;reproTransform();
+    view().x=drag.panX+e.clientX-drag.x;view().y=drag.panY+e.clientY-drag.y;transform();
   }};
   canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=function(){drag=null;canvas.classList.remove('is-panning');};
   canvas.onkeydown=function(e){
     if(e.target!==canvas)return;
     var offsets={ArrowLeft:[40,0],ArrowRight:[-40,0],ArrowUp:[0,40],ArrowDown:[0,-40]};
-    if(offsets[e.key]){e.preventDefault();_reproViewport.x+=offsets[e.key][0];_reproViewport.y+=offsets[e.key][1];reproTransform();}
-    else if(['+','=','-'].indexOf(e.key)>=0){e.preventDefault();reproZoomAt(canvas,_reproViewport.zoom*(e.key==='-'?0.8:1.25),canvas.clientWidth/2,canvas.clientHeight/2);}
-    else if(e.key==='0'){e.preventDefault();reproFit();}
-    else if(e.key.toLowerCase()==='c'){e.preventDefault();reproCenter();}
+    if(offsets[e.key]){e.preventDefault();view().x+=offsets[e.key][0];view().y+=offsets[e.key][1];transform();}
+    else if(['+','=','-'].indexOf(e.key)>=0){e.preventDefault();zoomAt(view().zoom*(e.key==='-'?0.8:1.25),canvas.clientWidth/2,canvas.clientHeight/2);}
+    else if(e.key==='0'){e.preventDefault();if(camera)camera.fit();else reproFit();}
+    else if(e.key.toLowerCase()==='c'){e.preventDefault();if(camera)camera.center();else reproCenter();}
   };
 }
 
@@ -3525,7 +3566,7 @@ function reproFindingsHTML(findings) {
 }
 
 function reproNodeId(name) {
-  return 'repro-node-' + name.replace(/[^A-Za-z0-9_-]/g, '_');
+  return 'repro-node-' + encodeURIComponent(name);
 }
 
 function reproDuration(seconds) {
@@ -3548,12 +3589,16 @@ function onReproClick(event) {
       reproSelectTask(value);
       if(currentView==='reproduction'&&_reproReaderClosed&&reproPaneBounds().split)reproSetReader(true);
       reproRevealPortRows();
-      var title=document.querySelector('.rp-task.is-selected .rp-task-title');if(title)title.focus({preventScroll:true});
+      var title=document.querySelector('#view-reproduction .rp-task.is-selected .rp-task-title');if(title)title.focus({preventScroll:true});
     }
     else if(action==='overview'){_workspaceFilters=emptyWorkspaceFilters();workspacePopClose(false);applyWorkspaceFilters(false);reproNavigate({expanded:[]},true);}
-    else if(action==='show-selected'){reproBringSelectionIntoView();var canvas=document.querySelector('.repro-canvas');if(canvas)canvas.focus({preventScroll:true});}
+    else if(action==='show-selected'){reproBringSelectionIntoView();var canvas=document.querySelector('#view-reproduction .repro-canvas');if(canvas)canvas.focus({preventScroll:true});}
     else if(action==='full-reader'){if(_reproReaderCompact){reproSetReader(false);reproBringSelectionIntoView();}else showView('workspace');}
     else if(action==='declaration')reproOpenDeclaration();
+    else if(action==='locate-step'){
+      var graph=control.closest('.active-node-body').querySelector(':scope > .task-graph');
+      if(graph)graph.locate(value);
+    }
     else if(action==='history-back')history.back();
     else if(action==='copy-command')reproCopyCommand(control);
     else if(action==='file-preview')readerLoadPreview(control);
@@ -3566,7 +3611,7 @@ function onReproClick(event) {
       var expanded=new Set(_reproNav.expanded||[]);_reproPreserve='task:'+value;
       if(expanded.has(value))expanded.delete(value);else expanded.add(value);
       reproNavigate({expanded:Array.from(expanded)},false);
-      var toggle=Array.from(document.querySelectorAll('[data-rp-action=fold]')).find(function(b){return b.dataset.value===value;});if(toggle)toggle.focus({preventScroll:true});
+      var toggle=Array.from(document.querySelectorAll('#view-reproduction [data-rp-action=fold]')).find(function(b){return b.dataset.value===value;});if(toggle)toggle.focus({preventScroll:true});
     }
     else if(action==='edge')reproShowWire(control,true);
     else if(action==='close-edge')reproCloseGraphDetail(true);
@@ -4034,7 +4079,7 @@ function filePeekShow(anchor) {
   var logical = anchor.dataset.refFile || (anchor.dataset.rpAction === 'file-open' && anchor.dataset.value);
   var file = logical && _reproData && reproFiles()[logical];
   if (file && !reproFileState(logical).cloud) card.firstChild.insertAdjacentHTML('beforebegin', readerFileState(file));
-  document.body.appendChild(card);
+  (anchor.closest('dialog[open]') || document.body).appendChild(card);
   filePeekPlace(card, anchor);
   readerPeek(path, card._abort.signal).then(function(peek) {
     if (!card.isConnected) return;
@@ -4780,56 +4825,318 @@ function stepCardHTML(step, statuses) {
     + (entry && entry.status === 'fresh' && !entry.running && !entry.acceptance && entry.reason === 'up to date'
       ? '' : reproCausesHTML(entry, false, statuses))
     + (command ? '<pre class="step-command"><code>' + escapeHtml(command) + '</code></pre>' : '')
-    + (files ? '<div class="step-io">' + files + '</div>' : '') + '</div></article>';
+    + (files ? '<div class="step-io">' + files + '</div>' : '')
+    + readerButton('Show in graph', 'locate-step', step.name, 'Show ' + step.name + ' in task graph') + '</div></article>';
 }
-/* Move the original commentable fence intact. A missing graph or invalid
-   declaration must leave the author's source readable. */
-function renderReproCards(renderedMd, taskPath) {
-  function paint(data) {
-    if (!renderedMd.isConnected || data !== _reproData) return;
-    var index = workspaceStepIndex(), names = index.byTask[taskPath] || [];
-    var host = renderedMd.querySelector(':scope > .repro-steps');
-    var source = renderedMd.querySelector(':scope > .repro-source');
-    if (!names.length) {
-      if (host) host.remove();
-      if (source) source.open = true;
+/* The reader owns a single graph. Restrict the projection before grouping or
+   laying anything out, keeping the original file index for boundary evidence. */
+function taskProjection(data, path) {
+  var graph = data.graph, deps = graph.dependencies || {}, index = workspaceStepIndex();
+  var steps = (graph.steps || []).filter(function(s) { return reproWithin(s.task, path); });
+  var inside = new Set(steps.map(function(s) { return s.name; }));
+  function child(p) { return p !== path && reproWithin(p, path) && index.counts.has(p); }
+  return {
+    steps: steps,
+    step_edges: (graph.step_edges || []).filter(function(e) { return inside.has(e.from) && inside.has(e.to); }),
+    dependencies: {
+      tasks: (deps.tasks || []).filter(function(t) { return child(t.path); }),
+      logical: (deps.logical || []).filter(function(e) { return child(e.from) && child(e.to); })
+    },
+    findings: (graph.findings || []).filter(function(f) { return f.task_path === path || child(f.task_path); })
+  };
+}
+
+function renderTaskGraph(owner, data) {
+  if (!owner || !owner.isConnected || owner._wt !== ACTIVE_WT || window.DOC_MODE) return;
+  var path = owner.dataset.path, count = data && workspaceStepIndex().counts.get(path);
+  var legacy = owner.querySelector(':scope > [data-section="Reproduction"] > .section-toggle .section-label');
+  if (legacy) legacy.textContent = count ? 'Step declarations' : REPRO_SECTION;
+  var details = owner.querySelector(':scope > .task-graph');
+  if (!count) { if (details) details.remove(); return; }
+  if (!details) {
+    details = document.createElement('details');
+    details.className = 'task-graph';
+    details.dataset.readerSection = 'task-graph';
+    details.innerHTML = '<summary class="reader-section-title">Reproduction <span class="reader-count"></span></summary>'
+      + '<task-graph-view></task-graph-view>';
+    var objective = owner.querySelector(':scope > [data-section="Objective"]');
+    if (objective) objective.after(details); else owner.prepend(details);
+    var key = 'task-graph:' + JSON.stringify([location.pathname, ACTIVE_WT, path]), saved;
+    try { saved = localStorage.getItem(key); } catch (_) {}
+    details.open = saved == null ? count > 1 && count <= 6 : saved === 'open';
+    var view = details.lastElementChild;
+    details.ontoggle = function() {
+      if (details.isConnected && details.open !== view.initialOpen) {
+        try { localStorage.setItem(key, details.open ? 'open' : 'closed'); } catch (_) {}
+        view.initialOpen = details.open;
+      }
+    };
+    view.initialOpen = details.open;
+    details.locate = function(name) {
+      details.open = true;
+      view.mount();
+      view.select(name, true);
+      view.querySelector('.repro-stage').scrollIntoView({block:'center'});
+    };
+  }
+  details.querySelector('.reader-count').textContent = count + (count === 1 ? ' step' : ' steps');
+  var scene = details.lastElementChild;
+  scene.path = path;
+  scene.data = data;
+  if (scene.canvas && details.open) scene.draw();
+}
+
+customElements.define('task-graph-view', class extends HTMLElement {
+  connectedCallback() {
+    this.expanded = new Set();
+    this.selected = '';
+    this.visible = new IntersectionObserver(entries => {
+      if (this.isConnected && entries[0].isIntersecting && this.parentElement.open) this.mount();
+    });
+    this.visible.observe(this);
+  }
+  disconnectedCallback() {
+    this.visible.disconnect();
+    if (this.resize) this.resize.disconnect();
+    var peek = document.getElementById('file-peek');
+    if (peek && this.contains(peek._anchor)) filePeekClose();
+  }
+  mount() {
+    if (this.canvas) { if (this.rendered !== this.data) this.draw(); return; }
+    this.innerHTML = '<dialog aria-label="Enlarged task graph"></dialog><div class="task-scene">'
+      + '<div class="task-graph-controls">' + readerButton('−','zoom-out',null,'Zoom out')
+      + '<span class="task-zoom"></span>' + readerButton('+','zoom-in',null,'Zoom in')
+      + readerButton('Fit','fit',null,'Fit task graph') + readerButton('Enlarge','enlarge') + '</div>'
+      + '<div class="repro-stage"><div class="repro-canvas" tabindex="0" role="group" aria-label="Task graph. Drag or use arrow keys to pan. Pinch, Ctrl-scroll or use plus and minus to zoom. Zero fits.">'
+      + '<div class="repro-plot"></div></div></div><div id="local-step-files" class="task-evidence" aria-live="polite"></div></div>';
+    var dialog = this.querySelector('dialog'), scene = this.querySelector('.task-scene');
+    this.dialog = dialog;
+    this.canvas = scene.querySelector('.repro-canvas');
+    this.plot = scene.querySelector('.repro-plot');
+    this.evidence = scene.querySelector('.task-evidence');
+    this.viewport = {x:0, y:0, zoom:1};
+    dialog.onclose = () => {
+      if (!this.isConnected) return;
+      this.append(scene);
+      scene.querySelector('[data-rp-action=enlarge]').textContent = 'Enlarge';
+      if (document.activeElement === document.body) scene.querySelector('[data-rp-action=enlarge]').focus({preventScroll:true});
+    };
+    this.onclick = e => this.activate(e);
+    this.onkeydown = e => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.rp-wire')) this.activate(e);
+      if (e.key === 'Escape' && !dialog.open && (this.selected || this.edge)) {
+        this.select('');
+        this.canvas.focus({preventScroll:true});
+      }
+    };
+    this.canvas.onfocusin = e => {
+      var wire = e.target.closest('.rp-wire');
+      reproHighlightEdge(this.canvas, wire);
+      var node = e.target.closest('[data-node-id]');
+      if (node && e.target.matches(':focus-visible')) this.center(node.dataset.nodeId);
+    };
+    this.canvas.onfocusout = () => reproHighlightEdge(this.canvas, null);
+    this.canvas.onpointerover = e => reproHighlightEdge(this.canvas, e.target.closest('.rp-wire'));
+    this.canvas.onpointerout = () => reproHighlightEdge(this.canvas, this.canvas.querySelector('.rp-wire:focus'));
+    reproBindViewport(this, this);
+    this.draw();
+    this.resize = new ResizeObserver(() => {
+      if (!this.isConnected || !this.canvas.clientWidth) return;
+      if (this.rendered !== this.data || this.layout.model.vertical !== (this.canvas.clientWidth < 590)) this.draw();
+      var size = [this.canvas.clientWidth, this.canvas.clientHeight].join('/');
+      if (this.size !== size) { this.size = size; this.fit(true); }
+    });
+    this.resize.observe(this.canvas);
+  }
+  draw() {
+    var graph = this.rendered === this.data ? this.graph : taskProjection(this.data, this.path);
+    var project = reproProject(graph);
+    var model = reproHierarchy(graph, {root:this.path, expanded:this.expanded}, project);
+    model.local = true;
+    model.vertical = this.canvas.clientWidth < 590;
+    this.plot.classList.toggle('is-vertical', model.vertical);
+    var signature = JSON.stringify([model.vertical, model.nodes.map(n => [n.id,n.parent,n.expanded]), model.edges]);
+    var changed = signature !== this.signature;
+    if (changed) this.layout = reproHierarchyLayout(model);
+    this.layout.model = model;
+    this.signature = signature;
+    this.rendered = this.data;
+    this.graph = graph;
+    var focused = this.contains(document.activeElement) && document.activeElement.id;
+    this.style.setProperty('--scene-height', this.layout.height + 4 + 'px');
+    this.plot.style.width = this.layout.width + 'px';
+    this.plot.style.height = this.layout.height + 'px';
+    this.plot.innerHTML = reproGraphHTML(this.layout, reproStatusIndex(this.data), this);
+    this.select(model.reps[this.selected] === this.selected ? this.selected : '', false,
+      this.edge && this.plot.querySelector('#' + CSS.escape(this.edge)));
+    if (changed) this.fit(true);
+    if (focused) this.querySelector('#' + CSS.escape(focused))?.focus({preventScroll:true});
+  }
+  transform() {
+    var v = this.viewport;
+    this.plot.style.transform = 'translate(' + v.x + 'px,' + v.y + 'px) scale(' + v.zoom + ')';
+    this.plot.classList.toggle('is-zoomed-out', v.zoom < .55);
+    this.querySelector('.task-zoom').textContent = Math.round(v.zoom * 100) + '%';
+  }
+  fit(opening) {
+    var w = this.canvas.clientWidth, h = this.canvas.clientHeight, lay = this.layout;
+    if (!w || !h) return;
+    var z = Math.min(1, w / lay.width, h / lay.height);
+    if (opening) z = Math.max(.71, z);
+    this.viewport = {zoom:z, x:Math.max(0, (w - lay.width * z)/2), y:Math.max(0, (h - lay.height * z)/2)};
+    if (opening && this.selected) this.center(); else this.transform();
+  }
+  center(id) {
+    var p = this.layout.pos[id || this.selected];
+    if (!p) { this.fit(); return; }
+    var v = this.viewport;
+    function axis(size, extent, middle) {
+      var room = size - extent*v.zoom;
+      return room >= 0 ? room/2 : Math.min(0, Math.max(room, size/2 - middle*v.zoom));
+    }
+    v.x = axis(this.canvas.clientWidth, this.layout.width, p.x + Math.min(p.width,260)/2);
+    v.y = axis(this.canvas.clientHeight, this.layout.height, p.y + Math.min(p.height,108)/2);
+    this.transform();
+  }
+  select(name, focus, wire) {
+    this.selected = name;
+    this.edge = wire && wire.id;
+    this.plot.querySelectorAll('.rp-wire').forEach(w => w.setAttribute('aria-pressed', w === wire));
+    reproHighlightEdge(this.canvas, wire);
+    this.plot.querySelectorAll('.repro-node').forEach(n => {
+      n.classList.toggle('is-selected', n.dataset.step === name);
+      n.setAttribute('aria-pressed', n.dataset.step === name);
+    });
+    if (wire) {
+      var edge = this.layout.edges[Number(wire.dataset.value)];
+      this.evidence.innerHTML = '<strong>' + escapeHtml(reproEdgeLabel(this.layout,edge)) + '</strong>'
+        + readerButton('Close','clear') + reproEdgeFilesHTML(edge.evidence);
       return;
     }
-    var statuses = reproStatusIndex(data);
-    var cards = names.map(function(name) { return stepCardHTML(index.byName[name], statuses); }).join('');
-    if (!host) {
-      host = document.createElement('div');
-      host.className = 'repro-steps';
-      host.onclick = onReproClick;
-      renderedMd.prepend(host);
+    var step = name && workspaceStepIndex().byName[name], files = reproFiles();
+    var owner = step ? {ins:(step.deps || []).map(d => d.logical), outs:(step.outs || []).map(o => o.path.logical)}
+      : reproBoundaryFiles(this.graph.steps, this.path);
+    var heading = step ? '<strong>' + escapeHtml(step.title || name) + '</strong>' + readerButton('Show step card','show-card',name)
+      + readerButton('Clear','clear') : '';
+    this.evidence.innerHTML = heading + ['ins','outs'].map(side => {
+      var list = owner[side];
+      if (!list.length) return '';
+      var label = side === 'ins' ? 'Inputs' : 'Outputs';
+      return '<details><summary class="reader-disclosure">' + label + ' · ' + list.length + '</summary>'
+        + list.map(path => readerFileButton(files[path], {}, true)).join('') + '</details>';
+    }).join('');
+    if (focus) {
+      this.viewport.zoom = Math.max(.85,this.viewport.zoom);
+      this.center();
+      this.plot.querySelector('.is-selected')?.focus({preventScroll:true});
     }
-    var opened = Array.from(host.querySelectorAll('details[open][data-reader-section]')).map(readerSectionKey);
-    host.innerHTML = '<h3 class="reader-section-title">Steps <span class="reader-count">' + names.length + '</span></h3>' + cards;
-    host.querySelectorAll('details[data-reader-section]').forEach(function(d) { d.open = opened.includes(readerSectionKey(d)); });
+  }
+  activate(e) {
+    var button = e.target.closest('[data-rp-action]');
+    if (!button || this.data !== _reproData) return;
+    e.preventDefault();
+    var action = button.dataset.rpAction, value = button.dataset.value, c = this.canvas;
+    if (action === 'select') this.select(value === this.selected ? '' : value);
+    else if (action === 'edge') this.select('',false,button);
+    else if (action === 'clear') { this.select(''); c.focus({preventScroll:true}); }
+    else if (action === 'fold') {
+      if (this.expanded.has(value)) this.expanded.delete(value); else this.expanded.add(value);
+      this.draw();
+      this.center('task:' + value);
+      this.plot.querySelector('.rp-task-fold[data-value="' + CSS.escape(value) + '"]').focus({preventScroll:true});
+    } else if (action === 'fit') this.fit();
+    else if (action === 'zoom-in' || action === 'zoom-out')
+      reproZoomAt(c, this.viewport.zoom * (action === 'zoom-in' ? 1.25 : .8), c.clientWidth/2, c.clientHeight/2, this);
+    else if (action === 'enlarge') {
+      if (this.dialog.open) { this.dialog.close(); return; }
+      button.textContent = 'Close';
+      this.dialog.append(this.querySelector('.task-scene'));
+      this.dialog.showModal();
+      button.focus();
+    } else {
+      if (this.dialog.open) this.dialog.close();
+      if (action === 'show-card') showStepCard(workspaceStepIndex().byName[value]);
+      else if (action === 'file-open') inspectFile(value, false);
+      else if (action === 'task' || action === 'finding') reproFollowTask(value);
+    }
+  }
+});
+
+function stepSection(owner, step) {
+  if (step.details_index == null) return owner.querySelector(':scope > [data-section="Reproduction"]');
+  return Array.from(owner.querySelectorAll(':scope > [data-repro-start]')).reverse()
+    .find(section => Number(section.dataset.reproStart) <= step.details_index);
+}
+
+async function showStepCard(step) {
+  if (activePath !== step.task) {
+    await reproFollowTask(step.task);
+  }
+  var owner = document.querySelector('#active-node .active-node-body');
+  if (!owner || owner._wt !== ACTIVE_WT || owner.dataset.path !== step.task) return;
+  var section = stepSection(owner, step);
+  if (!section) return;
+  revealCardSection(section, step.task);
+  var card = document.getElementById('step-' + step.name);
+  if (card) card.querySelector('.repro-step-name').focus({preventScroll:true});
+  (card || section).scrollIntoView({block:'center'});
+}
+
+/* Move each original commentable block intact. An invalid declaration or
+   missing graph always leaves the author's source readable. */
+function renderReproCards(renderedMd, taskPath) {
+  var section = renderedMd.closest('[data-section]'), legacy = section.dataset.section === REPRO_SECTION;
+  var index = workspaceStepIndex(), steps = index ? (index.byTask[taskPath] || []).map(n => index.byName[n]) : [];
+  var error = _reproData && (_reproData.graph.findings || []).some(f => f.severity === 'error' && f.task_path === taskPath);
+  function paint(block, matches, key) {
+    var source = block.closest('.repro-source');
+    if (!matches.length) {
+      if (source) {
+        source.open = true;
+        if (source.previousElementSibling?.matches('.repro-steps')) source.previousElementSibling.remove();
+      }
+      return;
+    }
     if (!source) {
-      var block = renderedMd.querySelector(':scope > .commentable-block:has(> pre)');
-      if (!block) return;
       source = document.createElement('details');
       source.className = 'repro-source';
-      source.dataset.readerSection = 'repro-source';
+      source.dataset.readerSection = key;
       source.innerHTML = '<summary class="reader-disclosure">YAML declaration</summary>';
       block.before(source);
       source.append(block);
       source.open = !!block.querySelector('.comment-thread, .comment-form');
     }
-    if ((data.graph.findings || []).some(function(f) { return f.severity === 'error' && f.task_path === taskPath; })) source.open = true;
+    if (error) source.open = true;
+    var host = source.previousElementSibling;
+    if (!host || !host.matches('.repro-steps')) {
+      host = document.createElement('div');
+      host.className = 'repro-steps';
+      host.onclick = onReproClick;
+      source.before(host);
+    }
+    var opened = Array.from(host.querySelectorAll('details[open][data-reader-section]')).map(readerSectionKey);
+    var statuses = reproStatusIndex(_reproData);
+    host.innerHTML = (legacy ? '<h3 class="reader-section-title">Steps <span class="reader-count">' + matches.length + '</span></h3>' : '')
+      + matches.map(step => stepCardHTML(step, statuses)).join('');
+    host.querySelectorAll('details[data-reader-section]').forEach(function(d) { d.open = opened.includes(readerSectionKey(d)); });
   }
-  if (_reproData) paint(_reproData);
-  else loadReproData(false).then(paint).catch(function() {
-    var host = renderedMd.querySelector(':scope > .repro-steps');
-    if (host) host.remove();
-    var source = renderedMd.querySelector(':scope > .repro-source');
-    if (source) source.open = true;
-  });
+  if (legacy) {
+    var block = renderedMd.querySelector('.commentable-block:has(> pre)');
+    if (block) paint(block, steps.filter(s => s.details_index == null), 'repro-source');
+  } else {
+    renderedMd.querySelectorAll('.commentable-block > pre > code[' + reproFenceAttr + ']').forEach(function(code) {
+      var i = Number(section.dataset.reproStart) + Number(code.getAttribute(reproFenceAttr));
+      paint(code.closest('.commentable-block'), steps.filter(s => s.details_index === i), 'repro-source-' + i);
+    });
+  }
 }
+
 function refreshReproCards() {
-  document.querySelectorAll('#active-node [data-section="' + REPRO_SECTION + '"] .rendered-md[data-rendered]').forEach(function(el) {
-    renderReproCards(el, el.closest('.task-node').dataset.path);
+  var owner = document.querySelector('#active-node .active-node-body');
+  if (!owner || owner._wt !== ACTIVE_WT) return;
+  renderTaskGraph(owner, _reproData);
+  owner.querySelectorAll(':scope > :is([data-section="Reproduction"],[data-repro-start]) .rendered-md[data-rendered]').forEach(function(el) {
+    renderReproCards(el, owner.dataset.path);
   });
 }
 
@@ -4844,7 +5151,7 @@ function onReproUpdated() {
     renderReproDetail(_reproSelected);
     reproReaderControls();
   }).catch(function() {});
-  refreshReproCards();
+  _reproPending?.catch(function() { if (!_reproData) refreshReproCards(); });
 }
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -4962,14 +5269,14 @@ function setActive(path, artifactPath) {
   /* The header VS Code button opens the active task's file, so it follows nav. */
   updateWorktreeOpenHref();
   _lastSidebarUpdate = updateSidebar(path).then(renderSubtasks);
-  if (activeArtifactPath) loadActiveArtifact(path, activeArtifactPath);
-  else loadActiveNode(path);
+  var loading = activeArtifactPath ? loadActiveArtifact(path, activeArtifactPath) : loadActiveNode(path);
 
   /* Chrome: a selection means "done navigating" — auto-hide the unpinned
      overlay and close the narrow-screen drawer. Defined in the sidebar-chrome
      module below; guard so the router still works if it ever loads first. */
   if (typeof onNavigationChrome === 'function') onNavigationChrome();
   renderWorkspaceFilterBar();
+  return loading;
 }
 
 /* Rebuild the breadcrumb from the active path: root › seg › … › active.
@@ -5310,6 +5617,7 @@ async function loadActiveNode(path) {
         if (card) wrapper.querySelector('.section-content').classList.add('uncapped');
         revealCardSection(wrapper, path);
       });
+      renderTaskGraph(taskNode, _reproData);
       if (card) pane.scrollTop = top;
       loadComments(path);
     }
@@ -6444,7 +6752,7 @@ function revealCardSection(wrapper, taskPath) {
       renderedMd.dataset.rendered = 'true';
       hydrateHtmlEmbeds(renderedMd);
     }
-    if (sectionName === REPRO_SECTION) renderReproCards(renderedMd, taskPath);
+    if (sectionName === REPRO_SECTION || wrapper.hasAttribute('data-repro-start')) renderReproCards(renderedMd, taskPath);
   }
 }
 

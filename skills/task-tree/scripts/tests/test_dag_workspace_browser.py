@@ -154,7 +154,7 @@ def test_task_title_and_step_inspect_and_disclosure_expands(browser, workspace, 
     check_file_round_trip(step)
     assert page.locator('.rp-map-ports.rp-ports-out .rp-port').count() > 0
     assert covered_controls() == []
-    page.locator('.repro-canvas').click(position={'x': 3, 'y': 3})
+    page.locator('#view-reproduction .repro-canvas').click(position={'x': 3, 'y': 3})
     assert page.locator('.repro-detail-title').is_visible()
     assert fold.get_attribute('aria-expanded') == 'true'
     fold.press('Enter')
@@ -182,7 +182,9 @@ def test_reader_back_returns_to_the_previous_selection(browser, workspace):
 
 def reader_text(page):
     """The reader's visible words once they stop changing, less the Graph-only controls."""
-    script = """() => { const hide = [document.getElementById('dag-reader-controls')];
+    # Lazy diagrams mount independently when they scroll into view. Compare
+    # their summaries along with the rest of the reader, excluding the canvas.
+    script = """() => { const hide = [...document.querySelectorAll('#dag-reader-controls, task-graph-view')];
       const d = hide.map(e => e.style.display); hide.forEach(e => e.style.display = 'none');
       const t = document.getElementById('task-preview').innerText; hide.forEach((e, i) => e.style.display = d[i]); return t; }"""
     text, previous = page.evaluate(script), None
@@ -407,7 +409,7 @@ def test_task_title_and_step_keep_files_reachable_on_a_short_phone(browser, work
     enter(page, workspace['url'])
     title = page.locator('.rp-task-title[data-value="analysis-1"]')
     title.press('Enter')
-    assert page.locator('.repro-canvas').is_visible()
+    assert page.locator('#view-reproduction .repro-canvas').is_visible()
     assert page.locator('.rp-map-ports .rp-port').first.is_visible()
     assert page.locator('#task-preview').is_hidden()
     page.locator('.rp-task-fold[data-value="analysis-1"]').press('Space')
@@ -449,7 +451,7 @@ def test_build_menu_and_explain_card(browser, workspace):
     page.locator('#repro-node-step-1-0').hover()
     page.get_by_role('button', name='Show details', exact=True).click()
     page.wait_for_selector('#rp-explain-card.is-pinned')
-    canvas = page.locator('.repro-canvas')
+    canvas = page.locator('#view-reproduction .repro-canvas')
     canvas.click(position={'x': 2, 'y': 2})
     canvas.press('ArrowRight')
     assert page.locator('#rp-explain-card').is_visible()
@@ -473,7 +475,7 @@ def test_selection_traces_dependencies_and_the_filter_keeps_them(browser, worksp
     enter(page, workspace['url'], {'layout': 'graph', 'expanded': ['analysis-1', 'analysis-2', 'analysis-3']})
     page.wait_for_selector('#repro-node-step-1-3')
     page.evaluate("""() => { window._layouts = 0; const layout = reproHierarchyLayout;
-      reproHierarchyLayout = m => { window._layouts++; return layout(m); }; }""")
+      reproHierarchyLayout = m => { if (!m.local) window._layouts++; return layout(m); }; }""")
     page.locator('#repro-node-step-1-3').dispatch_event('click')
     assert faded(page, '.has-lineage .repro-node.in-lineage') == ['step-1-2', 'step-1-3', 'step-3-0']
     assert faded(page, '.has-lineage .rp-task:not(.in-lineage)') == ['analysis-0', 'analysis-2']
@@ -519,7 +521,7 @@ def matched(page):
 
 
 def graph_steps(page):
-    return sorted(page.eval_on_selector_all('.repro-node[data-step]', 'els => els.map(e => e.dataset.step)'))
+    return sorted(page.eval_on_selector_all('#view-reproduction .repro-node[data-step]', 'els => els.map(e => e.dataset.step)'))
 
 
 def varied_states(route):
@@ -536,7 +538,7 @@ def varied_states(route):
 def show_graph(page, expanded):
     page.locator('#btn-reproduction').click()
     page.evaluate(f"reproNavigate({{expanded:{json.dumps(expanded)}}},false)")
-    page.wait_for_function('!!document.querySelector(".repro-node[data-step]")')
+    page.wait_for_function('!!document.querySelector("#view-reproduction .repro-node[data-step]")')
     steps = graph_steps(page)
     page.locator('#btn-workspace').click()
     return steps
@@ -719,7 +721,7 @@ def test_tree_row_menu_by_mouse_and_keyboard(browser, workspace):
 def test_graph_pinch_pan_and_rotate(browser, workspace):
     page = browser.new_page(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True)
     enter(page, workspace['url'])
-    canvas = page.locator('.repro-canvas')
+    canvas = page.locator('#view-reproduction .repro-canvas')
     box = canvas.bounding_box()
     zoom = page.locator('.repro-viewport-controls').bounding_box()
     assert zoom['y'] + zoom['height'] <= box['y']
