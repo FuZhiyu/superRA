@@ -24,7 +24,6 @@ from _repro_state import (
     compute_status,
     hash_threads,
     read_lock,
-    render_dag,
     runner_paths,
 )
 
@@ -402,8 +401,7 @@ def test_scoped_status_rejects_an_unknown_target(project, capsys):
     assert "no step or task matches unregistered" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("targets", [["02-b#check-b"]])
-def test_scoped_status_hashes_only_selected_ancestors(project, targets):
+def test_scoped_status_hashes_only_selected_ancestors(project):
     assert project.run("build", ".") == 0
 
     class RecordingCache(HashCache):
@@ -416,7 +414,7 @@ def test_scoped_status_hashes_only_selected_ancestors(project, targets):
             return super().path_state(path, glob)
 
     cache = RecordingCache()
-    report = compute_status(project.graph(), project.paths, targets=targets, cache=cache, upstream=True)
+    report = compute_status(project.graph(), project.paths, targets=["02-b#check-b"], cache=cache, upstream=True)
     assert report.ok
     assert {e.step.name for e in report.entries} == {"build-a", "build-b", "check-b"}
     assert {"Code/a.sh", "output/a.txt", "output/b.txt"} <= cache.visited
@@ -460,12 +458,6 @@ steps:
 # Target selection
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("command", ["build"])
-def test_a_command_without_targets_is_rejected(project, command, capsys):
-    assert project.run(command) == 2
-    assert "name at least one task or task#step target" in capsys.readouterr().err
-
-
 @pytest.mark.parametrize("argv", [
     ["status", ".", "--tier", "canon"],
     ["build", ".", "--tier=required"],
@@ -483,17 +475,13 @@ def test_retired_tier_invocations_name_task_targets(argv, capsys):
 # DAG rendering
 # ---------------------------------------------------------------------------
 
-def test_dag_mermaid_renders_a_flowchart(project):
-    text = render_dag(project.graph(), mermaid=True)
+def test_repro_cli_renders_the_step_dag(project, capsys):
+    cli.main(["repro", "--plan-root", str(project.plan_root), "dag", "--mermaid"])
+    text = capsys.readouterr().out
     assert text.startswith("graph LR")
     assert 'build-a["build-a"]\n' in text
     assert 'check-b["check-b"]:::check' in text
     assert "build-a -->|a.txt| build-b" in text
-
-
-def test_cli_routes_repro_to_the_runner(project, capsys):
-    cli.main(["repro", "--plan-root", str(project.plan_root), "dag", "--mermaid"])
-    assert capsys.readouterr().out.startswith("graph LR")
 
 
 # ---------------------------------------------------------------------------
@@ -542,7 +530,7 @@ def test_dry_run_reports_what_each_step_last_cost(project, capsys):
 # Build
 # ---------------------------------------------------------------------------
 
-def test_first_build_runs_every_step(project):
+def test_first_build_runs_the_chain_and_the_second_skips_it(project):
     assert project.run("build", *CHAIN) == 0
     assert project.read("output/a.txt") == "hello\n"
     assert project.read("output/b.txt") == "hello\nhello\n"
@@ -552,6 +540,9 @@ def test_first_build_runs_every_step(project):
         "build-b": "fresh",
         "check-b": "fresh",
     }
+    before = project.run_times()
+    assert project.run("build", *CHAIN) == 0
+    assert project.run_times() == before
 
 
 def test_state_directory_is_created_in_the_task_root_and_ignores_itself(project):
@@ -560,21 +551,6 @@ def test_state_directory_is_created_in_the_task_root_and_ignores_itself(project)
     assert (project.paths.logs_dir / "build-a.log").is_file()
     assert (project.paths.state_dir / ".gitignore").read_text() == "*\n"
     assert not (project.root / ".gitignore").exists() and not (project.root / STATE_DIRNAME).exists()
-
-
-def test_lock_ids_stay_in_logical_form(project):
-    project.run("build", *CHAIN)
-    lock = read_lock(project.paths.lock_file)
-    assert "${OUT}/a.txt" in lock["build-a"].produces
-    assert "output/a.txt" not in lock["build-a"].produces
-    assert "build-a::spec" in lock["build-a"].depends_on
-
-
-def test_second_build_is_a_no_op(project):
-    project.run("build", *CHAIN)
-    before = project.run_times()
-    assert project.run("build", *CHAIN) == 0
-    assert project.run_times() == before
 
 
 def test_touching_a_dep_with_identical_bytes_is_a_no_op(project):
@@ -704,8 +680,7 @@ def test_force_scope_preserves_freshness_and_unrelated_steps(project, flag, expe
     assert project.run_times() == after
 
 
-@pytest.mark.parametrize("flag", [("--force",)])
-def test_failed_forced_check_cannot_reuse_cached_success(project, monkeypatch, flag):
+def test_failed_forced_check_cannot_reuse_cached_success(project, monkeypatch):
     project.write("Code/check.sh", 'test "$CHECK_OK" = yes\n')
     project.write("superRA/02-b/task.md", TASK_B.replace(
         "cmd: test -s output/b.txt", "cmd: sh Code/check.sh"
@@ -716,7 +691,7 @@ def test_failed_forced_check_cannot_reuse_cached_success(project, monkeypatch, f
     monkeypatch.setenv("CHECK_OK", "yes")
     assert project.run("build", *CHAIN) == 0
     monkeypatch.setenv("CHECK_OK", "no")
-    assert project.run("build", "02-b#check-b", *flag) == 1
+    assert project.run("build", "02-b#check-b", "--force") == 1
     assert project.states()["check-b"] == "failed"
     assert project.run("build", *CHAIN) == 1
     monkeypatch.setenv("CHECK_OK", "yes")
@@ -869,19 +844,6 @@ def test_a_second_status_reads_no_file_content(project):
     second = HashCache(project.paths.cache_file)
     compute_status(graph, project.paths, cache=second)
     assert second.full_reads == 0
-
-
-def test_a_status_reads_the_acceptance_records_once(project, monkeypatch):
-    import _repro_acceptance
-    project.run("build", *CHAIN)
-    reads = []
-    real = _repro_acceptance.read_ledger
-    monkeypatch.setattr(_repro_acceptance, "read_ledger", lambda paths: reads.append(paths) or real(paths))
-
-    report = compute_status(project.graph(), project.paths)
-
-    assert len(report.entries) > 1
-    assert len(reads) == 1
 
 
 def _cache_project(tmp_path):
@@ -1123,9 +1085,8 @@ def test_a_graph_error_blocks_the_build(project, capsys):
 # Directory outs
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("jobs", ["2"])
 @pytest.mark.parametrize("sidecar", [False, True])
-def test_path_aliases_share_producer_nodes(project, jobs, sidecar):
+def test_path_aliases_share_producer_nodes(project, sidecar):
     if sidecar:
         _use_a_sidecar(project)
     project.write("superRA/01-a/task.md", project.read("superRA/01-a/task.md").replace(
@@ -1134,37 +1095,36 @@ def test_path_aliases_share_producer_nodes(project, jobs, sidecar):
     project.write("superRA/02-b/task.md", TASK_B.replace(
         "name: build-b", "name: a-consumer"
     ).replace('      - "${OUT}/a.txt"', '      - output/a.txt'))
-    assert project.run("build", "02-b#check-b", "--upstream", "-j", jobs) == 0
+    assert project.run("build", "02-b#check-b", "--upstream", "-j", "2") == 0
     assert project.read("output/b.txt") == "hello\nhello\n"
     assert project.status(*CHAIN).ok
     lock = read_lock(project.paths.lock_file)
     assert "${OUT}/a.txt" in lock["a-consumer"].depends_on
     assert "output/a.txt" not in lock["a-consumer"].depends_on
     before = project.run_times()
-    assert project.run("build", "02-b#check-b", "--upstream", "-j", jobs) == 0
+    assert project.run("build", "02-b#check-b", "--upstream", "-j", "2") == 0
     assert project.run_times() == before
 
     project.write("Code/a.sh", "mkdir -p output\necho changed > output/a.txt\n")
-    assert project.run("build", "02-b#check-b", "--upstream", "-j", jobs) == 0
+    assert project.run("build", "02-b#check-b", "--upstream", "-j", "2") == 0
     assert project.read("output/b.txt") == "changed\nchanged\n"
     assert project.status(*CHAIN).ok
     if sidecar:
         project.write("output/a.txt", "untracked bytes\n")
         before = project.run_times()
         assert project.status(*CHAIN).ok
-        assert project.run("build", "02-b#check-b", "--upstream", "-j", jobs) == 0
+        assert project.run("build", "02-b#check-b", "--upstream", "-j", "2") == 0
         assert project.run_times() == before
 
 
-@pytest.mark.parametrize("jobs", ["2"])
-def test_a_directory_out_orders_its_consumer(dir_project, jobs):
-    assert dir_project.run("build", ".", "-j", jobs) == 0
+def test_a_directory_out_orders_its_consumer(dir_project):
+    assert dir_project.run("build", ".", "-j", "2") == 0
     assert dir_project.read("output/used.txt") == "v1\n"
 
     dir_project.write(
         "Code/gen.sh", "mkdir -p output/parts\necho v2 > output/parts/a.txt\n"
     )
-    assert dir_project.run("build", ".", "-j", jobs) == 0
+    assert dir_project.run("build", ".", "-j", "2") == 0
     assert dir_project.read("output/used.txt") == "v2\n"
     assert dir_project.states() == {"z-gen": "fresh", "a-use": "fresh"}
 

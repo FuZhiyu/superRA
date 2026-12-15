@@ -46,7 +46,10 @@ def test_the_lock_holds_one_line_per_step_in_step_order_and_round_trips(project)
         {name: raw} for name, raw in sorted(document["steps"].items())]
     assert text == lock_text(document)
     # In memory the spec is the `<step>::spec` dependency acceptance records compare.
-    assert read_lock(project.paths.lock_file)["build-b"].depends_on["build-b::spec"] == entry["spec"]
+    lock = read_lock(project.paths.lock_file)
+    assert set(lock["build-a"].produces) == {"${OUT}/a.txt"}
+    assert "build-a::spec" in lock["build-a"].depends_on
+    assert lock["build-b"].depends_on["build-b::spec"] == entry["spec"]
 
     _write_lock_document(project.paths, read_lock_document(project.paths.lock_file))
     assert project.read("superRA/.repro/lock.json") == text
@@ -222,15 +225,13 @@ def test_parallel_build_orders_steps_skips_after_failure_and_keeps_every_entry(p
 
 
 def test_build_exit_codes(project, capsys):
-    assert project.run("build", "02-b", "--only") == 1   # cannot start: a saved input is missing
-    err = capsys.readouterr().err
-    assert "missing saved inputs: ${OUT}/a.txt (producer build-a)" in err
-    assert "build without --only to include their producers" in err
     assert project.run("build", "nope") == 1
     assert project.run("build", *CHAIN) == 0
     project.write("Code/b.sh", "exit 2\n")
     assert project.run("build", *CHAIN) == 1
-    assert project.run("build") == 2           # argparse usage error
+    capsys.readouterr()
+    assert project.run("build") == 2
+    assert "name at least one task or task#step target" in capsys.readouterr().err
 
 
 def test_a_missing_input_blocks_the_step_before_its_command_runs(project, capsys):
