@@ -11,12 +11,12 @@ import json
 
 import pytest
 
+from task_check import run_checks
 from _repro import (
     Graph,
     PathRef,
     YamlSubsetError,
     build_graph,
-    check_reproduction,
     extract_repro_block,
     graph_to_dict,
     include_closure,
@@ -847,15 +847,16 @@ class TestFindings:
                           f"  - name: use\n    cmd: true\n    deps: [{dep}]\n")
         assert _messages(_graph(plan), "warning") == []
 
-    def test_a_glob_that_matches_nothing_warns_in_task_check(self, tmp_path):
+    @pytest.mark.parametrize("category", [None, "reproduction"])
+    def test_a_glob_that_matches_nothing_warns_in_task_check(self, tmp_path, category):
         plan = _plan(tmp_path)
         (tmp_path / "data").mkdir()
         (tmp_path / "data" / "a.csv").write_text("x", encoding="utf-8")
         block = 'steps:\n  - name: load\n    cmd: true\n    deps: ["{dep}"]\n'
         _write_repro_task(plan / "01-a", "A", block.format(dep="data/*.CSV"))
-        assert any("data/*.CSV matches no file on disk" in f.message for f in check_reproduction(plan))
+        assert any("data/*.CSV matches no file on disk" in f.message for f in run_checks(plan, category))
         _write_repro_task(plan / "01-a", "A", block.format(dep="data/*.csv"))
-        assert [f for f in check_reproduction(plan) if f.severity == "warning"] == []
+        assert [f for f in run_checks(plan, category) if f.severity == "warning"] == []
 
     def test_a_bracket_in_an_out_stays_literal(self, tmp_path):
         plan = _plan(tmp_path)
@@ -913,7 +914,7 @@ class TestFindings:
     def test_findings_use_the_task_check_finding_shape(self, tmp_path):
         plan = _plan(tmp_path)
         _write_repro_task(plan / "01-a", "A", "level: high\nsteps: []\n")
-        finding = check_reproduction(plan)[0]
+        finding = run_checks(plan, "reproduction")[0]
         assert finding.to_dict().keys() == {
             "task_path",
             "category",

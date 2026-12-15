@@ -1269,20 +1269,14 @@ def _producing_step(
 # task check entry point
 # ---------------------------------------------------------------------------
 
-def check_reproduction(plan_root: Path, root: Task | None = None) -> list[Finding]:
-    """Return the ``reproduction`` findings for a tree.
-
-    Never-built outs are runner state, not a finding, so a fresh clone with a
-    complete graph checks clean. An external glob that matches no file is
-    reported here, not in `build_graph`, so the hook's graph never walks one.
-    """
-    graph = build_graph(plan_root, root=root)
-    project_root = plan_root.resolve().parent
+def check_external_globs(graph: Graph, project_root: Path) -> list[Finding]:
+    """Walk external globs only during explicit validation, never in the hook."""
+    findings = []
     for entry in graph.external_inputs:
         if entry.path.glob and entry.exists and not _glob_has_match(project_root / entry.path.resolved):
-            graph.findings.append(Finding(task_path=graph.step(entry.consumers[0]).task_path, category=CATEGORY,
+            findings.append(Finding(task_path=graph.step(entry.consumers[0]).task_path, category=CATEGORY,
                 severity="warning", message=f"{entry.path.logical} matches no file on disk"))
-    return graph.findings
+    return findings
 
 
 def _glob_has_match(path: Path) -> bool:
