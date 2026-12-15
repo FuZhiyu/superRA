@@ -1806,50 +1806,34 @@ function reproFileType(path){
   var leaf=reproLeaf(path),dot=leaf.lastIndexOf('.');
   return dot<0?'folder':REPRO_TYPE_OF[leaf.slice(dot+1).toLowerCase()]||'other';
 }
-/* A glob dep's matcher, as `_repro.glob_regex`: `*` within a segment, `**` across
-   segments, no wildcard matching a leading dot. */
-function reproGlobRe(pattern){
-  var segs=pattern.split('/');
-  return new RegExp('^'+segs.map(function(seg,i){
-    var last=i===segs.length-1;
-    if(seg==='**')return last?'(?:(?!\\.)[^/]+/)*(?!\\.)[^/]+':'(?:(?!\\.)[^/]+/)*';
-    var s=/^[*?[]/.test(seg)?'(?!\\.)':'';
-    for(var j=0;j<seg.length;j++){
-      var c=seg[j],e=-1;
-      if(c==='['){var k=j+1+(seg[j+1]==='!'?1:0);k+=seg[k]===']'?1:0;e=seg.indexOf(']',k);}
-      if(c==='*')s+='[^/]*';else if(c==='?')s+='[^/]';
-      else if(e>0){var inner=seg.slice(j+1,e),neg=inner[0]==='!';s+='['+(neg?'^':'')+inner.slice(neg?1:0).replace(/[\\\[\]]/g,'\\$&')+']';j=e;}
-      else s+=c.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
-    }
-    return s+(last?'':'/');
-  }).join('')+'$');
-}
-/* Every declared file by logical path: its type, the steps that write it, and
-   the steps that read it. A folder or glob a step reads takes the declared
-   outputs inside it or matching it as `members`: their writers write the
-   folder, and the folder's readers read them. Null before the graph loads. */
+/* File keys retain declaration spelling. The graph matches resolved aliases,
+   directories and globs to the individual outputs that supply them. */
 var _reproFilesMemo=null;
 function reproFiles(){
   if(!_reproData)return null;
   if(_reproFilesMemo&&_reproFilesMemo.data===_reproData)return _reproFilesMemo.files;
   var files=Object.create(null);
-  function file(ref){var k=ref.logical;return files[k]||(files[k]={logical:k,resolved:ref.resolved||k,type:reproFileType(k),producers:[],readers:[],members:[]});}
+  function file(ref){var k=ref.logical;return files[k]||(files[k]={logical:k,resolved:ref.resolved||k,type:reproFileType(k),producers:[],readers:[],matches:[],members:[]});}
   function add(list,name){if(list.indexOf(name)<0)list.push(name);}
-  var outs=new Set();
   (_reproData.graph.steps||[]).forEach(function(s){
-    (s.outs||[]).forEach(function(o){add(file(o.path).producers,s.name);outs.add(o.path.logical);});
+    (s.outs||[]).forEach(function(o){add(file(o.path).producers,s.name);});
     (s.deps||[]).forEach(function(d){add(file(d).readers,s.name);});
   });
-  (_reproData.graph.step_edges||[]).forEach(function(e){var f=file({logical:e.via});add(f.producers,e.from);add(f.readers,e.to);});
-  function member(folder,p){folder.members.push(p);folder.readers.forEach(function(r){add(files[p].readers,r);});files[p].producers.forEach(function(w){add(folder.producers,w);});}
-  var globs=Object.keys(files).filter(function(k){return /[*?[]/.test(k)&&files[k].readers.length;}).map(function(k){return [files[k],reproGlobRe(k)];});
-  outs.forEach(function(p){
-    for(var d=p,i;(i=d.lastIndexOf('/'))>0;){
-      d=d.slice(0,i);var folder=files[d];if(folder&&folder.readers.length)member(folder,p);
+  var matches=_reproData.graph.file_matches||{};
+  (_reproData.graph.step_edges||[]).forEach(function(e){
+    var dep=file({logical:e.via});
+    add(dep.producers,e.from);
+    add(dep.readers,e.to);
+    if(!Object.hasOwn(matches,e.via))return;
+    var outputs=matches[e.via];
+    if(!dep.matches.length){
+      dep.matches=Object.keys(outputs).sort();
+      dep.members=dep.matches.filter(function(path){return outputs[path];});
     }
-    globs.forEach(function(g){if(g[1].test(p))member(g[0],p);});
+    dep.matches.forEach(function(path){
+      if(files[path].producers.includes(e.from))add(files[path].readers,e.to);
+    });
   });
-  Object.keys(files).forEach(function(k){files[k].members.sort();});
   var resolved = new Map();
   Object.values(files).forEach(function(f) {
     var path = f.resolved;
@@ -1863,7 +1847,7 @@ function reproFiles(){
 function reproEdgeCarries(e,path){
   if(e.via===path)return true;
   var files=reproFiles(),declaration=files[e.via],f=files[path];
-  return !!(f&&declaration&&declaration.members.includes(path)&&f.producers.includes(e.from));
+  return !!(f&&declaration&&declaration.matches.includes(path)&&f.producers.includes(e.from));
 }
 function reproFileTypeTag(type, state, cls, online) {
   var def = REPRO_FILE_TYPES[REPRO_TYPE_RANK[type]];
@@ -3088,7 +3072,7 @@ function reproEdgeFilesHTML(evidence){
   evidence.forEach(function(r){
     if(r.kind==='logical'){logical+='<li>'+escapeHtml('Logical prerequisite · '+r.declaration)+'</li>';return;}
     var f=files[r.via];if(!f)return;
-    var carried=f.members.filter(function(p){return files[p].producers.indexOf(r.from)>=0;});
+    var carried=f.matches.filter(function(p){return files[p].producers.indexOf(r.from)>=0;});
     (carried.length?carried:[r.via]).forEach(function(p){if(!seen[p]){seen[p]=true;list.push(files[p]);}});
   });
   list.sort(function(a,b){return REPRO_TYPE_RANK[a.type]-REPRO_TYPE_RANK[b.type]||a.logical.localeCompare(b.logical);});
@@ -3146,7 +3130,7 @@ function reproDrawConnections(owner){
         var path = record.via;
         if (!path || connected.has(path)) return;
         connected.add(path);
-        if (files[path]) files[path].members.forEach(function(member) { connected.add(member); });
+        if (files[path]) files[path].matches.forEach(function(member) { connected.add(member); });
       });
     });
     var rest = list.filter(function(path) { return !connected.has(path); });
@@ -4319,7 +4303,7 @@ function renderReproDetail(name) {
   if(focused&&!reproFiles()[focused])focused='';
   if(focused){
     var focusFile=reproFiles()[focused];
-    var relatedFile=function(path){return path===focused||focusFile.members.includes(path)||reproFiles()[path].members.includes(focused);};
+    var relatedFile=function(path){return path===focused||focusFile.matches.includes(path)||reproFiles()[path].matches.includes(focused);};
     function priority(a,b){return Number(relatedFile(b.path.logical))-Number(relatedFile(a.path.logical));}
     inputs.sort(priority);outs.sort(priority);
   }

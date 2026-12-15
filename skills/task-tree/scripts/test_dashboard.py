@@ -6420,6 +6420,40 @@ def _repro_client(plan_root):
 
 
 class TestReproRoutes:
+    @pytest.mark.skipif(not _NODE, reason="Node required")
+    @pytest.mark.parametrize("dep,member", [
+        ("data/*.csv", "a.csv"), ("data/a.csv", "a.csv"),
+        ("data/parts", "parts/a.txt"), ("data/archive/a.csv", "archive"),
+    ])
+    def test_resolved_lineage_live_and_offline(self, repro_plan, dep, member):
+        (repro_plan / "config.yaml").write_text(REPRO_CONFIG.replace("OUT: build", "OUT: data"))
+        (repro_plan / "02-panel/task.md").write_text(REPRO_PANEL.replace("panel.csv", "panel.txt"))
+        outputs = ["a.csv", "b.txt", ".hidden.csv", "parts/a.txt", "archive"]
+        writer, reader = REPRO_INGEST.split("  - name: check-ingest")
+        out = '\n'.join('      - "${OUT}/' + name + '"' for name in outputs)
+        (repro_plan / "01-ingest/task.md").write_text(
+            writer.replace('      - "${OUT}/crsp.csv"', out) + "  - name: check-ingest"
+            + reader.replace("${OUT}/crsp.csv", dep))
+        with _repro_client(repro_plan) as client:
+            graph = client.get("/api/repro/graph").json()
+        offline = TestReproExportSnapshot()._fragments(plan_dashboard.render_standalone_html(repro_plan))
+        assert graph == offline["/api/repro/graph"]
+        path = "${OUT}/" + member
+        assert graph["file_matches"][dep] == {path: dep in ("data/*.csv", "data/parts")}
+        definitions = _extract_js_defs(["REPRO_FILE_TYPES", "REPRO_TYPE_OF", "reproLeaf",
+                                       "reproFileType", "_reproFilesMemo", "reproFiles", "reproEdgeCarries"])
+        script = definitions + """
+var _reproData = {graph:JSON.parse(require('fs').readFileSync(0,'utf8'))};
+var edge = _reproData.graph.step_edges.find(e=>e.to==='check-ingest');
+var members = Object.values(reproFiles()).filter(f=>f.producers.includes('fetch-crsp') && f.logical!==edge.via);
+console.log(JSON.stringify([reproFiles()[edge.via].members,members.filter(f=>f.readers.includes(edge.to) || reproEdgeCarries(edge,f.logical))
+    .map(f=>[f.logical, f.readers, reproEdgeCarries(edge,f.logical)])]));
+"""
+        output = subprocess.check_output([_NODE, "-e", script], input=json.dumps(graph), text=True)
+        children, matched = json.loads(output)
+        assert children == ([path] if dep in ("data/*.csv", "data/parts") else [])
+        assert matched == [[path, ["check-ingest"], True]]
+
     def test_parallel_graph_and_status_build_once(self, repro_plan, monkeypatch):
         state = plan_dashboard._build_worktree_state("parallel", repro_plan)
         original = plan_dashboard.build_graph
@@ -6975,7 +7009,7 @@ def _run_repro_render_node(harness_body):
         "_reproBuild", "reproActionsOn", "reproExplainable", "reproStepTarget", "reproTaskTarget",
         "reproIsRunning", "reproNodeMeta", "reproChipHTML", "reproBuildStatusHTML",
         "REPRO_FILE_TYPES", "REPRO_TYPE_OF", "reproLeaf", "reproFileType", "reproFileTypeTag",
-        "_reproFilesMemo", "reproGlobRe", "reproFiles", "reproEdgeCarries", "_reproHiddenTypes", "reproEdgeTypes", "reproTypeFilter", "reproTypeMenuHTML", "reproStepCode",
+        "_reproFilesMemo", "reproFiles", "reproEdgeCarries", "_reproHiddenTypes", "reproEdgeTypes", "reproTypeFilter", "reproTypeMenuHTML", "reproStepCode",
         "escapeHtml", "escapeAttr",
     ])
     # drawReproView writes into a container and rebinds handlers; the harness

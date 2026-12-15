@@ -55,7 +55,7 @@ import _data_preview
 import _config
 import dashboard_remote
 import _repro_state
-from _repro import CONFIG_FILENAME, REPRO_SECTION, build_graph, graph_to_dict
+from _repro import CONFIG_FILENAME, REPRO_SECTION, build_graph, covers, graph_to_dict
 from _repro_layout import LOCAL_DIRNAME, REPRO_DIRNAME, root_leftovers, state_dir as _repro_state_dir
 from _repro_state import (
     SF_DATALESS,
@@ -1582,7 +1582,21 @@ def _repro_graph(state: WorktreeState):
 
 
 def _repro_graph_payload(state: WorktreeState) -> dict:
-    payload = graph_to_dict(_repro_graph(state))
+    graph = _repro_graph(state)
+    payload = graph_to_dict(graph)
+    # An edge names a dependency, not which of the writer's outputs it reads.
+    matches = {}
+    for step in graph.steps:
+        for dep in step.deps:
+            if dep.logical in matches:
+                continue
+            # Only strict children belong in the reader's "files inside" list.
+            matches[dep.logical] = {
+                out.path.logical: out.path.resolved != dep.resolved and covers(dep.resolved, out.path.resolved, dep.glob)
+                for _, out in graph.outputs.matching(dep.resolved, dep.glob)
+                if out.path.logical != dep.logical
+            }
+    payload["file_matches"] = {key: paths for key, paths in matches.items() if paths}
     # Inherited defaults can include private values from unrelated projects.
     payload.pop("config", None)
     return payload
