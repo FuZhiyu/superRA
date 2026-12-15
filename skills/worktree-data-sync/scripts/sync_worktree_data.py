@@ -11,13 +11,14 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
 from worktree_data_discovery import (
-    discover_managed_entries, is_online_only, online_parent, path_online_only, resolve_endpoints,
+    discover_managed_entries, is_online_only, parent_problem, resolve_endpoints,
 )
 
 Action = Literal["overwrite", "rename"]
@@ -97,24 +98,21 @@ def compare_files(source_file: Path, destination_file: Path, use_hash: bool = Fa
 
 
 def cow_copy_file(source_file: Path, destination_file: Path, dry_run: bool = False) -> bool:
-    """Copy file using COW when available, fallback to regular copy."""
+    """Publish only a complete copy, keeping any existing destination intact on failure."""
     if dry_run:
         return True
-
-    destination_file.parent.mkdir(parents=True, exist_ok=True)
-
-    if destination_file.exists() or destination_file.is_symlink():
-        destination_file.unlink()
-
     try:
-        subprocess.run(["cp", "-c", str(source_file), str(destination_file)], check=True, capture_output=True)
+        destination_file.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=destination_file.parent) as staging:
+            copy = Path(staging) / destination_file.name
+            try:
+                subprocess.run(["cp", "-c", str(source_file), str(copy)], check=True, capture_output=True)
+            except (subprocess.CalledProcessError, FileNotFoundError):
+                shutil.copy2(source_file, copy)
+            os.replace(copy, destination_file)
         return True
-    except subprocess.CalledProcessError:
-        try:
-            shutil.copy2(source_file, destination_file)
-            return True
-        except (OSError, shutil.Error):
-            return False
+    except OSError:
+        return False
 
 
 def _progress(message: str) -> None:
@@ -309,9 +307,10 @@ def run_seed(
         link = seed_sync_mode == "force-symlink" or (
             seed_sync_mode == "auto" and entry.get("symlink_only", False))
         try:
-            parent = online_parent(source_path, checked) or online_parent(destination_path, checked)
-            if parent:
-                summary.record_failure(parent, "online-only parent folder")
+            problem = (entry.get("blocked_reason") or parent_problem(source_path, checked)
+                       or parent_problem(destination_path, checked))
+            if problem:
+                summary.record_failure(source_path, problem)
                 continue
             source_kind = _kind(source_path, _metadata(source_path))
             destination_kind = _kind(destination_path, _metadata(destination_path))
@@ -336,9 +335,9 @@ def run_seed(
 
 def _pairs(source: Path, destination: Path, *, recurse: bool, checked: set[Path], explicit=False):
     """Stop at the first unavailable folder on either side, before inspecting its children."""
-    parent = online_parent(source, checked) or online_parent(destination, checked)
-    if parent:
-        yield source, destination, None, None, f"online-only parent folder {parent}"
+    problem = parent_problem(source, checked) or parent_problem(destination, checked)
+    if problem:
+        yield source, destination, None, None, problem
         return
     pending = [(source, destination)]
     while pending:
@@ -427,6 +426,11 @@ def collect_changes(
             _progress(f"  Scanning [{idx}/{total}] {entry_path} ...")
         source_path = Path(entry["source"])
         destination_item = destination_root / entry_path
+        if entry.get("blocked_reason"):
+            all_changes.append(FileChange("blocked", str(source_path), str(destination_item),
+                                          str(destination_item), "", entry_path, None, None, None, None,
+                                          entry["blocked_reason"]))
+            continue
         all_changes.extend(_diff(source_path, destination_item, entry_path, include_unmodified, use_hash,
                                  recurse=entry.get("entry_kind", "directory") == "directory", checked=checked))
 
@@ -488,7 +492,7 @@ def _safe_join_under(base: Path, relative: Path) -> Path:
 def _allowed_source_roots(entries: list[dict]) -> list[Path]:
     roots: list[Path] = []
     for entry in entries:
-        if entry.get("symlink_only", False):
+        if entry.get("symlink_only", False) or entry.get("blocked_reason"):
             continue
         roots.append(Path(entry["source"]))  # already resolved by discovery
     return roots
@@ -498,7 +502,7 @@ def _validate_source_path(source_path: Path, allowed_roots: list[Path] | None) -
     if allowed_roots is None:
         return
 
-    resolved_source = source_path.resolve(strict=False)
+    resolved_source = Path(os.path.abspath(source_path))  # linked parents are refused before this check
     if not any(_is_within(root, resolved_source) for root in allowed_roots):
         raise ValueError(f"Source path is outside managed roots: {resolved_source}")
 
@@ -529,11 +533,17 @@ def rename_path(path: Path, suffix: str) -> Path:
 
 def _apply(source, target, action, suffix, dry_run, verbose, checked, *, recurse=False):
     """Check both paths again when applying saved selections, including a rename destination."""
-    for src, dst, _, _, reason in _pairs(source, target, recurse=recurse, checked=checked, explicit=True):
+    for src, dst, left, right, reason in _pairs(source, target, recurse=recurse, checked=checked, explicit=True):
         if not reason and action == "rename":
             dst = rename_path(dst, suffix)
-            if path_online_only(dst):
-                reason = "online-only rename destination"
+            right = _metadata(dst)
+            if _kind(dst, right) not in ("missing", "file"):
+                reason = "unavailable rename destination"
+        if not reason and right is not None:
+            if stat.S_ISLNK(right.st_mode):
+                reason = "linked destination"
+            elif os.path.samestat(left, right):
+                reason = "source and destination are the same file"
         if reason:
             yield f"{src}: {reason}"
             continue
@@ -603,9 +613,9 @@ def process_changes(
             _progress(f"  Applying [{idx}/{total}] {display} ...")
 
         source_path = Path(source_path_value)
-        parent = online_parent(source_path, checked)
-        if parent:
-            blocked.append(f"{source_path}: online-only parent folder {parent}")
+        problem = parent_problem(source_path, checked)
+        if problem:
+            blocked.append(f"{source_path}: {problem}")
             failure += 1
             continue
         _validate_source_path(source_path, allowed_source_roots)
@@ -708,6 +718,10 @@ def process_files(
             failure += 1
             continue
 
+        if entry.get("blocked_reason"):
+            blocked.append(f"{file_arg}: {entry['blocked_reason']}")
+            failure += 1
+            continue
         entry_rel = Path(entry["path"])
         source_base = Path(entry["source"])
         try:

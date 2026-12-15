@@ -1109,3 +1109,125 @@ def test_cli_diff_json_explains_blocked_paths_and_dry_apply_fails_visibly(cloud,
     output = capsys.readouterr()
     assert "1 success, 3 failed" in output.out and "Blocked 3" in output.err
     assert not target.exists()
+
+
+@pytest.mark.parametrize("action", ["overwrite", "rename"])
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_apply_never_writes_through_a_seeded_folder_link(tmp_path, monkeypatch, action, dry_run):
+    import _online_only
+
+    main, branch = tmp_path / "main", tmp_path / "branch"
+    source = main / "data" / "test.csv"
+    source.parent.mkdir(parents=True)
+    source.write_text("original")
+    entries = [{"source": str(source.parent), "path": "data", "entry_kind": "directory"}]
+    rows = sync_worktree_data.collect_changes(entries, branch)
+    report = tmp_path / "diff.json"
+    report.write_text(json.dumps({"changes": [row.to_dict() for row in rows]}))
+    inode = source.parent.stat().st_ino
+    with monkeypatch.context() as patch:
+        patch.setattr(_online_only, "file_flags", lambda info: _online_only.SF_DATALESS if info.st_ino == inode else 0)
+        assert sync_worktree_data.run_seed(entries, branch, seed_sync_mode="force-cow").symlinked == 1
+    assert (branch / "data").is_symlink()
+    monkeypatch.setattr(sync_worktree_data, "cow_copy_file", lambda *a, **kw: pytest.fail("unsafe copy"))
+    assert sync_worktree_data.process_files(entries, branch, ["data/test.csv"], action, "_copy",
+                                            dry_run=dry_run) == (0, 1)
+    assert sync_worktree_data.process_from_json(report, action, "_copy", destination_root=branch,
+                                               entries=entries, dry_run=dry_run) == (0, 1)
+    assert source.read_text() == "original" and not source.with_name("test_copy.csv").exists()
+
+
+def test_apply_rejects_same_inode_before_copy(tmp_path, monkeypatch):
+    source, target = tmp_path / "source", tmp_path / "target"
+    source.write_text("original")
+    target.hardlink_to(source)
+    monkeypatch.setattr(sync_worktree_data, "cow_copy_file", lambda *a, **kw: pytest.fail("unsafe copy"))
+    assert not sync_worktree_data.process_file(source, target, "overwrite", "")
+    assert not sync_worktree_data.process_file(source, tmp_path / "tar", "rename", "get", dry_run=True)
+
+
+def test_failed_copy_preserves_destination_and_removes_partial_output(tmp_path, monkeypatch):
+    source, target = tmp_path / "source", tmp_path / "target"
+    source.write_text("new")
+    target.write_text("original")
+
+    def fail_clone(cmd, **kwargs):
+        raise subprocess.CalledProcessError(1, cmd)
+
+    def fail_copy(src, dst):
+        Path(dst).write_text("partial")
+        raise OSError("copy failed")
+
+    monkeypatch.setattr(subprocess, "run", fail_clone)
+    monkeypatch.setattr(sync_worktree_data.shutil, "copy2", fail_copy)
+    assert not sync_worktree_data.process_file(source, target, "overwrite", "")
+    assert source.read_text() == "new" and target.read_text() == "original"
+    assert set(tmp_path.iterdir()) == {source, target}
+
+
+@pytest.mark.parametrize("relative", [True, False])
+def test_discovery_stops_at_a_cloud_ancestor_of_a_link_target(tmp_path, monkeypatch, relative):
+    import _online_only
+
+    main, target, cloud = tmp_path / "main", tmp_path / "branch", tmp_path / "cloud"
+    main.mkdir()
+    (cloud / "archived").mkdir(parents=True)
+    (tmp_path / "alias").symlink_to("cloud")
+    (main / "data").symlink_to("../alias/archived" if relative else cloud / "archived")
+    monkeypatch.setattr(worktree_data_discovery, "get_gitignored_paths", lambda _: [(Path("data"), True)])
+    inode = cloud.stat().st_ino
+    monkeypatch.setattr(_online_only, "file_flags", lambda info: _online_only.SF_DATALESS if info.st_ino == inode else 0)
+    for attr in ("stat", "lstat", "scandir", "readlink"):
+        original = getattr(os, attr)
+
+        def guard(path, *args, original=original, **kwargs):
+            if not isinstance(path, int):
+                assert "archived" not in Path(path).parts, path
+            return original(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, attr, guard)
+
+    entries = worktree_data_discovery.discover_managed_entries(main)
+    [entry] = entries
+    assert entry["entry_kind"] == "blocked"
+    assert sync_worktree_data.run_seed(entries, target).errors == 1
+    [row] = sync_worktree_data.collect_changes(entries, target)
+    assert row.status == "blocked" and "cloud" in row.reason
+    assert sync_worktree_data.process_files(entries, target, ["data/file"], "rename", "_copy") == (0, 1)
+
+
+def test_discovery_reports_link_cycles(tmp_path):
+    (tmp_path / "a").symlink_to("b")
+    (tmp_path / "b").symlink_to("a")
+    entries = worktree_data_discovery.discover_managed_entries(tmp_path)
+    assert len(entries) == 2 and all("cycle" in entry["blocked_reason"] for entry in entries)
+
+
+def test_saved_selection_cannot_escape_managed_source_through_dotdot(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    (tmp_path / "outside").write_text("outside")
+    changes = [{"source_path": str(root / ".." / "outside"), "target_path": str(tmp_path / "copy")}]
+    with pytest.raises(ValueError, match="outside managed roots"):
+        sync_worktree_data.process_changes(changes, "overwrite", "", allowed_source_roots=[root])
+    assert not (tmp_path / "copy").exists()
+
+
+def test_tracked_link_inside_cloud_folder_is_not_probed(tmp_path, monkeypatch):
+    import _online_only
+
+    cloud = tmp_path / "cloud"
+    cloud.mkdir()
+    (cloud / "link").symlink_to("../elsewhere")
+    inode = cloud.stat().st_ino
+    monkeypatch.setattr(_online_only, "file_flags", lambda info: _online_only.SF_DATALESS if info.st_ino == inode else 0)
+    monkeypatch.setattr(worktree_data_discovery, "_tracked_symlink_paths", lambda _: ["cloud/link"])
+    original = Path.lstat
+
+    def guard(path):
+        assert cloud not in path.parents
+        return original(path)
+
+    monkeypatch.setattr(Path, "lstat", guard)
+    [entry] = worktree_data_discovery.discover_managed_entries(tmp_path)
+    assert "online-only" in entry["blocked_reason"]
