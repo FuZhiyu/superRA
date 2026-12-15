@@ -347,6 +347,23 @@ class TestServerRoutes:
         assert "var STANDALONE_IMAGES =" not in html
         assert "window.STANDALONE = false" in html
 
+    def test_build_client_served_and_inlined_from_the_same_sources(self, client, tmp_path, monkeypatch):
+        before = plan_dashboard._asset_version()
+        response = client.get("/static/dashboard.js")
+        assert response.status_code == 200 and response.text.count("function reproLoadEstimates(") == 1
+        assert client.get("/static/dashboard-build.js").status_code == 404
+        assert client.get("/static/dashboard.js", headers={"If-None-Match": response.headers["etag"]}).status_code == 304
+        shutil.copytree(SCRIPTS_DIR / "templates", tmp_path / "templates")
+        monkeypatch.setattr(plan_dashboard, "_TEMPLATES_DIR", tmp_path / "templates")
+        with (tmp_path / "templates/dashboard-build.js").open("a") as handle:
+            handle.write("/* changed </script> */")
+        after = client.get("/static/dashboard.js", headers={"If-None-Match": response.headers["etag"]})
+        assert after.status_code == 200 and after.headers["etag"] != response.headers["etag"]
+        assert plan_dashboard._asset_version() != before
+        assert "changed </script>" in after.text
+        embedded = plan_dashboard._build_standalone_assets()["dashboard_js"]
+        assert r"changed <\/script>" in embedded and embedded.count("function reproLoadEstimates(") == 1
+
     def test_static_route_serves_vendored_render_libraries(self, client):
         """GET /static/{name} serves every vendored render-library asset the live
         page references — including nested-path assets (highlight.js's julia
@@ -2073,7 +2090,7 @@ class TestTemplateRendering:
 BASE_HTML = (
     (SCRIPTS_DIR / "templates" / "dashboard.css").read_text(encoding="utf-8")
     + (SCRIPTS_DIR / "templates" / "base.html").read_text(encoding="utf-8")
-    + (SCRIPTS_DIR / "templates" / "dashboard.js").read_text(encoding="utf-8")
+    + plan_dashboard._asset_bytes(SCRIPTS_DIR / "templates", "dashboard.js").decode()
 )
 
 
@@ -6420,6 +6437,40 @@ def _repro_client(plan_root):
 
 
 class TestReproRoutes:
+    @pytest.mark.skipif(not _NODE, reason="Node required")
+    @pytest.mark.parametrize("dep,member", [
+        ("data/*.csv", "a.csv"), ("data/a.csv", "a.csv"),
+        ("data/parts", "parts/a.txt"), ("data/archive/a.csv", "archive"),
+    ])
+    def test_resolved_lineage_live_and_offline(self, repro_plan, dep, member):
+        (repro_plan / "config.yaml").write_text(REPRO_CONFIG.replace("OUT: build", "OUT: data"))
+        (repro_plan / "02-panel/task.md").write_text(REPRO_PANEL.replace("panel.csv", "panel.txt"))
+        outputs = ["a.csv", "b.txt", ".hidden.csv", "parts/a.txt", "archive"]
+        writer, reader = REPRO_INGEST.split("  - name: check-ingest")
+        out = '\n'.join('      - "${OUT}/' + name + '"' for name in outputs)
+        (repro_plan / "01-ingest/task.md").write_text(
+            writer.replace('      - "${OUT}/crsp.csv"', out) + "  - name: check-ingest"
+            + reader.replace("${OUT}/crsp.csv", dep))
+        with _repro_client(repro_plan) as client:
+            graph = client.get("/api/repro/graph").json()
+        offline = TestReproExportSnapshot()._fragments(plan_dashboard.render_standalone_html(repro_plan))
+        assert graph == offline["/api/repro/graph"]
+        path = "${OUT}/" + member
+        assert graph["file_matches"][dep] == {path: dep in ("data/*.csv", "data/parts")}
+        definitions = _extract_js_defs(["REPRO_FILE_TYPES", "REPRO_TYPE_OF", "reproLeaf",
+                                       "reproFileType", "_reproFilesMemo", "reproFiles", "reproEdgeCarries"])
+        script = definitions + """
+var _reproData = {graph:JSON.parse(require('fs').readFileSync(0,'utf8'))};
+var edge = _reproData.graph.step_edges.find(e=>e.to==='check-ingest');
+var members = Object.values(reproFiles()).filter(f=>f.producers.includes('fetch-crsp') && f.logical!==edge.via);
+console.log(JSON.stringify([reproFiles()[edge.via].members,members.filter(f=>f.readers.includes(edge.to) || reproEdgeCarries(edge,f.logical))
+    .map(f=>[f.logical, f.readers, reproEdgeCarries(edge,f.logical)])]));
+"""
+        output = subprocess.check_output([_NODE, "-e", script], input=json.dumps(graph), text=True)
+        children, matched = json.loads(output)
+        assert children == ([path] if dep in ("data/*.csv", "data/parts") else [])
+        assert matched == [[path, ["check-ingest"], True]]
+
     def test_parallel_graph_and_status_build_once(self, repro_plan, monkeypatch):
         state = plan_dashboard._build_worktree_state("parallel", repro_plan)
         original = plan_dashboard.build_graph
@@ -6569,7 +6620,7 @@ class TestReproBuildRoutes:
         (code / "fetch.sh").write_text(
             '#!/bin/sh\nsleep "${SLOW:-0}"\nmkdir -p build\necho crsp > build/crsp.csv\n', encoding="utf-8")
         monkeypatch.setattr(plan_dashboard, "DOC_MODE", False)
-        monkeypatch.setattr(plan_dashboard, "_login_env", lambda root: dict(os.environ, PWD=str(root)))
+        monkeypatch.setattr(plan_dashboard.dashboard_jobs, "_login_env", lambda root: dict(os.environ, PWD=str(root)))
         monkeypatch.delenv("SLOW", raising=False)
         return repro_plan
 
@@ -6598,7 +6649,7 @@ class TestReproBuildRoutes:
 
     def test_refuses_what_is_not_a_same_origin_request_for_a_graph_target(self, plan, monkeypatch):
         spawned = []
-        monkeypatch.setattr(plan_dashboard, "_start_build_sync", lambda *a: spawned.append(a) or {})
+        monkeypatch.setattr(plan_dashboard.dashboard_jobs, "_start_build_sync", lambda *a: spawned.append(a) or {})
         with self._client(plan) as c:
             ok = {"target": "01-ingest"}
             assert c.post("/api/repro/build", content=json.dumps(ok),
@@ -6634,8 +6685,8 @@ class TestReproBuildRoutes:
         assert not plan_dashboard._is_trusted_authority("evil.example.com")
 
     def test_target_is_one_argv_element_after_the_separator(self):
-        assert plan_dashboard._build_args("02-panel", True, True) == ["--only", "--force", "--", "02-panel"]
-        assert plan_dashboard._build_args("01-ingest#fetch-crsp", False, False) == ["--", "01-ingest#fetch-crsp"]
+        assert plan_dashboard.dashboard_jobs._build_args("02-panel", True, True) == ["--only", "--force", "--", "02-panel"]
+        assert plan_dashboard.dashboard_jobs._build_args("01-ingest#fetch-crsp", False, False) == ["--", "01-ingest#fetch-crsp"]
 
     # --- Lifecycle --------------------------------------------------------
 
@@ -6668,28 +6719,32 @@ class TestReproBuildRoutes:
         assert job["detail"][1].split()[:2] == ["code/fetch.sh", "-"]
         assert "no step produces it" in job["detail"][1]
 
-    def test_build_summary_keeps_an_errors_lines_and_each_failed_or_blocked_block(self):
-        log = "Execution scope: 1 step(s): a\nError: 2 file(s) are gone:\n  x.csv  1 B\n  y.csv  2 B\nTry --only.\n"
-        assert plan_dashboard._build_summary(log) == (
-            "Error: 2 file(s) are gone:", ["  x.csv  1 B", "  y.csv  2 B", "Try --only."])
-        assert plan_dashboard._build_summary("✓ a  executed\n1 step(s): 1 executed\n") == ("1 step(s): 1 executed", [])
-        stopped = ("✓ clean  executed\n⊘ join  blocked\n  1 input(s) not on this machine:\n"
-                   "    Data/vendor.csv  2.4 MB  online-only here\n✗ report  failed\n  boom\n3 step(s): 1 executed, 1 blocked, 1 failed\n")
-        assert plan_dashboard._build_summary(stopped) == ("3 step(s): 1 executed, 1 blocked, 1 failed", [
-            "⊘ join  blocked", "  1 input(s) not on this machine:",
-            "    Data/vendor.csv  2.4 MB  online-only here", "✗ report  failed", "  boom"])
-        # The gate prints before any step runs: on a long build it is read from the log's opening lines.
-        gate = ["⊘ 1 step(s) cannot run here: 1 file(s) they read are not on this machine. Steps …",
-                "  Data/vendor.csv  2.4 MB  online-only here  (read by join)"]
-        long_log = ["Execution scope: 42 step(s): …", *gate, *(f"✓ s{i}  executed" for i in range(41)),
-                    "42 step(s): 41 executed, 1 blocked"]
-        assert plan_dashboard._build_summary("\n".join(long_log[-40:]), "\n".join(long_log[:40])) == (
-            "42 step(s): 41 executed, 1 blocked", gate)
-        short_log = "\n".join([*gate, "1 step(s): 1 blocked"])
-        assert plan_dashboard._build_summary(short_log, short_log) == ("1 step(s): 1 blocked", gate)
-        many = "".join(f"✗ s{i}  failed\n  boom\n" for i in range(10)) + "10 step(s): 10 failed\n"
-        detail = plan_dashboard._build_summary(many)[1]
-        assert len(detail) == plan_dashboard.BUILD_DETAIL_LINES + 1 and detail[-1] == "… 8 more line(s) in the log"
+    def test_failure_survives_log_replacement_and_rejects_an_old_result(self, plan):
+        jobs = plan_dashboard.dashboard_jobs
+        paths = jobs.runner_paths(plan.parent, plan)
+        (plan.parent / "code/fetch.sh").write_text("exit 42\n")
+        with self._client(plan) as c:
+            c.post("/api/repro/build", json={"target": "01-ingest"})
+            job = self._finish(c)["job"]
+            assert job["returncode"] == 1 and job["counts"] == {"failed": 1, "skipped": 1}
+            assert "fetch-crsp" in job["detail"][0]
+            (paths.logs_dir / jobs.BUILD_LOG_FILENAME).write_text("1 step(s): 1 executed\n")
+            after = c.get("/api/repro/build").json()["job"]
+            assert after["summary"] == job["summary"] and after["detail"] == job["detail"]
+            jobs._write_job(paths, dict(jobs._read_job(paths), id="next"))
+            assert "unavailable" in c.get("/api/repro/build").json()["job"]["summary"]
+
+    def test_job_diagnostics_are_bounded(self, tmp_path, monkeypatch):
+        import repro_run
+        jobs = plan_dashboard.dashboard_jobs
+        def fail(argv, *, build_result):
+            build_result.update(summary="error", detail=["x" * 5000] * 20)
+            raise SystemExit(1)
+        monkeypatch.setattr(repro_run, "main", fail)
+        assert jobs._run_job("id", tmp_path, []) == 1
+        detail = json.loads((tmp_path / jobs.RESULT_FILENAME).read_text())["detail"]
+        assert len(detail) == jobs.BUILD_DETAIL_LINES + 1
+        assert max(map(len, detail)) <= 1024 and "8 more" in detail[-1]
 
     def test_running_build_reads_running_refuses_a_second_and_stops(self, plan, monkeypatch):
         monkeypatch.setenv("SLOW", "30")
@@ -6708,6 +6763,7 @@ class TestReproBuildRoutes:
             state = self._finish(c)
             entry = {e["name"]: e for e in c.get("/api/repro/status").json()["steps"]}["fetch-crsp"]
         assert state["job"]["returncode"] != 0
+        assert state["job"]["interrupted"] is True
         assert entry["status"] == "failed"
         with self._client(plan) as c:
             assert c.post("/api/repro/build/stop", json={}).status_code == 409
@@ -6734,7 +6790,7 @@ class TestReproBuildRoutes:
         from _repro_state import ensure_state_dir, runner_paths
         paths = runner_paths(plan.parent)
         ensure_state_dir(paths)
-        plan_dashboard._write_job(paths, {"pid": os.getpid(), "target": "01-ingest", "started_at": 1.0})
+        plan_dashboard.dashboard_jobs._write_job(paths, {"pid": os.getpid(), "target": "01-ingest", "started_at": 1.0})
         with self._client(plan) as c:
             assert c.get("/api/repro/build").json()["job"]["alive"] is False
             assert c.post("/api/repro/build/stop", json={}).status_code == 409
@@ -6768,109 +6824,94 @@ class TestReproBuildRoutes:
         assert not (plan.parent / ".superra-repro").exists() and not (plan / ".repro").exists()
 
 
-    # --- Client estimate (node-backed) ------------------------------------
+    def test_estimates_reuse_the_completed_snapshot(self, plan, monkeypatch):
+        with self._client(plan) as c:
+            assert c.get("/api/repro/status").json()["steps"]
+            def unexpected(*args, **kwargs):
+                pytest.fail("menu re-scanned project")
+            monkeypatch.setattr(plan_dashboard, "compute_status", unexpected)
+            monkeypatch.setattr(plan_dashboard, "_repro_graph", unexpected)
+            url = "/api/repro/estimate?target=02-panel"
+            estimates = c.get(url).json()
+            assert estimates[""]["run"] == 2
+            assert estimates["only"]["run"] == 0
+            assert estimates["only"]["files"] == ["${OUT}/crsp.csv"]
+            assert estimates["force"]["run"] == 2
+            assert c.get("/api/repro/estimate?target=nope").status_code == 400
+            plan_dashboard._invalidate_repro_status(plan_dashboard._launch_wt_id)
+            assert c.get(url).json() == {}
 
     @pytest.mark.skipif(_NODE is None, reason="node not available")
     def test_menu_estimate_and_command_follow_the_selection(self):
-        defs = _extract_js_defs([
-            "REPRO_STATES", "REPRO_GLYPHS", "REPRO_CLOUD", "_reproBuild", "reproStatusIndex", "reproStateOf",
-            "reproChannels", "reproUnverifiedCause", "reproAbsentExternal", "reproWithin", "reproDuration", "reproShellWord", "reproBuildCommand", "reproBuildScope",
-            "reproBuildEstimate", "reproGatedFiles", "formatArtifactBytes",
-        ])
-        # a (stale) -> b (fresh, stale through a) and y (unverified, stale through a); c missing; x unverified.
-        # x and y read the online-only D/cloud.csv; nothing writes it.
-        # `unavailable` is the server's list of a step's inputs not on this machine, each with the steps that write it.
-        cloud = ("files:[{node:'D/cloud.csv',role:'dependency',outcome:'unknown',online_only:true,size:2048}],"
-                 "unavailable:[{node:'D/cloud.csv',why:'not on this machine',size:2048,producers:[]}]")
-        harness = (
-            "var _reproData={graph:{steps:[{name:'a',task:'t1'},{name:'b',task:'t2'},{name:'c',task:'t2/sub'},{name:'x',task:'t2'},{name:'y',task:'t2'}],"
-            "step_edges:[{from:'a',to:'b'},{from:'a',to:'y'}]},status:{steps:[{name:'a',status:'stale',duration:2},"
-            "{name:'b',status:'stale',local_status:'fresh',origin:'a',duration:1},{name:'c',status:'missing',duration:null},"
-            "{name:'x',status:'unverified',duration:3," + cloud + "},"
-            "{name:'y',status:'stale',local_status:'unverified',origin:'a',duration:4," + cloud + "}]}};"
-            "console.log(JSON.stringify({"
-            "scope:reproBuildScope(_reproData.graph,'t2',false).sort(), up:reproBuildScope(_reproData.graph,'t2#b',true).sort(),"
-            "only:reproBuildEstimate('t2#b','only'), chain:reproBuildEstimate('t2#b',''), task:reproBuildEstimate('t2',''),"
-            "force:reproBuildEstimate('t2','force'), forceB:reproBuildEstimate('t2#b','force'), forceX:reproBuildEstimate('t2#x','force'),"
-            "writtenFirst:reproGatedFiles([{name:'p'},{name:'c',unavailable:[{node:'o',why:'online-only here',producers:['p']}]}]),"
-            "cmd:reproBuildCommand('t2#b','only'), plain:reproBuildCommand('t2',''),"
-            # Last, since it rewrites a: its last run failed and it reads the online-only file.
-            "failedBelow:(function(){var a=_reproData.status.steps[0];a.status='failed';"
-            "a.unavailable=[{node:'D/cloud.csv',why:'not on this machine',size:2048,producers:[]}];return reproBuildEstimate('t2#b','force');})(),"
-            # A never-built producer blocked on absent data: its consumer's input is absent too.
-            "absentBelow:(function(){_reproData={graph:{steps:[{name:'p',task:'t'},{name:'c',task:'t'}],step_edges:[{from:'p',to:'c'}]},"
-            "status:{steps:[{name:'p',status:'missing',duration:null,unavailable:[{node:'D/ext.csv',why:'not on this machine',size:null,producers:[]}],files:[{node:'D/ext.csv',role:'dependency',outcome:'unknown'},"
-            "{node:'o/p.txt',role:'output',outcome:'absent'}]},{name:'c',status:'missing',duration:null,files:["
-            "{node:'o/p.txt',role:'dependency',outcome:'absent'},{node:'o/c.txt',role:'output',outcome:'absent'}],"
-            "unavailable:[{node:'o/p.txt',why:'missing',producers:['p']}]}]}};"
-            "return reproBuildEstimate('t','');})(),"
-            # --only selects A and C of A -> B -> C: A's failure reaches C only through B, which the build leaves out.
-            "onlyChain:(function(){_reproData={graph:{steps:[{name:'A',task:'t1'},{name:'B',task:'t2'},{name:'C',task:'t1'}],"
-            "step_edges:[{from:'A',to:'B'},{from:'B',to:'C'}]},status:{steps:[{name:'A',status:'failed',duration:1,"
-            + cloud + "},{name:'B',status:'fresh',duration:1},{name:'C',status:'stale',duration:5}]}};"
-            "return reproBuildEstimate('t1','only');})(),"
-            # A directory out: the consumer of parts/a.csv waits on the blocked producer.
-            "dirOut:(function(){_reproData={graph:{steps:[{name:'P',task:'t'},{name:'C',task:'t'}],"
-            "step_edges:[{from:'P',to:'C',via:'parts/a.csv'}]},status:{steps:[{name:'P',status:'missing',duration:null,unavailable:[{node:'D/vendor.csv',why:'not on this machine',size:null,producers:[]}],files:["
-            "{node:'D/vendor.csv',role:'dependency',outcome:'unknown'},{node:'parts',role:'output',outcome:'absent'}]},"
-            "{name:'C',status:'missing',duration:null,files:[{node:'parts/a.csv',role:'dependency',outcome:'absent'}],"
-            "unavailable:[{node:'parts/a.csv',why:'missing',producers:['P']}]}]}};"
-            "return reproBuildEstimate('t','');})(),"
-            # A fan-in: the blocked producer's output is online-only here, so the join cannot run either.
-            "fanIn:(function(){_reproData={graph:{steps:[{name:'A',task:'t'},{name:'B',task:'t'},{name:'J',task:'t'}],"
-            "step_edges:[{from:'A',to:'J',via:'o/a.txt'},{from:'B',to:'J',via:'o/b.txt'}]},status:{steps:["
-            "{name:'A',status:'stale',duration:2,files:[{node:'o/a.txt',role:'output',outcome:'matches'}]},"
-            "{name:'B',status:'stale',duration:1,unavailable:[{node:'D/cloud.csv',why:'not on this machine',size:2048,producers:[]}],files:[{node:'D/cloud.csv',role:'dependency',outcome:'unknown',online_only:true,size:2048},"
-            "{node:'o/b.txt',role:'output',outcome:'unknown',online_only:true}]},"
-            "{name:'J',status:'stale',duration:4,files:[{node:'o/a.txt',role:'dependency',outcome:'matches'},"
-            "{node:'o/b.txt',role:'dependency',outcome:'unknown',online_only:true}],"
-            "unavailable:[{node:'o/b.txt',why:'online-only here',producers:['B']}]}]}};"
-            "return reproBuildEstimate('t','');})(),"
-            # A glob reader: its own row for the literal wildcard reads absent, but the blocked producer's file is on disk.
-            "globSaved:(function(){_reproData={graph:{steps:[{name:'P',task:'t'},{name:'C',task:'t'}],"
-            "step_edges:[{from:'P',to:'C',via:'parts/*.csv'}]},status:{steps:[{name:'P',status:'missing',duration:null,unavailable:[{node:'D/vendor.csv',why:'not on this machine',size:null,producers:[]}],files:["
-            "{node:'D/vendor.csv',role:'dependency',outcome:'unknown'},{node:'parts/a.csv',role:'output',outcome:null}]},"
-            "{name:'C',status:'missing',duration:null,files:[{node:'parts/*.csv',role:'dependency',outcome:'absent'}]}]}};"
-            "return reproBuildEstimate('t','');})(),"
-            # Two producers behind one glob: the blocked one's file is gone, so the reader cannot run though the other can.
-            "globMixed:(function(){_reproData={graph:{steps:[{name:'P1',task:'t'},{name:'P2',task:'t'},{name:'C',task:'t'}],"
-            "step_edges:[{from:'P1',to:'C',via:'parts/*.csv'},{from:'P2',to:'C',via:'parts/*.csv'}]},status:{steps:["
-            "{name:'P1',status:'missing',duration:null,unavailable:[{node:'D/vendor.csv',why:'not on this machine',size:null,producers:[]}],files:[{node:'D/vendor.csv',role:'dependency',outcome:'unknown'},"
-            "{node:'parts/a.csv',role:'output',outcome:'absent'}]},"
-            "{name:'P2',status:'stale',duration:2,files:[{node:'parts/b.csv',role:'output',outcome:'matches'}]},"
-            "{name:'C',status:'stale',duration:4,files:[{node:'parts/*.csv',role:'dependency',outcome:'changed'}],"
-            "unavailable:[{node:'parts/a.csv',why:'missing',producers:['P1']}]}]}};"
-            "return reproBuildEstimate('t','');})(),"
-            "root:reproBuildCommand('.','force')}));"
-        )
-        proc = subprocess.run([_NODE, "-e", defs + "\n" + harness], capture_output=True, text=True, timeout=20)
-        assert proc.returncode == 0, proc.stderr
-        out = json.loads(proc.stdout.strip().splitlines()[-1])
-        assert out["scope"] == ["b", "c", "x", "y"] and out["up"] == ["a", "b"]
+        from _repro import Graph, Step
+        from build_plan import estimates
+        graph = Graph(steps=[Step("a", "t1"), Step("b", "t2"), Step("c", "t2/sub"),
+                             Step("x", "t2"), Step("y", "t2")],
+                      step_edges=[("a", "b", "file"), ("a", "y", "file")])
+        cloud = [dict(node="D/cloud.csv", why="online-only here", size=2048, producers=[])]
+        steps = [
+            dict(name="a", status="stale", duration=2, unavailable=[]),
+            dict(name="b", status="stale", local_status="fresh", origin="a", duration=1, unavailable=[]),
+            dict(name="c", status="missing", unavailable=[]),
+            dict(name="x", status="unverified", duration=3, unavailable=cloud),
+            dict(name="y", status="stale", local_status="unverified", origin="a", duration=4, unavailable=cloud)]
+        plans = [estimates(graph, steps, target) for target in ("t2#b", "t2", "t2#x")]
+        steps[0].update(status="failed", unavailable=cloud)
+        assert estimates(graph, steps, "t2#b")["force"]["run"] == 0
+        defs = _extract_js_defs(["reproDuration", "reproShellWord", "reproBuildCommand",
+                                 "reproBuildEstimate", "formatArtifactBytes"])
+        script = defs + """
+var [step,task,x]=JSON.parse(require('fs').readFileSync(0,'utf8'));
+console.log(JSON.stringify({
+  only:reproBuildEstimate(step.only), chain:reproBuildEstimate(step['']),
+  task:reproBuildEstimate(task['']), force:reproBuildEstimate(task.force),
+  forceX:reproBuildEstimate(x.force), forceB:reproBuildEstimate(step.force),
+  cmd:reproBuildCommand('t2#b','only'), plain:reproBuildCommand('t2',''), root:reproBuildCommand('.','force')
+}));
+"""
+        out = json.loads(subprocess.check_output([_NODE, "-e", script], input=json.dumps(plans), text=True))
         assert out["only"] == "Nothing stale"
         assert out["chain"] == "1 step would run · ~2.0s by last runs · 1 more if their inputs change"
         assert out["task"] == ("2 steps would run · ~2.0s by last runs · 1 never ran · 1 more if their inputs change"
                                " · 1 need online-only files if their inputs change · 1 online-only, not run")
-        # The runner's gate: forced x and y read D/cloud.csv, so they are blocked and the rest run.
         assert out["force"] == ("3 steps would run · ~3.0s by last runs · 1 never ran"
                                 " · 2 blocked: 1 file not on this machine (2.0 KiB): D/cloud.csv")
         assert out["forceX"] == "Would run nothing: 1 file not on this machine (2.0 KiB): D/cloud.csv"
-        # A blocked step whose last run failed skips the forced step below it.
-        assert out["failedBelow"] == "Would run nothing: 1 file not on this machine (2.0 KiB): D/cloud.csv"
-        assert out["absentBelow"] == "Would run nothing: 1 file not on this machine: D/ext.csv"
-        assert out["dirOut"] == "Would run nothing: 1 file not on this machine: D/vendor.csv"
-        assert out["globSaved"] == "1 step would run · 1 never ran · 1 blocked: 1 file not on this machine: D/vendor.csv"
-        assert out["globMixed"] == ("1 step would run · ~2.0s by last runs"
-                                    " · 2 blocked: 1 file not on this machine: D/vendor.csv")
-        assert out["fanIn"] == ("1 step would run · ~2.0s by last runs"
-                                " · 2 blocked: 1 file not on this machine (2.0 KiB): D/cloud.csv")
-        assert out["onlyChain"] == ("1 step would run · ~5.0s by last runs"
-                                    " · 1 blocked: 1 file not on this machine (2.0 KiB): D/cloud.csv")
         assert out["forceB"] == "2 steps would run · ~3.0s by last runs"
-        assert out["writtenFirst"] == []
         assert out["cmd"] == "superra repro build 't2#b' --only"
         assert out["plain"] == "superra repro build t2"
         assert out["root"] == "superra repro build . --force"
+
+    @pytest.mark.parametrize("dep,output", [("parts/a.csv","parts"), ("parts/*.csv","parts/a.csv"),
+                                            ("parts/a.csv","parts/a.csv")])
+    def test_blocked_producer_with_and_without_saved_files(self, dep, output):
+        from _repro import Graph, Step, Out, PathRef
+        from build_plan import estimates
+        graph = Graph(steps=[Step("P", "t", outs=[Out(PathRef(output, output))]),
+                             Step("B", "t", outs=[Out(PathRef("parts/b.csv", "parts/b.csv"))]),
+                             Step("C", "t")], step_edges=[("P","C",dep), ("B","C",dep)])
+        steps = [dict(name="P", status="missing", unavailable=[dict(node="ext", why="offline", producers=[])]),
+                 dict(name="B", status="stale", duration=2, unavailable=[]),
+                 dict(name="C", status="missing", unavailable=[])]
+        assert estimates(graph, steps, "t")[""]["run"] == 2  # saved input remains
+        for why in ("missing", "online-only here"):
+            steps[-1]["unavailable"] = [dict(node=output, why=why, producers=["P"])]
+            plan = estimates(graph, steps, "t")[""]
+            assert (plan["run"], plan["blocked"], plan["files"]) == (1, 2, ["ext"])
+        steps[0]["unavailable"] = []
+        assert estimates(graph, steps, "t")[""]["run"] == 3
+
+    def test_only_does_not_skip_through_an_unselected_step(self):
+        from _repro import Graph, Step
+        from build_plan import estimates
+        graph = Graph(steps=[Step("A", "t"), Step("B", "other"), Step("C", "t")],
+                      step_edges=[("A","B","a"), ("B","C","b")])
+        steps = [dict(name="A", status="failed", unavailable=[dict(node="ext", why="offline", producers=[])]),
+                 dict(name="B", status="fresh", unavailable=[]),
+                 dict(name="C", status="stale", unavailable=[])]
+        plans = estimates(graph, steps, "t")
+        assert plans["only"]["run"] == 1 and plans[""]["run"] == 0
+
 
 class TestReproExportSnapshot:
     def _fragments(self, html):
@@ -6975,7 +7016,7 @@ def _run_repro_render_node(harness_body):
         "_reproBuild", "reproActionsOn", "reproExplainable", "reproStepTarget", "reproTaskTarget",
         "reproIsRunning", "reproNodeMeta", "reproChipHTML", "reproBuildStatusHTML",
         "REPRO_FILE_TYPES", "REPRO_TYPE_OF", "reproLeaf", "reproFileType", "reproFileTypeTag",
-        "_reproFilesMemo", "reproGlobRe", "reproFiles", "reproEdgeCarries", "_reproHiddenTypes", "reproEdgeTypes", "reproTypeFilter", "reproTypeMenuHTML", "reproStepCode",
+        "_reproFilesMemo", "reproFiles", "reproEdgeCarries", "_reproHiddenTypes", "reproEdgeTypes", "reproTypeFilter", "reproTypeMenuHTML", "reproStepCode",
         "escapeHtml", "escapeAttr",
     ])
     # drawReproView writes into a container and rebinds handlers; the harness

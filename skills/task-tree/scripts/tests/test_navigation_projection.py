@@ -141,7 +141,7 @@ FILTER_DEFS = ['reproWithin', 'reproTasks', 'reproLineageKey', 'reproLineage', '
     'normalizeLineageFilter', 'workspaceFilterCount', 'workspaceFiltersForHash', 'workspaceLineage', 'workspaceStepIndex',
     'lineageAnchorLabel', 'workspaceTaskTitle', 'workspaceScopeAdd', 'workspaceTaskIndex', 'workspaceTasks', 'workspaceStepMatches',
     'workspaceTaskMatches', 'workspaceVisibility', 'workspaceFacetCounts', 'workspaceResultCount', 'workspaceGraph',
-    'REPRO_FILE_TYPES', 'REPRO_TYPE_OF', 'reproLeaf', 'reproFileType', '_reproFilesMemo', 'reproGlobRe', 'reproFiles', 'reproEdgeCarries',
+    'REPRO_FILE_TYPES', 'REPRO_TYPE_OF', 'reproLeaf', 'reproFileType', '_reproFilesMemo', 'reproFiles', 'reproEdgeCarries',
     'LINEAGE_DIRECTIONS', 'lineageAnchorLead', 'reproFileTypeTag']
 
 # Statuses and reported step states over the LINEAGE graph. `fit` and `report`
@@ -234,6 +234,7 @@ assert.deepEqual(_workspaceFilters.lineage,[],'a file the graph no longer has is
 def test_a_folder_reader_reads_the_declared_files_inside_it():
     filter_run("""
 steps.find(s=>s.name==='raw').outs=[{path:{logical:'figs/a.pdf'}}];steps.find(s=>s.name==='tidy').outs=[{path:{logical:'figs/b.pdf'}}];
+graph.file_matches={figs:{'figs/a.pdf':true,'figs/b.pdf':true}};
 edges.push({from:'raw',to:'report',via:'figs'},{from:'tidy',to:'report',via:'figs'});
 _reproData={graph,status:{steps:stepStatus}};
 var files=reproFiles();
@@ -252,6 +253,7 @@ assert.deepEqual(sorted(workspaceLineage().steps),['raw','report','tidy']);
 def test_a_glob_reader_reads_the_declared_files_it_matches():
     filter_run("""
 steps.find(s=>s.name==='raw').outs=[{path:{logical:'figs/a.pdf'}}];steps.find(s=>s.name==='tidy').outs=[{path:{logical:'figs/b.png'}},{path:{logical:'figs/.c.pdf'}}];
+graph.file_matches={'figs/*.pdf':{'figs/a.pdf':true}};
 edges.push({from:'raw',to:'report',via:'figs/*.pdf'});
 _reproData={graph,status:{steps:stepStatus}};
 var files=reproFiles();

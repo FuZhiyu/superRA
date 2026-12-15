@@ -1806,50 +1806,34 @@ function reproFileType(path){
   var leaf=reproLeaf(path),dot=leaf.lastIndexOf('.');
   return dot<0?'folder':REPRO_TYPE_OF[leaf.slice(dot+1).toLowerCase()]||'other';
 }
-/* A glob dep's matcher, as `_repro.glob_regex`: `*` within a segment, `**` across
-   segments, no wildcard matching a leading dot. */
-function reproGlobRe(pattern){
-  var segs=pattern.split('/');
-  return new RegExp('^'+segs.map(function(seg,i){
-    var last=i===segs.length-1;
-    if(seg==='**')return last?'(?:(?!\\.)[^/]+/)*(?!\\.)[^/]+':'(?:(?!\\.)[^/]+/)*';
-    var s=/^[*?[]/.test(seg)?'(?!\\.)':'';
-    for(var j=0;j<seg.length;j++){
-      var c=seg[j],e=-1;
-      if(c==='['){var k=j+1+(seg[j+1]==='!'?1:0);k+=seg[k]===']'?1:0;e=seg.indexOf(']',k);}
-      if(c==='*')s+='[^/]*';else if(c==='?')s+='[^/]';
-      else if(e>0){var inner=seg.slice(j+1,e),neg=inner[0]==='!';s+='['+(neg?'^':'')+inner.slice(neg?1:0).replace(/[\\\[\]]/g,'\\$&')+']';j=e;}
-      else s+=c.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
-    }
-    return s+(last?'':'/');
-  }).join('')+'$');
-}
-/* Every declared file by logical path: its type, the steps that write it, and
-   the steps that read it. A folder or glob a step reads takes the declared
-   outputs inside it or matching it as `members`: their writers write the
-   folder, and the folder's readers read them. Null before the graph loads. */
+/* File keys retain declaration spelling. The graph matches resolved aliases,
+   directories and globs to the individual outputs that supply them. */
 var _reproFilesMemo=null;
 function reproFiles(){
   if(!_reproData)return null;
   if(_reproFilesMemo&&_reproFilesMemo.data===_reproData)return _reproFilesMemo.files;
   var files=Object.create(null);
-  function file(ref){var k=ref.logical;return files[k]||(files[k]={logical:k,resolved:ref.resolved||k,type:reproFileType(k),producers:[],readers:[],members:[]});}
+  function file(ref){var k=ref.logical;return files[k]||(files[k]={logical:k,resolved:ref.resolved||k,type:reproFileType(k),producers:[],readers:[],matches:[],members:[]});}
   function add(list,name){if(list.indexOf(name)<0)list.push(name);}
-  var outs=new Set();
   (_reproData.graph.steps||[]).forEach(function(s){
-    (s.outs||[]).forEach(function(o){add(file(o.path).producers,s.name);outs.add(o.path.logical);});
+    (s.outs||[]).forEach(function(o){add(file(o.path).producers,s.name);});
     (s.deps||[]).forEach(function(d){add(file(d).readers,s.name);});
   });
-  (_reproData.graph.step_edges||[]).forEach(function(e){var f=file({logical:e.via});add(f.producers,e.from);add(f.readers,e.to);});
-  function member(folder,p){folder.members.push(p);folder.readers.forEach(function(r){add(files[p].readers,r);});files[p].producers.forEach(function(w){add(folder.producers,w);});}
-  var globs=Object.keys(files).filter(function(k){return /[*?[]/.test(k)&&files[k].readers.length;}).map(function(k){return [files[k],reproGlobRe(k)];});
-  outs.forEach(function(p){
-    for(var d=p,i;(i=d.lastIndexOf('/'))>0;){
-      d=d.slice(0,i);var folder=files[d];if(folder&&folder.readers.length)member(folder,p);
+  var matches=_reproData.graph.file_matches||{};
+  (_reproData.graph.step_edges||[]).forEach(function(e){
+    var dep=file({logical:e.via});
+    add(dep.producers,e.from);
+    add(dep.readers,e.to);
+    if(!Object.hasOwn(matches,e.via))return;
+    var outputs=matches[e.via];
+    if(!dep.matches.length){
+      dep.matches=Object.keys(outputs).sort();
+      dep.members=dep.matches.filter(function(path){return outputs[path];});
     }
-    globs.forEach(function(g){if(g[1].test(p))member(g[0],p);});
+    dep.matches.forEach(function(path){
+      if(files[path].producers.includes(e.from))add(files[path].readers,e.to);
+    });
   });
-  Object.keys(files).forEach(function(k){files[k].members.sort();});
   var resolved = new Map();
   Object.values(files).forEach(function(f) {
     var path = f.resolved;
@@ -1863,7 +1847,7 @@ function reproFiles(){
 function reproEdgeCarries(e,path){
   if(e.via===path)return true;
   var files=reproFiles(),declaration=files[e.via],f=files[path];
-  return !!(f&&declaration&&declaration.members.includes(path)&&f.producers.includes(e.from));
+  return !!(f&&declaration&&declaration.matches.includes(path)&&f.producers.includes(e.from));
 }
 function reproFileTypeTag(type, state, cls, online) {
   var def = REPRO_FILE_TYPES[REPRO_TYPE_RANK[type]];
@@ -3088,7 +3072,7 @@ function reproEdgeFilesHTML(evidence){
   evidence.forEach(function(r){
     if(r.kind==='logical'){logical+='<li>'+escapeHtml('Logical prerequisite · '+r.declaration)+'</li>';return;}
     var f=files[r.via];if(!f)return;
-    var carried=f.members.filter(function(p){return files[p].producers.indexOf(r.from)>=0;});
+    var carried=f.matches.filter(function(p){return files[p].producers.indexOf(r.from)>=0;});
     (carried.length?carried:[r.via]).forEach(function(p){if(!seen[p]){seen[p]=true;list.push(files[p]);}});
   });
   list.sort(function(a,b){return REPRO_TYPE_RANK[a.type]-REPRO_TYPE_RANK[b.type]||a.logical.localeCompare(b.logical);});
@@ -3146,7 +3130,7 @@ function reproDrawConnections(owner){
         var path = record.via;
         if (!path || connected.has(path)) return;
         connected.add(path);
-        if (files[path]) files[path].members.forEach(function(member) { connected.add(member); });
+        if (files[path]) files[path].matches.forEach(function(member) { connected.add(member); });
       });
     });
     var rest = list.filter(function(path) { return !connected.has(path); });
@@ -4319,7 +4303,7 @@ function renderReproDetail(name) {
   if(focused&&!reproFiles()[focused])focused='';
   if(focused){
     var focusFile=reproFiles()[focused];
-    var relatedFile=function(path){return path===focused||focusFile.members.includes(path)||reproFiles()[path].members.includes(focused);};
+    var relatedFile=function(path){return path===focused||focusFile.matches.includes(path)||reproFiles()[path].matches.includes(focused);};
     function priority(a,b){return Number(relatedFile(b.path.logical))-Number(relatedFile(a.path.logical));}
     inputs.sort(priority);outs.sort(priority);
   }
@@ -4354,258 +4338,6 @@ async function reproCopyCommand(button) {
   var message=document.querySelector('#repro-detail .repro-copy-status');
   try{await navigator.clipboard.writeText(step.cmd||step.cmd_logical||'');button.textContent='Copied';if(message)message.textContent='Command copied.';}
   catch(e){if(message)message.textContent='Could not copy. Select the command text to copy it.';}
-}
-
-/* ── Graph actions: the Build menu, card timings, and the explain hover card ──
-   A card's Build menu runs `superra repro build` through POST /api/repro/build
-   and polls GET /api/repro/build while it runs. The menu's estimate and the card
-   timings read the payloads already loaded; the hover card fetches
-   /api/repro/explain once per target until the next refresh. */
-var _reproBuild = { running: false, job: null, steps: {}, wt: null, error: '', seen: false };
-var _reproBuildTimer = null, _reproExplainCache = {}, _reproExplainTimer = null, _reproExplainPinned = false;
-var REPRO_BUILD_POLL_MS = 1500, REPRO_EXPLAIN_DELAY_MS = 350, REPRO_BUILD_RECENT_S = 900;
-
-function reproActionsOn() { return !!window.REPRO_ACTIONS && !window.STANDALONE; }
-function reproExplainable(state) { return reproActionsOn() && ['stale', 'missing', 'failed', 'unverified'].indexOf(state) >= 0; }
-function reproStepTarget(step) { return (step.task || '.') + '#' + step.name; }
-function reproTaskTarget(path) { return path || '.'; }
-function reproShellWord(word) { return /^[A-Za-z0-9_.\/-]+$/.test(word) ? word : "'" + word.replace(/'/g, "'\\''") + "'"; }
-function reproBuildCommand(target, mode) {
-  return 'superra repro build ' + reproShellWord(target) + (mode === 'only' ? ' --only' : mode === 'force' ? ' --force' : '');
-}
-function reproIsRunning(name, entry) { return !!_reproBuild.steps[name] || !!(entry && entry.running); }
-function reproNodeMeta(name, entry) {
-  if (reproIsRunning(name, entry)) {
-    var started = (_reproBuild.steps[name] || {}).started_at || (entry && entry.started_at);
-    return ' · building' + (started ? ' ' + reproDuration(Math.max(0, Math.round(Date.now() / 1000 - started))) : '');
-  }
-  return entry && entry.duration != null ? ' · ' + reproDuration(entry.duration) : '';
-}
-function reproChipHTML(target, label, cls, name, style) {
-  if (!reproActionsOn()) return '';
-  var job = _reproBuild.job, building = _reproBuild.running && job && job.alive && job.target === target;
-  return '<button type="button" class="rp-build-chip' + (cls ? ' ' + cls : '') + (building ? ' is-building' : '') + '" data-rp-action="build-menu" data-value="' + escapeAttr(target)
-    + '" data-label="' + escapeAttr(label) + '" aria-haspopup="menu" aria-expanded="false" aria-label="Build options for ' + escapeAttr(name) + '" title="Build options"'
-    + (style ? ' style="' + style + '"' : '') + '>' + escapeHtml(building && !cls ? 'Building…' : label) + '</button>';
-}
-
-/* The steps a build of *target* selects: a task with its descendants, or one
-   step; with producers, also every transitive file producer. */
-function reproBuildScope(graph, target, producers) {
-  var steps = graph.steps || [], names = new Set(), hash = target.indexOf('#');
-  if (hash >= 0) steps.forEach(function(s) { if ((s.task || '.') === target.slice(0, hash) && s.name === target.slice(hash + 1)) names.add(s.name); });
-  else steps.forEach(function(s) { if (reproWithin(s.task, target === '.' ? '' : target)) names.add(s.name); });
-  if (producers) {
-    var from = {};
-    (graph.step_edges || []).forEach(function(e) { (from[e.to] || (from[e.to] = [])).push(e.from); });
-    var queue = Array.from(names);
-    while (queue.length) (from[queue.pop()] || []).forEach(function(p) { if (!names.has(p)) { names.add(p); queue.push(p); } });
-  }
-  return Array.from(names);
-}
-/* What the build would run, costed from each step's last recorded run: the
-   steps whose own state is stale, missing, or failed, plus the forced targets.
-   A step stale only through upstream reruns if its inputs change; an
-   `unverified` one then needs its online-only files, and otherwise never runs.
-   Mirrors the runner's download gate: a step that will run and reads a file
-   not on this machine that no running step writes first is blocked; the rest run. */
-function reproBuildEstimate(target, mode) {
-  var statuses = reproStatusIndex(_reproData), targets = new Set(reproBuildScope(_reproData.graph, target, false));
-  var scope = new Set(reproBuildScope(_reproData.graph, target, mode !== 'only'));
-  var run = [], maybe = 0, needs = 0, online = 0, total = 0, unknown = 0;
-  scope.forEach(function(name) {
-    var entry = statuses[name], ch = reproChannels(entry), upstream = entry && entry.origin && scope.has(entry.origin);
-    if ((mode === 'force' && targets.has(name)) || ['stale', 'missing', 'failed'].indexOf(ch.own) >= 0) run.push(entry);
-    else if (ch.own === 'unverified') { if (upstream) needs++; else online++; }
-    else if (upstream) maybe++;
-  });
-  /* Which steps are blocked is the server's answer. Each step's `unavailable` lists its inputs not on
-     this machine with the steps that write them, by the runner's own check; a step that runs is blocked
-     when one of those inputs has no producer that runs. */
-  var blockedNames = {}, running = {}, blocked = '';
-  run.forEach(function(entry) { if (entry) running[entry.name] = true; });
-  for (var grew = true; grew;) {
-    grew = false;
-    run.forEach(function(entry) {
-      if (!entry || blockedNames[entry.name]) return;
-      if ((entry.unavailable || []).some(function(input) {
-        return !(input.producers || []).some(function(p) { return running[p] && !blockedNames[p]; });
-      })) blockedNames[entry.name] = grew = true;
-    });
-  }
-  var all = Object.keys(blockedNames).length;
-  if (all) {
-    var gate = reproGatedFiles(run), sized = gate.filter(function(f) { return f.size != null; }), bytes = 0;
-    sized.forEach(function(f) { bytes += f.size; });
-    /* A blocked step whose last run failed skips every step below it in the build. */
-    var below = {}, queue = run.filter(function(entry) { return entry && blockedNames[entry.name] && reproChannels(entry).own === 'failed'; }).map(function(entry) { return entry.name; });
-    while (queue.length) {
-      var at = queue.pop();
-      (_reproData.graph.step_edges || []).forEach(function(e) { if (e.from === at && scope.has(e.to) && !below[e.to]) { below[e.to] = true; queue.push(e.to); } });
-    }
-    run = run.filter(function(entry) { return !(entry && (blockedNames[entry.name] || below[entry.name])); });
-    blocked = (run.length ? ' · ' + all + ' blocked: ' : 'Would run nothing: ')
-      + gate.length + ' file' + (gate.length === 1 ? '' : 's') + ' not on this machine'
-      + (sized.length ? ' (' + formatArtifactBytes(bytes) + ')' : '') + ': '
-      + gate.slice(0, 3).map(function(f) { return f.node; }).join(', ') + (gate.length > 3 ? ', +' + (gate.length - 3) + ' more' : '');
-    if (!run.length) return blocked;
-  }
-  var tail = (maybe ? ' · ' + maybe + ' more if their inputs change' : '')
-    + (needs ? ' · ' + needs + ' need online-only files if their inputs change' : '')
-    + (online ? ' · ' + online + ' online-only, not run' : '') + blocked;
-  if (!run.length) return 'Nothing stale' + tail;
-  run.forEach(function(entry) { if (entry && entry.duration != null) total += entry.duration; else unknown++; });
-  return run.length + ' step' + (run.length === 1 ? '' : 's') + ' would run'
-    + (run.length > unknown ? ' · ~' + reproDuration(total) + ' by last runs' : '')
-    + (unknown ? ' · ' + unknown + ' never ran' : '') + tail;
-}
-/* The files the runner's gate lists: the inputs not on this machine that no step in *run* writes,
-   read from each step's `unavailable`. */
-function reproGatedFiles(run) {
-  var running = {}, gated = {};
-  run.forEach(function(entry) { if (entry) running[entry.name] = true; });
-  run.forEach(function(entry) {
-    (entry && entry.unavailable || []).forEach(function(input) {
-      if (!(input.producers || []).some(function(p) { return running[p]; })) gated[input.node] = input;
-    });
-  });
-  return Object.keys(gated).sort().map(function(node) { return gated[node]; });
-}
-
-/* Place a floating panel in the graph stage, or the viewport when *stage* is
-   null, below its anchor, or above when it would overflow, kept inside. */
-function reproPlaceFloat(panel, anchor, stage) {
-  var a = anchor.getBoundingClientRect(), s = stage ? stage.getBoundingClientRect() : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
-  panel.style.maxHeight=Math.max(0,s.height-16)+'px';
-  var left = Math.min(Math.max(8, a.left - s.left), Math.max(8, s.width - panel.offsetWidth - 8));
-  var top = a.bottom - s.top + 5;
-  if (top + panel.offsetHeight > s.height - 8 && a.top - s.top - panel.offsetHeight - 5 >= 8) top = a.top - s.top - panel.offsetHeight - 5;
-  panel.style.left = left + 'px';
-  panel.style.top = Math.max(8, Math.min(top,s.height-panel.offsetHeight-8)) + 'px';
-}
-function reproCloseFloats(focusChip) {
-  reproCloseBuildMenu(focusChip);
-  reproCloseExplain(true);
-}
-
-function reproOpenBuildMenu(chip) {
-  var open = document.getElementById('rp-build-menu');
-  if (open && open.dataset.target === chip.dataset.value) { reproCloseBuildMenu(true); return; }
-  reproCloseFloats(false);
-  var stage = chip.closest('#view-reproduction') && chip.closest('#view-reproduction').querySelector('.repro-stage');
-  if (!_reproData) return;
-  var target = chip.dataset.value, hash = target.indexOf('#'), busy = _reproBuild.running;
-  var title = hash >= 0 ? target.slice(hash + 1) : reproTaskTitle(target === '.' ? '' : target);
-  var noun = hash >= 0 ? 'step' : 'task';
-  var items = [['', 'Build with producers'], ['only', 'Build only this ' + noun], ['force', 'Force rebuild this ' + noun]];
-  var menu = document.createElement('div');
-  menu.id = 'rp-build-menu';
-  menu.className = 'rp-menu-body rp-float' + (stage ? '' : ' rp-float-fixed');
-  menu.setAttribute('role', 'menu');
-  menu.setAttribute('aria-label', 'Build ' + title);
-  menu.dataset.target = target;
-  menu.innerHTML = '<p class="rp-float-head">' + escapeHtml(title) + '</p>' + items.map(function(item) {
-    return (item[0] === 'force' ? '<hr>' : '') + '<button type="button" class="hc-btn rp-build-item" role="menuitem" data-rp-action="build" data-value="' + escapeAttr(target)
-      + '" data-mode="' + item[0] + '"' + (busy ? ' disabled' : '') + '><span class="rp-build-label">' + item[1] + '</span><code>' + escapeHtml(reproBuildCommand(target, item[0]))
-      + '</code><span class="rp-build-est">' + escapeHtml(reproBuildEstimate(target, item[0])) + '</span></button>';
-  }).join('') + (busy ? '<p class="repro-hint">A build is running in this worktree.</p>' : '');
-  menu.onkeydown = function(e) {
-    var items = Array.from(menu.querySelectorAll('button:not([disabled])')), at = items.indexOf(document.activeElement);
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (items.length) items[(at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus(); }
-    else if (e.key === 'Escape' && !stage) { e.stopPropagation(); reproCloseBuildMenu(true); }
-  };
-  /* Outside the graph (the reader's Freshness section) the menu floats over the page. */
-  if (stage) stage.appendChild(menu); else { menu.onclick = onReproClick; document.body.appendChild(menu); }
-  chip.setAttribute('aria-expanded', 'true');
-  reproPlaceFloat(menu, chip, stage);
-  var first = menu.querySelector('button:not([disabled])');
-  if (first) first.focus({ preventScroll: true });
-}
-function reproCloseBuildMenu(focusChip) {
-  var menu = document.getElementById('rp-build-menu');
-  if (!menu) return;
-  var chip = Array.from(document.querySelectorAll('.rp-build-chip[aria-expanded="true"]'));
-  menu.remove();
-  chip.forEach(function(c) { c.setAttribute('aria-expanded', 'false'); if (focusChip) c.focus({ preventScroll: true }); });
-}
-
-async function reproBuildRequest(url, body) {
-  var response = await fetch(wtUrl(url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  var payload = await response.json().catch(function() { return {}; });
-  if (!response.ok) throw new Error(payload.detail || ('refused (' + response.status + ')'));
-  return payload;
-}
-async function reproStartBuild(target, mode) {
-  reproCloseBuildMenu(false);
-  _reproBuild.error = '';
-  try {
-    var job = await reproBuildRequest('/api/repro/build', { target: target, only: mode === 'only', force: mode === 'force' });
-    _reproBuild.job = Object.assign({ alive: true }, job);
-    _reproBuild.running = true;
-    _reproBuild.seen = true;
-  } catch (e) { _reproBuild.error = 'Build not started: ' + e.message; }
-  reproPaintBuild();
-  if (_reproBuild.running) reproPollBuild();
-}
-async function reproStopBuild() {
-  try { await reproBuildRequest('/api/repro/build/stop', {}); }
-  catch (e) { _reproBuild.error = 'Could not stop the build: ' + e.message; reproPaintBuild(); }
-  reproPollBuild();
-}
-async function reproPollBuild() {
-  clearTimeout(_reproBuildTimer);
-  _reproBuildTimer = null;
-  if (!reproActionsOn()) return;
-  var wt = ACTIVE_WT, was = _reproBuild.wt === wt && _reproBuild.running, state;
-  try {
-    var response = await fetch(wtUrl('/api/repro/build'));
-    if (!response.ok) return;
-    state = await response.json();
-  } catch (e) { return; }
-  if (wt !== ACTIVE_WT) return;
-  _reproBuild.running = state.running;
-  _reproBuild.job = state.job;
-  _reproBuild.wt = wt;
-  _reproBuild.steps = {};
-  (state.steps || []).forEach(function(s) { _reproBuild.steps[s.name] = s; });
-  if (state.running) { _reproBuild.seen = true; _reproBuildTimer = setTimeout(reproPollBuild, REPRO_BUILD_POLL_MS); }
-  if (was && !state.running) onReproUpdated();
-  else reproPaintBuild();
-}
-
-function reproBuildStatusHTML() {
-  var build = _reproBuild, job = build.job;
-  if (build.wt !== ACTIVE_WT && !build.error) return '';
-  if (build.error) return '<span class="rp-build-error">' + escapeHtml(build.error) + '</span>';
-  if (build.running) {
-    var count = Object.keys(build.steps).length;
-    return '<span class="rp-build-live">▶ Building ' + (job && job.alive ? '<code>' + escapeHtml(job.command) + '</code>' : 'from outside the dashboard')
-      + (count ? ' · ' + count + ' running' : '') + '</span>' + (job && job.alive ? reproButton('Stop', 'build-stop') : '');
-  }
-  var recent = job && job.ended_at && (build.seen || Date.now() / 1000 - job.ended_at < REPRO_BUILD_RECENT_S);
-  if (!recent || !job.summary) return '';
-  return '<span class="rp-build-done' + (job.returncode ? ' is-failed' : '') + '">Last build: ' + escapeHtml(job.summary) + '</span>'
-    + (job.detail && job.detail.length ? '<pre class="rp-build-detail">' + escapeHtml(job.detail.join('\n')) + '</pre>' : '')
-    + (job.log_tail ? '<details class="rp-menu rp-build-log" data-rp-menu="build-log"><summary>Log</summary><div class="rp-menu-body"><p><code>' + escapeHtml(job.command)
-      + '</code></p><pre class="repro-log">' + escapeHtml(job.log_tail) + '</pre></div></details>' : '');
-}
-/* Repaint build state in place, so polling never re-lays out the graph. */
-function reproPaintBuild() {
-  var container = document.getElementById('view-reproduction');
-  if (!container || !_reproData) return;
-  var statuses = reproStatusIndex(_reproData), job = _reproBuild.job;
-  container.querySelectorAll('.repro-node[data-step]').forEach(function(node) {
-    var name = node.dataset.step, entry = statuses[name], state = node.querySelector('.repro-node-label');
-    node.classList.toggle('is-running', reproIsRunning(name, entry));
-    if (state) state.textContent = state.dataset.base + reproNodeMeta(name, entry);
-  });
-  document.querySelectorAll('.rp-build-chip').forEach(function(chip) {
-    var building = _reproBuild.running && job && job.alive && job.target === chip.dataset.value;
-    chip.classList.toggle('is-building', building);
-    if (!chip.classList.contains('rp-build-chip-step')) chip.textContent = building ? 'Building…' : chip.dataset.label;
-  });
-  var host = container.querySelector('#repro-build-status'), html = reproBuildStatusHTML();
-  if (host && host.dataset.html !== html) { host.innerHTML = html; host.dataset.html = html; }
 }
 
 /* ── The explain hover card ── */
