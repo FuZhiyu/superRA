@@ -6479,8 +6479,13 @@ async function expandNavNode(node) {
   children.style.display = '';
   var row = node.querySelector(':scope > .task-row');
   if (row) row.setAttribute('aria-expanded', 'true');
+  await loadNavChildren(node);
+}
+
+async function loadNavChildren(node) {
   if (node.dataset.needsLoad === 'true') {
     if (!node._loading) {
+      var children = node.querySelector(':scope > .task-children');
       node._loading = loadNavFragment(children, '/nav/' + node.dataset.path).then(function(ok) {
         if (ok) delete node.dataset.needsLoad;
         node._loading = null;
@@ -6488,6 +6493,18 @@ async function expandNavNode(node) {
     }
     await node._loading;
   }
+}
+
+/* A collapsed ancestor may hide a lazy branch. Keep the selected task's
+   event listeners attached without changing which branches are open. */
+async function restoreActiveRow(path) {
+  var node = document.getElementById(navNodeId(path));
+  if (!node && path) {
+    var parent = await restoreActiveRow(parentPath(path));
+    if (parent && parent.isConnected) await loadNavChildren(parent);
+    node = document.getElementById(navNodeId(path));
+  }
+  return node;
 }
 
 /* Snapshot every currently-expanded nav node's path, so a sidebar rebuild can
@@ -7119,6 +7136,7 @@ function onTaskUpdate(path) {
     if (!node || node === oldNode || wt !== ACTIVE_WT) return;
     initNavRows(node);
     await restoreExpandedNavPaths(folds);
+    if (reproWithin(activePath, path)) await restoreActiveRow(activePath);
     if (!node.isConnected || wt !== ACTIVE_WT) return;
     if (reproWithin(activePath, path)) highlightSidebar(document.getElementById(navNodeId(activePath)));
     updateBreadcrumb(activePath, activeArtifactPath);
@@ -7139,7 +7157,7 @@ async function onFullReload() {
   _artifactManifests = Object.create(null);
   var metadata = Promise.all([refreshSearchIndex(), fetchWorktrees()]);
   if (!await loadNavTree() || wt !== ACTIVE_WT) return;
-  await Promise.all([restoreExpandedNavPaths(expanded), metadata]);
+  await Promise.all([restoreExpandedNavPaths(expanded), restoreActiveRow(activePath), metadata]);
   if(wt!==ACTIVE_WT)return;
   var wanted=activePath,target = resolveSurvivingPath(wanted);
   if (target !== wanted) {
@@ -7162,13 +7180,12 @@ async function onFullReload() {
   onReproUpdated();
 }
 
-/* Nearest still-present path at or above `path`, by walking up until a nav row
-   exists; '' (root) always survives. The sidebar tree has just been reloaded,
-   so a missing row means that task dir was deleted. */
+/* The search index includes tasks whose sidebar rows are still lazy. */
 function resolveSurvivingPath(path) {
   var p = path;
+  var tasks = workspaceTaskIndex().searchByPath;
   while (p) {
-    if (document.getElementById(navNodeId(p))) return p;
+    if (tasks[p] || document.getElementById(navNodeId(p))) return p;
     p = parentPath(p);
   }
   return '';  /* root */

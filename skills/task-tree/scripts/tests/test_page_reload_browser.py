@@ -187,6 +187,30 @@ def test_live_edits_preserve_reading_position_and_wait_for_comment_drafts(browse
     page.close()
 
 
+def test_refresh_keeps_a_draft_below_a_collapsed_lazy_branch(browser, served):
+    server, root = served
+    for path in ('a/b', 'a/b/c', 'a/b/c/d'):
+        (root / path).mkdir()
+        _write_task_md(root / path / 'task.md', path, 'not-started', objective='Original')
+    page, _ = open_page(browser, server.url)
+    page.evaluate("setActive('a/b/c/d')")
+    page.wait_for_selector('#task-a-b-c-d .nav-active')
+    page.click('#task-a-b-c > .task-row > .task-toggle')
+    page.locator('.active-node-body[data-path="a/b/c/d"] .comment-gutter-btn').evaluate('b => b.click()')
+    draft = page.locator('.comment-form textarea')
+    draft.fill('Unsent')
+    (root / 'other').mkdir()
+    _write_task_md(root / 'other/task.md', 'Other', 'not-started')
+    page.wait_for_function("window._reproData?.graph.dependencies.tasks.some(t => t.path === 'other')")
+    assert page.evaluate('activePath') == 'a/b/c/d'
+    assert draft.input_value() == 'Unsent'
+    assert not page.locator('#task-a-b-c-d').is_visible()
+    draft.press('Escape')
+    _write_task_md(root / 'a/b/c/d/task.md', 'Edited', 'not-started', objective='Still live')
+    page.wait_for_selector('#active-node p:text("Still live")')
+    page.close()
+
+
 def test_structural_refresh_keeps_the_open_drawer_and_reader(browser, served):
     server, root = served
     page, paths = open_page(browser, server.url)
