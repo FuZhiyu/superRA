@@ -3,18 +3,11 @@ from __future__ import annotations
 
 import threading
 
-from _repro import build_graph, covers, is_glob, overlaps
+from _repro import build_graph, is_glob
 from _repro_state import (
-    Change, HashCache, ReproStateError, absolute, directory_dep_nodes, is_online_only,
-    output_nodes, read_lock, read_run_record, spec_hash, step_nodes, unread, unread_phrase,
+    Change, HashCache, ReproStateError, absolute, is_online_only,
+    read_lock, read_run_record, spec_hash, state_nodes, unread, unread_phrase,
 )
-
-
-def _owners(graph, path, glob=False):
-    """(step, out) pairs that write *path*; for a glob, every out it overlaps."""
-    return [(s, out) for s in graph.steps for out in s.outs
-            if (overlaps(path, out.path.resolved, glob=True) if glob
-                else covers(out.path.resolved, path, glob=False))]
 
 
 def boundary_inputs(graph, names, paths, cache=None, lock=None, consumers=None):
@@ -32,7 +25,8 @@ def boundary_inputs(graph, names, paths, cache=None, lock=None, consumers=None):
         if step.name not in names or (consumers is not None and step.name not in consumers):
             continue
         for dep in step.deps:
-            owners = _owners(graph, dep.resolved, dep.glob)
+            owners = (graph.outputs.matching(dep.resolved, glob=True) if dep.glob
+                      else graph.outputs.covering(dep.resolved))
             if not owners:
                 continue
             if dep.glob:  # a glob reads every out it overlaps, from each producer
@@ -41,7 +35,7 @@ def boundary_inputs(graph, names, paths, cache=None, lock=None, consumers=None):
                     by_producer.setdefault(producer.name, (producer, []))[1].append(out)
                 groups = list(by_producer.values())
             else:
-                producer, out = max(owners, key=lambda pair: len(pair[1].path.resolved))
+                producer, out = owners[0]
                 groups = [(producer, [out])]
             for producer, outs in groups:
                 if producer.name in names:
@@ -87,10 +81,10 @@ def _bytes_verified(graph, paths, item):
         return False
     if item['provenance'] == 'matches successful output':
         return True
-    owners = [(s, out) for s, out in _owners(graph, item['resolved']) if out.sidecar is not None]
+    owners = [(s, out) for s, out in graph.outputs.covering(item['resolved']) if out.sidecar is not None]
     if not owners:
         return False
-    _, out = max(owners, key=lambda pair: len(pair[1].path.resolved))
+    _, out = owners[0]
     if out.path.resolved != item['resolved']:
         return False
     sidecar = absolute(paths.project_root, out.sidecar.resolved)
@@ -175,20 +169,17 @@ def record_verified_inputs(paths, name, lock, items):
 def _execution_contract(graph, names):
     """Only selected executable definitions and their artifact ownership matter."""
     contract = {}
-    outputs = output_nodes(graph)
     for name in sorted(names):
         step = graph.step(name)
         if step is None:
             contract[name] = None
             continue
-        deps, products = step_nodes(step, outputs)
-        deps += directory_dep_nodes(graph, step)
+        deps, products = state_nodes(graph, step)
         paths = {(d.resolved, d.glob) for d in step.deps} | {(out.path.resolved, False) for out in step.outs}
         # Also detect another output nested below an output owned by this step.
         ownership = sorted((path, owner.name, owner.task_path, out.path.resolved,
                             out.path.logical, out.sidecar.resolved if out.sidecar else None)
-                           for path, glob in paths for owner in graph.steps for out in owner.outs
-                           if overlaps(path, out.path.resolved, glob=glob))
+                           for path, glob in paths for owner, out in graph.outputs.matching(path, glob))
         contract[name] = dict(task=step.task_path, spec=spec_hash(step), deps=sorted(deps),
                               products=sorted(products), ownership=ownership)
     # Duplicate step names can be omitted by the graph parser. Retain those

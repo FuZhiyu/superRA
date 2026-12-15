@@ -15,9 +15,9 @@ import _repro_layout as layout
 from _repro import is_glob
 from _repro_state import (
     BLOCKING, RECORD_LOCK, Change, HashCache, ReproStateError, absolute, compute_status, dependency_state,
-    directory_dep_nodes, dropbox_ignore, is_online_only,
-    node_state, output_nodes, read_lock, read_run_record, select_steps, spec_hash,
-    spec_node_id, step_nodes, unread, unread_file_lines, unread_phrase, _topological, repro_command,
+    dropbox_ignore, is_online_only,
+    node_state, read_lock, read_run_record, select_steps, spec_hash,
+    spec_node_id, state_nodes, unread, unread_file_lines, unread_phrase, _topological, repro_command,
 )
 
 LEDGER = 'repro-acceptance'  # at the project root; `paths.acceptance_dir` is where the records are
@@ -254,12 +254,6 @@ def lock_state(entry):
 def lock_digest(entry):
     """What a record binds of the preceding successful lock entry: its freshness fields."""
     return identity(lock_state(entry)) if entry else None
-
-
-def state_nodes(graph, step):
-    """A step's dependency nodes, directory deps included, and its products."""
-    deps, products = step_nodes(step, output_nodes(graph))
-    return deps + directory_dep_nodes(graph, step), products
 
 
 def state_paths(step, paths, deps, products):

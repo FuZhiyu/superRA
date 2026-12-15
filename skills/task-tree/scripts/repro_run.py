@@ -56,12 +56,11 @@ from _repro_state import (  # noqa: E402
     capped,
     capped_join,
     compute_status,
-    directory_dep_nodes,
+    state_nodes,
     ensure_state_dir,
     adopt_root_state,
     format_status,
     node_sizes,
-    output_nodes,
     prune_lock,
     read_lock,
     read_run_record,
@@ -289,11 +288,11 @@ def _run_step(build: Build, step: Step, entry) -> str:
         record.update(outcome="failed", forced=must_retry or record.get("forced", False), error=str(exc))
         write_run_record(paths, step.name, record)
         raise
-    deps, products = step_nodes(step, output_nodes(graph))
+    deps, products = state_nodes(graph, step)
     entry = LockEntry(depends_on=receipt["state"]["deps"], produces=receipt["state"]["products"],
                       built_on={"platform": platform_name()},
                       sizes=node_sizes(build.cache, paths.project_root,
-                                       deps + directory_dep_nodes(graph, step) + products))
+                                       deps + products))
     write_lock_entry(paths, step.name, entry)
     build.completed[step.name] = entry
     record = read_run_record(paths, step.name)
@@ -512,7 +511,7 @@ def _gate(build: Build, will_run: list[str], report: StatusReport) -> str | None
 
     Records them in `build.gated`; the build leaves them as they are and runs the rest.
     """
-    outputs = output_nodes(build.graph)
+    outputs = build.graph.outputs.nodes
     written = {node[0] for name in will_run for node in step_nodes(build.graph.step(name), outputs)[1]}
     rows: dict[str, tuple] = {}
     for name in will_run:

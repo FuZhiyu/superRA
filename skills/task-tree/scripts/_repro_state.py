@@ -33,12 +33,12 @@ from pathlib import Path
 from typing import Iterable
 
 if __package__:
-    from ._repro import Graph, Step, glob_base, glob_could_hold, glob_regex, is_glob, overlaps
+    from ._repro import Graph, Node, Step, glob_base, glob_could_hold, glob_regex, is_glob
     from ._task_validate import OUTPUT_CAP
     from . import _repro_layout as layout
 else:  # pragma: no cover - direct-script path
     sys.path.insert(0, str(Path(__file__).parent))
-    from _repro import Graph, Step, glob_base, glob_could_hold, glob_regex, is_glob, overlaps
+    from _repro import Graph, Node, Step, glob_base, glob_could_hold, glob_regex, is_glob
     from _task_validate import OUTPUT_CAP
     import _repro_layout as layout
 
@@ -814,26 +814,6 @@ def _holds_online_only(path: Path, glob: str | None = None, skip: str | None = N
     return False
 
 
-Node = tuple[str, str, str | None]  # lock id, path to hash, path that must exist
-
-
-def output_nodes(graph: Graph) -> dict[str, Node]:
-    """Resolved output paths mapped to their producer's portable node identity.
-
-    Consumers reuse that identity and its sidecar even when their declarations
-    spell the same resolved path differently.
-    """
-    return {
-        out.path.resolved: (
-            out.path.logical,
-            (out.sidecar or out.path).resolved,
-            out.path.resolved if out.sidecar else None,
-        )
-        for step in graph.steps
-        for out in step.outs
-    }
-
-
 def step_nodes(step: Step, outputs: dict[str, Node]) -> tuple[list[Node], list[Node]]:
     """(deps, products) with producer identities and sidecar existence checks."""
     deps = [outputs.get(d.resolved, (d.logical, d.resolved, None)) for d in step.deps]
@@ -852,8 +832,7 @@ def unreadable_inputs(graph: Graph, step: Step, paths: "RunnerPaths",
     enough for every step of a status payload.
     """
     root = paths.project_root
-    deps, _ = step_nodes(step, output_nodes(graph))
-    deps += directory_dep_nodes(graph, step)
+    deps, _ = state_nodes(graph, step)
     externals = {e.path.logical for e in graph.external_inputs}
     rows = []
     for node in deps:
@@ -873,7 +852,7 @@ def input_writers(graph: Graph, step: Step):
     A glob or a folder is written by every step the graph links it to, and a file
     under a directory out by that out's step, however either side spells the path.
     """
-    outputs = output_nodes(graph)
+    outputs = graph.outputs.nodes
     dep_of = {outputs.get(dep.resolved, (dep.logical,))[0]: dep.logical for dep in step.deps}
     owner = {out.path.logical: producer.name for producer in graph.steps for out in producer.outs}
     by_dep: dict[str, set[str]] = {}
@@ -895,52 +874,27 @@ def _unavailable(graph: Graph, step: Step, paths: "RunnerPaths", peek: "HashCach
     return [{"node": node, "why": why, "size": size, "producers": sorted(writers(node))} for node, why, size in rows]
 
 
-def directory_dep_nodes(graph: Graph, step: Step) -> list[Node]:
-    """Nodes for other steps' outs that cover, or lie inside, this step's deps or globs.
-
-    `_repro._link` reads a dep below a directory out as produced by that
-    directory, and a directory dep as read from every out inside it; the status
-    cascade follows the resulting `step_edges`. The engine bridge sees only
-    per-path nodes, so without these it would carry no edge and could run the
-    consumer first.
-    """
-    covering: list[tuple[str, Node]] = []
-    for owner in graph.steps:
-        if owner.name == step.name:
-            continue
-        for out in owner.outs:
-            covering.append(
-                (
-                    out.path.resolved,
-                    (
-                        out.path.logical,
-                        (out.sidecar or out.path).resolved,
-                        out.path.resolved if out.sidecar else None,
-                    ),
-                )
-            )
-    covering.sort(key=lambda entry: len(entry[0]), reverse=True)
-
+def state_nodes(graph: Graph, step: Step) -> tuple[list[Node], list[Node]]:
+    """Lock nodes including other steps' outs read through directories or globs."""
+    deps, products = step_nodes(step, graph.outputs.nodes)
     declared = {d.logical for d in step.deps}
-    extra: list[Node] = []
     for dep in step.deps:
         if dep.glob:
-            for path, node in covering:
-                if overlaps(dep.resolved, path, glob=True) and node[0] not in declared:
-                    declared.add(node[0])
-                    extra.append(node)
-            continue
-        for directory, node in covering:
-            if dep.resolved.startswith(directory + "/"):
-                if node[0] not in declared:
-                    declared.add(node[0])
-                    extra.append(node)
-                break
-        for path, node in covering:
-            if path.startswith(dep.resolved + "/") and node[0] not in declared:
-                declared.add(node[0])
-                extra.append(node)
-    return extra
+            matches = graph.outputs.matching(dep.resolved, glob=True)
+        else:
+            matches = graph.outputs.below(dep.resolved)
+            # Exact declarations already use the producer's portable node.
+            for owner, out in graph.outputs.covering(dep.resolved):
+                if owner.name != step.name and out.path.resolved != dep.resolved:
+                    if out.path.logical not in declared:
+                        declared.add(out.path.logical)
+                        deps.append(out.node)
+                    break
+        for owner, out in sorted(matches, key=lambda pair: len(pair[1].path.resolved), reverse=True):
+            if owner.name != step.name and out.path.logical not in declared:
+                declared.add(out.path.logical)
+                deps.append(out.node)
+    return deps, products
 
 
 def node_state(
@@ -1483,7 +1437,7 @@ def compute_status(
     cache = HashCache(paths.cache_file) if cache is None else cache
     lock = read_lock(paths.lock_file)
     lock.update(completed_locks or {})
-    outputs = output_nodes(graph)
+    outputs = graph.outputs.nodes
     externals = {e.path.logical for e in graph.external_inputs}
     memo: dict = {}
     report = StatusReport(
@@ -2112,7 +2066,7 @@ __all__ = [
     "TOML_AVAILABLE",
     "Unread",
     "compute_status",
-    "directory_dep_nodes",
+    "state_nodes",
     "ensure_state_dir",
     "external_consumers",
     "capped",
@@ -2136,7 +2090,6 @@ __all__ = [
     "read_run_record",
     "render_dag",
     "runner_paths",
-    "output_nodes",
     "select_steps",
     "spec_hash",
     "spec_node_id",

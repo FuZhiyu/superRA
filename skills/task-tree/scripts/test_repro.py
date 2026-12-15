@@ -559,6 +559,23 @@ def _two_task_pipeline(tmp_path, *, second_outs="outs: [output/table.tex]"):
 
 
 class TestEdges:
+    def test_output_index_preserves_all_owners_and_path_boundaries(self, tmp_path):
+        from _repro import overlaps
+
+        plan = _plan(tmp_path)
+        _write_repro_task(plan / "01-a", "A",
+                          "steps:\n  - name: gen\n    cmd: true\n    outs: [out/x, out/xy, out/sub/a.csv]\n"
+                          "  - name: dup\n    cmd: true\n    outs: [out/x, out/sub/b.csv]\n"
+                          "  - name: read\n    cmd: true\n    deps: [out/x/data]\n")
+        graph = _graph(plan)
+        # The linker keeps the first owner, the build guard must see both.
+        assert graph.step_edges == [("gen", "read", "out/x/data")]
+        for path in ("out", "out/x", "out/x/data", "out/sub", "out/sub/a.csv", "other", "out/**/*.csv"):
+            expected = sorted((s.name, o.path.resolved) for s in graph.steps for o in s.outs
+                              if overlaps(path, o.path.resolved))
+            matches = graph.outputs.matching(path, glob="*" in path)
+            assert sorted((s.name, o.path.resolved) for s, o in matches) == expected
+
     def test_step_and_task_edges_follow_the_files(self, tmp_path):
         graph = _graph(_two_task_pipeline(tmp_path))
         assert graph.step_edges == [("build", "estimate", "output/panel.parquet")]
