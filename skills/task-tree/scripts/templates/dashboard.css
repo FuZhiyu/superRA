@@ -169,7 +169,7 @@
    without the attribute, so a normal dashboard is unchanged.
    Suppressed: status badges (sidebar rows, child cards, active-node head),
    per-group approved progress counts, the header summary stats + progress bar,
-   the Kanban view toggle, and the children dependency ("Subtasks") view (which
+   the layout toggle, and the children dependency ("Subtasks") view (which
    is meaningless for a docs tree carrying no depends_on edges — see the task
    Results for this judgment call). Sidebar nav, sections, math, images, code
    highlighting, hash deep links, and theming are untouched. */
@@ -187,7 +187,6 @@ html[data-doc-mode] #task-subtasks { display: none !important; }
 html[data-doc-mode] #btn-workspace { display: none !important; }
 html[data-doc-mode] #filter-trigger,
 html[data-doc-mode] .workspace-filter-bar { display: none !important; }
-html[data-doc-mode] #search-trigger { display: none !important; }
 html[data-doc-mode] .worktree-selector { display: none !important; }
 html[data-doc-mode] .open-btn,
 html[data-doc-mode] .share-btn { display: none !important; }
@@ -245,10 +244,12 @@ html[data-doc-mode] .active-node-body > [data-section] > .section-content {
 /* ── KaTeX theme integration ── */
 .katex { color: var(--text); }
 .katex-display { margin: 0.75em 0; }
+.rendered-md .katex-display { overflow-x: auto; padding-block: 3px; }
+.rendered-md .katex-display > .katex { width: max-content; min-width: 100%; }
 
 /* ── Reset + base ── */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-html { font-size: 14px; -webkit-font-smoothing: antialiased; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; font-size: 14px; -webkit-font-smoothing: antialiased; }
 body {
   font-family: var(--font-mono);
   font-size: var(--fs-body);
@@ -256,26 +257,33 @@ body {
   background: var(--bg);
   color: var(--text);
   height: 100vh;
+  height: 100dvh;
+  padding-bottom: env(safe-area-inset-bottom);
   display: flex;
   flex-direction: column;
 }
 
 /* ── Header bar ── */
 .header {
-  flex: 0 0 auto; z-index: 100;
-  display: flex; align-items: center; gap: 16px;
-  /* Pad past the notch / rounded corners on iOS (env() is 0 elsewhere, so the
-     10px/24px minimum is unchanged on a desktop). top + left + right per the
-     touch UI brief; the header is in normal flow at the very top of the page. */
-  padding-top: max(10px, env(safe-area-inset-top));
-  padding-right: max(24px, env(safe-area-inset-right));
-  padding-bottom: 10px;
-  padding-left: max(24px, env(safe-area-inset-left));
+  --gutter: 20px;
+  position: relative;
+  flex: none;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: max(8px, env(safe-area-inset-top)) max(var(--gutter), env(safe-area-inset-right))
+           8px max(var(--gutter), env(safe-area-inset-left));
   background: var(--bg-card);
   border-bottom: 1px solid var(--border);
   box-shadow: var(--shadow-sm);
 }
+.project-name { position: relative; display: flex; align-items: center; min-width: 0; flex: 1; }
+#project-toggle, .project-title { display: none; }
+#project-info { display: contents; }
 .header-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--font-display);
   font-size: var(--fs-head); font-weight: 700;
   letter-spacing: -0.02em;
@@ -284,8 +292,14 @@ body {
 }
 .header-stats {
   display: flex; align-items: center; gap: 14px;
-  margin-left: 8px;
+  min-width: 0;
+  flex-wrap: wrap; row-gap: 2px;
   font-size: var(--fs-meta); color: var(--text-mute);
+}
+@media (min-width: 1200px) and (pointer: fine) {
+  .project-name { flex: 1 0 180px; }
+  .header .worktree-selector .hc-select { max-width: 14vw; }
+  .progress-track { flex: 1 0 60px; max-width: 120px; }
 }
 .header-stats strong { color: var(--text-mid); font-weight: 600; }
 
@@ -303,7 +317,13 @@ body {
   transition: width 0.4s ease;
 }
 
-.header-spacer { flex: 1; }
+#stat-tasks { min-width: 0; }
+#stat-approved, .header-controls, #logout { flex: none; white-space: nowrap; }
+#btn-find .search-label-short { display: none; }
+@media (max-width: 1399px), (pointer: coarse) {
+  #btn-find .search-label-full { display: none; }
+  #btn-find .search-label-short { display: inline; }
+}
 
 /* Controls */
 .header-controls {
@@ -352,30 +372,12 @@ body {
 /* The shared .open-btn uses margin-left:auto to pin the per-task button to the
    right of its card head; in the header this button sits inline by the worktree
    selector, so drop the auto margin and let the header's flex gap space it. */
-#worktree-open-btn { margin-left: 0; }
+#worktree-open-btn { margin-left: 0; flex: none; white-space: nowrap; }
 .hc-btn.active {
   background: var(--accent);
   color: #fff;
   border-color: var(--accent);
 }
-.hc-search {
-  box-sizing: border-box;
-  height: var(--control-h);
-  font-family: var(--font-mono);
-  font-size: var(--fs-meta);
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg);
-  color: var(--text);
-  width: 180px;
-  transition: border-color 0.15s ease;
-}
-.hc-search:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-.hc-search::placeholder { color: var(--text-mute); }
 .theme-toggle {
   box-sizing: border-box;
   height: var(--control-h);
@@ -389,32 +391,45 @@ body {
 }
 .theme-toggle:hover { color: var(--text); }
 
-/* Inline search + status filter group; flattened into a row beside the view
-   toggle on desktop, adopted into the phone sheet at narrow width. */
-.hc-search-host {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+/* Project controls share one DOM and one live summary across both layouts. */
+@media (max-width: 1199px), (pointer: coarse) {
+  .header { --gutter: 12px; gap: 6px; padding-block: max(4px, env(safe-area-inset-top)) 4px; }
+  .header-title { font-size: 17px; padding-right: 20px; }
+  .project-name { min-height: 44px; }
+  #project-toggle {
+    display: flex; align-items: center; justify-content: end;
+    position: absolute; inset: 0; width: 100%;
+    border: 0; background: transparent; color: var(--text-mid); cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #project-toggle::after {
+    content: ""; width: 7px; height: 7px; margin: 0 5px 4px;
+    border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+  }
+  #project-toggle[aria-expanded=true]::after { transform: rotate(225deg); margin-top: 8px; }
+  #project-info {
+    display: none; position: absolute; top: 100%; left: max(8px, env(safe-area-inset-left));
+    width: min(420px, 100% - 16px - env(safe-area-inset-left) - env(safe-area-inset-right));
+    max-height: 65dvh; overflow: auto; overscroll-behavior: contain;
+    flex-wrap: wrap; gap: 12px; align-items: center; padding: 16px;
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
+    box-shadow: var(--shadow-md);
+  }
+  .header:has(#project-toggle[aria-expanded=true]) #project-info { display: flex; }
+  .project-title { display: block; flex-basis: 100%; font: 600 var(--fs-head)/1.3 var(--font-display); overflow-wrap: anywhere; }
+  .header-stats { flex: 1 0 100%; gap: 8px; }
+  .progress-track { flex: 1 0 64px; }
+  .worktree-selector { margin: 0; min-width: 0; }
+  #worktree-select { min-width: 0; }
+  .header-controls .hc-btn { padding-inline: 10px; }
+}
+#navigation-toggle[aria-controls=task-preview][aria-expanded=true] { color: var(--accent); background: var(--accent-soft); }
+@media (max-width: 620px) {
+  html:not([data-doc-mode]) .header { flex-wrap: wrap; row-gap: 0; padding-bottom: 8px; }
+  html:not([data-doc-mode]) .header-controls { order: 1; flex-basis: 100%; gap: 4px; }
+  .header-controls .hc-btn { flex: 1 1 auto; min-width: 44px; padding-inline: 4px; }
 }
 
-/* Phone-only trigger for the search/filter sheet (hidden on desktop; the
-   @media (max-width: 620px) block flips it to inline-flex). */
-.hc-search-trigger {
-  display: none;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  color: var(--text-mid);
-  cursor: pointer;
-  padding: 4px;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-.hc-search-trigger:hover { background: var(--bg-hover); color: var(--text); }
-.hc-search-trigger svg { display: block; }
-
-/* ── Phone search/filter sheet ── */
 /* ── Full-text search palette ── */
 .search-palette-backdrop {
   display: none;
@@ -431,6 +446,7 @@ body {
   position: fixed;
   left: 50%;
   top: 12vh;
+  max-height: 80dvh;
   transform: translateX(-50%);
   width: min(560px, calc(100vw - 32px));
   z-index: 170;
@@ -443,6 +459,7 @@ body {
 }
 .search-palette.open { display: flex; }
 .search-palette-input {
+  flex: none;
   font-family: var(--font-mono);
   font-size: var(--fs-emph);
   padding: 14px 16px;
@@ -501,14 +518,11 @@ body {
 }
 
 /* ── Main content area ── */
-/* The body is a flex column (header + main-content); main-content fills the
-   rest of the viewport. In Workspace the sidebar + detail panel each scroll
-   independently (main-content itself does not overflow); when Kanban shows,
-   main-content scrolls the centered board. */
 .main-content {
-  flex: 1 1 auto;
+  flex: 1;
   min-height: 0;
-  overflow-y: auto;
+  overflow: hidden;
+  margin-inline: env(safe-area-inset-left) env(safe-area-inset-right);
 }
 
 /* ── Master-detail workspace ──────────────────────────────────────────────
@@ -539,7 +553,7 @@ body {
   --rail-width: 16px;
   position: relative;
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   height: 100%;
   min-height: 0;
 }
@@ -581,16 +595,17 @@ body {
   overscroll-behavior: contain;
 }
 .sb-pinned .nav-tree { transform: translateX(0); }
-/* Unpinned: retract so only --rail-width peeks at the screen edge. */
-.sb-unpinned .nav-tree {
-  transform: translateX(calc(-1 * (var(--sidebar-width) - var(--rail-width))));
+/* Keep keyboard users and an active drag on the same rail as hover. */
+.sb-unpinned:is(.sb-revealed, .sb-resizing, :has(> .nav-tree :focus-visible, > .sidebar-resizer:focus-visible)) {
+  --rail-opacity: 0;
+  --rail-offset: 0px;
+  --rail-shadow: var(--shadow-md), 6px 0 24px rgba(0,0,0,0.10);
+  --resize-hit: auto;
 }
-/* Hover (or kept open during keyboard focus) slides the full sidebar out as
-   an overlay above the detail panel, with a lifting shadow. Driven by a single
-   .sb-revealed class on the workspace. */
-.sb-unpinned.sb-revealed .nav-tree {
-  transform: translateX(0);
-  box-shadow: var(--shadow-md), 6px 0 24px rgba(0,0,0,0.10);
+.sb-unpinned .sidebar-resizer { pointer-events: var(--resize-hit, none); }
+.sb-unpinned .nav-tree {
+  transform: translateX(var(--rail-offset, calc(var(--rail-width) - var(--sidebar-width))));
+  box-shadow: var(--rail-shadow, none);
 }
 
 /* Thin hover-rail affordance shown only when unpinned: a slim decorative strip
@@ -609,8 +624,7 @@ body {
   background: linear-gradient(to right, var(--bg-alt), var(--bg-alt) 60%, transparent);
   border-right: 1px solid var(--border);
 }
-.sb-unpinned .sidebar-rail { display: block; transition: opacity 0.2s ease; }
-.sb-unpinned.sb-revealed .sidebar-rail { opacity: 0; pointer-events: none; }
+.sb-unpinned .sidebar-rail { display: block; opacity: var(--rail-opacity, 1); transition: opacity 0.2s ease; }
 /* Touch never enters .sb-unpinned, but guard the decorative hover-rail anyway. */
 .sb-touch .sidebar-rail { display: none; }
 /* Grip dots centered on the rail to read as an affordance, not a void. */
@@ -709,7 +723,7 @@ body.sb-resizing-active { cursor: col-resize; user-select: none; }
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.38);
-  z-index: 28;
+  z-index: 120;
   opacity: 0;
   transition: opacity 0.22s ease;
 }
@@ -794,13 +808,12 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 /* Pinned state: accent pin, upright. Unpinned: muted, tilted. */
 .sb-pinned .pin-toggle { color: var(--accent); }
 .sb-unpinned .pin-toggle { transform: rotate(45deg); }
-/* Desktop drawer (narrow): pin state doesn't drive the layout, so the toggle is
-   inert — hide it to avoid a no-op control. */
-.sb-drawer:not(.sb-touch) .pin-toggle { display: none; }
-/* Touch drawer: the toggle is the way back to the persistent pinned layout
-   (landscape with room), so keep it reachable inside the open drawer. It is
-   inert when the viewport can only carry a drawer (portrait / too narrow);
-   re-pinning then simply persists the preference for the next landscape session. */
+.drawer-close {
+  display: none; width: 44px; height: 44px; font-size: 22px;
+  background: none; border: none; color: var(--text-mid); cursor: pointer;
+}
+.sb-drawer .drawer-close { display: block; }
+.pin-toggle[hidden] { display: none; }
 
 /* Right — the reader: title bar, then the active task, step, or file */
 .detail-panel {
@@ -825,73 +838,13 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
   max-width: 100ch;
 }
 
-/* The header's controls have a ~1500px one-line max-content but shrink to a
-   ~1268px min before they would clip; a fine-pointer window narrower than that
-   forces horizontal page scroll and pushes the theme toggle off-screen. Wrap the
-   controls onto a second line once the viewport drops below that min. Kept off
-   wide screens (>1280px stay a single compact row) and expressed as a width
-   query so it composes with — rather than duplicates — the coarse-pointer wrap
-   that handles wide touch tablets. */
-@media (max-width: 1280px) {
-  .header { flex-wrap: wrap; }
-  .header-controls { flex-wrap: wrap; }
-}
-
-/* ── Narrow breakpoint: force drawer mode regardless of pin state ── */
 @media (max-width: 860px) {
-  .nav-hamburger { display: inline-flex; }
-  /* JS adds .sb-drawer below this width; this guard keeps the layout sane even
-     before the resize handler runs (e.g. first paint at a narrow width). */
-  .workspace:not(.sb-drawer) .sidebar-spacer { width: 0; }
-  /* The detail panel is the full-width content area in drawer mode, so its own
-     left/right/bottom must clear the notch (landscape) and home indicator. This
-     complements 01's header/drawer *chrome* insets; together no content sits
-     under the system UI. env() is 0 on a non-notched device, so the 18px/60px
-     floor is unchanged there. */
-  .detail-panel {
-    padding-top: 16px;
-    padding-right: max(18px, env(safe-area-inset-right));
-    padding-bottom: max(60px, calc(60px + env(safe-area-inset-bottom)));
-    padding-left: max(18px, env(safe-area-inset-left));
-  }
-  /* Tighten the header padding/gaps at this width (the wrap itself is owned by
-     the max-width: 1280px block above). Keep the safe-area floor so the
-     notch/rounded corners stay clear on a phone. */
-  .header {
-    padding-top: max(8px, env(safe-area-inset-top));
-    padding-right: max(12px, env(safe-area-inset-right));
-    padding-bottom: 8px;
-    padding-left: max(12px, env(safe-area-inset-left));
-    gap: 8px;
-  }
-  .header-controls { gap: 4px; }
+  .detail-panel { padding-inline: 16px; }
 }
 
-/* Phone width: drop the verbose summary stats and pull the free-text search +
-   status filter out of the header row into a tappable sheet (reachable via the
-   search-trigger icon). The title, drawer hamburger, view toggle, and theme
-   control stay inline; search/filter stay inline on wider screens. */
-@media (max-width: 620px) {
-  .header-stats { display: none; }
-  /* Hide the inline search host (it is adopted into the sheet on open); show the
-     phone-only trigger icon. The host's children keep their ids, so applyFilters
-     reads #search-box / #filter-status whether they sit here or in the sheet. */
-  .hc-search-host { display: none; }
-  .hc-search-trigger { display: inline-flex; }
-  .worktree-selector .hc-select { max-width: 140px; }
-}
-/* When the sheet has adopted the search host, it must show regardless of the
-   phone-width hide rule above (the host moves into .search-sheet-body, so this
-   descendant override re-reveals it inside the sheet). */
-
-/* ── Touch tap targets (coarse pointer only) ──────────────────────────────
-   iOS HIG asks for >=44x44px hit areas. Gated behind (pointer: coarse) so the
-   desktop mouse density is untouched. Two techniques: grow the box with padding
-   / min-height where the control can be larger, or hang an invisible ::before
-   hit-slop that extends the tappable area past a control that must stay visually
-   small (the rendered glyph size is unchanged). A control already padded to >=44
-   gets a min-height floor; the pseudo-slop is only for the icon-sized ones. */
 @media (pointer: coarse) {
+  /* Keep focused form fields at a readable size without triggering iOS zoom. */
+  body :is(input:not([type=checkbox]), textarea, select) { font-size: 16px; }
   /* Kill the gray flash on tap; the :active / :focus-visible rules below give a
      real, intentional affordance instead. */
   .hc-btn, .hc-select, .theme-toggle, .nav-hamburger, .pin-toggle,
@@ -900,32 +853,12 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
     -webkit-tap-highlight-color: transparent;
   }
 
-  /* The taller (44px) touch controls below would otherwise push the row past the
-     viewport on a wide touch iPad (e.g. 1366px landscape, above the max-width:
-     1280px wrap that already covers narrower widths). Wrap here too so the row
-     flows onto a second line instead of forcing horizontal page scroll. */
-  .header { flex-wrap: wrap; }
-  .header-controls { flex-wrap: wrap; }
-
-  /* View toggle + status/worktree selects + free-text search: roomy text
-     controls — pad up to 44px tall. */
-  .hc-btn, .hc-select, .hc-search {
+  .hc-btn, .hc-select {
     min-height: 44px;
-    padding: 10px 14px;
+    padding: 8px 12px;
   }
-
-  /* Icon-sized controls that must stay visually compact (hamburger, theme):
-     center the glyph and hang a 44x44 hit-slop behind it so the tappable area
-     meets HIG without scaling the icon. position:relative anchors the slop;
-     overflow stays visible so the slop isn't clipped. The search trigger is
-     phone-only (its display is owned by the (max-width: 620px) block) so its
-     hit-slop sizing lives in the phone+coarse block below, NOT here — forcing
-     display:inline-flex on it for all coarse devices would leak the redundant
-     trigger onto iPad next to the still-inline search box. */
   .nav-hamburger, .theme-toggle {
-    position: relative;
     min-width: 44px; min-height: 44px;
-    display: inline-flex;
     align-items: center; justify-content: center;
   }
 
@@ -953,28 +886,9 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
   .crumb.active { min-width: 0; }
   .crumb-sep { min-width: 0; }
 
-  /* Sidebar tree rows: the primary navigation target on touch. Grow each row's
-     height so a fingertip lands reliably (the compact 5px desktop padding is
-     too tight). The roving-tabindex + nav-active styling is unchanged. */
-  .task-row {
-    padding-top: 11px; padding-bottom: 11px;
-    min-height: 44px;
-  }
-  /* The toggle caret inside a row is a distinct tap target (expand/collapse vs.
-     navigate); give it a 44x44 hit area (full iOS HIG) without enlarging the
-     caret glyph. Square so it stays >=44px in BOTH states: an expanded caret
-     gets `transform: rotate(90deg)`, which rotates the whole hit box — a 28x44
-     box would become 44x28 (only 28px tall) once expanded. The selector is
-     `.task-row > .task-toggle` (specificity 0,0,2,0) so it beats the later
-     unconditional `.task-toggle { width:16px; height:16px }` base rule
-     regardless of source order — a bare `.task-toggle` here loses on source
-     order and the caret would stay 16x16. */
   .task-row > .task-toggle {
     width: 44px; height: 44px;
-    margin: -11px 0;   /* absorb the row's new vertical padding so height is exact */
   }
-
-  /* Sheet close button: already 32px; floor it to 44. */
 
   /* Tap feedback: a brief, intentional press state replacing the suppressed gray
      box. focus-visible keeps keyboard rings (an iPad with a keyboard attached). */
@@ -983,18 +897,6 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
     background: var(--bg-hover);
   }
   .task-row:active { background: var(--accent-soft); }
-}
-
-/* Phone + touch: the search trigger is the only one shown here (the inline
-   search host is hidden), so its 44x44 hit-slop sizing is scoped to phone width
-   AND coarse pointer — keeping it off iPad (where the inline search stays) and
-   leaving a narrow fine-pointer desktop window with the compact trigger. */
-@media (max-width: 620px) and (pointer: coarse) {
-  .hc-search-trigger {
-    position: relative;
-    min-width: 44px; min-height: 44px;
-    align-items: center; justify-content: center;
-  }
 }
 
 /* ── Breadcrumb ── */
@@ -1312,36 +1214,13 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.artifact-action-disabled {
-  cursor: default;
-  opacity: 0.65;
-}
-.artifact-state,
-.artifact-preview-prompt {
+.artifact-state {
   padding: 12px;
   border-radius: 6px;
   color: var(--text-mute);
   background: var(--bg-alt);
 }
-.artifact-state-warning {
-  margin-top: 12px;
-  color: var(--st-impl-t);
-  background: var(--st-impl);
-}
 .artifact-state-unavailable { color: var(--st-rev-t); background: var(--st-rev); }
-.artifact-preview-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-.artifact-preview-head h3 {
-  overflow-wrap: anywhere;
-  font-family: var(--font-display);
-  font-size: var(--fs-emph);
-  color: var(--text);
-}
 .artifact-preview-body { min-width: 0; }
 .artifact-preview-body > pre,
 .nb-input > pre,
@@ -1385,7 +1264,7 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 /* An inline embed starts short; its page's height reports resize it. */
 .artifact-embed { display: block; margin: 12px 0; }
 /* A text link's slot sits beside the comment-gutter wrappers; align it with them. */
-.rendered-md > .commentable-block ~ .artifact-embed { margin-left: 24px; }
+.rendered-md > .commentable-block:has(> .comment-gutter-btn) ~ .artifact-embed { margin-left: 24px; }
 .artifact-embed-frame { height: 320px; }
 .artifact-embed-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
 .artifact-markdown-preview { padding-top: 0; }
@@ -1407,116 +1286,17 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .nb-raw-cell { white-space: pre-wrap; }
 
 /* ── Reproduction view: task overview, bounded graph, and step inspector ── */
-#view-reproduction:not(.hidden) {
-  /* Wider than the reading views: a layered graph is wide by construction, and
-     every column the page can show is a column the canvas need not scroll. */
-  max-width: 1600px;
-  margin: 0 auto;
-  padding: 20px 24px 60px;
-}
-
-.repro-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 10px;
-}
-.repro-head strong {
-  font-family: var(--font-display);
-  font-size: var(--fs-head);
-  color: var(--text);
-}
 .repro-hint {
   font-size: var(--fs-meta);
   color: var(--text-mute);
 }
-.repro-head-spacer { flex: 1; }
-
-.repro-modes, .repro-viewport-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-.repro-picker > label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--fs-meta);
-}
-.repro-picker { flex: 0 1 100%; min-width: 0; }
-.repro-picker > summary, .repro-step-list > summary {
-  cursor: pointer;
-  padding: 8px 0;
-  font-size: var(--fs-meta);
-  overflow-wrap: anywhere;
-}
-.repro-root-options {
-  max-height: 260px;
-  overflow: auto;
-  margin-top: 8px;
-  padding: 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-card);
-}
-.repro-root-options label { display: block; padding: 6px; overflow-wrap: anywhere; }
-.repro-root-options label[hidden] { display: none; }
-.repro-root-options code, .repro-task-row code {
-  display: block;
-  color: var(--text-mute);
-  font-size: var(--fs-micro);
-  overflow-wrap: anywhere;
-}
-.repro-scope { margin-bottom: 12px; font-size: var(--fs-meta); overflow-wrap: anywhere; }
-.repro-task-row > summary, .repro-task-leaf {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(120px, auto) auto;
-  align-items: center;
-  gap: 12px;
-  padding: 12px;
-  border-bottom: 1px solid var(--border-lt);
-  background: var(--bg-card);
-  font-size: var(--fs-meta);
-}
-.repro-task-row > summary { cursor: pointer; }
-.repro-task-row > summary > span:first-child::before { content: "▸ "; }
-.repro-task-row[open] > summary > span:first-child::before { content: "▾ "; }
-.repro-task-row > div:not(.repro-task-leaf) { margin-left: 14px; border-left: 1px solid var(--border); }
-.repro-task-row strong { overflow-wrap: anywhere; }
-.repro-search-items, .repro-step-list[open] {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
-}
-.repro-search-items { max-height: 320px; overflow: auto; margin: 10px 0; }
-.repro-search-items .hc-btn, .repro-step-list .hc-btn {
-  height: auto;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-align: left;
-}
-.repro-graph-region, #repro-detail { min-width: 0; }
+#repro-detail { min-width: 0; }
 #repro-detail:empty { display: none; }
-#repro-detail { max-height: 70vh; overflow: auto; }
 #repro-detail .repro-detail { margin-top: 0; }
 .repro-detail-name, .repro-detail dd { min-width: 0; overflow-wrap: anywhere; }
-.repro-viewport-controls { margin-top: 10px; }
+
 .repro-plot.is-zoomed-out .repro-node-state { visibility: hidden; }
 #view-reproduction :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-
-@media (max-width: 620px) {
-  #view-reproduction:not(.hidden) { padding: 12px 12px 40px; }
-  .repro-task-row > summary, .repro-task-leaf { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-  .repro-task-row > summary > span:nth-child(2), .repro-task-leaf > span:nth-child(2) { grid-column: 1; }
-  .repro-task-row > summary > button, .repro-task-leaf > button { grid-column: 2; grid-row: 1 / span 2; }
-  .repro-task-row > div:not(.repro-task-leaf) { margin-left: 6px; }
-  #view-reproduction .hc-btn { min-height: 40px; }
-  .repro-detail dl { grid-template-columns: minmax(0, 1fr); }
-}
 
 /* Legend + per-state counts. Doubles as the legend the objective asks for:
    every row is glyph + state word + count, so state never rides on hue alone. */
@@ -1524,7 +1304,6 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 12px;
 }
 .repro-legend-item {
   display: inline-flex;
@@ -1569,79 +1348,39 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .repro-findings .repro-sev.is-warning { color: var(--rp-stale-t); }
 
 .repro-canvas {
-  position: relative;
-  height: clamp(320px, 60vh, 720px);
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
   overflow: hidden;
   touch-action: none;
   cursor: grab;
   overscroll-behavior: contain;
   border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-alt);
+  border-radius: 8px;
+  background: var(--bg-alt) radial-gradient(var(--border) .7px, transparent .7px) 0 0 / 20px 20px;
   padding: 0;
 }
 .repro-plot { position: absolute; transform-origin: 0 0; }
-.repro-band {
-  position: absolute;
-  left: 0;
-  border-top: 1px solid var(--border-lt);
-}
-.repro-band:first-of-type { border-top: 0; }
-.repro-band.is-alt { background: var(--bg-hover); opacity: 0.5; }
-/* The lane label rides the horizontal scroll so the owner task stays named
-   however far right the graph runs: a sticky span inside a full-width row gives
-   it the travel to stay at the scrollport's left edge. */
-.repro-band-row {
-  position: absolute;
-  left: 0;
-  padding-top: 4px;
-  pointer-events: none;
-}
-.repro-band-label {
-  position: sticky;
-  left: 10px;
-  display: inline-block;
-  margin-left: 10px;
-  padding: 1px 7px;
-  border-radius: 4px;
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  font-family: var(--font-display);
-  font-size: var(--fs-meta);
-  font-weight: 600;
-  color: var(--text-mid);
-  white-space: nowrap;
-  z-index: 2;
-}
-.repro-band-label .repro-band-path {
-  font-family: var(--font-mono);
-  font-size: var(--fs-micro);
-  font-weight: 400;
-  color: var(--text-mute);
-  margin-left: 6px;
-}
 .repro-edges {
   position: absolute;
+  z-index: 1;
   top: 0;
   left: 0;
   pointer-events: none;
   overflow: visible;
 }
-.repro-edges path {
-  fill: none;
-  stroke: var(--tree-line);
-  stroke-width: 1.5;
-}
-.repro-edges path.is-lit { stroke: var(--accent); stroke-width: 2; }
 
 .repro-node {
   position: absolute;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: 8px;
   box-sizing: border-box;
-  padding: 6px 9px;
+  padding: 10px 12px;
   text-align: left;
   font: inherit;
   cursor: pointer;
@@ -1657,14 +1396,13 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .repro-node.is-selected { outline: 2px solid var(--accent); outline-offset: 1px; }
 .repro-node.is-check { border-style: dashed; border-left-style: solid; }
 .repro-node-name {
-  display: flex;
-  align-items: center;
-  gap: 5px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
   width: 100%;
-  font-family: var(--font-mono);
-  font-size: var(--fs-meta);
+  font: var(--fs-body)/1.45 var(--font-mono);
   color: var(--text);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1736,7 +1474,7 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .repro-own-line .hc-btn { height: auto; padding: 0 6px; font-family: var(--font-mono); }
 .repro-online-summary { margin: 0 0 8px; font-size: var(--fs-meta); color: var(--text-mid); }
 .repro-online-summary .repro-glyph { color: var(--rp-unverified-t); }
-.repro-files .repro-cloud-tag, .repro-node-name .repro-cloud-tag { margin-left: 8px; }
+.repro-node-name .repro-cloud-tag { margin-left: 8px; }
 
 /* Causes: linked sentences wherever a step's reason shows (reproCausesHTML). */
 .rp-causes { margin: 0; padding-left: 16px; color: var(--text-mid); overflow-wrap: anywhere; }
@@ -1806,7 +1544,6 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .repro-disclosure-body > section + section { margin-top:20px; }
 .repro-detail .repro-related { margin-bottom:12px; }
 .repro-detail .repro-related ul { margin:4px 0;padding-left:16px;color:var(--text-mid); }
-.repro-detail .repro-path { font:var(--fs-meta)/1.6 var(--font-mono);overflow-wrap:anywhere; }
 .repro-detail .repro-log { max-height:240px;overflow:auto; }
 .repro-params { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:8px;margin:0;overflow-wrap:anywhere; }
 .repro-params dd { margin:0; }
@@ -1869,7 +1606,6 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 }
 
 /* ── Tree View ── */
-.task-tree { }
 .task-node {
   position: relative;
 }
@@ -1878,17 +1614,21 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 /* Tree connector lines */
 .task-children {
   position: relative;
-  margin-left: 20px;
-  padding-left: 16px;
+  margin-left: 8px;
+  padding-left: 5px;
   border-left: 1px solid var(--tree-line);
 }
 
+.task-children .task-children .task-children { margin-left: 3px; padding-left: 2px; }
+
 /* ── Task row (always visible) ── */
 .task-row {
+  position: relative;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 5px 8px;
+  gap: 3px 5px;
+  padding: 6px 8px 6px 24px;
   border-radius: 4px;
   cursor: pointer;
   user-select: none;
@@ -1915,6 +1655,7 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .nav-tree .task-row { scroll-margin: 8px; }
 
 .task-toggle {
+  position: absolute; left: 4px; top: calc(50% - 8px);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1928,34 +1669,24 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .task-toggle.leaf { visibility: hidden; }
 
 .task-slug {
-  font-family: var(--font-mono);
-  font-size: var(--fs-meta);
-  font-weight: 500;
-  color: var(--text);
-  white-space: nowrap;
-  /* The title absorbs slack first (flex-shrink:100 below), but a long top-level
-     slug ("markdown-integrity") with an empty/short title can itself exceed the
-     rail. Let the slug ellipsis-truncate as a last resort so the trailing
-     badge/progress (flex-shrink:0) never clip; min-width:0 lets it shrink. */
-  flex-shrink: 1;
-  min-width: 0;
+  font: 500 var(--fs-micro) var(--font-mono);
+  color: var(--text-mute);
+  flex: 1 1 0; min-width: 0;
   overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
 }
-/* Title is the row's primary elastic element: it absorbs the available width and
-   ellipsis-truncates first (flex-shrink:100 >> the slug's 1) so the trailing
-   badge/progress (flex-shrink:0) never clip — degrades deliberately at narrow
-   sidebar widths and after user resize. */
+.task-row:has(.task-title-text:empty) .task-slug { flex-basis: 100%; font-size: var(--fs-meta); }
+.task-title-text:empty { display: none; }
 .task-title-text {
-  font-family: var(--font-display);
-  font-size: var(--fs-body);
-  font-weight: 400;
+  order: -1;
+  flex: 0 0 100%;
+  min-width: 0;
+  font: 500 13px/1.35 var(--font-text);
   color: var(--text-mid);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  flex: 1 100 auto;
-  min-width: 0;
 }
 
 /* Status badge */
@@ -2210,14 +1941,9 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .rendered-md a:visited { color: var(--accent); }
 .rendered-md a:visited:hover { color: var(--accent-hover); }
 
-/* ── DAG view ── */
-.dag-container {
-  padding: 16px 0;
-}
-
-/* ── Kanban view ── */
 /* ── Comment gutter and threads ── */
-.commentable-block { position: relative; padding-left: 24px; }
+.commentable-block { position: relative; }
+.commentable-block:has(> .comment-gutter-btn) { padding-left: 24px; }
 .commentable-block:hover .comment-gutter-btn { opacity: 1; }
 .comment-gutter-btn {
   position: absolute; left: 2px; top: 2px;
@@ -2226,6 +1952,10 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
   font-size: var(--fs-meta); line-height: 20px; text-align: center;
   cursor: pointer; opacity: 0; transition: opacity 0.15s;
   border: none; z-index: 1;
+}
+@media (pointer: coarse) {
+  .comment-gutter-btn { opacity: 1; background: var(--accent-soft); color: var(--accent); }
+  .comment-gutter-btn::after { content: ""; position: absolute; inset: -5px; }
 }
 .comment-thread {
   margin: 4px 0 8px; padding: 8px 12px;
@@ -2276,51 +2006,17 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 /* ── Utility ── */
 .hidden { display: none !important; }
 
-/* ── Animations ── */
-@keyframes fadeIn {
-  from { opacity: 0; transform: translateY(4px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-
-/* Brief highlight when a task is revealed via navigation (task or graph click) */
-@keyframes revealPulse {
-  0%   { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
-  100% { background: transparent; box-shadow: inset 3px 0 0 transparent; }
-}
-.task-row.reveal-flash { animation: revealPulse 1.6s ease-out; }
-.task-node { animation: fadeIn 0.15s ease both; }
-.task-tree > .task-node:nth-child(1)  { animation-delay: 0.02s; }
-.task-tree > .task-node:nth-child(2)  { animation-delay: 0.04s; }
-.task-tree > .task-node:nth-child(3)  { animation-delay: 0.06s; }
-.task-tree > .task-node:nth-child(4)  { animation-delay: 0.08s; }
-.task-tree > .task-node:nth-child(5)  { animation-delay: 0.10s; }
-.task-tree > .task-node:nth-child(6)  { animation-delay: 0.12s; }
-.task-tree > .task-node:nth-child(7)  { animation-delay: 0.14s; }
-.task-tree > .task-node:nth-child(8)  { animation-delay: 0.16s; }
-.task-tree > .task-node:nth-child(9)  { animation-delay: 0.18s; }
-.task-tree > .task-node:nth-child(10) { animation-delay: 0.20s; }
-
-/* ── Reduced motion ──
-   Honor prefers-reduced-motion across the whole UI: kill the reveal-flash,
-   node fade-in, expand/collapse and section transitions, and the sidebar
-   chrome's slide/auto-hide/drawer/resize animations. Pin/unpin and drawer
-   open/close still work — they just snap instead of sliding. Scroll behavior
-   is left to scrollIntoView (called with default behavior, not 'smooth'). */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
   }
-  .task-node { animation: none; }
-  .task-row.reveal-flash { animation: none; }
 }
 
-.dag-mode .sr-only { position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0; }
-
 /* Task DAG shares the existing reader; the canvas owns the remaining viewport. */
-.workspace.dag-mode { display:flex;gap:0;align-items:stretch;height:calc(100vh - var(--dag-top, 100px));height:calc(100dvh - var(--dag-top, 100px));min-height:0;overflow:hidden; }
-.workspace.dag-mode > .sidebar-spacer,.workspace.dag-mode > .nav-tree,.workspace.dag-mode > .sidebar-resizer,.workspace.dag-mode > .sidebar-rail { display:none; }
+.workspace.dag-mode { display:flex;gap:0;align-items:stretch;overflow:hidden; }
+.workspace:is(.dag-mode, .tree-sidebar-hidden:not(.sb-drawer)) > :is(.sidebar-spacer,.nav-tree,.sidebar-resizer,.sidebar-rail) { display:none; }
 #view-reproduction:not(.hidden) { display:flex;flex:1;flex-direction:column;min-width:0;max-width:none;margin:0;padding:14px 20px 8px;box-sizing:border-box; }
 .dag-mode > .detail-panel { position:relative;flex:0 0 var(--dag-preview-size,420px);width:var(--dag-preview-size,420px);height:auto;min-width:0;min-height:0;max-width:none;resize:none;overflow:auto;scroll-padding-top:var(--dag-reader-offset,100px);border-left:1px solid var(--border);padding:16px;box-sizing:border-box; }
 /* One reader in both layouts: a sticky title bar over the task, step, or file. */
@@ -2351,10 +2047,8 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .dag-mode .hc-btn,.dag-mode .hc-select { background:var(--bg-card);color:var(--text); }
 .dag-mode .hc-btn.active { color:var(--accent);background:var(--accent-soft);border-color:var(--accent); }
 .dag-mode .hc-btn:disabled { opacity:.45;cursor:default; }
-.repro-head { flex-wrap:nowrap;justify-content:space-between;gap:16px;margin-bottom:10px; }
-.repro-heading { display:flex;align-items:baseline;gap:14px;min-width:0; }
-.repro-head strong { font-size:var(--fs-title);font-weight:600; }
-.repro-head .repro-scope { margin:0;color:var(--text-mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-meta); }
+.repro-head { display:flex;align-items:center;gap:12px;flex:none;margin-bottom:6px; }
+.repro-head strong { font:600 var(--fs-title)/1.2 var(--font-display); }
 .repro-summary { display:flex;align-items:center;gap:14px;min-height:34px;flex-shrink:0;color:var(--text-mute);font-size:var(--fs-meta);position:relative;z-index:10; }
 .rp-menu { position:relative;flex:none;min-width:0; }
 .rp-menu > summary { cursor:pointer;list-style:none;white-space:nowrap;font:var(--fs-meta) var(--font-mono);padding:7px 9px;border:1px solid var(--border);border-radius:5px;background:var(--bg-card);color:var(--text-mid); }
@@ -2366,38 +2060,39 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .rp-menu-body > .hc-btn:hover { background:var(--bg-hover); }
 .rp-menu-body p { margin:8px;font:var(--fs-meta)/1.5 var(--font-text);overflow-wrap:anywhere; }
 .rp-menu-body hr { border:0;border-top:1px solid var(--border-lt);margin:6px 0; }
-#repro-step-count { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+#repro-step-count { flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .repro-summary .rp-menu > summary { border:0;background:transparent;padding:4px 0;font:inherit; }
-.repro-summary .rp-menu-body { left:0;right:auto; }
+.repro-summary .rp-menu { position:static; }
+.repro-summary .rp-menu-body { max-width:100%; }
 .rp-diagnostics { position:static;max-height:none;overflow:visible; }
 .rp-diagnostics > summary { color:var(--rp-failed-t) !important; }
 .rp-diagnostics .rp-menu-body { width:min(520px,100%);left:0;right:auto; }
 .repro-findings { margin:0;border:0;padding:8px;line-height:1.55; }
 .repro-findings .hc-btn { height:auto;white-space:normal;overflow-wrap:anywhere; }
-.repro-legend { margin:0;gap:6px; }
 .repro-legend + .repro-legend { margin-top:6px; }
 .rp-legend-menu .rp-menu-body { width:290px; }
 .repro-view p[role=status] { margin:0 0 8px;padding:6px 9px;border-left:2px solid var(--accent);font-size:var(--fs-meta);color:var(--text-mid); }
 .repro-view p[role=status]:empty { display:none; }
 .repro-stage { position:relative;flex:1;min-height:160px;isolation:isolate; }
-.repro-canvas { position:absolute;inset:0;height:100%;min-height:0;border-radius:8px;box-sizing:border-box;background:var(--bg-alt);background-image:radial-gradient(var(--border) .7px,transparent .7px);background-size:20px 20px; }
 .repro-canvas.is-panning { cursor:grabbing; }
 .repro-stage > .repro-empty { position:absolute;inset:15px 15px auto;pointer-events:none; }
-.repro-viewport-controls { position:absolute;z-index:5;bottom:12px;left:12px;gap:3px;flex-wrap:nowrap;margin:0;padding:4px;background:var(--bg-card);border:1px solid var(--border);border-radius:7px;box-shadow:var(--shadow-sm); }
+.repro-viewport-controls {
+  display: flex; align-items: center; margin-left: auto;
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px;
+}
 .repro-viewport-controls .hc-btn { border:0; }
+@media (pointer: coarse) {
+  .repro-viewport-controls .hc-btn { min-width:44px; }
+  .repro-gesture-hint, .search-palette-foot, .wf-pop-foot:has(.wf-kbd) { display:none; }
+  .repro-summary .rp-menu > summary { display:flex; align-items:center; }
+}
 .repro-viewport-controls .hc-btn:hover { background:var(--bg-hover); }
 #repro-zoom { min-width:42px;text-align:center;color:var(--text-mid);font:var(--fs-meta) var(--font-mono); }
 .repro-gesture-hint { position:absolute;bottom:22px;right:14px;color:var(--text-mute);font:var(--fs-micro) var(--font-mono);pointer-events:none; }
-.rp-footer-menu .rp-menu-body { top:auto;bottom:calc(100% + 7px);width:400px; }
 #repro-edge-detail:empty { display:none; }
 #repro-edge-detail { font-size:var(--fs-meta);overflow-wrap:anywhere; }
 #task-preview:has(#repro-edge-detail:not(:empty)) :is(#reader-back,#crumbs,#selection-filter-notice,#repro-detail,#dag-task-relations,#active-node),
 #task-preview:has(#repro-edge-detail:not(:empty)) #dag-reader-controls [data-rp-action=show-selected] { display:none; }
-.rp-branch-title { margin:8px 0 2px;font-size:var(--fs-emph);color:var(--text); }
-.rp-branch-path { margin:0 0 14px;color:var(--text-mute);font:var(--fs-micro) var(--font-mono);overflow-wrap:anywhere; }
-.rp-branch-depth,.rp-branch-actions { display:flex;align-items:center;gap:8px; }
-.rp-branch-depth .hc-select { flex:1; }
-#repro-branch-count { margin:12px 0;line-height:1.6; }
 #repro-edge-detail .repro-hint { margin:10px 0; }
 #repro-edge-detail .hc-btn { white-space:normal;height:auto;min-height:28px; }
 #repro-edge-detail h3 { margin:8px 0;font-size:var(--fs-body); }
@@ -2424,6 +2119,7 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .rp-task-head:hover .rp-build-chip, .rp-task:focus-within .rp-build-chip, .rp-task.is-selected .rp-build-chip, .rp-build-chip:focus-visible, .rp-build-chip[aria-expanded="true"], .rp-build-chip.is-building { opacity:1; }
 .rp-build-chip-step { position:absolute;z-index:3;width:22px;height:20px;padding:0;margin:0;text-align:center; }
 .repro-node:hover + .rp-build-chip-step, .repro-node:focus-visible + .rp-build-chip-step, .repro-node.is-selected + .rp-build-chip-step, .rp-build-chip-step:hover { opacity:1; }
+@media (pointer: coarse) { .rp-build-chip { opacity:1; } }
 .rp-build-chip.is-building { color:var(--accent);border-color:var(--accent); }
 .repro-node.is-running { animation:rp-running 1.6s ease-in-out infinite; }
 @keyframes rp-running { 50% { box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); } }
@@ -2463,9 +2159,6 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .active-node-head { flex-wrap:wrap;gap:8px; }
 .active-node-title { flex:1 1 100%;min-width:0; }
 .rp-task.is-selected { outline:2px solid var(--accent);outline-offset:2px; }
-.repro-node { z-index:2;padding:10px 12px;gap:8px; }
-.repro-node-name { display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;white-space:normal;overflow-wrap:anywhere;font-size:var(--fs-body);line-height:1.45; }
-.repro-edges { z-index:1;overflow:visible;pointer-events:none; }
 .repro-edges .rp-wire { fill:none;stroke:var(--text-mute);stroke-width:1.5;pointer-events:stroke;cursor:pointer; }
 .repro-edges .rp-wire:hover,.repro-edges .rp-wire:focus,.repro-edges .rp-wire.is-lit { stroke:var(--accent);stroke-width:3; }
 .repro-edges marker path { stroke:none;fill:var(--text-mute); }
@@ -2481,18 +2174,14 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 @media(max-width:620px) {
   .workspace.dag-mode { width:100%;min-width:0; }
   #view-reproduction:not(.hidden) { padding:10px 10px 4px; }
-  .repro-head { gap:8px;margin-bottom:8px; }
-  .repro-heading { display:block;overflow:hidden; }
-  .repro-head strong { font-size:var(--fs-head); }
-  .repro-head .repro-scope { display:block; }
-  .repro-summary { gap:10px;flex-wrap:wrap;padding:5px 0;min-height:26px; }
+  .repro-head { gap:4px;justify-content:space-between; }
+  .repro-head strong, .repro-scope-prefix { display:none; }
+  .repro-head .repro-viewport-controls { margin:0; }
+  #repro-step-count .repro-scope-name { max-width:36%; }
+  .repro-summary { gap:0 12px;flex-wrap:wrap; }
   #repro-step-count { flex-basis:100%; }
-  .rp-diagnostics { position:static; }
-  .rp-diagnostics .rp-menu-body { left:0;right:0;max-width:100%; }
-  .repro-viewport-controls { bottom:8px;left:8px; }
+  .repro-summary .rp-menu-body { left:0;right:auto; }
   .repro-viewport-controls .hc-btn { padding:4px 6px; }
-  .rp-footer-menu { position:static; }
-  .rp-footer-menu .rp-menu-body { left:0;right:0;width:auto; }
   #view-reproduction .hc-btn { min-height:28px; }
 }
 @media(pointer:coarse) { #view-reproduction .hc-btn,.rp-menu > summary { min-height:40px; } }
@@ -2523,12 +2212,6 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
   /* Chips that stand as their own row; chips inside sentences keep the line height. */
   .rp-dep-task > .ref,.rp-dep-file,.repro-related > .ref,.fn-task { min-height:40px;line-height:40px; }
 }
-
-@media(max-width:620px) { .header-title { min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere; } }
-
-.header { flex-wrap:wrap; }
-.header-title { min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere; }
-.header-controls { flex-wrap:wrap;min-width:0;max-width:100%; }
 
 /* A background casing makes geometric crossings read as crossings, not joins. */
 .repro-edges .rp-wire-halo { fill:none;stroke:var(--bg);stroke-width:7;pointer-events:none; }
@@ -2584,7 +2267,7 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 @media(pointer:coarse) { .dag-mode > .dag-preview-resizer { flex-basis:20px; } .dag-preview-resizer::after { left:9px; } .dag-preview-resizer::before { left:7px; } .dag-reader-bottom > .dag-preview-resizer::after { left:0;top:9px; } .dag-reader-bottom > .dag-preview-resizer::before { left:calc(50% - 18px);top:7px; } }
 
 /* Shared workspace controls and filtering: the filter bar, its popover, and the tree-row menu. */
-.workspace-filter-bar { display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px 20px;border-bottom:1px solid var(--border);background:var(--bg-alt);font-size:12px; }
+.workspace-filter-bar { flex:none;max-height:22dvh;overflow:auto;overscroll-behavior:contain;margin-inline:env(safe-area-inset-left) env(safe-area-inset-right);display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px 20px;border-bottom:1px solid var(--border);background:var(--bg-alt);font-size:12px; }
 .workspace-filter-bar[hidden],#selection-filter-notice[hidden] { display:none; }
 .wf-chip { display:inline-flex;align-items:stretch;max-width:100%;min-width:0;height:28px;border:1px solid var(--border);border-radius:6px;background:var(--bg-card);overflow:hidden; }
 .wf-chip.is-lineage { border-color:color-mix(in srgb,var(--accent) 40%,var(--border)); }
@@ -2646,14 +2329,10 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .wf-seg button { padding:3px 9px;border:0;background:var(--bg-card);color:var(--text);font:inherit;font-size:12px;cursor:pointer; }
 .wf-seg button + button { border-left:1px solid var(--border); }
 .wf-seg button[aria-pressed=true] { background:var(--accent-soft);color:var(--accent);font-weight:600; }
-.wf-pad { padding:8px 12px 12px; }
-.wf-pad p { margin:4px 0 10px;color:var(--text-mid); }
-.wf-pad .wf-note { margin:12px 0 0;color:var(--text-mute);font-size:12px; }
 .wf-empty { margin:0;padding:14px 12px;color:var(--text-mute); }
 .wf-kbd { padding:0 4px;border:1px solid var(--border);border-radius:3px;background:var(--bg-alt);font:10px var(--font-mono); }
 
 /* The ⋯ overlays the row's right end on desktop, so the badge and counts never shift. */
-.nav-tree .task-row { position:relative; }
 .task-row-more { display:none;position:absolute;right:6px;top:50%;transform:translateY(-50%);width:24px;height:20px;padding:0;border:0;border-radius:4px;background:var(--bg-hover);box-shadow:-14px 0 10px 2px var(--bg-hover);color:var(--text);font-size:14px;line-height:1;cursor:pointer; }
 .task-row:hover > .task-row-more,.task-row:focus-visible > .task-row-more,.task-row > .task-row-more[aria-expanded=true] { display:inline-block; }
 .nav-tree .task-row.nav-active > .task-row-more { background:color-mix(in srgb,var(--accent) 9%,var(--bg-alt));box-shadow:-14px 0 10px 2px color-mix(in srgb,var(--accent) 9%,var(--bg-alt)); }
@@ -2669,8 +2348,9 @@ html[data-doc-mode] .task-row-more { display:none !important; }
 /* A menu opened by touch is a bottom sheet with thumb-sized rows. */
 .row-menu-backdrop { position:fixed;inset:0;z-index:1199;background:rgba(0,0,0,.32);opacity:0;transition:opacity .18s; }
 .row-menu-backdrop.is-open { opacity:1; }
-.row-menu.is-sheet { left:0;right:0;bottom:0;top:auto;max-width:520px;min-width:0;margin:0 auto;padding:6px 10px calc(10px + env(safe-area-inset-bottom));border-radius:16px 16px 0 0;transform:translateY(100%);transition:transform .22s ease;touch-action:none; }
+.row-menu.is-sheet { left:0;right:0;bottom:0;top:auto;max-width:520px;min-width:0;margin:0 auto;padding:6px 10px calc(10px + env(safe-area-inset-bottom));border-radius:16px 16px 0 0;transform:translateY(100%);transition:transform .22s ease;max-height:calc(100dvh - env(safe-area-inset-top) - 8px);overflow:auto;overscroll-behavior:contain; }
 .row-menu.is-sheet.is-open { transform:none; }
+.row-menu.is-sheet :is(.row-menu-grab,.row-menu-title,.row-menu-path) { touch-action:none; }
 .row-menu-grab { width:38px;height:5px;margin:4px auto 8px;border-radius:3px;background:var(--border); }
 .row-menu.is-sheet .row-menu-title { max-width:none;padding:2px 12px 0;color:var(--text);font-size:15px;letter-spacing:0;text-transform:none; }
 .row-menu-path { padding:0 12px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-mute);font:12px var(--font-mono); }
@@ -2679,26 +2359,37 @@ html[data-doc-mode] .task-row-more { display:none !important; }
 .row-menu.is-sheet .row-menu-cancel { justify-content:center;margin-top:6px;background:var(--bg-alt);font-weight:500; }
 @media (prefers-reduced-motion: reduce) { .row-menu.is-sheet,.row-menu-backdrop { transition:none; } }
 @media (pointer: coarse) {
-  /* Touch has no hover: the ⋯ sits in the row's flow, always visible, with a 44px hit area. */
-  .nav-tree .task-row > .task-row-more,.nav-tree .task-row:hover > .task-row-more { display:inline-flex;align-items:center;justify-content:center;flex:none;position:relative;right:auto;top:auto;transform:none;width:28px;height:28px;margin:-8px -4px -8px 0;background:none;box-shadow:none;color:var(--text-mute);font-size:16px; }
-  .nav-tree .task-row > .task-row-more::before { content:"";position:absolute;inset:-8px; }
-  .nav-tree .task-row > .task-row-more:active,.nav-tree .task-row > .task-row-more[aria-expanded=true] { background:var(--border-lt); }
-  .nav-tree .task-row { -webkit-touch-callout:none;-webkit-user-select:none; }
+  /* Give the title its own line between the two independently tappable controls. */
+  .nav-tree .task-row {
+    min-height: 52px; gap: 4px; padding: 9px 44px;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+  }
+  .nav-tree .task-row:has(.leaf) { padding-left: 14px; }
+  .nav-tree .task-title-text:not(:empty) {
+    white-space: normal; overflow-wrap: anywhere;
+    font-size: 14px; color: var(--text);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  }
+  .nav-tree .task-row > .task-toggle { left: 0; top: calc(50% - 22px); }
+  .nav-tree .task-row > .task-row-more {
+    display: inline-flex; align-items: center; justify-content: center;
+    right: 0; width: 44px; height: 44px; font-size: 18px;
+    background: transparent; box-shadow: none; color: var(--text-mid);
+  }
+  .nav-tree .task-row.nav-active > .task-row-more { background: transparent; box-shadow: none; }
+  .nav-tree .task-row > .task-row-more:is(:active,[aria-expanded=true]) { background: var(--border-lt); }
   .nav-tree .task-row.is-pressing { background:var(--bg-hover);transition:background .35s ease; }
-  .wf-chip { height:40px; } .wf-chip > button { min-width:40px; } .wf-chip > .wf-chip-edit { min-width:0; } .wf-add { height:40px; } .wf-clear { min-height:40px; }
+  .wf-chip { height:40px; } .wf-chip > button { min-width:40px; } .wf-chip > .wf-chip-edit { min-width:0; } .wf-clear { min-height:40px; }
   .wf-row { min-height:44px; } .wf-only,.wf-acts { visibility:visible;opacity:1; } .wf-act { min-width:32px;height:32px; } .wf-seg button { min-height:36px; }
 }
 .nav-repro-rollup > span, .rp-task-summary > span { background:none; }
 .rp-task-summary .repro-glyph { font-size:inherit; }
-.nav-repro-rollup { display:inline-flex;align-items:center;gap:6px;flex-shrink:0;padding:1px 5px;border-radius:3px;font:var(--fs-micro) var(--font-mono);color:var(--rp-ink-2);white-space:nowrap; }
+.nav-repro-rollup { max-width:100%;flex-wrap:wrap;display:inline-flex;align-items:center;gap:6px;flex-shrink:0;padding:1px 5px;border-radius:3px;font:var(--fs-micro) var(--font-mono);color:var(--rp-ink-2);white-space:nowrap; }
 .nav-repro-rollup > span { display:inline-flex;align-items:center;gap:3px; }
 .nav-repro-rollup .repro-glyph { font-size:0.85em; }
-.workspace:not(.dag-mode).tree-sidebar-hidden > .sidebar-spacer,.workspace:not(.dag-mode).tree-sidebar-hidden > .nav-tree,.workspace:not(.dag-mode).tree-sidebar-hidden > .sidebar-resizer,.workspace:not(.dag-mode).tree-sidebar-hidden > .sidebar-rail { display:none; }
-#navigation-toggle { white-space:nowrap; }
-#btn-find .search-label-short { display:none; }
-@media(max-width:620px) { .header-controls #btn-find { display:inline-flex; } #btn-find .search-label-full { display:none; } #btn-find .search-label-short { display:inline; } .workspace-filter-bar { padding:6px 12px; } }
-
-#nav-hamburger[hidden] { display:none; }
+.tree-sidebar-hidden:not(.dag-mode,.sb-drawer) { grid-template-columns:minmax(0,1fr); }
+@media(max-width:620px) { .workspace-filter-bar { padding:6px 12px; } }
+body.sb-drawer-mode #navigation-toggle[aria-controls=sidebar], #nav-hamburger[hidden] { display:none; }
 
 
 /* ── Files in the reproduction graph ──

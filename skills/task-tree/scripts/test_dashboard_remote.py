@@ -375,6 +375,8 @@ def test_browser_https_full_access_reconnect_and_revocation(https_dashboard, mon
             page.close()
             page = context.new_page()
             page.goto(origin + "/" + query)
+            if page.locator("#project-toggle").is_visible():
+                page.locator("#project-toggle").click()
             page.locator("#logout").click(timeout=8000)
             page.locator("#login").wait_for(timeout=8000)
             assert not fixture["grants"].browsers()

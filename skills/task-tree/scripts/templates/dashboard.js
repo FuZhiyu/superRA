@@ -818,9 +818,12 @@ function workspacePopAnchor(kind) {
 function workspacePopPosition() {
   var pop=_wfPop;if(!pop)return;
   if(!pop.anchor||!pop.anchor.isConnected||!pop.anchor.offsetParent)pop.anchor=workspacePopAnchor(pop.kind);
-  var r=pop.anchor.getBoundingClientRect(),el=pop.el,top=r.bottom+6;
-  el.style.top=top+'px';el.style.left=Math.max(8,Math.min(r.left,window.innerWidth-el.offsetWidth-8))+'px';
-  el.style.maxHeight=Math.max(160,window.innerHeight-top-8)+'px';
+  var r=pop.anchor.getBoundingClientRect(),el=pop.el,view=window.visualViewport;
+  var y=view?view.offsetTop:0, bottom=y+(view?view.height:window.innerHeight)-8;
+  var top=Math.max(y+8,Math.min(r.bottom+6,bottom-220));
+  el.style.top=top+'px';
+  el.style.left=Math.max(8,Math.min(r.left,window.innerWidth-el.offsetWidth-8))+'px';
+  el.style.maxHeight=Math.min(520,bottom-top)+'px';
 }
 function workspacePopRender() {
   var pop=_wfPop;if(!pop)return;
@@ -1006,7 +1009,10 @@ function openRowMenu(path, owner, at) {
   if(sheet){
     requestAnimationFrame(function(){el.classList.add('is-open');if(backdrop)backdrop.classList.add('is-open');});
     var startY=null;
-    el.addEventListener('pointerdown',function(e){startY=e.clientY;});
+    el.addEventListener('pointerdown',function(e){
+      if(!e.target.closest('.row-menu-grab,.row-menu-title,.row-menu-path'))return;
+      startY=e.clientY;el.setPointerCapture(e.pointerId);
+    });
     el.addEventListener('pointermove',function(e){if(startY!==null&&e.clientY>startY)el.style.transform='translateY('+(e.clientY-startY)+'px)';});
     el.addEventListener('pointerup',function(e){var moved=startY===null?0:e.clientY-startY;startY=null;el.style.transform='';if(moved>70)closeRowMenu(true);});
     el.addEventListener('pointercancel',function(){startY=null;el.style.transform='';});
@@ -1109,31 +1115,49 @@ function syncTreeRollups() {
 function updateNavigationToggle() {
   var button=document.getElementById('navigation-toggle');if(!button)return;
   var graph=currentView==='reproduction',visible=graph?!_reproReaderClosed:!_treeSidebarHidden;
-  button.textContent=(visible?'Hide ':'Show ')+(graph?'details':'sidebar');
+  button.textContent=graph?'Details':(visible?'Hide sidebar':'Show sidebar');
+  button.setAttribute('aria-label',graph?(visible?'Hide details':'Show details'):button.textContent);
   button.setAttribute('aria-controls',graph?'task-preview':'sidebar');button.setAttribute('aria-expanded',String(visible));
   document.getElementById('workspace').classList.toggle('tree-sidebar-hidden',_treeSidebarHidden);
   var hamburger=document.getElementById('nav-hamburger');if(hamburger)hamburger.hidden=graph;
 }
 function toggleNavigationPane() {
-  if(currentView==='reproduction'){reproSetReader(_reproReaderClosed);updateNavigationToggle();return;}
+  if(currentView==='reproduction'){reproSetReader(_reproReaderClosed);return;}
   _treeSidebarHidden=!_treeSidebarHidden;
   try{localStorage.setItem('dashboard-tree-hidden',JSON.stringify(_treeSidebarHidden));}catch(e){}
   updateNavigationToggle();
-  if(!_treeSidebarHidden&&window.innerWidth<=900)openDrawer();
+}
+function initProjectMenu() {
+  var toggle=document.getElementById('project-toggle'), info=document.getElementById('project-info');
+  function expanded(){return toggle.getAttribute('aria-expanded')==='true';}
+  function close(){toggle.setAttribute('aria-expanded','false');}
+  toggle.onclick=function(){toggle.setAttribute('aria-expanded',String(!expanded()));};
+  function dismiss(e){if(expanded()&&!info.contains(e.target)&&!toggle.contains(e.target))close();}
+  document.addEventListener('pointerdown',dismiss);
+  document.addEventListener('focusin',dismiss);
+  document.addEventListener('keydown',function(e){
+    if(e.key==='Escape'&&expanded()){close();toggle.focus({preventScroll:true});}
+  });
+  window.addEventListener('resize',function(){if(!toggle.offsetWidth)close();});
 }
 function initWorkspaceControls() {
+  initProjectMenu();
   try{_treeSidebarHidden=JSON.parse(localStorage.getItem('dashboard-tree-hidden'))===true;}catch(e){}
   updateNavigationToggle();
   var bar=document.getElementById('workspace-filter-bar');if(bar)bar.addEventListener('click',onWorkspaceFilterBarClick);
   document.addEventListener('pointerdown',function(e){var pop=_wfPop;if(pop&&!pop.el.contains(e.target)&&!(pop.anchor&&pop.anchor.contains(e.target)))workspacePopClose(false);},true);
   document.addEventListener('keydown',function(e){if(e.key==='Escape'&&_wfPop){e.preventDefault();workspacePopClose(true);}});
   window.addEventListener('resize',workspacePopPosition);
+  if(window.visualViewport){
+    window.visualViewport.addEventListener('resize',positionDialogs);
+    window.visualViewport.addEventListener('scroll',positionDialogs);
+  }
   document.addEventListener('scroll',function(e){if(_wfPop&&!_wfPop.el.contains(e.target))workspacePopPosition();},{capture:true,passive:true});
   initRowMenu();
   loadReproData(false).then(function(){syncTreeRollups();updateSidebar(activePath);applyWorkspaceFilters(false);renderReproDetail(_reproSelected);reproReaderControls();workspacePopRender();}).catch(function(){});
 }
 
-/* ── View switching ── Workspace (master-detail drill-down) vs Kanban board ── */
+/* ── View switching ── Tree and Graph ── */
 var currentView = 'workspace';
 /* The passage at the top of the reader and its offset, so a layout switch that
    reflows the reader keeps the same passage in view. */
@@ -1154,7 +1178,12 @@ function showView(view) {
   var reader=document.getElementById('task-preview'), anchor=readerAnchor(), pageScroll=window.scrollY;
   var previousView=currentView;currentView=view;
   if(previousView!==view)reproCloseGraphDetail(false);
-  ['workspace','reproduction'].forEach(function(v){document.getElementById('btn-'+v).classList.toggle('active',v===view);});
+  if(view==='reproduction')closeDrawer();
+  ['workspace','reproduction'].forEach(function(v){
+    var button=document.getElementById('btn-'+v);
+    button.classList.toggle('active',v===view);
+    button.setAttribute('aria-pressed',String(v===view));
+  });
   var workspace=document.getElementById('workspace');
   workspace.classList.remove('hidden');workspace.classList.toggle('dag-mode',view==='reproduction');
   workspace.classList.toggle('dag-reader-closed',_reproReaderClosed);
@@ -1323,6 +1352,15 @@ function onSearchPaletteKeydown(event) {
   }
 }
 
+/* A software keyboard can shrink and pan the visible area without resizing the layout. */
+function positionDialogs() {
+  workspacePopPosition();
+  var palette=document.getElementById('search-palette'),view=window.visualViewport;
+  if(!view||!palette.classList.contains('open'))return;
+  var inset=Math.min(0.12*view.height,Math.max(8,view.height-480));
+  palette.style.top=view.offsetTop+inset+'px';
+  palette.style.maxHeight=view.height-inset-12+'px';
+}
 function openSearchPalette() {
   var backdrop = document.getElementById('search-palette-backdrop');
   var palette = document.getElementById('search-palette');
@@ -1332,7 +1370,8 @@ function openSearchPalette() {
   palette.classList.add('open');
   input.value = '';
   renderSearchResults('');
-  input.focus();
+  positionDialogs();
+  input.focus({preventScroll:true});
   loadReproData(false).then(function(){if(palette.classList.contains('open'))renderSearchResults(input.value);}).catch(function(){});
 }
 
@@ -1572,10 +1611,6 @@ function nodeOwnRowMatches(el, status, search) {
   return true;
 }
 
-/* ── Kanban rendering ──
-   Cards carry data-path (server-escaped) rather than an inline onclick built
-   by interpolating the task path — a delegated listener on the container
-   reads it back. */
 /* ════════════════════════════════════════════════════════════════════════
    Reproduction view — reviewing the build graph the task tree declares
    ──────────────────────────────────────────────────────────────────────
@@ -2716,7 +2751,11 @@ function reproGraphHTML(lay,statuses) {
   }).join('');return html;
 }
 function reproHeadHTML() {
-  return '<div class="repro-head"><div class="repro-heading"><strong>Project graph</strong></div>'+reproButton('Project overview','overview')+'</div>';
+  return '<div class="repro-head"><strong>Project graph</strong>'
+    +'<div class="repro-viewport-controls" role="group" aria-label="Graph viewport">'
+    +reproButton('−','zoom-out','','Zoom out')+'<span id="repro-zoom"></span>'
+    +reproButton('+','zoom-in','','Zoom in')+reproButton('Fit','fit')+'</div>'
+    +reproButton('Overview','overview','','Project overview')+'</div>';
 }
 /* The last dependency choice drives inspection. Earlier chips still participate
    in the shared filter, including when the user switches back to Tree. */
@@ -2969,7 +3008,7 @@ function drawReproView(container,data) {
     +'<p id="repro-notice" role="status"></p>'
     +'<div class="repro-stage"><div class="repro-canvas" tabindex="0" aria-label="Dependency graph. Select a task or step to inspect its files. Expand a task to see its contents. Scroll or drag to pan; pinch to zoom. Arrow keys pan, plus and minus zoom, zero fits."><div class="repro-plot" style="width:'+lay.width+'px;height:'+lay.height+'px">'+reproGraphHTML(lay,statuses)+'</div></div>'
     +(!model.nodes.length?'<p class="repro-empty">'+(workspaceFilterCount()?'No tasks match these filters. Clear the filter bar to restore all tasks.':paths.length?'No active tasks are available in the project graph.':'No active tasks in this tree.')+'</p>':'')
-    +'<div class="repro-viewport-controls" aria-label="Graph viewport"><button class="hc-btn" data-rp-action="zoom-out" aria-label="Zoom out">−</button><span id="repro-zoom"></span><button class="hc-btn" data-rp-action="zoom-in" aria-label="Zoom in">+</button>'+reproButton('Fit','fit')+'</div><span class="repro-gesture-hint">Scroll to pan · pinch to zoom</span><div id="repro-connection-label" role="status"></div></div>';
+    +'<span class="repro-gesture-hint">Scroll to pan · pinch to zoom</span><div id="repro-connection-label" role="status"></div></div>';
 
 
   if(same){var fresh=container.querySelector('.repro-canvas');oldCanvas.querySelector('.repro-plot').innerHTML=reproGraphHTML(lay,statuses);fresh.replaceWith(oldCanvas);}
@@ -3169,7 +3208,6 @@ function reproPersistReader(){try{localStorage.setItem('dashboard-dag-preview',J
 function reproSizeWorkspace() {
   var workspace=document.getElementById('workspace');
   if(currentView!=='reproduction'||!workspace)return;
-  workspace.style.setProperty('--dag-top',Math.max(0,workspace.getBoundingClientRect().top)+'px');
   var bounds=reproPaneBounds();_reproReaderPlacement=bounds.placement;
   _reproReaderClosed=_reproReaderPreference===null?!bounds.automatic:!_reproReaderPreference;
   var fileSplit=(_reproFile||(_fileOverview&&_fileOverview.focus)) && bounds.placement==='bottom';
@@ -3194,11 +3232,10 @@ function initReproReader(){
   divider.addEventListener('pointerdown',function(e){if(e.button!==0)return;e.preventDefault();divider.focus({preventScroll:true});drag={id:e.pointerId,x:e.clientX,y:e.clientY,size:Number(divider.getAttribute('aria-valuenow')),placement:_reproReaderPlacement};ws.classList.add('dag-resizing');try{divider.setPointerCapture(e.pointerId);}catch(error){}window.addEventListener('pointermove',move);window.addEventListener('pointerup',finish);window.addEventListener('pointercancel',finish);});
   divider.addEventListener('keydown',function(e){var bounds=reproPaneBounds(),step=e.shiftKey?48:16,value=Number(divider.getAttribute('aria-valuenow')),increase=bounds.placement==='side'?'ArrowLeft':'ArrowUp',decrease=bounds.placement==='side'?'ArrowRight':'ArrowDown';if(e.key===increase)value+=step;else if(e.key===decrease)value-=step;else if(e.key==='Home')value=bounds.min;else if(e.key==='End')value=bounds.max;else return;e.preventDefault();update(value);reproPersistReader();});
 }
-window.addEventListener('resize',reproSizeWorkspace);
+new ResizeObserver(reproSizeWorkspace).observe(document.getElementById('workspace'));
 window.matchMedia('(max-width:759px)').addEventListener('change',function(){
   if(currentView==='reproduction'&&_reproData)drawReproView(document.getElementById('view-reproduction'),_reproData);
 });
-new ResizeObserver(reproSizeWorkspace).observe(document.querySelector('.header'));
 document.addEventListener('pointerdown',function(e){
   if(!e.target.closest('#rp-build-menu, .rp-build-chip'))reproCloseBuildMenu();
   if(currentView!=='reproduction')return;
@@ -3335,7 +3372,7 @@ function reproBindViewport(container) {
   var canvas = container.querySelector('.repro-canvas');
   if (!canvas || canvas._rpBound) return;
   canvas._rpBound=true;
-  var drag=null, gesture=null;
+  var drag=null, gesture=null, touch=null;
   function point(e) {
     var rect=canvas.getBoundingClientRect();
     return {x:Number.isFinite(e.clientX)?e.clientX-rect.left:canvas.clientWidth/2,
@@ -3348,8 +3385,30 @@ function reproBindViewport(container) {
     if(e.ctrlKey){var at=point(e);reproZoomAt(canvas,_reproViewport.zoom*Math.exp(-e.deltaY*unit*0.01),at.x,at.y);}
     else{_reproViewport.x-=e.deltaX*unit;_reproViewport.y-=e.deltaY*unit;reproTransform();}
   },{passive:false});
+  /* Use the contacts' midpoint for touch zoom and pan. Safari also emits
+     gesture events for trackpads, which have no touch contacts. */
+  function contacts(touches){
+    if(!touches.length)return null;
+    var a=point(touches[0]),b=touches[1]?point(touches[1]):a;
+    return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,distance:Math.hypot(a.x-b.x,a.y-b.y)};
+  }
+  function resetTouch(e){touch=contacts(e.touches);gesture=null;}
+  canvas.addEventListener('touchstart',resetTouch,{passive:true});
+  canvas.addEventListener('touchend',resetTouch);
+  canvas.addEventListener('touchcancel',resetTouch);
+  canvas.addEventListener('touchmove',function(e){
+    var next=contacts(e.touches);
+    if(!touch||!next)return;
+    e.preventDefault();
+    _reproViewport.x+=next.x-touch.x;
+    _reproViewport.y+=next.y-touch.y;
+    if(touch.distance&&next.distance)reproZoomAt(canvas,_reproViewport.zoom*next.distance/touch.distance,next.x,next.y);
+    else reproTransform();
+    touch=next;
+  },{passive:false});
   canvas.addEventListener('gesturestart',function(e){
-    e.preventDefault();gesture={zoom:_reproViewport.zoom,scale:e.scale||1};drag=null;
+    e.preventDefault();if(touch)return;
+    gesture={zoom:_reproViewport.zoom,scale:e.scale||1};drag=null;
   },{passive:false});
   canvas.addEventListener('gesturechange',function(e){
     e.preventDefault();if(!gesture)return;
@@ -3357,7 +3416,7 @@ function reproBindViewport(container) {
   },{passive:false});
   canvas.addEventListener('gestureend',function(e){e.preventDefault();gesture=null;},{passive:false});
   canvas.onpointerdown = function(e) {
-    if(e.button!==0||e.target.closest('button, [data-rp-action]'))return;
+    if(e.pointerType==='touch'||e.button!==0||e.target.closest('button, [data-rp-action]'))return;
     drag={id:e.pointerId,x:e.clientX,y:e.clientY,panX:_reproViewport.x,panY:_reproViewport.y};
     canvas.setPointerCapture(e.pointerId);canvas.focus({preventScroll:true});canvas.classList.add('is-panning');
   };
@@ -3643,7 +3702,7 @@ function reproApplySelection() {
 function reproScopeHTML(drawn,label,set) {
   var members=set?drawn.steps.filter(function(s){return set.steps.has(s.name);}):drawn.steps,tail=window.STANDALONE?' · snapshot':'';
   return {legend:reproLegendHTML(members,drawn.statuses,drawn.status),
-    count:set?'Direct context of <b class="repro-scope-name" title="'+escapeAttr(label)+'">'+escapeHtml(label)+'</b>: '+members.length+' of '+drawn.steps.length+' steps'+(members.length?' · <span class="repro-scope-rollup">'+reproRollup(members,drawn.statuses).compact+'</span>':'')+tail
+    count:set?'<span class="repro-scope-prefix">Direct context of </span><b class="repro-scope-name" title="'+escapeAttr(label)+'">'+escapeHtml(label)+'</b>: '+members.length+' of '+drawn.steps.length+' steps'+(members.length?' · <span class="repro-scope-rollup">'+reproRollup(members,drawn.statuses).compact+'</span>':'')+tail
       :escapeHtml(drawn.steps.length+' steps'+tail)};
 }
 function selectReproStep(name, fromFile) {
@@ -4320,11 +4379,12 @@ function reproGatedFiles(run) {
    null, below its anchor, or above when it would overflow, kept inside. */
 function reproPlaceFloat(panel, anchor, stage) {
   var a = anchor.getBoundingClientRect(), s = stage ? stage.getBoundingClientRect() : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+  panel.style.maxHeight=Math.max(0,s.height-16)+'px';
   var left = Math.min(Math.max(8, a.left - s.left), Math.max(8, s.width - panel.offsetWidth - 8));
   var top = a.bottom - s.top + 5;
   if (top + panel.offsetHeight > s.height - 8 && a.top - s.top - panel.offsetHeight - 5 >= 8) top = a.top - s.top - panel.offsetHeight - 5;
   panel.style.left = left + 'px';
-  panel.style.top = Math.max(8, top) + 'px';
+  panel.style.top = Math.max(8, Math.min(top,s.height-panel.offsetHeight-8)) + 'px';
 }
 function reproCloseFloats(focusChip) {
   reproCloseBuildMenu(focusChip);
@@ -6612,11 +6672,7 @@ async function updateSidebar(path) {
   }
 }
 
-/* ── Back-compat alias ──
-   revealTask(path)/showTreeAndExpand(path) were the giant-tree reveal
-   primitive; Kanban cards still call it to drill to the task in the Workspace.
-   The deep-link ancestor-walk that expands the sidebar lives in updateSidebar
-   above. */
+/* Legacy task links. */
 function revealTask(path) { showView('workspace'); setActive(path); }
 function showTreeAndExpand(path) { return revealTask(path); }
 
@@ -6630,9 +6686,6 @@ function showTreeAndExpand(path) { return revealTask(path); }
    ════════════════════════════════════════════════════════════════════════ */
 var SB_WIDTH_MIN = 200, SB_WIDTH_DEFAULT = 280;
 var SB_NARROW = 860;                 /* px: below this the sidebar is a drawer */
-/* px: a touch device in landscape needs at least this much width to carry the
-   side-by-side pinned layout; below it (or in portrait) touch falls to drawer. */
-var SB_TOUCH_PIN_MIN = 860;
 var sbPinned = true;                 /* set from localStorage on init */
 var sbWidth = SB_WIDTH_DEFAULT;
 var _sbHideTimer = null;             /* auto-hide grace-delay timer (unpinned) */
@@ -6652,17 +6705,6 @@ function sbIsTouch() { return !!(_sbTouchMQ && _sbTouchMQ.matches); }
 var _sbPortraitMQ = (typeof window.matchMedia === 'function')
   ? window.matchMedia('(orientation: portrait)') : null;
 function sbIsPortrait() { return !!(_sbPortraitMQ && _sbPortraitMQ.matches); }
-
-/* Whether the current viewport forces drawer mode (overrides pin state). */
-function sbIsNarrow() { return window.innerWidth <= SB_NARROW; }
-
-/* Touch drawer trigger: portrait, or narrow, or the user collapsed the pinned
-   sidebar to the drawer (sbPinned=false maps to drawer on touch, not auto-hide).
-   Landscape + enough room + pinned keeps the side-by-side persistent layout. */
-function sbTouchWantsDrawer() {
-  return sbIsPortrait() || sbIsNarrow()
-    || window.innerWidth < SB_TOUCH_PIN_MIN || !sbPinned;
-}
 
 /* Apply the chosen width as the workspace custom property + sync the resizer's
    aria-valuenow. Clamped by the caller. */
@@ -6691,7 +6733,7 @@ function sidebarWidthMax() {
   if (ws && ws.classList.contains('sb-drawer')) {
     return Math.max(SB_WIDTH_MIN, Math.floor(window.innerWidth * 0.86));
   }
-  return Math.max(SB_WIDTH_MIN,window.innerWidth-360);
+  return Math.max(SB_WIDTH_MIN,ws.clientWidth-360);
 }
 
 function clampSidebarWidth(w) {
@@ -6699,31 +6741,19 @@ function clampSidebarWidth(w) {
   return Math.max(SB_WIDTH_MIN, Math.min(sidebarWidthMax(), Math.round(w)));
 }
 
-/* Set the workspace mode class from capability, pin state, and viewport.
-   Two disjoint paths, never mixed:
-   - Touch (coarse pointer / no hover): pinned-or-drawer only, never the
-     hover-reveal .sb-unpinned (unreachable by tap). Drawer when portrait /
-     narrow / not enough room / collapsed; persistent pinned otherwise.
-   - Mouse/desktop: the original model — narrow wins (drawer), else
-     pinned/unpinned per the stored pin state, hover-reveal intact. */
+/* A collapsed touch sidebar opens as a drawer. Only a mouse can reveal a rail. */
 function applySidebarMode() {
   var ws = workspaceEl();
   if (!ws) return;
   var touch = sbIsTouch();
-  var drawer, pinned, unpinned;
-  if (touch) {
-    drawer = sbTouchWantsDrawer();
-    pinned = !drawer;
-    unpinned = false;             /* never hover-reveal on touch */
-  } else {
-    var narrow = sbIsNarrow();
-    drawer = narrow;
-    pinned = !narrow && sbPinned;
-    unpinned = !narrow && !sbPinned;
-  }
+  var forcedDrawer = ws.clientWidth <= SB_NARROW || (touch && sbIsPortrait());
+  var drawer = forcedDrawer || (touch && !sbPinned);
+  var unpinned = !drawer && !sbPinned;
+  document.getElementById('pin-toggle').hidden = forcedDrawer;
   ws.classList.toggle('sb-touch', touch);
   ws.classList.toggle('sb-drawer', drawer);
-  ws.classList.toggle('sb-pinned', pinned);
+  document.getElementById('sidebar').inert = drawer && !ws.classList.contains('sb-drawer-open');
+  ws.classList.toggle('sb-pinned', !drawer && sbPinned);
   ws.classList.toggle('sb-unpinned', unpinned);
   /* Mirror drawer mode onto <body>: the hamburger lives in the header (outside
      the workspace), so the header chrome keys off the body class to show it
@@ -6765,8 +6795,7 @@ function syncPinToggle() {
 }
 
 /* Pin toggle: flip pinned/unpinned, persist, re-apply mode. On touch this maps
-   pinned <-> drawer; on desktop pinned <-> auto-hide. A no-op on viewports that
-   force the drawer regardless (narrow / portrait) beyond persisting the choice. */
+   pinned <-> drawer; on desktop pinned <-> auto-hide. */
 function toggleSidebarPin() {
   sbPinned = !sbPinned;
   try { localStorage.setItem('dashboard-sidebar-pinned', sbPinned ? '1' : '0'); } catch (e) {}
@@ -6799,7 +6828,6 @@ function initSidebarChrome() {
     var savedW = parseInt(localStorage.getItem('dashboard-sidebar-width'), 10);
     if (!isNaN(savedW)) sbWidth = Math.max(SB_WIDTH_MIN,savedW);
   } catch (e) {}
-  applySidebarWidth(sbWidth);
   applySidebarMode();
 
   var sidebar = document.getElementById('sidebar');
@@ -6918,21 +6946,23 @@ function openDrawer() {
   if (!ws || !ws.classList.contains('sb-drawer')) return;
   _drawerLastFocus = document.activeElement;
   ws.classList.add('sb-drawer-open');
+  document.getElementById('sidebar').inert = false;
   var ham = document.getElementById('nav-hamburger');
   if (ham) { ham.setAttribute('aria-expanded', 'true'); ham.setAttribute('aria-label', 'Close navigation'); }
   /* Move focus into the drawer so SR/keyboard users land inside it. */
   var first = drawerFocusables()[0];
   if (first) first.focus();
-  document.addEventListener('keydown', drawerKeydown, true);
+  document.addEventListener('keydown', drawerKeydown);
 }
 
 function closeDrawer() {
   var ws = workspaceEl();
   if (!ws || !ws.classList.contains('sb-drawer-open')) return;
   ws.classList.remove('sb-drawer-open');
+  document.getElementById('sidebar').inert = ws.classList.contains('sb-drawer');
   var ham = document.getElementById('nav-hamburger');
   if (ham) { ham.setAttribute('aria-expanded', 'false'); ham.setAttribute('aria-label', 'Open navigation'); }
-  document.removeEventListener('keydown', drawerKeydown, true);
+  document.removeEventListener('keydown', drawerKeydown);
   /* Restore focus to the opener (hamburger) for keyboard continuity. */
   if (_drawerLastFocus && document.contains(_drawerLastFocus)) _drawerLastFocus.focus();
   else if (ham) ham.focus();
@@ -6941,18 +6971,14 @@ function closeDrawer() {
 
 /* Focusable elements inside the open drawer, for the focus trap. */
 function drawerFocusables() {
-  var sidebar = document.getElementById('sidebar');
-  if (!sidebar) return [];
-  return Array.prototype.filter.call(
-    sidebar.querySelectorAll('button, [href], [tabindex]:not([tabindex="-1"]), .task-row[tabindex="0"]'),
-    function(el) { return el.offsetParent !== null || el === document.activeElement; }
-  );
+  return Array.from(document.querySelectorAll(
+    '#sidebar .sidebar-head button, #nav-tree [tabindex="0"], #sidebar-resizer'
+  )).filter(function(el) { return el.getClientRects().length; });
 }
 
 /* Esc closes; Tab/Shift+Tab cycle within the drawer (focus trap). */
 function drawerKeydown(ev) {
-  var ws = workspaceEl();
-  if (!ws || !ws.classList.contains('sb-drawer-open')) return;
+  if (ev.defaultPrevented) return;
   if (ev.key === 'Escape') {
     ev.preventDefault();
     closeDrawer();

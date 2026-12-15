@@ -56,38 +56,44 @@
   <button class="nav-hamburger" id="nav-hamburger" type="button"
           aria-label="Open navigation" aria-controls="nav-tree" aria-expanded="false"
           onclick="toggleDrawer()">&#9776;</button>
-  <span class="header-title" id="header-title">{{ root_task.title or 'Plan Dashboard' }}</span>
-  {%- if not standalone %}
-  <div class="worktree-selector" id="worktree-selector">
-    <span class="wt-icon" title="Switch worktree">&#9095;</span>
-    <select class="hc-select" id="worktree-select" onchange="switchWorktree(this.value)">
-    </select>
+  {% set project_title = root_task.title or 'Plan Dashboard' %}
+  <div class="project-name">
+    <span class="header-title" id="header-title" title="{{ project_title }}">{{ project_title }}</span>
+    <button id="project-toggle" type="button" aria-label="Project details" aria-controls="project-info" aria-expanded="false"></button>
   </div>
-  {#- Open the active task's file in this worktree's VS Code window. Shown for a
-      single worktree too (unlike the selector), so it sits outside
-      #worktree-selector. Icon/label/href/title are filled by
-      updateWorktreeOpenHref; hidden until then. -#}
-  <a class="open-btn" id="worktree-open-btn" target="_blank"
-     style="display:none"></a>
-  {%- endif %}
-  <div class="header-stats" id="summary-bar"
-       sse-swap="summary-updated"
-       hx-swap="innerHTML">
-    {%- include "summary_bar.html" %}
-  </div>
-  <div class="header-spacer"></div>
-  <div class="header-controls">
+  <div id="project-info">
+    <strong class="project-title">{{ project_title }}</strong>
+    {%- if not standalone %}
+    <div class="worktree-selector" id="worktree-selector">
+      <span class="wt-icon" title="Switch worktree">&#9095;</span>
+      <select class="hc-select" id="worktree-select" aria-label="Switch worktree" onchange="switchWorktree(this.value)">
+      </select>
+    </div>
+    {#- Open the active task's file in this worktree's VS Code window. Shown for a
+        single worktree too (unlike the selector), so it sits outside
+        #worktree-selector. Icon/label/href/title are filled by
+        updateWorktreeOpenHref; hidden until then. -#}
+    <a class="open-btn" id="worktree-open-btn" target="_blank"
+       style="display:none"></a>
+    {%- endif %}
+    <div class="header-stats" id="summary-bar"
+         sse-swap="summary-updated"
+         hx-swap="innerHTML">
+      {%- include "summary_bar.html" %}
+    </div>
     {%- if remote %}
     <button class="hc-btn" id="logout" type="button" onclick="fetch('/auth/logout', {method:'POST'}).then(r => { if (r.ok) location.reload(); })">Sign out</button>
     {%- endif %}
+  </div>
+  <div class="header-controls">
     <button class="hc-btn workspace-search" id="btn-find" type="button" aria-haspopup="dialog"
             title="Search tasks, steps, files, and task text (/ or Ctrl-K)" aria-label="Find a task, step, or file" onclick="openSearchPalette()"><span class="search-label-full">Find a task, step, or file…</span><span class="search-label-short">Find</span></button>
     <button class="hc-btn" id="filter-trigger" type="button" aria-haspopup="dialog" onclick="openWorkspaceFilter(this)">Filter</button>
-    <button class="hc-btn active" id="btn-workspace" onclick="showView('workspace')">Tree</button>
-    <button class="hc-btn" id="btn-reproduction" onclick="showView('reproduction')">Graph</button>
+    <button class="hc-btn active" id="btn-workspace" aria-pressed="true" onclick="showView('workspace')">Tree</button>
+    <button class="hc-btn" id="btn-reproduction" aria-pressed="false" onclick="showView('reproduction')">Graph</button>
     <button class="hc-btn" id="navigation-toggle" onclick="toggleNavigationPane()">Hide sidebar</button>
-    <button class="theme-toggle" onclick="toggleTheme()" title="Toggle dark/light mode">&#9681;</button>
   </div>
+  <button class="theme-toggle" onclick="toggleTheme()" aria-label="Toggle dark/light mode" title="Toggle dark/light mode">&#9681;</button>
 </div>
 
 <div id="workspace-filter-bar" class="workspace-filter-bar" role="region" aria-label="Active filters" hidden></div>
@@ -127,10 +133,9 @@
     <div class="sidebar-spacer" aria-hidden="true"></div>
     {#- Persistent navigation sidebar (absolutely positioned; slides over the
         spacer). The .nav-tree box holds a header chrome strip (pin toggle) and
-        the scrolling #nav-tree region, which is the role="tree". The header is
-        aria-hidden so it stays out of the tree's accessibility model. -#}
+        the scrolling #nav-tree region, which is the role="tree". -#}
     <aside class="nav-tree" id="sidebar">
-      <div class="sidebar-head" aria-hidden="true">
+      <div class="sidebar-head">
         <span class="sidebar-head-label">Tasks</span>
         <span class="sidebar-head-spacer"></span>
         <button class="pin-toggle" id="pin-toggle" type="button"
@@ -146,6 +151,7 @@
             <path d="M9 9V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4l2 3v2H7v-2l2-3z"></path>
           </svg>
         </button>
+        <button class="drawer-close" type="button" onclick="closeDrawer()" aria-label="Close navigation">×</button>
       </div>
       <div id="nav-tree" class="nav-tree-scroll" role="tree"
            aria-label="Task navigation" tabindex="-1"></div>

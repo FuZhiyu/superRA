@@ -2186,11 +2186,6 @@ class TestTouchSidebar:
         assert "function sbIsTouch" in BASE_HTML
         assert "function sbIsPortrait" in BASE_HTML
 
-    def test_touch_never_enters_hover_reveal(self):
-        """On touch the unpinned hover-reveal state is unreachable by tap, so
-        applySidebarMode must hard-set unpinned=false on the touch path."""
-        assert "unpinned = false;" in BASE_HTML
-
     def test_mouse_only_chrome_disabled_on_touch(self):
         """The hover-rail is a fine-pointer affordance hidden under .sb-touch;
         the drag-resizer stays, widened to a touch hit area with touch-action
@@ -2239,7 +2234,7 @@ class TestTouchSidebar:
 
 class TestTouchPolish:
     """Cheap template-level regression assertions for the 02-touch-polish layer
-    (tap targets, phone search sheet, content safe-areas, scroll ergonomics).
+    (tap targets, shared search, content safe-areas, scroll ergonomics).
     The behavioral gate is the Playwright drive; these guard against accidental
     deletion of the load-bearing primitives."""
 
@@ -2270,19 +2265,10 @@ class TestTouchPolish:
                       r"width:\s*44px;\s*height:\s*44px;", coarse, re.S)
         assert m, "coarse `.task-row > .task-toggle` must set width:44px; height:44px"
 
-    def test_search_trigger_not_forced_visible_on_all_coarse(self):
-        """The phone-only search trigger must NOT be forced `display:inline-flex`
-        for all coarse-pointer devices (that leaks the redundant icon onto iPad
-        next to the still-inline search box).  Its display stays owned by the
-        (max-width: 620px) phone block; its coarse hit-slop sizing is scoped to
-        phone width AND coarse pointer."""
-        # The icon-slop group that forces display must not include the trigger.
-        m = re.search(r"\.nav-hamburger,\s*\.theme-toggle\s*\{[^}]*display:\s*inline-flex",
-                      BASE_HTML, re.S)
-        assert m, "hamburger/theme display group should exist without the trigger"
-        assert ".nav-hamburger, .theme-toggle, .hc-search-trigger {" not in BASE_HTML
-        # The trigger's coarse sizing is gated on phone width too.
-        assert "@media (max-width: 620px) and (pointer: coarse)" in BASE_HTML
+    def test_search_has_one_trigger_across_screen_sizes(self):
+        assert BASE_HTML.count('id="btn-find"') == 1
+        assert 'id="search-trigger"' not in BASE_HTML
+        assert ".hc-search-trigger" not in BASE_HTML
 
     def test_tap_highlight_suppressed_with_active_feedback(self):
         """The default gray tap flash is suppressed and replaced by a real
@@ -2332,12 +2318,7 @@ def _have_chromium() -> bool:
 
 @pytest.mark.skipif(not _have_chromium(), reason="playwright+chromium unavailable")
 class TestTouchPolishRendered:
-    """Rendered-behavior regressions for the two control surfaces the
-    string-level tests can't fully pin: the coarse-pointer caret hit box must
-    actually measure >=44px tall (not be shadowed by the later base rule), and
-    the phone-only search trigger must not render on iPad alongside the inline
-    search.  Drives the real server in a thread with Playwright touch contexts;
-    skipped where a browser is unavailable."""
+    """Touch controls rendered by the live server."""
 
     def _serve(self, plan_root):
         import threading
@@ -2390,39 +2371,49 @@ class TestTouchPolishRendered:
         finally:
             self._stop(t)
 
-    def test_only_one_search_affordance_on_ipad(self, plan_root):
-        """On every iPad size exactly ONE search affordance is visible: the
-        inline search box, NOT the phone-only trigger.  iPhone is the inverse
-        (trigger only).  Catches the trigger leaking onto coarse iPad."""
+    def test_touch_header_and_drawer_across_rotation(self, plan_root):
         from playwright.sync_api import sync_playwright
         port, t = self._serve(plan_root)
         try:
             with sync_playwright() as p:
-                b = p.chromium.launch()
-                # iPad sizes — inline search shown, trigger hidden.
-                for w, h in [(768, 1024), (1024, 768), (1366, 1024)]:
-                    ctx = b.new_context(viewport={"width": w, "height": h},
-                                        device_scale_factor=2, is_mobile=True, has_touch=True)
-                    pg = ctx.new_page()
-                    pg.goto(f"http://127.0.0.1:{port}/", wait_until="domcontentloaded")
-                    pg.wait_for_timeout(300)
-                    trig = pg.locator("#search-trigger").is_visible()
-                    inline = pg.locator("#btn-find").is_visible()
-                    ctx.close()
-                    assert not trig, f"trigger visible on iPad {w}x{h} (should be inline only)"
-                    assert inline, f"inline search hidden on iPad {w}x{h}"
-                # iPhone — trigger shown, inline search hidden.
-                ctx = b.new_context(viewport={"width": 390, "height": 844},
-                                    device_scale_factor=3, is_mobile=True, has_touch=True)
-                pg = ctx.new_page()
-                pg.goto(f"http://127.0.0.1:{port}/", wait_until="domcontentloaded")
-                pg.wait_for_timeout(300)
-                trig = pg.locator("#search-trigger").is_visible()
-                inline = pg.locator("#btn-find").is_visible()
-                ctx.close()
-                b.close()
-            assert not trig, "retired trigger visible on iPhone"
-            assert inline, "shared search hidden on iPhone"
+                browser = p.chromium.launch()
+                page = browser.new_page(viewport={"width": 1024, "height": 768},
+                                        is_mobile=True, has_touch=True)
+                page.route("https://**", lambda route: route.abort())
+                page.goto(f"http://127.0.0.1:{port}/")
+                page.wait_for_selector("#nav-tree .task-row")
+                page.locator("#header-title").evaluate("e => e.textContent = 'Long title '.repeat(30)")
+                menu = page.locator("#nav-hamburger")
+                toggle = page.locator("#navigation-toggle")
+                assert menu.is_hidden()
+                page.locator("#pin-toggle").tap()
+                menu.wait_for()
+                assert page.locator("#workspace.sb-unpinned").count() == 0
+                menu.tap()
+                page.locator("#pin-toggle").tap()
+                toggle.tap()
+                for width, height in [(1024, 1366), (768, 1024), (390, 844), (320, 568), (844, 390)]:
+                    page.set_viewport_size({"width": width, "height": height})
+                    menu.wait_for()
+                    assert toggle.is_hidden()
+                    assert page.locator(".header").bounding_box()["height"] <= (110 if width <= 620 else 60)
+                    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+                    assert page.get_by_role("button", name="Find a task, step, or file").count() == 1
+                    menu.tap()
+                    page.locator(".drawer-close").tap()
+                    assert menu.get_attribute("aria-expanded") == "false"
+                page.locator("#project-toggle").tap()
+                assert page.locator("#summary-bar").is_visible()
+                page.locator("#btn-find").tap()
+                assert page.locator("#project-info").is_hidden()
+                assert page.locator("#search-palette-input").evaluate("e => parseFloat(getComputedStyle(e).fontSize)") >= 16
+                page.keyboard.press("Escape")
+                page.set_viewport_size({"width": 1024, "height": 768})
+                toggle.wait_for()
+                assert toggle.get_attribute("aria-expanded") == "false"
+                toggle.tap()
+                assert page.locator("#sidebar").is_visible()
+                browser.close()
         finally:
             self._stop(t)
 

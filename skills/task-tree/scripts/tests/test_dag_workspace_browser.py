@@ -715,6 +715,38 @@ def test_tree_row_menu_by_mouse_and_keyboard(browser, workspace):
     page.close()
 
 
+def test_graph_pinch_pan_and_rotate(browser, workspace):
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True)
+    enter(page, workspace['url'])
+    canvas = page.locator('.repro-canvas')
+    box = canvas.bounding_box()
+    zoom = page.locator('.repro-viewport-controls').bounding_box()
+    assert zoom['y'] + zoom['height'] <= box['y']
+    cdp = page.context.new_cdp_session(page)
+
+    def touch(action, *xs):
+        points = [{'x': x, 'y': box['y'] + box['height'] / 2} for x in xs]
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touch' + action, 'touchPoints': points})
+
+    before = page.evaluate('_reproViewport.zoom')
+    touch('Start', 145, 245)
+    touch('Move', 95, 295)
+    touch('End')
+    page.wait_for_function('z => _reproViewport.zoom > 1.5 * z', arg=before)
+    x = page.evaluate('_reproViewport.x')
+    touch('Start', 180)
+    touch('Move', 240)
+    touch('End')
+    page.wait_for_function('x => _reproViewport.x > x + 40', arg=x)
+    page.set_viewport_size({'width': 844, 'height': 390})
+    page.locator('#task-preview').wait_for(state='hidden')
+    page.locator('#navigation-toggle').tap()
+    page.get_by_role('button', name='Back to graph').tap()
+    assert canvas.is_visible()
+    assert page.evaluate('document.documentElement.scrollHeight === innerHeight')
+    page.close()
+
+
 def test_tree_row_menu_on_touch(browser, workspace):
     context = browser.new_context(viewport={'width': 1180, 'height': 820}, has_touch=True)
     page = context.new_page()
@@ -724,8 +756,9 @@ def test_tree_row_menu_on_touch(browser, workspace):
     row = page.locator('#nav-tree .task-node[data-path="analysis-2"] > .task-row')
     more = row.locator('.task-row-more')
     assert more.is_visible(), 'touch has no hover, so the ⋯ always shows'
-    hit = more.evaluate('el => { const s = getComputedStyle(el, "::before"); return el.offsetWidth - parseFloat(s.left) - parseFloat(s.right); }')
-    assert hit >= 44
+    hit = more.bounding_box()
+    assert min(hit['width'], hit['height']) >= 44
+    assert row.locator('.task-title-text').bounding_box()['width'] > 100
 
     def press(dx=0, hold=700):
         box = row.locator('.badge').bounding_box()
@@ -935,4 +968,39 @@ def test_standalone_export_keeps_editor_links(browser, tmp_path):
     link.wait_for()
     assert link.get_attribute('href').startswith('vscode://file/')
     assert link.get_attribute('data-file-page') is None and link.get_attribute('data-peek') is None
+    page.close()
+
+
+def test_drawer_keyboard_navigation(browser, workspace):
+    page = browser.new_page(viewport={'width': 390, 'height': 840})
+    page.goto(workspace['url'] + '#/analysis-0')
+    page.wait_for_selector('#nav-tree [tabindex="0"]', state='attached')
+    page.locator('#nav-hamburger').click()
+    assert page.locator('.drawer-close:focus').count()
+    page.keyboard.press('Shift+Tab')
+    assert page.locator('#nav-tree .task-row:focus').count()
+    page.keyboard.press('Shift+F10')
+    page.wait_for_selector('#row-menu')
+    page.keyboard.press('Escape')
+    assert page.locator('#row-menu').count() == 0
+    assert page.locator('#nav-tree .task-row:focus').count()
+    page.keyboard.press('Tab')
+    assert page.locator('.drawer-close:focus').count()
+    page.keyboard.press('Escape')
+    assert page.locator('#nav-hamburger:focus').count()
+    page.close()
+
+
+def test_sidebar_rail_leaves_reader_clickable(browser, workspace):
+    page = browser.new_page(viewport={'width': 1400, 'height': 900}, reduced_motion='reduce')
+    page.add_init_script("localStorage.setItem('dashboard-sidebar-pinned', '0')")
+    page.goto(workspace['url'])
+    page.wait_for_selector('#workspace.sb-unpinned')
+    divider = page.locator('#sidebar-resizer')
+    assert divider.evaluate("el => getComputedStyle(el).pointerEvents") == 'none'
+    page.locator('.theme-toggle').focus()
+    page.keyboard.press('Tab')
+    page.wait_for_function("document.querySelector('#sidebar').getBoundingClientRect().left === 0")
+    assert page.locator('#pin-toggle:focus').count()
+    assert divider.evaluate("el => getComputedStyle(el).pointerEvents") == 'auto'
     page.close()
