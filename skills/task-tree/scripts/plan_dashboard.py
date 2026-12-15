@@ -1262,14 +1262,14 @@ async def index(request: Request):
 # --- Route: GET /static/{name} (dashboard CSS/JS + vendored render libs) ---
 
 def _asset_version() -> str:
-    """Short content hash of dashboard.css + dashboard.js, appended as ``?v=``
+    """Short content hash of the dashboard assets, appended as ``?v=``
     to their ``<link>``/``<script>`` URLs so a page reload always fetches the
     current assets: under ``max-age=3600`` a browser (iPad Safari in
     particular) reuses the cached file without revalidating, so an edit or a
     server relaunch on new source would otherwise not reach the page for an
     hour."""
     h = hashlib.sha256()
-    for name in ("dashboard.css", "dashboard.js"):
+    for name in ("dashboard.css", "dashboard.js", "dashboard-stream.js"):
         try:
             h.update((_TEMPLATES_DIR / name).read_bytes())
         except OSError:
@@ -1291,6 +1291,7 @@ _TEMPLATES_DIR = _resource_dir("templates")
 _STATIC_ASSET_TYPES = {
     "dashboard.css": "text/css; charset=utf-8",
     "dashboard.js": "text/javascript; charset=utf-8",
+    "dashboard-stream.js": "text/javascript; charset=utf-8",
 }
 
 # Content-Type per vendored render-library asset; also the whitelist of names

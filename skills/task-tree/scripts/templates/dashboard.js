@@ -92,6 +92,62 @@ function readActiveWt() {
 }
 var ACTIVE_WT = readActiveWt();
 
+/* HTTP/1.1 has a small per-origin connection pool. One permanent stream
+   per tab can occupy every slot before /node finishes. Keep the pairing
+   service worker in charge of authenticated remote streams. */
+if (!window.STANDALONE && !window.REMOTE_DASHBOARD && window.SharedWorker && window.htmx) {
+  var streamScript = new URL('dashboard-stream.js', document.currentScript.src);
+  streamScript.search = new URL(document.currentScript.src).search;
+  var directStream = htmx.createEventSource;
+  htmx.createEventSource = function(url) {
+    var script = new URL(streamScript);
+    script.searchParams.set('wt', new URL(url, location.href).searchParams.get('wt') || '');
+    var worker;
+    try { worker = new SharedWorker(script); }
+    catch (e) { return directStream(url); }
+    var port = worker.port, source = new EventTarget(), names = new Set(), pending = [];
+    source.url = new URL(url, location.href).href;
+    source.readyState = EventSource.CONNECTING;
+    source.addEventListener = function(name, handler) {
+      EventTarget.prototype.addEventListener.call(this, name, handler);
+      if (names.has(name)) return;
+      names.add(name);
+      if (!pending.length) queueMicrotask(function() { port.postMessage(pending); pending = []; });
+      pending.push(name);
+    };
+    source.close = function() {
+      if (source.readyState === EventSource.CLOSED) return;
+      source.readyState = EventSource.CLOSED;
+      port.postMessage('close');
+      port.close();
+      window.removeEventListener('pagehide', source.close);
+    };
+    window.addEventListener('pagehide', source.close);
+    port.onmessage = function(e) {
+      if (source.readyState === EventSource.CLOSED) return;
+      var msg = e.data;
+      if (msg.type === 'open') {
+        source.readyState = EventSource.OPEN;
+        source.onopen(e);
+      } else if (msg.type === 'error') {
+        if (msg.state === EventSource.CLOSED) source.close();
+        else source.readyState = msg.state;
+        source.onerror(e);
+      } else source.dispatchEvent(new MessageEvent(msg.type, {data:msg.data}));
+    };
+    worker.onerror = function(e) {
+      if (source.readyState === EventSource.CLOSED) return;
+      htmx.createEventSource = directStream;
+      source.close();
+      source.onerror(e);
+    };
+    return source;
+  };
+  window.addEventListener('pageshow', function(e) {
+    if (e.persisted) { reconnectSse(); onFullReload(); }
+  });
+}
+
 /* Append the active `?wt=` to a same-origin server URL, merging with any query
    string the URL already carries (e.g. /export?root=<path>).
    No-op when ACTIVE_WT is '' (launch worktree) or in standalone mode. */

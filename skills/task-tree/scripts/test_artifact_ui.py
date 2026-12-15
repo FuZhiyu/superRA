@@ -1062,8 +1062,9 @@ class TestAttachmentSurfaceBrowser:
             assert page.locator("#active-node iframe").count() == 0
             browser.close()
 
+    @pytest.mark.parametrize("shared", [True, False])
     def test_worktree_switch_keeps_attachment_route_isolated(
-        self, tmp_path, monkeypatch
+        self, tmp_path, monkeypatch, shared
     ):
         from playwright.sync_api import sync_playwright
 
@@ -1094,18 +1095,19 @@ class TestAttachmentSurfaceBrowser:
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch()
                 page = browser.new_page()
-                page.add_init_script(
-                    "window.__streams = []; const Real = window.EventSource;"
-                    "window.EventSource = function(url, init) {"
-                    " const s = new Real(url, init); window.__streams.push(s); return s; };"
-                    "window.EventSource.prototype = Real.prototype;"
-                    "['CONNECTING', 'OPEN', 'CLOSED'].forEach(k => window.EventSource[k] = Real[k]);"
-                )
+                if not shared:
+                    page.add_init_script("window.SharedWorker = undefined")
+                page.add_init_script("""
+                    window.__streams = [];
+                    document.addEventListener('htmx:sseOpen', e => __streams.push(e.detail.source));
+                """)
                 page.goto(f"http://127.0.0.1:{port}/#/01-reader")
                 branch = page.locator(
                     '.task-node[data-path="01-reader"] > .attachment-branch'
                 )
                 branch.wait_for()
+                page.wait_for_function("window.__streams.length === 1")
+                assert page.evaluate("__streams[0] instanceof EventSource") is not shared
                 branch.locator(".attachment-branch-toggle").click()
                 branch.locator(
                     '[data-artifact-path="attachments/readme.txt"]'
@@ -1123,7 +1125,7 @@ class TestAttachmentSurfaceBrowser:
                 # The switch closes the first worktree's event stream: left open,
                 # it would keep delivering that worktree's updates to this page.
                 page.wait_for_function(
-                    "() => window.__streams.filter(s => s.readyState !== 2).length === 1"
+                    "() => window.__streams.length === 2 && window.__streams.filter(s => s.readyState !== 2).length === 1"
                 )
                 live = page.evaluate(
                     "window.__streams.filter(s => s.readyState !== 2).map(s => s.url)"

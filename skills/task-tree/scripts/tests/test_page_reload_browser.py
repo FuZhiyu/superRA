@@ -113,6 +113,28 @@ def test_a_first_load_fetches_each_payload_once(browser, served):
     page.close()
 
 
+def test_eight_tabs_share_updates_and_release_the_stream(browser, served):
+    server, root = served
+    context = browser.new_context()
+    try:
+        pages = []
+        for _ in range(8):
+            page = context.new_page()
+            pages.append(page)
+            page.goto(server.url + '/#/a', wait_until='domcontentloaded', timeout=8000)
+            page.wait_for_selector('.active-node-body[data-path="a"] p', timeout=8000)
+            page.wait_for_function(f'{STREAM} && {STREAM}.readyState === 1', timeout=8000)
+        wait_for(lambda: dashboard._open_connection_count() == 1)
+        pages.pop(0).close()
+        _write_task_md(root / 'a/task.md', 'Shared update', 'approved', objective='Shared content')
+        for page in pages:
+            page.wait_for_selector('#active-node p:text("Shared content")', timeout=8000)
+            assert '1/1' in page.locator('#stat-approved').text_content()
+    finally:
+        context.close()
+    wait_for(lambda: not dashboard._worktree_clients)
+
+
 def test_one_structural_reload_updates_links_and_fetches_one_graph(browser, served):
     server, root = served
     page, paths = open_page(browser, server.url)
