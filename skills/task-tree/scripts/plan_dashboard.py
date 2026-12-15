@@ -30,7 +30,6 @@ import json
 import mimetypes
 import os
 import re
-import shlex
 import shutil
 import signal
 import socket
@@ -54,6 +53,8 @@ import _artifacts as artifacts
 import _data_preview
 import _config
 import dashboard_remote
+import dashboard_jobs
+from dashboard_jobs import REPRO_LOG_TAIL_BYTES, _log_tail
 import _repro_state
 from _repro import CONFIG_FILENAME, REPRO_SECTION, build_graph, covers, graph_to_dict
 from _repro_layout import LOCAL_DIRNAME, REPRO_DIRNAME, root_leftovers, state_dir as _repro_state_dir
@@ -1444,7 +1445,6 @@ async def sse_events(request: Request):
 # no third route and the standalone export's snapshot of these two is complete.
 
 REPRO_LOG_TAIL_LINES = 20
-REPRO_LOG_TAIL_BYTES = 64 * 1024
 
 # How long one build may serve later requests. The view opens with two requests
 # milliseconds apart and each build resolves `reproduction.vars`, which the
@@ -2099,16 +2099,9 @@ async def open_local_path(request: Request):
 # the runner holds is the truth for "a build is running"; the job file only says
 # which build the page started and how it ended.
 
-BUILD_JOB_FILENAME = "dashboard-build.json"
-BUILD_LOG_FILENAME = "dashboard-build.log"
 BUILD_HOSTS_ENV_VAR = "SUPERRA_DASHBOARD_HOSTS"
 # The ``--host`` this process binds (``serve``): an explicit name is trusted.
 SERVE_HOST = ""
-# A just-spawned runner has not taken the lock yet; trust its live pid this long.
-BUILD_STARTUP_GRACE = 30.0
-BUILD_LOG_TAIL_LINES = 40
-BUILD_DETAIL_LINES = 12
-_build_start_lock = threading.Lock()
 
 
 def _repro_actions_enabled() -> bool:
@@ -2142,11 +2135,6 @@ def _is_trusted_authority(authority: str) -> bool:
         return host == "localhost" or host in _machine_names()
 
 
-def _build_args(target: str, only: bool, force: bool) -> list[str]:
-    """`build` arguments; `--` keeps a target from ever parsing as a flag."""
-    return (["--only"] if only else []) + (["--force"] if force else []) + ["--", target]
-
-
 def _validate_build_target(graph, target) -> str:
     """*target* when it selects steps of the current graph, else a 400."""
     if (not isinstance(target, str) or not target or target != target.strip()
@@ -2161,184 +2149,12 @@ def _validate_build_target(graph, target) -> str:
     return target
 
 
-def _login_env(project_root: Path) -> dict[str, str]:
-    """The researcher's login-shell environment, so a build sees the toolchain
-    their terminal does (Julia, conda, ``PATH``) rather than this server's,
-    which is often an agent hook's.  Falls back to this process's environment."""
-    shell = os.environ.get("SHELL") or "/bin/sh"
-    marker = b"\0__SUPERRA_ENV__\0"
-    env = dict(os.environ)
-    try:
-        out = subprocess.run(  # noqa: S603 - argv form; the command text is constant
-            [shell, "-l", "-i", "-c", "printf '\\0__SUPERRA_ENV__\\0'; env -0"],
-            stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False,
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
-        out = b""
-    _, found, tail = out.partition(marker)
-    if found:
-        env = {}
-        for item in tail.split(b"\0"):
-            key, eq, value = item.partition(b"=")
-            if eq and key:
-                env[key.decode(errors="replace")] = value.decode(errors="replace")
-    env["PWD"] = str(project_root)
-    env.pop("OLDPWD", None)
-    env["PYTHONUNBUFFERED"] = "1"  # the log keeps the runner's line order as it runs
-    return env
-
-
-def _job_file(paths) -> Path:
-    return paths.state_dir / BUILD_JOB_FILENAME
-
-
-def _read_job(paths) -> dict | None:
-    try:
-        job = json.loads(_job_file(paths).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return job if isinstance(job, dict) else None
-
-
-def _write_job(paths, job: dict) -> None:
-    from _repro_acceptance import atomic_json
-    atomic_json(_job_file(paths), job)
-
-
-def _job_alive(job: dict | None, holder: int | None) -> bool:
-    """True while the page's job is the build running here: its process group holds
-    the mutation lock, or it was spawned moments ago and has not taken it yet.
-    A recycled pid fails the group check."""
-    if job is None or "returncode" in job or not _pid_alive(job.get("pid")):
-        return False
-    if holder:
-        try:
-            return os.getpgid(holder) == job["pid"]
-        except OSError:
-            return False
-    return time.time() - job.get("started_at", 0) < BUILD_STARTUP_GRACE
-
-
-def _reap_build(proc: subprocess.Popen, paths, job: dict) -> None:
-    returncode = proc.wait()
-    current = _read_job(paths)
-    if current is not None and current.get("pid") == job["pid"]:
-        _write_job(paths, dict(current, returncode=returncode, ended_at=time.time()))
-
-
-def _start_build_sync(state: WorktreeState, target: str, only: bool, force: bool) -> dict:
-    """Spawn one `superra repro build` for the page's worktree; refuse a second."""
-    from _repro_state import adopt_root_state, ensure_state_dir
-    project_root = Path(state.project_root)
-    adopt_root_state(project_root, state.plan_root)
-    paths = runner_paths(project_root, state.plan_root)
-    args = _build_args(target, only, force)
-    with _build_start_lock:
-        holder = lock_holder(paths)
-        if holder is not None or _job_alive(_read_job(paths), holder):
-            raise ReproStateError("another reproduction build or acceptance mutation is running")
-        ensure_state_dir(paths)
-        paths.logs_dir.mkdir(parents=True, exist_ok=True)
-        argv = [sys.executable, str(Path(__file__).with_name("repro_run.py")),
-                "--root", str(state.plan_root), "build", *args]
-        with (paths.logs_dir / BUILD_LOG_FILENAME).open("wb") as log:
-            proc = subprocess.Popen(  # noqa: S603 - argv form, shell=False
-                argv, cwd=project_root, env=_login_env(project_root),
-                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-        job = {
-            "pid": proc.pid,
-            "target": target,
-            "only": only,
-            "force": force,
-            "command": "superra repro build " + " ".join(
-                a if a.startswith("--") else shlex.quote(a) for a in args if a != "--"),
-            "started_at": time.time(),
-            "log": f"{paths.ref(paths.state_dir)}/logs/{BUILD_LOG_FILENAME}",
-        }
-        _write_job(paths, job)
-    threading.Thread(target=_reap_build, args=(proc, paths, job), daemon=True).start()
-    return job
-
-
-def _build_summary(log_text: str, head: str = "") -> tuple[str, list[str]]:
-    """The line of a build log that says how it ended, and the lines that explain it.
-
-    After an `Error:` summary, the lines that follow it; after a step count, each
-    failed or blocked block (the download gate's file list, and a step blocked at
-    its start, name the files needed), at most BUILD_DETAIL_LINES. The gate prints
-    before any step runs, so on a long build its block is taken from *head*, the
-    log's opening lines.
-    """
-    lines = [line.rstrip() for line in log_text.splitlines() if line.strip()]
-    for at in range(len(lines) - 1, -1, -1):
-        line = lines[at].strip()
-        if line.startswith("Error:"):
-            return line, lines[at + 1:]
-        if (line.startswith(("Interrupted", "Nothing to execute", "No steps registered"))
-                or re.match(r"\d+ step\(s\): ", line)):
-            failed, inside = [], False
-            for row in lines[:at]:
-                inside = row.startswith(("✗ ", "⊘ ")) or (inside and row[:1].isspace())
-                if inside:
-                    failed.append(row)
-            gate, inside = [], False
-            for row in head.splitlines():
-                inside = (row.startswith("⊘ ") and "cannot run here" in row) or (inside and row[:1].isspace())
-                if inside:
-                    gate.append(row.rstrip())
-            if gate and gate[0] not in failed:
-                failed = gate + failed
-            if len(failed) > BUILD_DETAIL_LINES:
-                failed = failed[:BUILD_DETAIL_LINES] + [f"… {len(failed) - BUILD_DETAIL_LINES} more line(s) in the log"]
-            return line, failed
-    return (lines[-1].strip() if lines else ""), []
-
-
-def _build_state_sync(state: WorktreeState) -> dict:
-    """Whether a build is running here, the page's last build, and the executing steps."""
-    paths = runner_paths(Path(state.project_root), state.plan_root)
-    holder = lock_holder(paths)
-    job = _read_job(paths)
-    running = holder is not None
-    if job is not None:
-        job["alive"] = _job_alive(job, holder)
-        running = running or job["alive"]
-        tail = _log_tail(paths.logs_dir / BUILD_LOG_FILENAME, BUILD_LOG_TAIL_LINES, REPRO_LOG_TAIL_BYTES)
-        job["summary"], job["detail"] = ("", []) if job["alive"] else _build_summary(
-            tail, _log_head(paths.logs_dir / BUILD_LOG_FILENAME, BUILD_LOG_TAIL_LINES, REPRO_LOG_TAIL_BYTES))
-        job["log_tail"] = tail
-    steps = []
-    if running and paths.runs_dir.is_dir():
-        for record_file in sorted(paths.runs_dir.glob("*.json")):
-            try:
-                record = json.loads(record_file.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if (isinstance(record, dict) and record.get("outcome") in ("running", "pending")
-                    and holder and record.get("pid") == holder):
-                steps.append({"name": record_file.stem, "started_at": record.get("started_at")})
-    return {"enabled": _repro_actions_enabled(), "running": running, "job": job, "steps": steps}
-
-
-def _stop_build_sync(state: WorktreeState) -> dict:
-    paths = runner_paths(Path(state.project_root), state.plan_root)
-    job = _read_job(paths)
-    if not _job_alive(job, lock_holder(paths)):
-        raise HTTPException(status_code=409, detail="No build started from the dashboard is running")
-    try:
-        os.killpg(int(job["pid"]), signal.SIGTERM)  # its own group: start_new_session
-    except (OSError, ValueError) as exc:
-        raise HTTPException(status_code=409, detail=f"Could not stop the build: {exc}")
-    return {"status": "stopping", "pid": job["pid"]}
-
-
 @app.get("/api/repro/build")
 async def repro_build_state(request: Request):
     """The worktree's running build, if any, and the page's last build."""
     state = await resolve_worktree(request)
-    result = await asyncio.to_thread(_build_state_sync, state)
+    result = await asyncio.to_thread(dashboard_jobs._build_state_sync, state)
+    result["enabled"] = _repro_actions_enabled()
     _note_build_state(state.wt_id, bool(result.get("running")))
     return result
 
@@ -2362,7 +2178,7 @@ async def repro_build(request: Request):
     _invalidate_repro_status(state.wt_id)
     try:
         return await asyncio.to_thread(
-            _start_build_sync, state, target, body.get("only") is True, body.get("force") is True)
+            dashboard_jobs._start_build_sync, state, target, body.get("only") is True, body.get("force") is True)
     except ReproStateError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
 
@@ -2375,7 +2191,10 @@ async def repro_build_stop(request: Request):
     await _same_origin_json(request, _is_trusted_authority)
     state = await resolve_worktree(request)
     _invalidate_repro_status(state.wt_id)
-    return await asyncio.to_thread(_stop_build_sync, state)
+    try:
+        return await asyncio.to_thread(dashboard_jobs._stop_build_sync, state)
+    except ReproStateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
 
 
 def _repro_explain_sync(state: WorktreeState, target: str, diff: bool = False) -> dict:
@@ -3929,41 +3748,6 @@ def serve_background(
         file=sys.stderr,
     )
     return 1
-
-
-def _log_head(log_path: Path, lines: int, max_bytes: int) -> str:
-    """Return the first *lines* lines of the log file, reading at most *max_bytes*, or '' if unreadable."""
-    try:
-        with log_path.open("rb") as handle:
-            text = handle.read(max_bytes).decode("utf-8", errors="replace")
-    except OSError:
-        return ""
-    return "\n".join(text.splitlines()[:lines])
-
-
-def _log_tail(log_path: Path, lines: int = 20, max_bytes: int | None = None) -> str:
-    """Return the last *lines* lines of the log file, or '' if unreadable.
-
-    *max_bytes* reads only that much from the end of the file, so a caller
-    tailing a log it did not write (a build step's stdout can run to megabytes)
-    never pulls the whole thing into memory. The first line of a truncated read
-    may be a partial line and is dropped.
-    """
-    try:
-        if max_bytes is None:
-            text = log_path.read_text(encoding="utf-8", errors="replace")
-        else:
-            with log_path.open("rb") as handle:
-                handle.seek(0, os.SEEK_END)
-                size = handle.tell()
-                handle.seek(max(0, size - max_bytes))
-                chunk = handle.read()
-            text = chunk.decode("utf-8", errors="replace")
-            if size > max_bytes:
-                text = text.split("\n", 1)[-1]
-    except OSError:
-        return ""
-    return "\n".join(text.splitlines()[-lines:])
 
 
 def _terminate(pid: int, timeout: float = 5.0) -> bool:

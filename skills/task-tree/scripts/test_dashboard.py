@@ -6603,7 +6603,7 @@ class TestReproBuildRoutes:
         (code / "fetch.sh").write_text(
             '#!/bin/sh\nsleep "${SLOW:-0}"\nmkdir -p build\necho crsp > build/crsp.csv\n', encoding="utf-8")
         monkeypatch.setattr(plan_dashboard, "DOC_MODE", False)
-        monkeypatch.setattr(plan_dashboard, "_login_env", lambda root: dict(os.environ, PWD=str(root)))
+        monkeypatch.setattr(plan_dashboard.dashboard_jobs, "_login_env", lambda root: dict(os.environ, PWD=str(root)))
         monkeypatch.delenv("SLOW", raising=False)
         return repro_plan
 
@@ -6632,7 +6632,7 @@ class TestReproBuildRoutes:
 
     def test_refuses_what_is_not_a_same_origin_request_for_a_graph_target(self, plan, monkeypatch):
         spawned = []
-        monkeypatch.setattr(plan_dashboard, "_start_build_sync", lambda *a: spawned.append(a) or {})
+        monkeypatch.setattr(plan_dashboard.dashboard_jobs, "_start_build_sync", lambda *a: spawned.append(a) or {})
         with self._client(plan) as c:
             ok = {"target": "01-ingest"}
             assert c.post("/api/repro/build", content=json.dumps(ok),
@@ -6668,8 +6668,8 @@ class TestReproBuildRoutes:
         assert not plan_dashboard._is_trusted_authority("evil.example.com")
 
     def test_target_is_one_argv_element_after_the_separator(self):
-        assert plan_dashboard._build_args("02-panel", True, True) == ["--only", "--force", "--", "02-panel"]
-        assert plan_dashboard._build_args("01-ingest#fetch-crsp", False, False) == ["--", "01-ingest#fetch-crsp"]
+        assert plan_dashboard.dashboard_jobs._build_args("02-panel", True, True) == ["--only", "--force", "--", "02-panel"]
+        assert plan_dashboard.dashboard_jobs._build_args("01-ingest#fetch-crsp", False, False) == ["--", "01-ingest#fetch-crsp"]
 
     # --- Lifecycle --------------------------------------------------------
 
@@ -6702,28 +6702,32 @@ class TestReproBuildRoutes:
         assert job["detail"][1].split()[:2] == ["code/fetch.sh", "-"]
         assert "no step produces it" in job["detail"][1]
 
-    def test_build_summary_keeps_an_errors_lines_and_each_failed_or_blocked_block(self):
-        log = "Execution scope: 1 step(s): a\nError: 2 file(s) are gone:\n  x.csv  1 B\n  y.csv  2 B\nTry --only.\n"
-        assert plan_dashboard._build_summary(log) == (
-            "Error: 2 file(s) are gone:", ["  x.csv  1 B", "  y.csv  2 B", "Try --only."])
-        assert plan_dashboard._build_summary("✓ a  executed\n1 step(s): 1 executed\n") == ("1 step(s): 1 executed", [])
-        stopped = ("✓ clean  executed\n⊘ join  blocked\n  1 input(s) not on this machine:\n"
-                   "    Data/vendor.csv  2.4 MB  online-only here\n✗ report  failed\n  boom\n3 step(s): 1 executed, 1 blocked, 1 failed\n")
-        assert plan_dashboard._build_summary(stopped) == ("3 step(s): 1 executed, 1 blocked, 1 failed", [
-            "⊘ join  blocked", "  1 input(s) not on this machine:",
-            "    Data/vendor.csv  2.4 MB  online-only here", "✗ report  failed", "  boom"])
-        # The gate prints before any step runs: on a long build it is read from the log's opening lines.
-        gate = ["⊘ 1 step(s) cannot run here: 1 file(s) they read are not on this machine. Steps …",
-                "  Data/vendor.csv  2.4 MB  online-only here  (read by join)"]
-        long_log = ["Execution scope: 42 step(s): …", *gate, *(f"✓ s{i}  executed" for i in range(41)),
-                    "42 step(s): 41 executed, 1 blocked"]
-        assert plan_dashboard._build_summary("\n".join(long_log[-40:]), "\n".join(long_log[:40])) == (
-            "42 step(s): 41 executed, 1 blocked", gate)
-        short_log = "\n".join([*gate, "1 step(s): 1 blocked"])
-        assert plan_dashboard._build_summary(short_log, short_log) == ("1 step(s): 1 blocked", gate)
-        many = "".join(f"✗ s{i}  failed\n  boom\n" for i in range(10)) + "10 step(s): 10 failed\n"
-        detail = plan_dashboard._build_summary(many)[1]
-        assert len(detail) == plan_dashboard.BUILD_DETAIL_LINES + 1 and detail[-1] == "… 8 more line(s) in the log"
+    def test_failure_survives_log_replacement_and_rejects_an_old_result(self, plan):
+        jobs = plan_dashboard.dashboard_jobs
+        paths = jobs.runner_paths(plan.parent, plan)
+        (plan.parent / "code/fetch.sh").write_text("exit 42\n")
+        with self._client(plan) as c:
+            c.post("/api/repro/build", json={"target": "01-ingest"})
+            job = self._finish(c)["job"]
+            assert job["returncode"] == 1 and job["counts"] == {"failed": 1, "skipped": 1}
+            assert "fetch-crsp" in job["detail"][0]
+            (paths.logs_dir / jobs.BUILD_LOG_FILENAME).write_text("1 step(s): 1 executed\n")
+            after = c.get("/api/repro/build").json()["job"]
+            assert after["summary"] == job["summary"] and after["detail"] == job["detail"]
+            jobs._write_job(paths, dict(jobs._read_job(paths), id="next"))
+            assert "unavailable" in c.get("/api/repro/build").json()["job"]["summary"]
+
+    def test_job_diagnostics_are_bounded(self, tmp_path, monkeypatch):
+        import repro_run
+        jobs = plan_dashboard.dashboard_jobs
+        def fail(argv, *, build_result):
+            build_result.update(summary="error", detail=["x" * 5000] * 20)
+            raise SystemExit(1)
+        monkeypatch.setattr(repro_run, "main", fail)
+        assert jobs._run_job("id", tmp_path, []) == 1
+        detail = json.loads((tmp_path / jobs.RESULT_FILENAME).read_text())["detail"]
+        assert len(detail) == jobs.BUILD_DETAIL_LINES + 1
+        assert max(map(len, detail)) <= 1024 and "8 more" in detail[-1]
 
     def test_running_build_reads_running_refuses_a_second_and_stops(self, plan, monkeypatch):
         monkeypatch.setenv("SLOW", "30")
@@ -6742,6 +6746,7 @@ class TestReproBuildRoutes:
             state = self._finish(c)
             entry = {e["name"]: e for e in c.get("/api/repro/status").json()["steps"]}["fetch-crsp"]
         assert state["job"]["returncode"] != 0
+        assert state["job"]["interrupted"] is True
         assert entry["status"] == "failed"
         with self._client(plan) as c:
             assert c.post("/api/repro/build/stop", json={}).status_code == 409
@@ -6768,7 +6773,7 @@ class TestReproBuildRoutes:
         from _repro_state import ensure_state_dir, runner_paths
         paths = runner_paths(plan.parent)
         ensure_state_dir(paths)
-        plan_dashboard._write_job(paths, {"pid": os.getpid(), "target": "01-ingest", "started_at": 1.0})
+        plan_dashboard.dashboard_jobs._write_job(paths, {"pid": os.getpid(), "target": "01-ingest", "started_at": 1.0})
         with self._client(plan) as c:
             assert c.get("/api/repro/build").json()["job"]["alive"] is False
             assert c.post("/api/repro/build/stop", json={}).status_code == 409

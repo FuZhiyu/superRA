@@ -546,6 +546,7 @@ def run_build(
     requested: list[str] | None = None,
     targets: list[str] | None = None,
     only: bool = False,
+    build_result: dict | None = None,
 ) -> int:
     """Run every stale selected step; 0 when none failed or was blocked, else 1.
 
@@ -615,11 +616,20 @@ def run_build(
     counts = {}
     for outcome, _ in build.outcomes.values():
         counts[outcome] = counts.get(outcome, 0) + 1
-    print(f"{len(names)} step(s): " + ", ".join(
+    summary = f"{len(names)} step(s): " + ", ".join(
         f"{counts[k]} {k}" for k in ("executed", "unchanged", "unverified", "blocked", "failed", "skipped")
-        if counts.get(k)))
+        if counts.get(k))
+    print(summary)
     if interrupted:
-        print("Interrupted: running steps were stopped and recorded as failed.", file=sys.stderr)
+        summary = "Interrupted: running steps were stopped and recorded as failed."
+        print(summary, file=sys.stderr)
+    if build_result is not None:
+        detail = gate.splitlines() if gate else []
+        for name, (outcome, message) in build.outcomes.items():
+            if outcome == "failed" or (outcome == "blocked" and message):
+                detail.append(f"{name}  {outcome}")
+                detail.extend("  " + line for line in message.splitlines())
+        build_result.update(summary=summary, detail=detail, counts=counts, interrupted=interrupted)
     legacy = [p.name for p in (paths.legacy_lock_file, paths.legacy_builds_file) if p.is_file()]
     if paths.lock_file.is_file() and legacy:
         print(f"{paths.ref(paths.lock_file)} now holds the build records; {', '.join(legacy)} no longer read. "
@@ -966,14 +976,21 @@ def _declared_logical(graph, project_root: Path, path: Path) -> str:
     return path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
 
 
-def _refuse(errors) -> None:
+def _build_error(message, result, detail=()):
+    summary = f"Error: {message}"
+    print(summary, file=sys.stderr)
+    for line in detail:
+        print(line, file=sys.stderr)
+    if result is not None:
+        result.update(summary=summary, detail=list(detail))
+    sys.exit(1)
+
+
+def _refuse(errors, result=None) -> None:
     """Exit on reproduction errors that touch the build selection."""
     if errors:
-        print(f"Error: {len(errors)} reproduction error(s) touch the selected steps; "
-              "run `superra task check`.", file=sys.stderr)
-        for finding in errors:
-            print(f"  {finding.to_text()}", file=sys.stderr)
-        sys.exit(1)
+        _build_error(f"{len(errors)} reproduction error(s) touch the selected steps; "
+                     "run `superra task check`.", result, [f"  {finding.to_text()}" for finding in errors])
 
 
 def _command_word(argv: list[str]) -> str | None:
@@ -986,7 +1003,7 @@ def _command_word(argv: list[str]) -> str | None:
     return None
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None, *, build_result: dict | None = None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
     if _command_word(argv) == "tier" or any(a == "--tier" or a.startswith("--tier=") for a in argv):
         build_parser().error(TIER_RETIRED_ERROR)
@@ -1071,20 +1088,18 @@ def main(argv: list[str] | None = None) -> None:
             names, unknown = select_steps(graph, args.targets, include_ancestors=not args.only)
             requested = select_steps(graph, args.targets)[0]
         except ReproStateError as exc:
-            _refuse(step_errors(graph, [], tasks)[0])
-            print(f"Error: {exc}", file=sys.stderr)
-            sys.exit(1)
+            _refuse(step_errors(graph, [], tasks)[0], build_result)
+            _build_error(exc, build_result)
         errors, notes = step_errors(graph, names, tasks)
-        _refuse(errors)
+        _refuse(errors, build_result)
         for note in notes:
             print(f"Warning: {note}", file=sys.stderr)
         if unknown:
-            print(
-                f"Error: no step or task matches {', '.join(unknown)}", file=sys.stderr
-            )
-            sys.exit(1)
+            _build_error(f"no step or task matches {', '.join(unknown)}", build_result)
         if not names:
             print("No steps registered.")
+            if build_result is not None:
+                build_result.update(summary="No steps registered.", detail=[])
             return
         try:
             result = run_build(
@@ -1097,10 +1112,10 @@ def main(argv: list[str] | None = None) -> None:
                 requested=requested,
                 targets=args.targets,
                 only=args.only,
+                build_result=build_result,
             )
         except ReproStateError as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            sys.exit(1)
+            _build_error(exc, build_result)
         sys.exit(result)
 
     try:
