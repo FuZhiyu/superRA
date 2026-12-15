@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+from graphlib import CycleError, TopologicalSorter
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -246,18 +247,22 @@ class Dependencies:
             return
         for path, task in self.tasks.items():
             view = self.boundaries.get(path)
-            if view is None:
+            if view is None or len(task.children) < 2:
                 continue
-            pending = set(view["nodes"])
-            ordered = []
-            while pending:
-                ready = sorted(n for n in pending if not any(
-                    e["to"] == n and e["from"] in pending for e in view["edges"]))
-                if not ready:
-                    break
-                ordered.extend(ready)
-                pending.difference_update(ready)
-            ranks = {n: i for i, n in enumerate(ordered)}
+            sorter = TopologicalSorter()
+            for node in view["nodes"]:
+                sorter.add(node)
+            for edge in view["edges"]:
+                sorter.add(edge["to"], edge["from"])
+            try:
+                sorter.prepare()
+            except CycleError:
+                pass  # Drain the acyclic waves. Remaining children sort last by path.
+            ranks = {}
+            while ready := sorter.get_ready():
+                for node in sorted(ready):
+                    ranks[node] = len(ranks)
+                sorter.done(*ready)
             task.children.sort(key=lambda c: (ranks.get("task:" + c.path, len(ranks)), c.path))
 
     def cycles_touching(self, paths):
