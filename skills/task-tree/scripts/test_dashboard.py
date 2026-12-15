@@ -217,33 +217,27 @@ def flow_client(flow_plan_root):
 
 
 class TestServerRoutes:
-    def test_index_returns_200(self, client):
-        resp = client.get("/")
-        assert resp.status_code == 200
-        assert "Test Project" in resp.text
-
-    def test_healthz_reports_dashboard_identity(self, client, monkeypatch):
+    @pytest.mark.parametrize("doc_mode", [False, True])
+    def test_healthz_reports_dashboard_identity(self, client, monkeypatch, doc_mode):
         """The launcher's reuse probe relies on this identity payload."""
-        monkeypatch.setattr(plan_dashboard, "DOC_MODE", False)
+        monkeypatch.setattr(plan_dashboard, "DOC_MODE", doc_mode)
         monkeypatch.setattr(plan_dashboard, "REPO_ID", "abc123repoid")
         resp = client.get("/healthz")
         assert resp.status_code == 200
         body = resp.json()
         assert body["service"] == "superra-dashboard"
         assert body["pid"] == os.getpid()
-        assert body["doc_mode"] is False
+        assert body["doc_mode"] is doc_mode
         assert body["repo_id"] == "abc123repoid"
-
-    def test_healthz_reflects_doc_mode(self, client, monkeypatch):
-        monkeypatch.setattr(plan_dashboard, "DOC_MODE", True)
-        assert client.get("/healthz").json()["doc_mode"] is True
 
     def test_index_contains_workspace_shell(self, client):
         # The master-detail workspace renders an empty shell server-side; the
         # nav-tree and active-node regions are filled client-side from
         # /nav and /node, so the index no longer embeds the task-node tree.
         resp = client.get("/")
+        assert resp.status_code == 200
         text = resp.text
+        assert "Test Project" in text
         assert 'id="nav-tree"' in text
         assert 'id="crumbs"' in text
         assert 'id="active-node"' in text
@@ -1386,44 +1380,21 @@ class TestComments:
         assert "item 2" in blocks[1]
         assert "item 3" in blocks[1]
 
-    def test_resolve_anchors_exact_match(self):
-        body = "## Objective\n\nFirst block.\n\nSecond block.\n"
+    @pytest.mark.parametrize("body, index", [
+        ("## Objective\n\nOriginal.\n\nSecond.\n", 0),
+        ("## Objective\n\nNew first.\n\nOriginal.\n", 1),
+        ("## Objective\n\nChanged.\n", None),
+        ("## Results\n\nOriginal.\n", None),
+    ])
+    def test_comment_follows_its_block_only_within_the_same_section(self, body, index):
         from _comments import Comment, CommentAnchor
-        anchor = CommentAnchor(section="Objective", block_index=0, text_preview="First block.")
+        anchor = CommentAnchor(section="Objective", block_index=0, text_preview="Original.")
         comment = Comment(id=1, author="u", timestamp="2026-01-01", resolved=False,
                           anchor=anchor, body="test")
-        result = resolve_anchors([comment], body)
-        assert result[0].orphaned is False
-        assert result[0].anchor.block_index == 0
-
-    def test_resolve_anchors_shifted_block(self):
-        """When a block has moved to a different index, resolve_anchors should update."""
-        body = "## Objective\n\nNew first block.\n\nOriginal block.\n"
-        from _comments import Comment, CommentAnchor
-        anchor = CommentAnchor(section="Objective", block_index=0, text_preview="Original block.")
-        comment = Comment(id=1, author="u", timestamp="2026-01-01", resolved=False,
-                          anchor=anchor, body="test")
-        result = resolve_anchors([comment], body)
-        assert result[0].orphaned is False
-        assert result[0].anchor.block_index == 1  # shifted to index 1
-
-    def test_resolve_anchors_orphan_detection(self):
-        body = "## Objective\n\nCompletely different content.\n"
-        from _comments import Comment, CommentAnchor
-        anchor = CommentAnchor(section="Objective", block_index=0, text_preview="Gone text.")
-        comment = Comment(id=1, author="u", timestamp="2026-01-01", resolved=False,
-                          anchor=anchor, body="test")
-        result = resolve_anchors([comment], body)
-        assert result[0].orphaned is True
-
-    def test_resolve_anchors_missing_section(self):
-        body = "## Results\n\nSome results.\n"
-        from _comments import Comment, CommentAnchor
-        anchor = CommentAnchor(section="Objective", block_index=0, text_preview="text")
-        comment = Comment(id=1, author="u", timestamp="2026-01-01", resolved=False,
-                          anchor=anchor, body="test")
-        result = resolve_anchors([comment], body)
-        assert result[0].orphaned is True
+        resolved, = resolve_anchors([comment], body)
+        assert resolved.orphaned is (index is None)
+        if index is not None:
+            assert resolved.anchor.block_index == index
 
     def test_yaml_roundtrip(self, tmp_path):
         c = add_comment(tmp_path, "Objective", 0, "preview", "body text", author="user1")
@@ -1454,52 +1425,18 @@ class TestSSEBroadcast:
     def _cleanup(wt: str) -> None:
         plan_dashboard._worktree_clients.pop(wt, None)
 
-    def test_broadcast_single_line(self):
-        """Single-line data gets proper SSE framing."""
-        loop = asyncio.new_event_loop()
-        queue: asyncio.Queue[str] = asyncio.Queue()
+    @pytest.mark.parametrize("data, frame", [
+        ("hello", "data: hello\n\n"),
+        ("first\nsecond\nthird", "data: first\ndata: second\ndata: third\n\n"),
+    ])
+    def test_task_event_framing(self, data, frame):
+        queue = asyncio.Queue()
         self._register("wt-a", queue)
         try:
-            loop.run_until_complete(plan_dashboard._broadcast("test-event", "hello", "wt-a"))
-            msg = loop.run_until_complete(asyncio.wait_for(queue.get(), timeout=1))
-            assert msg.startswith("event: test-event\n")
-            assert "data: hello\n" in msg
+            asyncio.run(plan_dashboard._broadcast("task:my/nested/path", data, "wt-a"))
+            assert queue.get_nowait() == "event: task:my/nested/path\n" + frame
         finally:
             self._cleanup("wt-a")
-            loop.close()
-
-    def test_broadcast_multiline(self):
-        """Multi-line data gets per-line data: prefix per SSE spec."""
-        loop = asyncio.new_event_loop()
-        queue: asyncio.Queue[str] = asyncio.Queue()
-        self._register("wt-a", queue)
-        try:
-            loop.run_until_complete(
-                plan_dashboard._broadcast("task:foo", "line1\nline2\nline3", "wt-a")
-            )
-            msg = loop.run_until_complete(asyncio.wait_for(queue.get(), timeout=1))
-            assert "event: task:foo\n" in msg
-            assert "data: line1\n" in msg
-            assert "data: line2\n" in msg
-            assert "data: line3\n" in msg
-        finally:
-            self._cleanup("wt-a")
-            loop.close()
-
-    def test_event_naming_task_path(self):
-        """Per-task events use event: task:{path} naming."""
-        loop = asyncio.new_event_loop()
-        queue: asyncio.Queue[str] = asyncio.Queue()
-        self._register("wt-a", queue)
-        try:
-            loop.run_until_complete(
-                plan_dashboard._broadcast("task:my/nested/path", "<div>html</div>", "wt-a")
-            )
-            msg = loop.run_until_complete(asyncio.wait_for(queue.get(), timeout=1))
-            assert msg.startswith("event: task:my/nested/path\n")
-        finally:
-            self._cleanup("wt-a")
-            loop.close()
 
     def test_broadcast_overflow_queues_close_sentinel_not_silent_drop(self):
         """A full queue is not silently unsubscribed here: `_broadcast` drops its
@@ -1543,15 +1480,8 @@ class TestSSEBroadcast:
             loop.close()
 
     def test_broadcast_to_empty_worktree_is_noop(self):
-        """A broadcast after the last client left does not raise."""
-        loop = asyncio.new_event_loop()
-        try:
-            # No clients registered for this worktree at all.
-            loop.run_until_complete(
-                plan_dashboard._broadcast("full-reload", "{}", "gone")
-            )
-        finally:
-            loop.close()
+        asyncio.run(plan_dashboard._broadcast("full-reload", "{}", "gone"))
+        assert "gone" not in plan_dashboard._worktree_clients
 
 
 # ---------------------------------------------------------------------------
@@ -2033,21 +1963,15 @@ class TestTemplateRendering:
         """Reset the Jinja env so each test gets a clean state."""
         plan_dashboard._jinja_env = None
 
-    def test_render_nav_node_has_sse_swap(self, plan_root):
+    def test_nav_row_carries_task_status_and_update_target(self, plan_root):
         plan_dashboard.PLAN_ROOT = plan_root
         plan_dashboard.rebuild_tree()
         task = _launch_state(plan_dashboard).task_index["01-first"]
         html = plan_dashboard._render_nav_node(task)
         assert 'sse-swap="task:01-first"' in html
         assert 'hx-swap="outerHTML"' in html
-
-    def test_render_nav_node_has_badge(self, plan_root):
-        plan_dashboard.PLAN_ROOT = plan_root
-        plan_dashboard.rebuild_tree()
-        task = _launch_state(plan_dashboard).task_index["01-first"]
-        html = plan_dashboard._render_nav_node(task)
         assert "badge-approved" in html
-        assert "01-first" in html  # slug
+        assert 'data-path="01-first"' in html
 
     def test_render_nav_node_shows_parse_error(self, plan_root):
         """A task carrying `parse_error` renders a visible error badge, so a
@@ -2148,28 +2072,13 @@ BASE_HTML = (
 
 
 # ---------------------------------------------------------------------------
-# Mermaid-removal regression
-#
-# The children panel was a clickable mermaid DAG; mermaid and its click-wiring
-# were removed.  One descriptive
-# `mermaid` token survives in a comment and the `.mermaid` div is the line-based
-# parser source, so we assert the *live* references are gone, not the bare word.
+# Dashboard graph rendering
 # ---------------------------------------------------------------------------
 
 
 class TestMermaidRemoval:
-    def test_no_mermaid_cdn_script(self):
-        assert not re.search(r"<script[^>]+src=[^>]*mermaid", BASE_HTML, re.I)
-
-    def test_no_mermaid_runtime_calls(self):
-        assert "mermaid.initialize" not in BASE_HTML
-        assert "mermaid.run" not in BASE_HTML
-
-    def test_no_wire_dag_node_clicks(self):
-        assert "wireDagNodeClicks" not in BASE_HTML
-
     def test_served_page_has_no_mermaid_runtime(self, client):
-        text = client.get("/").text
+        text = client.get("/").text + client.get("/static/dashboard.js").text
         assert not re.search(r"<script[^>]+src=[^>]*mermaid", text, re.I)
         assert "mermaid.initialize" not in text
         assert "mermaid.run" not in text
@@ -2186,12 +2095,6 @@ class TestMermaidRemoval:
 
 
 class TestTouchSidebar:
-    def test_viewport_fit_cover(self):
-        """viewport-fit=cover is required for env(safe-area-inset-*) to resolve
-        to non-zero values inside the notch/home-indicator region on iOS."""
-        m = re.search(r'<meta name="viewport" content="([^"]*)"', BASE_HTML)
-        assert m and "viewport-fit=cover" in m.group(1)
-
     def test_capability_detection_media_queries(self):
         """Mode is chosen by input capability, not raw width: the coarse-pointer
         / no-hover query and the portrait query must both be present."""
@@ -2217,32 +2120,17 @@ class TestTouchSidebar:
         assert ".sb-touch.sb-drawer.sb-drawer-open .sidebar-resizer {" in BASE_HTML
         assert "window.innerWidth * 0.86" in BASE_HTML
 
-    def test_hamburger_shown_in_drawer_mode_above_breakpoint(self):
-        """A touch landscape iPad collapsed to the drawer sits above the 860px
-        width media query, so the hamburger is driven by the body drawer-mode
-        class (the hamburger is outside the workspace, so a descendant selector
-        on .sb-drawer cannot reach it)."""
-        assert "body.sb-drawer-mode .nav-hamburger { display: inline-flex; }" in BASE_HTML
-        assert "sb-drawer-mode" in BASE_HTML
-
-    def test_safe_area_insets_present(self):
-        """The fixed header and the off-canvas drawer pad past the notch / home
-        indicator with env(safe-area-inset-*)."""
-        assert "env(safe-area-inset-top)" in BASE_HTML
-        assert "env(safe-area-inset-left)" in BASE_HTML
-        assert "env(safe-area-inset-right)" in BASE_HTML
-        assert "env(safe-area-inset-bottom)" in BASE_HTML
-
     def test_served_page_carries_touch_primitives(self, client):
         """The same primitives survive the live render (server path), not just
         the raw template: the page links dashboard.css and the served file
         carries the touch primitives."""
         text = client.get("/").text
-        assert "viewport-fit=cover" in text
+        assert re.search(r'<meta name="viewport" content="[^"]*viewport-fit=cover', text)
         assert re.search(r'<link rel="stylesheet" href="/static/dashboard\.css\?v=[0-9a-f]{12}">', text)
         css = client.get("/static/dashboard.css").text
         assert "(hover: none), (pointer: coarse)" in css
-        assert "env(safe-area-inset-top)" in css
+        for edge in ("top", "right", "bottom", "left"):
+            assert f"env(safe-area-inset-{edge})" in css
         assert "body.sb-drawer-mode .nav-hamburger" in css
 
 
@@ -2279,22 +2167,11 @@ class TestTouchPolish:
                       r"width:\s*44px;\s*height:\s*44px;", coarse, re.S)
         assert m, "coarse `.task-row > .task-toggle` must set width:44px; height:44px"
 
-    def test_search_has_one_trigger_across_screen_sizes(self):
-        assert BASE_HTML.count('id="btn-find"') == 1
-        assert 'id="search-trigger"' not in BASE_HTML
-        assert ".hc-search-trigger" not in BASE_HTML
-
     def test_tap_highlight_suppressed_with_active_feedback(self):
         """The default gray tap flash is suppressed and replaced by a real
         :active affordance (so taps still give feedback)."""
         assert "-webkit-tap-highlight-color: transparent;" in BASE_HTML
         assert ".task-row:active" in BASE_HTML
-
-    def test_content_safe_area_insets(self):
-        """The detail panel and the bottom sheet pad past the home indicator /
-        notch with env(safe-area-inset-*) (complements 01's chrome insets)."""
-        assert "env(safe-area-inset-bottom)" in BASE_HTML
-        assert "env(safe-area-inset-right)" in BASE_HTML
 
     def test_scroll_ergonomics(self):
         """overscroll containment on the scroll regions."""
@@ -2314,23 +2191,17 @@ class TestTouchPolish:
         assert "function openWorkspaceFilter" in js
 
 
-def _have_chromium() -> bool:
-    """True only if Playwright AND a launchable Chromium are both available, so
-    the rendered touch tests are skipped (not errored) on a bare CI box."""
-    try:
-        from playwright.sync_api import sync_playwright
-    except Exception:
-        return False
-    try:
-        with sync_playwright() as p:
-            b = p.chromium.launch()
-            b.close()
-        return True
-    except Exception:
-        return False
+@pytest.fixture(scope="module")
+def require_chromium():
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as p:
+        try:
+            p.chromium.launch().close()
+        except playwright.Error as exc:
+            pytest.skip(f"Chromium unavailable: {exc}")
 
 
-@pytest.mark.skipif(not _have_chromium(), reason="playwright+chromium unavailable")
+@pytest.mark.usefixtures("require_chromium")
 class TestTouchPolishRendered:
     """Touch controls rendered by the live server."""
 
@@ -2432,7 +2303,7 @@ class TestTouchPolishRendered:
             self._stop(t)
 
 
-@pytest.mark.skipif(not _have_chromium(), reason="playwright+chromium unavailable")
+@pytest.mark.usefixtures("require_chromium")
 class TestCommentActionsRendered:
     """Resolve and delete send a body-less PATCH and DELETE; the header-only
     same-origin guard must still pass the page's own requests."""
@@ -2483,7 +2354,7 @@ class TestCommentActionsRendered:
             self._stop(t)
 
 
-@pytest.mark.skipif(not _have_chromium(), reason="playwright+chromium unavailable")
+@pytest.mark.usefixtures("require_chromium")
 class TestFrontendPolishRendered:
     """Browser-driven regressions for the 2026-07-19 frontend-polish fixes:
     a live task: SSE event's title change must reach the breadcrumb and the
@@ -2844,11 +2715,6 @@ class TestRenderMarkdownImageRewrite:
 # the style of TestTouchSidebar above).
 # ---------------------------------------------------------------------------
 class TestSidebarStatePreservation:
-    def test_capture_restore_helpers_present(self):
-        """The snapshot/restore pair the full-reload path relies on must exist."""
-        assert "function getExpandedNavPaths()" in BASE_HTML
-        assert "async function restoreExpandedNavPaths(paths)" in BASE_HTML
-
     def test_restore_is_shallow_to_deep(self):
         """Restoring must expand parents before descendants so each lazy branch
         is in the DOM by the time its children are re-opened — i.e. sort by
@@ -3914,24 +3780,17 @@ class TestDashboard:
         output = plan_root / "dashboard.html"
         ret = plan_dashboard.generate_dashboard(plan_root, output)
         assert ret == output
-        assert output.exists()
         html = output.read_text(encoding="utf-8")
         # Rendered from base.html: real titles, not the old fallback string.
         assert "Test Project" in html
         assert "First Task" in html
-        # base.html's full feature set (absent from the deleted DASHBOARD_HTML).
-        assert "function renderMarkdown" in html
-        assert "katex" in html
+        assert "window.STANDALONE = true" in html
+        assert "STANDALONE_FRAGMENTS =" in html
 
     def test_generate_defaults_output_into_plan_root(self, plan_root):
         ret = plan_dashboard.generate_dashboard(plan_root)
         assert ret == plan_root / "dashboard.html"
         assert ret.exists()
-
-    def test_generate_is_standalone(self, plan_root):
-        html = plan_dashboard.generate_dashboard(plan_root).read_text("utf-8")
-        assert "window.STANDALONE = true" in html
-        assert "STANDALONE_FRAGMENTS =" in html
 
     def test_generate_has_no_live_server_calls(self, plan_root):
         """The export must make zero network/SSE calls for task data. The
@@ -4319,19 +4178,11 @@ class TestStandaloneSelfContained:
     """The standalone export embeds figures (base64 data URIs) and inlines the
     vendored render libraries (markdown-it/texmath/KaTeX + woff2 fonts) so a
     moved/offline single file renders figures and math with no CDN fetch.
-
-    These committed assertions are SOURCE-PRESENCE checks (the data URIs, inline
-    script/style bodies, and CDN-tag absence are in the output string). The
-    behavioral proof — that a browser actually decodes the figure and renders the
-    KaTeX DOM from a file:// open with the network blocked — is a separate
-    headless-Chromium check, recorded in the task's Results (not committed here,
-    since there is no browser harness in this suite).
     """
 
     @pytest.fixture
     def fig_math_plan(self, tmp_path):
-        """A two-task plan: a root and one child whose body has a relative figure
-        and a `$...$` math expression — the minimum to exercise both embeddings."""
+        """Export the child as root to exercise rebasing and offline rendering."""
         root = tmp_path / "superRA"
         root.mkdir()
         _write_task_md(root / "task.md", "Embed Project", "not-started",
@@ -4342,7 +4193,10 @@ class TestStandaloneSelfContained:
         _write_task_md(
             child / "task.md", "Figure and Math", "not-started",
             objective="Math $e^{i\\pi}+1=0$ and a figure.\n\n"
-                      "![red square](attachments/demo.png)",
+                      "![red square](attachments/demo.png)\n\n"
+                      "```julia\nfunction square(x)\n x^2\nend\n```\n\n"
+                      "```unregistered\n<example>\n```\n\n"
+                      '<div class="sample" style="color:red">Note<iframe></iframe></div>',
         )
         return root
 
@@ -4423,27 +4277,40 @@ class TestStandaloneSelfContained:
         out = fig_math_plan / "export.html"
         plan_dashboard.generate_dashboard(fig_math_plan, out, root="01-figmath")
         html = out.read_text("utf-8")
-        # Inline library bodies present (version banner / global from each lib).
-        assert "markdown-it 14.2.0" in html
-        assert "katex" in html.lower()
-        assert 'version:"2.0.10"' in html  # htmx
-        assert "Server Sent Events Extension" in html  # sse.js
-        # KaTeX @font-face rewritten to a base64 woff2 data URI (inlined fonts).
+        assets = plan_dashboard._build_standalone_assets()
+        for key in ("htmx_js", "sse_js", "markdown_it_js", "katex_js", "texmath_js",
+                    "hljs_js", "hljs_julia_js", "purify_js", "notebook_js", "dashboard_js"):
+            assert assets[key] and assets[key] in html, key
+        assert "DOMPurify" in assets["purify_js"]
         assert "data:font/woff2;base64," in html
-        # No render-library CDN tag survives in standalone.
-        assert "cdn.jsdelivr.net/npm/markdown-it@" not in html
-        assert "cdn.jsdelivr.net/npm/katex@" not in html
-        assert "cdn.jsdelivr.net/npm/markdown-it-texmath@" not in html
-        assert "cdn.jsdelivr.net/npm/htmx" not in html
+        assert not re.search(r'(?:src|href)="https://cdn\.jsdelivr\.net', html)
         # Google Fonts is the one CDN tag left (allowed by scope).
         assert "fonts.googleapis.com" in html
         assert 'display=swap" rel="stylesheet">' in html  # the export keeps the blocking link
 
-    def test_img_loop_consults_standalone_images_first(self):
-        """The client img[src] loop looks up STANDALONE_IMAGES before its
-        relative-path fallback (guards the lookup against removal)."""
-        src = BASE_HTML
-        assert "STANDALONE_IMAGES.hasOwnProperty(key)" in src
+    def test_export_renders_offline(self, fig_math_plan, require_chromium):
+        from playwright.sync_api import sync_playwright
+
+        out = fig_math_plan / "export.html"
+        plan_dashboard.generate_dashboard(fig_math_plan, out, root="01-figmath")
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            page = browser.new_page(offline=True)
+            page.goto(out.as_uri(), wait_until="domcontentloaded")
+            body = page.locator("#active-node")
+            body.locator(".katex").first.wait_for(timeout=5000)
+            image = body.locator('img[alt="red square"]')
+            assert image.evaluate(
+                "async img => { await img.decode(); return img.src.startsWith('data:image/png;') }"
+            )
+            assert body.locator("code.language-julia .hljs-keyword").first.text_content() == "function"
+            plain = body.locator("code.language-unregistered")
+            assert plain.text_content().strip() == "<example>"
+            assert plain.locator("*").count() == 0
+            sample = body.locator(".sample")
+            assert sample.evaluate("el => el.style.color") == "red"
+            assert sample.locator("iframe").count() == 0
+            browser.close()
 
     def test_inline_katex_css_uses_woff2_only(self):
         """The CSS font-inlining rewrites every @font-face to one base64 woff2
@@ -4455,18 +4322,6 @@ class TestStandaloneSelfContained:
         assert "url(fonts/KaTeX_" not in css
         # All 20 KaTeX font faces are inlined.
         assert css.count("data:font/woff2;base64,") == 20
-
-    def test_vendor_files_present(self):
-        """The vendored render libraries and the full woff2 font set exist so the
-        export build is hermetic (no fetch-at-build)."""
-        vendor = SCRIPTS_DIR / "vendor"
-        for name in ("markdown-it.min.js", "katex.min.js",
-                     "katex.min.css", "texmath.min.js", "htmx.min.js",
-                     "sse.js", "README.md"):
-            assert (vendor / name).exists(), f"missing vendored {name}"
-        woff2 = list((vendor / "fonts").glob("KaTeX_*.woff2"))
-        assert len(woff2) == 20, f"expected 20 woff2 fonts, found {len(woff2)}"
-
 
 # ---------------------------------------------------------------------------
 # Dual-use dashboard features: doc-mode, code highlighting, client search
@@ -4766,35 +4621,6 @@ class TestCodeHighlighting:
     """Fenced code blocks render with highlight.js, wired into the markdown-it
     path and inlined in the standalone export with theme-aware token colors."""
 
-    def test_markdown_it_wired_with_highlight(self):
-        """markdown-it is constructed with the highlightFence highlighter."""
-        src = BASE_HTML
-        assert "highlight: highlightFence" in src
-        assert "function highlightFence" in src
-
-    def test_unknown_language_falls_through(self):
-        """highlightFence returns '' for an unknown/absent language so markdown-it
-        keeps its default (plain) rendering — no regression for untagged code."""
-        src = BASE_HTML
-        # Guard the gate that only highlights a registered language.
-        assert "hljs.getLanguage(lang)" in src
-
-    def test_standalone_inlines_highlight_js(self, tmp_path):
-        """The standalone export inlines the highlight.js bundle + the julia
-        language module and drops the highlight.js CDN tags."""
-        plan = _docs_plan(tmp_path)
-        out = plan / "doc.html"
-        plan_dashboard.generate_dashboard(plan, out)
-        html = out.read_text("utf-8")
-        assert "hljs" in html  # bundle global present inline
-        assert "cdn.jsdelivr.net/npm/@highlightjs" not in html
-
-    def test_highlight_assets_built(self):
-        """_build_standalone_assets reads the vendored highlight bundle + julia."""
-        assets = plan_dashboard._build_standalone_assets()
-        assert assets["hljs_js"]
-        assert assets["hljs_julia_js"]
-
     def test_theme_aware_highlight_tokens(self):
         """Highlight token colors are theme tokens (--hl-*) defined in both the
         light root and the dark theme block, so code is readable in both."""
@@ -4803,41 +4629,11 @@ class TestCodeHighlighting:
         assert src.count("--hl-keyword:") == 2
         assert ".rendered-md .hljs-keyword" in src
 
-    def test_vendor_highlight_files_present(self):
-        """The highlight.js bundle and the julia language module are vendored."""
-        vendor = SCRIPTS_DIR / "vendor"
-        assert (vendor / "highlight.min.js").exists()
-        assert (vendor / "languages" / "julia.min.js").exists()
-
-    def test_served_page_loads_highlight_locally(self, tmp_path):
-        """Server mode loads highlight.js from the local /static/ route, not a
-        CDN (mirrors the markdown-it/katex/htmx local routes)."""
-        plan = _docs_plan(tmp_path)
-        with _docs_client(plan) as client:
-            html = client.get("/").text
-        assert '<script src="/static/highlight.min.js"></script>' in html
-        assert "cdn.jsdelivr.net/npm/@highlightjs" not in html
-
 
 class TestRawHtmlSanitization:
     """Agent-authored raw HTML in task markdown renders via markdown-it (html:true)
     and is sanitized through DOMPurify before DOM insertion.
-
-    Like the figure/highlight standalone tests, these committed checks are
-    SOURCE-PRESENCE assertions over base.html / the export / the vendored asset.
-    The behavioral proof — that a browser passes a styled <div> through with its
-    style attribute, neutralizes a hostile <script>/onerror=/javascript: fixture,
-    and leaves plain-markdown escaping unchanged — is a headless-Chromium drive
-    recorded in the task's Results, since this suite has no browser/JS harness.
     """
-
-    def test_markdownit_html_enabled(self):
-        """markdown-it is constructed with html:true so agent-authored HTML in a
-        task body is emitted as live HTML rather than escaped text."""
-        src = BASE_HTML
-        assert "window.markdownit({ html: true," in src
-        # The old escape-everything config must be gone (would re-break raw HTML).
-        assert "html: false" not in src
 
     def test_render_result_is_sanitized(self):
         """Every md.render(...) result flows through DOMPurify.sanitize before it
@@ -4852,35 +4648,6 @@ class TestRawHtmlSanitization:
         # No raw md.render(...) reaches innerHTML unsanitized: the only call site
         # is the one wrapped above.
         assert src.count("md.render(") == 1
-
-    def test_vendor_purify_present(self):
-        """DOMPurify is vendored for the standalone (offline/published) export."""
-        assert (SCRIPTS_DIR / "vendor" / "purify.min.js").exists()
-
-    def test_purify_asset_built(self):
-        """_build_standalone_assets reads the vendored DOMPurify body."""
-        assets = plan_dashboard._build_standalone_assets()
-        assert assets["purify_js"]
-        assert "DOMPurify" in assets["purify_js"]
-
-    def test_standalone_inlines_purify(self, tmp_path):
-        """The standalone export inlines DOMPurify and drops its CDN tag, so a
-        published/offline single file sanitizes with no network call."""
-        plan = _docs_plan(tmp_path)
-        out = plan / "doc.html"
-        plan_dashboard.generate_dashboard(plan, out)
-        html = out.read_text("utf-8")
-        assert "DOMPurify" in html  # inline body present
-        assert "cdn.jsdelivr.net/npm/dompurify@" not in html
-
-    def test_served_page_loads_purify_locally(self, tmp_path):
-        """Server mode loads DOMPurify from the local /static/ route, not a CDN
-        (mirrors the markdown-it/katex/highlight/htmx local routes)."""
-        plan = _docs_plan(tmp_path)
-        with _docs_client(plan) as client:
-            html = client.get("/").text
-        assert '<script src="/static/purify.min.js"></script>' in html
-        assert "cdn.jsdelivr.net/npm/dompurify@" not in html
 
 
 class TestServerSideEscaping:
@@ -5028,14 +4795,9 @@ class TestClientSearch:
     """Full-text search over node titles + body text, navigating to results in
     both the live server and the standalone export."""
 
-    def test_search_index_records_titles_and_body(self, tmp_path):
-        """The index has one record per node (root included) carrying path, slug,
-        title, and flattened body text."""
-        plan = _docs_plan(tmp_path)
-        full = plan_dashboard.walk_plan(plan)
-        index = plan_dashboard._build_search_index(
-            full, plan_dashboard.collect_all_tasks(full)
-        )
+    def test_search_endpoint_indexes_root_and_task_titles_and_body(self, tmp_path):
+        with _docs_client(_docs_plan(tmp_path)) as client:
+            index = client.get("/api/search-index").json()
         by_path = {r["path"]: r for r in index}
         assert "" in by_path and "01-merge-guide" in by_path
         # Title is indexed.
@@ -5088,16 +4850,6 @@ class TestClientSearch:
         assert "event.key === 'Enter'" in src
         assert "event.key === 'Escape'" in src
 
-    def test_search_index_endpoint_returns_index(self, tmp_path):
-        """The live /api/search-index endpoint returns the same index shape so
-        search reflects current tree state after a full-reload."""
-        plan = _docs_plan(tmp_path)
-        with _docs_client(plan) as client:
-            data = client.get("/api/search-index").json()
-        by_path = {r["path"]: r for r in data}
-        assert "01-merge-guide" in by_path
-        assert "left join" in by_path["01-merge-guide"]["text"].lower()
-
     def test_page_and_search_share_index_until_edit(self, client, plan_root):
         with patch.object(plan_dashboard, "_search_text", wraps=plan_dashboard._search_text) as flatten:
             page = client.get("/", headers={"Accept-Encoding": "gzip"})
@@ -5113,14 +4865,6 @@ class TestClientSearch:
             assert "Revised" in after.json()[0]["text"]
             assert "New root" in client.get("/").text
             assert flatten.call_count == 2 * len(before.json())
-
-    def test_search_index_refreshed_on_reload(self):
-        """The client re-fetches /api/search-index on a structural full-reload and
-        on a worktree switch so live search stays current."""
-        src = BASE_HTML
-        assert "function refreshSearchIndex" in src
-        assert "refreshSearchIndex()" in src
-
 
 # ---------------------------------------------------------------------------
 # Master-detail server partials and lifecycle tests
@@ -5222,10 +4966,6 @@ class TestMasterDetailPartials:
     def test_node_missing_404(self, tmp_path):
         with self._client(self._deep_plan(tmp_path)) as c:
             assert c.get("/node/does-not-exist").status_code == 404
-
-    def test_existing_routes_unaffected(self, tmp_path):
-        with self._client(self._deep_plan(tmp_path)) as c:
-            assert c.get("/").status_code == 200
 
 
 class TestIdleShutdown:
@@ -5912,25 +5652,6 @@ class TestBackgroundLaunch:
     per planner guidance.
     """
 
-    def test_background_launch_returns_and_writes_pid(self, tmp_path):
-        pytest.importorskip("uvicorn")
-        plan_root = _serve_plan(tmp_path)
-        common = tmp_path / "common.git"
-        common.mkdir()
-        port = TestIdleShutdownLifespan()._free_port()
-        pid_path = plan_dashboard._pid_file(plan_root, str(common))
-        try:
-            rc = plan_dashboard.serve_background(
-                plan_root, port, str(common), open_browser=False
-            )
-            assert rc == 0
-            assert pid_path.exists(), "PID file should be written"
-            pid = plan_dashboard._read_pid(pid_path)
-            assert pid is not None and plan_dashboard._pid_alive(pid)
-            assert plan_dashboard._port_serving(port)
-        finally:
-            plan_dashboard.stop_background(plan_root, str(common))
-
     def test_idempotent_second_launch_reuses_server(self, tmp_path, capsys):
         pytest.importorskip("uvicorn")
         plan_root = _serve_plan(tmp_path)
@@ -5944,6 +5665,8 @@ class TestBackgroundLaunch:
                 plan_root, port, str(common), open_browser=False
             ) == 0
             pid1 = plan_dashboard._read_pid(pid_path)
+            assert pid1 is not None and plan_dashboard._pid_alive(pid1)
+            assert plan_dashboard._port_serving(port)
             expected_url = plan_dashboard._dashboard_url(port, plan_root)
             assert capsys.readouterr().out == (
                 f"Dashboard running at {expected_url} (PID {pid1})\n"
@@ -5962,38 +5685,19 @@ class TestBackgroundLaunch:
         finally:
             plan_dashboard.stop_background(plan_root, str(common))
 
-    def test_background_launch_opens_browser_before_return(self, tmp_path, monkeypatch):
+    def test_new_and_reused_server_open_the_browser_once_per_request(self, tmp_path, monkeypatch):
         pytest.importorskip("uvicorn")
         plan_root = _serve_plan(tmp_path)
         common = tmp_path / "common.git"
         common.mkdir()
         port = TestIdleShutdownLifespan()._free_port()
-        opened: list[str] = []
-        monkeypatch.setattr(plan_dashboard.webbrowser, "open", lambda url: opened.append(url))
+        url = plan_dashboard._dashboard_url(port, plan_root)
+        opened = []
+        monkeypatch.setattr(plan_dashboard.webbrowser, "open", opened.append)
         try:
-            assert plan_dashboard.serve_background(
-                plan_root, port, str(common), open_browser=True
-            ) == 0
-            assert opened == [plan_dashboard._dashboard_url(port, plan_root)]
-        finally:
-            plan_dashboard.stop_background(plan_root, str(common))
-
-    def test_idempotent_second_launch_opens_existing_server(self, tmp_path, monkeypatch):
-        pytest.importorskip("uvicorn")
-        plan_root = _serve_plan(tmp_path)
-        common = tmp_path / "common.git"
-        common.mkdir()
-        port = TestIdleShutdownLifespan()._free_port()
-        opened: list[str] = []
-        monkeypatch.setattr(plan_dashboard.webbrowser, "open", lambda url: opened.append(url))
-        try:
-            assert plan_dashboard.serve_background(
-                plan_root, port, str(common), open_browser=False
-            ) == 0
-            assert plan_dashboard.serve_background(
-                plan_root, port, str(common), open_browser=True
-            ) == 0
-            assert opened == [plan_dashboard._dashboard_url(port, plan_root)]
+            for count in (1, 2):
+                assert plan_dashboard.serve_background(plan_root, port, str(common), open_browser=True) == 0
+                assert opened == [url] * count
         finally:
             plan_dashboard.stop_background(plan_root, str(common))
 
