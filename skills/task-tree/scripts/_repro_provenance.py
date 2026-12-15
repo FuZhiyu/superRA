@@ -442,10 +442,8 @@ class Resolver:
 
     def receipt(self, name) -> dict:
         if name not in self._receipts:
-            from _repro_acceptance import identity, read_json, receipt_path
-            value = read_json(receipt_path(self.paths, name), {})
-            ok = value and value.get('id') == identity({k: v for k, v in value.items() if k != 'id'})
-            self._receipts[name] = value if ok else {}
+            from _repro_acceptance import read_receipt
+            self._receipts[name] = read_receipt(self.paths, name)
         return self._receipts[name]
 
     def inside(self, resolved) -> Path | None:

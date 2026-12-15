@@ -1461,7 +1461,7 @@ def compute_status(
     # carries it for every step, from one peeker so that steps sharing an input share its scan.
     peek = cache.peeker() if completed_locks is None else None
     for step in steps:
-        entry = local_status(graph, step, paths, cache, lock.get(step.name), ledger,
+        entry = local_status(graph, step, paths, cache, lock.get(step.name), ledger["steps"].get(step.name),
                              by_consumer.get(step.name, []), memo=memo, live_build=live_build)
         entry.external_consumers = sorted(readers.get(step.name, ()))
         if peek is not None:
@@ -1484,7 +1484,7 @@ def _external_consumers(graph: Graph, names: set[str]) -> dict[str, set[str]]:
     return readers
 
 
-def local_status(graph, step, paths, cache, lock_entry, ledger, boundary, *,
+def local_status(graph, step, paths, cache, lock_entry, record, boundary, *,
                  state=None, memo=None, live_build=None) -> StepStatus:
     """One step against its saved inputs and reviewed evidence, before the upstream cascade."""
     from _repro_acceptance import apply_acceptance
@@ -1492,9 +1492,8 @@ def local_status(graph, step, paths, cache, lock_entry, ledger, boundary, *,
 
     entry = _classify(step, lock_entry, paths, cache, graph.outputs.nodes, graph.external_paths,
                       {} if memo is None else memo, live_build)
-    check_boundary_receipt(entry, graph, paths, cache, lock_entry, boundary, ledger)
+    check_boundary_receipt(entry, graph, paths, cache, lock_entry, boundary, record)
     entry.boundary_inputs = boundary or entry.boundary_inputs
-    record = ledger['steps'].get(step.name)
     if record:
         apply_acceptance(entry, graph, paths, cache, lock_entry, record, state)
     entry.local_status, entry.local_reason = entry.status, entry.reason

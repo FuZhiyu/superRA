@@ -64,6 +64,22 @@ def test_saved_input_evidence_and_unchanged_repeat(project):
     assert project.run('status', '02-b') == 3  # build-b's own state is fresh; only its producer is not
 
 
+def test_receipt_history_and_current_lock_evidence_are_distinct(project):
+    from _repro_acceptance import matching_receipt, read_receipt
+    from _repro_state import read_lock
+
+    assert project.run('build', *CHAIN) == 0
+    lock = read_lock(project.paths.lock_file)
+    receipt = read_receipt(project.paths, 'build-a')
+    assert receipt and matching_receipt(project.paths, 'build-a', lock['build-a']) == receipt
+    assert not matching_receipt(project.paths, 'build-a', lock['build-b'])
+    assert not matching_receipt(project.paths, 'build-a', None)
+    receipt['snapshots']['Code/a.sh'] = 'changed since the run'
+    receipt_path(project.paths, 'build-a').write_text(json.dumps(receipt))
+    assert not read_receipt(project.paths, 'build-a')
+    assert not matching_receipt(project.paths, 'build-a', lock['build-a'])
+
+
 def test_task_reader_preserves_global_freshness_and_local_evidence(project):
     from task_read import _reproduction_view, _render_reproduction_human
     project.write('output/a.txt', 'saved\n')
@@ -135,7 +151,7 @@ def test_batch_acceptance_tracks_inputs_between_accepted_steps(project):
     assert project.run('status', '02-b') == 1
 
 
-@pytest.mark.parametrize('accepted', [False])
+@pytest.mark.parametrize('accepted', [False, True])
 def test_saved_input_evidence_follows_logical_path_relocation(project, accepted):
     import shutil
     from test_repro_runner import _use_a_sidecar

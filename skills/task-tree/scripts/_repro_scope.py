@@ -98,20 +98,10 @@ def _bytes_verified(graph, paths, item):
     return bool(named) and named[0] == item['digest']
 
 
-def check_boundary_receipt(entry, graph, paths, cache, lock, boundary=(), ledger=None):
-    """Compare saved input bytes even when ordinary graph tracking uses a sidecar.
-
-    *ledger* is the caller's `read_ledger` result, read here when not given.
-    """
-    from _repro_acceptance import identity, lock_state, read_json, receipt_path
-    receipt = read_json(receipt_path(paths, entry.step.name), {})
-    state = receipt.get('state', {})
-    if (not receipt or receipt.get('id') != identity({k: v for k, v in receipt.items() if k != 'id'})
-            or {key: state.get(key) for key in ('deps', 'products')} != lock_state(lock)):
-        receipt = {}
-    recorded = receipt.get('boundary_inputs', [])
-    from _repro_acceptance import lock_digest, read_ledger
-    accepted = (read_ledger(paths) if ledger is None else ledger)['steps'].get(entry.step.name)
+def check_boundary_receipt(entry, graph, paths, cache, lock, boundary, accepted):
+    """Compare saved input bytes even when ordinary graph tracking uses a sidecar."""
+    from _repro_acceptance import lock_digest, matching_receipt
+    recorded = matching_receipt(paths, entry.step.name, lock).get('boundary_inputs', [])
     if accepted and accepted['lock'] == lock_digest(lock):
         recorded = [{'provenance': 'recorded by the acceptance', **item} for item in accepted['boundary_inputs']]
     entry.boundary_inputs = recorded
@@ -153,18 +143,15 @@ def check_boundary_receipt(entry, graph, paths, cache, lock, boundary=(), ledger
 
 def record_verified_inputs(paths, name, lock, items):
     """Add saved-input digests a skipped step's check verified to its successful receipt."""
-    from _repro_acceptance import atomic_json, identity, lock_state, read_json, receipt_path
-    path = receipt_path(paths, name)
-    receipt = read_json(path, {})
-    state = receipt.get('state', {})
-    if (not receipt or receipt.get('id') != identity({k: v for k, v in receipt.items() if k != 'id'})
-            or {key: state.get(key) for key in ('deps', 'products')} != lock_state(lock)):
+    from _repro_acceptance import atomic_json, identity, matching_receipt, receipt_path
+    receipt = matching_receipt(paths, name, lock)
+    if not receipt:
         return
     rows = {row['logical']: row for row in receipt.get('boundary_inputs', [])}
     rows.update({item['logical']: dict(item, consumers=[name]) for item in items})
     receipt['boundary_inputs'] = list(rows.values())
     receipt['id'] = identity({k: v for k, v in receipt.items() if k != 'id'})
-    atomic_json(path, receipt)
+    atomic_json(receipt_path(paths, name), receipt)
 
 
 def _execution_contract(graph, names):

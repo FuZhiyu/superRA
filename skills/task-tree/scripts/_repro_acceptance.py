@@ -283,6 +283,23 @@ def receipt_path(paths, name):
     return paths.state_dir / 'baselines' / f'{name}.json'
 
 
+def read_receipt(paths, name):
+    """Intact historical evidence, whether or not the current lock still names that build."""
+    receipt = read_json(receipt_path(paths, name), {})
+    if receipt and receipt.get('id') == identity({k: v for k, v in receipt.items() if k != 'id'}):
+        return receipt
+    return {}
+
+
+def matching_receipt(paths, name, entry):
+    """Only a receipt for the locked build can attest to its outputs and saved inputs."""
+    receipt = read_receipt(paths, name)
+    state = receipt.get('state', {})
+    if receipt and {key: state.get(key) for key in ('deps', 'products')} == lock_state(entry):
+        return receipt
+    return {}
+
+
 def source_snapshots(step, paths, state):
     snapshots = {}
     remaining = 1024 * 1024
@@ -339,13 +356,11 @@ def baseline(step, paths, entry, *, required=True):
             raise ReproStateError(f'{step.name}: never built')
         return {'lock': None, 'outputs': {}, 'receipt': None, 'snapshots': {}, 'spec': None, 'run': {}}
     recorded = lock_state(entry)
-    receipt = read_json(receipt_path(paths, step.name), {})
-    if receipt and receipt.get('id') == identity({k: v for k, v in receipt.items() if k != 'id'}):
-        state = receipt.get('state', {})
-        if {key: state.get(key) for key in ('deps', 'products')} == recorded:
-            return {'lock': recorded, 'outputs': state['outputs'], 'receipt': receipt['id'],
-                    'snapshots': receipt.get('snapshots', {}), 'spec': receipt.get('spec'), 'run': receipt.get('run', {}),
-                    'boundary_inputs': receipt.get('boundary_inputs', [])}
+    receipt = matching_receipt(paths, step.name, entry)
+    if receipt:
+        return {'lock': recorded, 'outputs': receipt['state']['outputs'], 'receipt': receipt['id'],
+                'snapshots': receipt.get('snapshots', {}), 'spec': receipt.get('spec'), 'run': receipt.get('run', {}),
+                'boundary_inputs': receipt.get('boundary_inputs', [])}
     sidecar = any(out.sidecar for out in step.outs)
     if sidecar and required:
         raise ReproStateError(f'{step.name}: no verified output digest for sidecar baseline; rerun this step')
@@ -558,7 +573,7 @@ def preview(graph, paths, targets, reason, reviews, cache=None, progress=None):
                                 'before': previous['digest'], 'after': item['digest']})
         # A step its own status reads fresh keeps its evidence; anything that
         # status reports, such as an unverified saved input, is a change.
-        local = local_status(graph, step, paths, cache, entry, ledger, boundary, state=state)
+        local = local_status(graph, step, paths, cache, entry, previous_record, boundary, state=state)
         digests = {item['logical']: item['digest'] for item in boundary}
         for change in local.changes:
             node = change.node + '::boundary'
