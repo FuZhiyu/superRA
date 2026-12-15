@@ -3314,113 +3314,33 @@ class TestResultsCoverageCheck:
 # --- Revision-note stale-leak validation tests ---
 
 
-def _task_md_text(title: str, status: str, *, objective: str = "Do the thing.",
-                  revnote: str | None = None) -> str:
-    """Build a task.md text with an optional ## Revision Notes section."""
-    body = f"## Objective\n\n{objective}\n"
-    if revnote is not None:
-        body += f"\n## Revision Notes\n\n{revnote}\n"
-    fm = (
-        f'title: "{title}"\n'
-        f"status: {status}\n"
-        f"depends_on: []\n"
-        f"tags: []\n"
-        f"created: 2026-01-01\n"
-    )
-    return f"---\n{fm}---\n\n{body}"
+@pytest.mark.parametrize("status, warns", [
+    ("not-started", False), ("in-progress", False), ("revise", False),
+    ("implemented", True), ("approved", True),
+])
+def test_revision_note_warning_follows_task_status(plan_root, status, warns):
+    _write_task_md(plan_root / "01-first/task.md", "First", status,
+                   objective="Work.\n\n## Revision Notes\n\nRework X.")
+    findings = _task_validate.validate_plan(plan_root)
+    if warns:
+        assert len(findings) == 1
+        assert findings[0].startswith(f"01-first: {status} task still carries a ## Revision Notes")
+    else:
+        assert findings == []
 
 
-class TestHasNonemptySection:
-    def test_detects_real_header_with_content(self):
-        body = "## Revision Notes\n\nReopen: rework X.\n"
-        assert _task_io._has_nonempty_section(body, "Revision Notes")
-
-    def test_empty_section_is_false(self):
-        body = "## Revision Notes\n\n## Next\n\nstuff\n"
-        assert not _task_io._has_nonempty_section(body, "Revision Notes")
-
-    def test_missing_header_is_false(self):
-        body = "## Objective\n\nDo the thing.\n"
-        assert not _task_io._has_nonempty_section(body, "Revision Notes")
-
-    def test_header_inside_fence_is_ignored(self):
-        body = (
-            "## Objective\n\nSee the format below:\n\n"
-            "```\n## Revision Notes\n\nquoted example\n```\n"
-        )
-        assert not _task_io._has_nonempty_section(body, "Revision Notes")
-
-    def test_tilde_fence_is_ignored(self):
-        body = (
-            "## Objective\n\n~~~\n## Revision Notes\n\nquoted\n~~~\n"
-        )
-        assert not _task_io._has_nonempty_section(body, "Revision Notes")
-
-    def test_real_header_after_fenced_quote_still_detected(self):
-        body = (
-            "## Objective\n\n```\n## Revision Notes\n```\n\n"
-            "## Revision Notes\n\nGenuine note.\n"
-        )
-        assert _task_io._has_nonempty_section(body, "Revision Notes")
-
-
-class TestValidateRevisionNotes:
-    def test_approved_with_revnote_warns(self):
-        t = _task_io.Task(
-            path="01-t", dir_path=Path("/tmp/01-t"), title="T", status="approved",
-            body="## Objective\n\nx\n\n## Revision Notes\n\nstale note\n",
-        )
-        assert _task_validate.validate_revision_notes(t)
-
-    def test_approved_without_revnote_no_warn(self):
-        t = _task_io.Task(
-            path="01-t", dir_path=Path("/tmp/01-t"), title="T", status="approved",
-            body="## Objective\n\nx\n",
-        )
-        assert _task_validate.validate_revision_notes(t) == []
-
-    def test_implemented_with_revnote_warns(self):
-        t = _task_io.Task(
-            path="01-t", dir_path=Path("/tmp/01-t"), title="T", status="implemented",
-            body="## Objective\n\nx\n\n## Revision Notes\n\nrework\n",
-        )
-        assert _task_validate.validate_revision_notes(t)
-
-    def test_revise_with_revnote_no_warn(self):
-        # A fresh note on `revise` is the prescribed planner-to-implementer handoff.
-        t = _task_io.Task(
-            path="01-t", dir_path=Path("/tmp/01-t"), title="T", status="revise",
-            body="## Objective\n\nx\n\n## Revision Notes\n\nrework\n",
-        )
-        assert _task_validate.validate_revision_notes(t) == []
-
-    def test_not_started_with_revnote_no_warn(self):
-        t = _task_io.Task(
-            path="01-t", dir_path=Path("/tmp/01-t"), title="T", status="not-started",
-            body="## Objective\n\nx\n\n## Revision Notes\n\nearly\n",
-        )
-        assert _task_validate.validate_revision_notes(t) == []
-
-    def test_in_progress_with_revnote_no_warn(self):
-        t = _task_io.Task(
-            path="01-t", dir_path=Path("/tmp/01-t"), title="T", status="in-progress",
-            body="## Objective\n\nx\n\n## Revision Notes\n\nwip\n",
-        )
-        assert _task_validate.validate_revision_notes(t) == []
-
-    def test_approved_with_fenced_header_no_warn(self):
-        t = _task_io.Task(
-            path="01-t", dir_path=Path("/tmp/01-t"), title="T", status="approved",
-            body="## Objective\n\n```\n## Revision Notes\n\nquoted\n```\n",
-        )
-        assert _task_validate.validate_revision_notes(t) == []
-
-    def test_approved_with_empty_revnote_no_warn(self):
-        t = _task_io.Task(
-            path="01-t", dir_path=Path("/tmp/01-t"), title="T", status="approved",
-            body="## Objective\n\nx\n\n## Revision Notes\n\n## Next\n\ny\n",
-        )
-        assert _task_validate.validate_revision_notes(t) == []
+@pytest.mark.parametrize("body, warns", [
+    ("No notes.", False),
+    ("## Revision Notes\n\n## Next\n\ny", False),
+    ("```\n## Revision Notes\n\nquoted\n```", False),
+    ("~~~\n## Revision Notes\n\nquoted\n~~~", False),
+    ("```\n## Revision Notes\n```\n\n## Revision Notes\n\nRework X.", True),
+])
+def test_only_real_nonempty_revision_notes_warn(plan_root, body, warns):
+    _write_task_md(plan_root / "01-first/task.md", "First", "approved", objective="Work.\n\n" + body)
+    findings = _task_validate.validate_plan(plan_root)
+    assert bool(findings) == warns
+    assert all("## Revision Notes" in warning for warning in findings)
 
 
 class TestValidateReviewNotes:
@@ -3448,429 +3368,91 @@ class TestValidateReviewNotes:
         assert not _task_validate.approved_with_blocking_review_notes(text)
 
 
-class TestValidatePlanRevisionNotes:
-    def _write(self, path: Path, text: str) -> None:
-        path.write_text(text, encoding="utf-8")
-
-    def test_validate_plan_warns_on_approved_revnote(self, tmp_path):
-        root = tmp_path / "superRA"
-        root.mkdir()
-        self._write(root / "task.md", _task_md_text("Root", "not-started"))
-        d = root / "01-task"
-        d.mkdir()
-        self._write(d / "task.md",
-                    _task_md_text("Task", "approved", revnote="stale note"))
-        warnings = _task_validate.validate_plan(root)
-        assert warnings
-
-    def test_validate_plan_warns_on_implemented_revnote(self, tmp_path):
-        root = tmp_path / "superRA"
-        root.mkdir()
-        self._write(root / "task.md", _task_md_text("Root", "not-started"))
-        d = root / "01-task"
-        d.mkdir()
-        self._write(d / "task.md",
-                    _task_md_text("Task", "implemented", revnote="rework"))
-        warnings = _task_validate.validate_plan(root)
-        assert warnings
-
-    def test_validate_plan_silent_on_in_progress_revnote(self, tmp_path):
-        root = tmp_path / "superRA"
-        root.mkdir()
-        self._write(root / "task.md", _task_md_text("Root", "not-started"))
-        d = root / "01-task"
-        d.mkdir()
-        self._write(d / "task.md",
-                    _task_md_text("Task", "in-progress", revnote="wip"))
-        warnings = _task_validate.validate_plan(root)
-        assert warnings == []
-
-    def test_validate_plan_silent_on_fenced_header(self, tmp_path):
-        root = tmp_path / "superRA"
-        root.mkdir()
-        self._write(root / "task.md", _task_md_text("Root", "not-started"))
-        d = root / "01-task"
-        d.mkdir()
-        fenced = (
-            "## Objective\n\nSee format:\n\n"
-            "```\n## Revision Notes\n\nquoted\n```\n"
-        )
-        fm = (
-            'title: "Task"\nstatus: approved\ndepends_on: []\n'
-            "tags: []\ncreated: 2026-01-01\n"
-        )
-        self._write(d / "task.md", f"---\n{fm}---\n\n{fenced}")
-        warnings = _task_validate.validate_plan(root)
-        assert warnings == []
+@pytest.mark.parametrize("status, expected", [
+    ("archived", {"active", "consumer"}),
+    ("postponed", {"active"}),
+])
+def test_parked_prerequisites_and_the_frontier(tmp_path, status, expected):
+    root = tmp_path / "superRA"
+    root.mkdir()
+    _write_task_md(root / "task.md", "Root", "not-started")
+    for name in ("active", "dep", "consumer"):
+        (root / name).mkdir()
+        _write_task_md(root / name / "task.md", name, status if name == "dep" else "not-started",
+                       depends_on=["dep"] if name == "consumer" else [])
+    tree = _task_io.walk_plan(root)
+    dep = next(t for t in tree.children if t.path == "dep")
+    assert dep.status == status
+    assert _task_validate.validate_frontmatter(dep) == []
+    assert {t.path for t in _frontier(tree)} == expected
+    findings = task_check.run_checks(root, category="dependency")
+    assert any(f.category == "dependency" and f.severity == "warning"
+               and f.task_path == "consumer" and status in f.message for f in findings)
 
 
-
-# --- Archived status tests ---
-
-
-class TestArchivedInFrontier:
-    def test_archived_leaf_excluded_from_frontier(self, tmp_path):
-        """A leaf task with status 'archived' never appears on the frontier."""
-        root_dir = tmp_path / "superRA"
-        root_dir.mkdir()
-        _write_task_md(root_dir / "task.md", "Root", "not-started")
-        d1 = root_dir / "01-active"
-        d1.mkdir()
-        _write_task_md(d1 / "task.md", "Active", "not-started")
-        d2 = root_dir / "02-archived"
-        d2.mkdir()
-        _write_task_md(d2 / "task.md", "Archived", "archived")
-        root = _task_io.walk_plan(root_dir)
-        frontier = _frontier(root)
-        paths = [t.path for t in frontier]
-        assert "01-active" in paths
-        assert "02-archived" not in paths
-
-    def test_archived_dependency_treated_as_satisfied(self, tmp_path):
-        """A task depending on an archived sibling has its dependency satisfied."""
-        root_dir = tmp_path / "superRA"
-        root_dir.mkdir()
-        _write_task_md(root_dir / "task.md", "Root", "not-started")
-        d1 = root_dir / "01-dep"
-        d1.mkdir()
-        _write_task_md(d1 / "task.md", "Dep", "archived")
-        d2 = root_dir / "02-downstream"
-        d2.mkdir()
-        _write_task_md(d2 / "task.md", "Downstream", "not-started",
-                       depends_on=["01-dep"])
-        root = _task_io.walk_plan(root_dir)
-        frontier = _frontier(root)
-        paths = [t.path for t in frontier]
-        assert "02-downstream" in paths, (
-            "archived dependency should be treated as satisfied"
-        )
-
-
-class TestArchivedInRollup:
-    def test_archived_excluded_from_rollup(self, tmp_path):
-        """Parent with 2 approved + 1 archived children computes as approved."""
-        root_dir = tmp_path / "superRA"
-        root_dir.mkdir()
-        _write_task_md(root_dir / "task.md", "Root", "not-started")
-        parent = root_dir / "01-parent"
-        parent.mkdir()
-        _write_task_md(parent / "task.md", "Parent", "not-started")
-        for slug, status in [("01-a", "approved"), ("02-b", "approved"), ("03-c", "archived")]:
-            d = parent / slug
-            d.mkdir()
-            _write_task_md(d / "task.md", slug, status)
-        root = _task_io.walk_plan(root_dir)
-        parent_task = root.children[0]
-        assert parent_task.effective_status() == "approved"
-
-    def test_all_archived_children_rollup_archived(self, tmp_path):
-        """When all children are archived, parent computes as archived."""
-        root_dir = tmp_path / "superRA"
-        root_dir.mkdir()
-        _write_task_md(root_dir / "task.md", "Root", "not-started")
-        parent = root_dir / "01-parent"
-        parent.mkdir()
-        _write_task_md(parent / "task.md", "Parent", "not-started")
-        for slug in ["01-a", "02-b"]:
-            d = parent / slug
-            d.mkdir()
-            _write_task_md(d / "task.md", slug, "archived")
-        root = _task_io.walk_plan(root_dir)
-        parent_task = root.children[0]
-        assert parent_task.effective_status() == "archived"
-
-    def test_archived_ignored_in_partial_rollup(self, tmp_path):
-        """Parent with 1 approved + 1 not-started + 1 archived = in-progress."""
-        root_dir = tmp_path / "superRA"
-        root_dir.mkdir()
-        _write_task_md(root_dir / "task.md", "Root", "not-started")
-        parent = root_dir / "01-parent"
-        parent.mkdir()
-        _write_task_md(parent / "task.md", "Parent", "not-started")
-        for slug, status in [("01-a", "approved"), ("02-b", "not-started"), ("03-c", "archived")]:
-            d = parent / slug
-            d.mkdir()
-            _write_task_md(d / "task.md", slug, status)
-        root = _task_io.walk_plan(root_dir)
-        parent_task = root.children[0]
-        assert parent_task.effective_status() == "in-progress"
-
-
-class TestPostponedSemantics:
-    def test_postponed_in_valid_statuses(self):
-        """'postponed' is a member of the canonical status enum."""
-        assert "postponed" in _task_io.VALID_STATUSES
-
-    def test_parse_task_accepts_postponed(self, tmp_path):
-        """parse_task accepts a task.md with status 'postponed'."""
-        root_dir = tmp_path / "superRA"
-        root_dir.mkdir()
-        _write_task_md(root_dir / "task.md", "Parked", "postponed")
-        task = _task_io.parse_task(root_dir / "task.md")
-        assert task.status == "postponed"
-
-    def test_validate_frontmatter_accepts_postponed(self, tmp_path):
-        """validate_frontmatter raises no status warning for 'postponed'."""
-        root_dir = tmp_path / "superRA"
-        root_dir.mkdir()
-        _write_task_md(root_dir / "task.md", "Parked", "postponed")
-        task = _task_io.parse_task(root_dir / "task.md")
-        warnings_out = _task_validate.validate_frontmatter(task)
-        assert warnings_out == []
-
-    def test_postponed_leaf_excluded_from_frontier(self, tmp_path):
-        """A leaf task with status 'postponed' never appears on the frontier."""
-        root_dir = tmp_path / "superRA"
-        root_dir.mkdir()
-        _write_task_md(root_dir / "task.md", "Root", "not-started")
-        d1 = root_dir / "01-active"
-        d1.mkdir()
-        _write_task_md(d1 / "task.md", "Active", "not-started")
-        d2 = root_dir / "02-postponed"
-        d2.mkdir()
-        _write_task_md(d2 / "task.md", "Postponed", "postponed")
-        root = _task_io.walk_plan(root_dir)
-        frontier = _frontier(root)
-        paths = [t.path for t in frontier]
-        assert "01-active" in paths
-        assert "02-postponed" not in paths
-
-    def test_postponed_dependency_blocks_dependent(self, tmp_path):
-        """A task depending on a postponed sibling is blocked from the frontier."""
-        root_dir = tmp_path / "superRA"
-        root_dir.mkdir()
-        _write_task_md(root_dir / "task.md", "Root", "not-started")
-        d1 = root_dir / "01-dep"
-        d1.mkdir()
-        _write_task_md(d1 / "task.md", "Dep", "postponed")
-        d2 = root_dir / "02-downstream"
-        d2.mkdir()
-        _write_task_md(d2 / "task.md", "Downstream", "not-started",
-                       depends_on=["01-dep"])
-        root = _task_io.walk_plan(root_dir)
-        frontier = _frontier(root)
-        paths = [t.path for t in frontier]
-        assert "02-downstream" not in paths, (
-            "postponed dependency should block the dependent"
-        )
-
-    def test_archived_vs_postponed_dependency_differ(self, tmp_path):
-        """Regression guard: an archived dependency satisfies, postponed does not.
-
-        Same tree shape as the postponed case above, but with the dependency
-        'archived' — the dependent should be on the frontier here.
-        """
-        root_dir = tmp_path / "superRA"
-        root_dir.mkdir()
-        _write_task_md(root_dir / "task.md", "Root", "not-started")
-        d1 = root_dir / "01-dep"
-        d1.mkdir()
-        _write_task_md(d1 / "task.md", "Dep", "archived")
-        d2 = root_dir / "02-downstream"
-        d2.mkdir()
-        _write_task_md(d2 / "task.md", "Downstream", "not-started",
-                       depends_on=["01-dep"])
-        root = _task_io.walk_plan(root_dir)
-        frontier = _frontier(root)
-        paths = [t.path for t in frontier]
-        assert "02-downstream" in paths, (
-            "archived dependency should be treated as satisfied (unlike postponed)"
-        )
-
-
-class TestPostponedInRollup:
-    def _build_parent(self, tmp_path, child_statuses):
-        root_dir = tmp_path / "superRA"
-        root_dir.mkdir()
-        _write_task_md(root_dir / "task.md", "Root", "not-started")
-        parent = root_dir / "01-parent"
-        parent.mkdir()
-        _write_task_md(parent / "task.md", "Parent", "not-started")
-        for i, status in enumerate(child_statuses, start=1):
-            d = parent / f"{i:02d}-c"
-            d.mkdir()
-            _write_task_md(d / "task.md", f"c{i}", status)
-        root = _task_io.walk_plan(root_dir)
-        return root.children[0]
-
-    def test_approved_plus_postponed_rolls_up_approved(self, tmp_path):
-        """Parent with an approved child + a postponed child computes as approved."""
-        parent_task = self._build_parent(tmp_path, ["approved", "postponed"])
-        assert parent_task.effective_status() == "approved"
-
-    def test_all_postponed_rolls_up_postponed(self, tmp_path):
-        """When all children are postponed, parent computes as postponed."""
-        parent_task = self._build_parent(tmp_path, ["postponed", "postponed"])
-        assert parent_task.effective_status() == "postponed"
-
-    def test_archived_plus_postponed_rolls_up_postponed(self, tmp_path):
-        """All-parked branch with a postponed child rolls up to postponed."""
-        parent_task = self._build_parent(tmp_path, ["archived", "postponed"])
-        assert parent_task.effective_status() == "postponed"
-
-    def test_all_archived_rolls_up_archived(self, tmp_path):
-        """Unchanged: an all-archived branch (no postponed) rolls up to archived."""
-        parent_task = self._build_parent(tmp_path, ["archived", "archived"])
-        assert parent_task.effective_status() == "archived"
-
-
-# --- Cascade tests ---
+@pytest.mark.parametrize("children, expected", [
+    (["approved", "approved", "archived"], "approved"),
+    (["approved", "not-started", "archived"], "in-progress"),
+    (["archived", "archived"], "archived"),
+    (["approved", "postponed"], "approved"),
+    (["postponed", "postponed"], "postponed"),
+    (["archived", "postponed"], "postponed"),
+])
+def test_rollup_with_parked_children(tmp_path, children, expected):
+    root = tmp_path / "superRA"
+    parent = root / "parent"
+    parent.mkdir(parents=True)
+    _write_task_md(root / "task.md", "Root", "not-started")
+    _write_task_md(parent / "task.md", "Parent", "not-started")
+    for i, status in enumerate(children):
+        child = parent / str(i)
+        child.mkdir()
+        _write_task_md(child / "task.md", child.name, status)
+    assert _task_io.walk_plan(root).children[0].effective_status() == expected
 
 
 class TestCascade:
-    def setup_method(self):
-        self.tmpdir = tempfile.mkdtemp()
-        self.plan_root = Path(self.tmpdir) / "superRA"
-        self.plan_root.mkdir()
-        _write_task_md(self.plan_root / "task.md", "Root", "not-started")
-        # Branch task with two leaf children
+    @pytest.fixture(autouse=True)
+    def branch(self, tmp_path):
+        self.plan_root = tmp_path / "superRA"
         branch = self.plan_root / "01-branch"
-        branch.mkdir()
+        branch.mkdir(parents=True)
+        _write_task_md(self.plan_root / "task.md", "Root", "not-started")
         _write_task_md(branch / "task.md", "Branch", "not-started")
-        c1 = branch / "01-leaf-a"
-        c1.mkdir()
-        _write_task_md(c1 / "task.md", "Leaf A", "not-started")
-        c2 = branch / "02-leaf-b"
-        c2.mkdir()
-        _write_task_md(c2 / "task.md", "Leaf B", "in-progress")
+        self.leaves = [branch / slug / "task.md" for slug in ("01-leaf-a", "02-leaf-b")]
+        for path, status in zip(self.leaves, ("not-started", "in-progress")):
+            path.parent.mkdir()
+            _write_task_md(path, path.parent.name, status)
 
-    def teardown_method(self):
-        shutil.rmtree(self.tmpdir)
+    @pytest.mark.parametrize("status", ["approved", "not-started", "archived", "postponed"])
+    def test_cascade_updates_both_leaves(self, status):
+        task_update.update_task(self.plan_root, "01-branch", status=status, cascade=True)
+        assert [_task_io.parse_task(p).status for p in self.leaves] == [status, status]
+        if status == "postponed":
+            task_update.update_task(self.plan_root, "01-branch", status="not-started", cascade=True)
+            assert [_task_io.parse_task(p).status for p in self.leaves] == ["not-started"] * 2
 
-    def test_cascade_approved(self):
-        """--cascade approved sets all descendant leaves to approved."""
-        task_update.update_task(
-            self.plan_root, "01-branch",
-            status="approved", cascade=True,
-        )
-        a = _task_io.parse_task(self.plan_root / "01-branch" / "01-leaf-a" / "task.md")
-        b = _task_io.parse_task(self.plan_root / "01-branch" / "02-leaf-b" / "task.md")
-        assert a.status == "approved"
-        assert b.status == "approved"
+    @pytest.mark.parametrize("status", ["not-started", "postponed"])
+    def test_cascade_preserves_archived_leaves(self, status):
+        _write_task_md(self.leaves[0], "Leaf A", "archived")
+        task_update.update_task(self.plan_root, "01-branch", status=status, cascade=True)
+        assert [_task_io.parse_task(p).status for p in self.leaves] == ["archived", status]
 
-    def test_cascade_not_started(self):
-        """--cascade not-started resets all descendant leaves."""
-        task_update.update_task(
-            self.plan_root, "01-branch",
-            status="not-started", cascade=True,
-        )
-        a = _task_io.parse_task(self.plan_root / "01-branch" / "01-leaf-a" / "task.md")
-        b = _task_io.parse_task(self.plan_root / "01-branch" / "02-leaf-b" / "task.md")
-        assert a.status == "not-started"
-        assert b.status == "not-started"
-
-    def test_cascade_archived(self):
-        """--cascade archived archives all descendant leaves."""
-        task_update.update_task(
-            self.plan_root, "01-branch",
-            status="archived", cascade=True,
-        )
-        a = _task_io.parse_task(self.plan_root / "01-branch" / "01-leaf-a" / "task.md")
-        b = _task_io.parse_task(self.plan_root / "01-branch" / "02-leaf-b" / "task.md")
-        assert a.status == "archived"
-        assert b.status == "archived"
-
-    def test_cascade_postponed(self):
-        """--cascade postponed parks all non-archived descendant leaves."""
-        task_update.update_task(
-            self.plan_root, "01-branch",
-            status="postponed", cascade=True,
-        )
-        a = _task_io.parse_task(self.plan_root / "01-branch" / "01-leaf-a" / "task.md")
-        b = _task_io.parse_task(self.plan_root / "01-branch" / "02-leaf-b" / "task.md")
-        assert a.status == "postponed"
-        assert b.status == "postponed"
-
-    def test_cascade_postponed_leaves_archived_untouched(self):
-        """--cascade postponed parks non-archived leaves but leaves archived leaves archived."""
-        # Archive one leaf first
-        leaf_a = _task_io.parse_task(
-            self.plan_root / "01-branch" / "01-leaf-a" / "task.md"
-        )
-        leaf_a.status = "archived"
-        _task_io.write_task(leaf_a)
-        task_update.update_task(
-            self.plan_root, "01-branch",
-            status="postponed", cascade=True,
-        )
-        a = _task_io.parse_task(self.plan_root / "01-branch" / "01-leaf-a" / "task.md")
-        b = _task_io.parse_task(self.plan_root / "01-branch" / "02-leaf-b" / "task.md")
-        assert a.status == "archived", "archived leaf should not be parked by cascade postponed"
-        assert b.status == "postponed"
-
-    def test_cascade_not_started_resumes_postponed(self):
-        """--cascade not-started resumes postponed leaves (overwrites them)."""
-        # Park the subtree first
-        task_update.update_task(
-            self.plan_root, "01-branch",
-            status="postponed", cascade=True,
-        )
-        # Resume
-        task_update.update_task(
-            self.plan_root, "01-branch",
-            status="not-started", cascade=True,
-        )
-        a = _task_io.parse_task(self.plan_root / "01-branch" / "01-leaf-a" / "task.md")
-        b = _task_io.parse_task(self.plan_root / "01-branch" / "02-leaf-b" / "task.md")
-        assert a.status == "not-started"
-        assert b.status == "not-started"
-
-    def test_cascade_rejected_for_in_progress(self):
-        """--cascade with in-progress errors out."""
-        with pytest.raises(SystemExit) as exc_info:
-            task_update.update_task(
-                self.plan_root, "01-branch",
-                status="in-progress", cascade=True,
-            )
-        assert exc_info.value.code == 1
-
-    def test_cascade_rejected_for_implemented(self):
-        """--cascade with implemented errors out."""
-        with pytest.raises(SystemExit) as exc_info:
-            task_update.update_task(
-                self.plan_root, "01-branch",
-                status="implemented", cascade=True,
-            )
-        assert exc_info.value.code == 1
-
-    def test_cascade_rejected_for_revise(self):
-        """--cascade with revise errors out."""
-        with pytest.raises(SystemExit) as exc_info:
-            task_update.update_task(
-                self.plan_root, "01-branch",
-                status="revise", cascade=True,
-            )
-        assert exc_info.value.code == 1
-
-    def test_cascade_skips_archived_descendants(self):
-        """--cascade not-started does not unarchive already-archived leaves."""
-        # Archive one leaf first
-        leaf_a = _task_io.parse_task(
-            self.plan_root / "01-branch" / "01-leaf-a" / "task.md"
-        )
-        leaf_a.status = "archived"
-        _task_io.write_task(leaf_a)
-        # Cascade not-started — should skip the archived leaf
-        task_update.update_task(
-            self.plan_root, "01-branch",
-            status="not-started", cascade=True,
-        )
-        a = _task_io.parse_task(self.plan_root / "01-branch" / "01-leaf-a" / "task.md")
-        b = _task_io.parse_task(self.plan_root / "01-branch" / "02-leaf-b" / "task.md")
-        assert a.status == "archived", "archived leaf should not be unarchived by cascade"
-        assert b.status == "not-started"
+    @pytest.mark.parametrize("status", ["in-progress", "implemented", "revise"])
+    def test_invalid_cascade_preserves_leaves(self, status):
+        before = [p.read_bytes() for p in self.leaves]
+        with pytest.raises(SystemExit) as exc:
+            task_update.update_task(self.plan_root, "01-branch", status=status, cascade=True)
+        assert exc.value.code == 1
+        assert [p.read_bytes() for p in self.leaves] == before
 
     def test_branch_status_without_cascade_updates_only_branch(self):
-        child_paths = [
-            self.plan_root / "01-branch" / "01-leaf-a" / "task.md",
-            self.plan_root / "01-branch" / "02-leaf-b" / "task.md",
-        ]
-        before = [path.read_bytes() for path in child_paths]
+        before = [p.read_bytes() for p in self.leaves]
         task_update.update_task(
             self.plan_root, "01-branch",
             status="approved",
         )
-        assert [path.read_bytes() for path in child_paths] == before
+        assert [p.read_bytes() for p in self.leaves] == before
 
 
 # --- Forward-compatible reading tests ---
@@ -4056,42 +3638,6 @@ class TestTaskCheck:
         findings = task_check.run_checks(root_dir, category="dependency")
         assert any(
             f.category == "dependency"
-            for f in findings
-        )
-
-    def test_warns_archived_dependency(self, tmp_path):
-        """Warns when a task depends on an archived sibling."""
-        root_dir = tmp_path / "superRA"
-        root_dir.mkdir()
-        _write_task_md(root_dir / "task.md", "Root", "not-started")
-        d1 = root_dir / "01-dep"
-        d1.mkdir()
-        _write_task_md(d1 / "task.md", "Dep", "archived")
-        d2 = root_dir / "02-consumer"
-        d2.mkdir()
-        _write_task_md(d2 / "task.md", "Consumer", "not-started",
-                       depends_on=["01-dep"])
-        findings = task_check.run_checks(root_dir, category="dependency")
-        assert any(
-            f.category == "dependency" and f.severity == "warning"
-            for f in findings
-        )
-
-    def test_warns_postponed_dependency(self, tmp_path):
-        """Warns when a task depends on a postponed sibling (blocked until resumed)."""
-        root_dir = tmp_path / "superRA"
-        root_dir.mkdir()
-        _write_task_md(root_dir / "task.md", "Root", "not-started")
-        d1 = root_dir / "01-dep"
-        d1.mkdir()
-        _write_task_md(d1 / "task.md", "Dep", "postponed")
-        d2 = root_dir / "02-consumer"
-        d2.mkdir()
-        _write_task_md(d2 / "task.md", "Consumer", "not-started",
-                       depends_on=["01-dep"])
-        findings = task_check.run_checks(root_dir, category="dependency")
-        assert any(
-            f.category == "dependency" and f.severity == "warning"
             for f in findings
         )
 
@@ -4666,7 +4212,7 @@ class TestPropagateAll:
         assert root_task.status == "approved"
 
     def test_propagate_all_cli(self, tmp_path):
-        """CLI --propagate-all flag runs without error."""
+        """The CLI persists the recomputed status to the root task."""
         root_dir = tmp_path / "superRA"
         root_dir.mkdir()
         _write_task_md(root_dir / "task.md", "Root", "not-started")
@@ -4674,8 +4220,8 @@ class TestPropagateAll:
         child.mkdir()
         _write_task_md(child / "task.md", "Child", "approved")
 
-        # Run via main()
         task_update.main(["--plan-root", str(root_dir), "--propagate-all"])
+        assert _task_io.parse_task(root_dir / "task.md").status == "approved"
 
 
 # ---------------------------------------------------------------------------

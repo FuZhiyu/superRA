@@ -11,12 +11,12 @@ import json
 
 import pytest
 
+from task_check import run_checks
 from _repro import (
     Graph,
     PathRef,
     YamlSubsetError,
     build_graph,
-    check_reproduction,
     extract_repro_block,
     graph_to_dict,
     include_closure,
@@ -559,6 +559,23 @@ def _two_task_pipeline(tmp_path, *, second_outs="outs: [output/table.tex]"):
 
 
 class TestEdges:
+    def test_output_index_preserves_all_owners_and_path_boundaries(self, tmp_path):
+        from _repro import overlaps
+
+        plan = _plan(tmp_path)
+        _write_repro_task(plan / "01-a", "A",
+                          "steps:\n  - name: gen\n    cmd: true\n    outs: [out/x, out/xy, out/sub/a.csv]\n"
+                          "  - name: dup\n    cmd: true\n    outs: [out/x, out/sub/b.csv]\n"
+                          "  - name: read\n    cmd: true\n    deps: [out/x/data]\n")
+        graph = _graph(plan)
+        # The linker keeps the first owner, the build guard must see both.
+        assert graph.step_edges == [("gen", "read", "out/x/data")]
+        for path in ("out", "out/x", "out/x/data", "out/sub", "out/sub/a.csv", "other", "out/**/*.csv"):
+            expected = sorted((s.name, o.path.resolved) for s in graph.steps for o in s.outs
+                              if overlaps(path, o.path.resolved))
+            matches = graph.outputs.matching(path, glob="*" in path)
+            assert sorted((s.name, o.path.resolved) for s, o in matches) == expected
+
     def test_step_and_task_edges_follow_the_files(self, tmp_path):
         graph = _graph(_two_task_pipeline(tmp_path))
         assert graph.step_edges == [("build", "estimate", "output/panel.parquet")]
@@ -853,15 +870,16 @@ class TestFindings:
                           f"  - name: use\n    cmd: true\n    deps: [{dep}]\n")
         assert _messages(_graph(plan), "warning") == []
 
-    def test_a_glob_that_matches_nothing_warns_in_task_check(self, tmp_path):
+    @pytest.mark.parametrize("category", [None, "reproduction"])
+    def test_a_glob_that_matches_nothing_warns_in_task_check(self, tmp_path, category):
         plan = _plan(tmp_path)
         (tmp_path / "data").mkdir()
         (tmp_path / "data" / "a.csv").write_text("x", encoding="utf-8")
         block = 'steps:\n  - name: load\n    cmd: true\n    deps: ["{dep}"]\n'
         _write_repro_task(plan / "01-a", "A", block.format(dep="data/*.CSV"))
-        assert any("data/*.CSV matches no file on disk" in f.message for f in check_reproduction(plan))
+        assert any("data/*.CSV matches no file on disk" in f.message for f in run_checks(plan, category))
         _write_repro_task(plan / "01-a", "A", block.format(dep="data/*.csv"))
-        assert [f for f in check_reproduction(plan) if f.severity == "warning"] == []
+        assert [f for f in run_checks(plan, category) if f.severity == "warning"] == []
 
     def test_a_bracket_in_an_out_stays_literal(self, tmp_path):
         plan = _plan(tmp_path)
@@ -919,7 +937,7 @@ class TestFindings:
     def test_findings_use_the_task_check_finding_shape(self, tmp_path):
         plan = _plan(tmp_path)
         _write_repro_task(plan / "01-a", "A", "level: high\nsteps: []\n")
-        finding = check_reproduction(plan)[0]
+        finding = run_checks(plan, "reproduction")[0]
         assert finding.to_dict().keys() == {
             "task_path",
             "category",

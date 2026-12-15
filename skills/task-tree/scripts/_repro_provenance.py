@@ -22,7 +22,7 @@ from pathlib import Path
 from _repro import is_glob
 from _repro_state import (
     LEGACY_BUILDS_FILENAME, LEGACY_LOCK_FILENAME, LOCK_FILENAME, ReproStateError,
-    absolute, convert_legacy, dependency_state, directory_dep_nodes, node_state, output_nodes,
+    absolute, convert_legacy, dependency_state, node_state, state_nodes,
     parse_lock, path_online_only, spec_hash, stamp_ref, step_nodes, tomllib, unread, unread_phrase, _stamp,
 )
 
@@ -442,10 +442,8 @@ class Resolver:
 
     def receipt(self, name) -> dict:
         if name not in self._receipts:
-            from _repro_acceptance import identity, read_json, receipt_path
-            value = read_json(receipt_path(self.paths, name), {})
-            ok = value and value.get('id') == identity({k: v for k, v in value.items() if k != 'id'})
-            self._receipts[name] = value if ok else {}
+            from _repro_acceptance import read_receipt
+            self._receipts[name] = read_receipt(self.paths, name)
         return self._receipts[name]
 
     def inside(self, resolved) -> Path | None:
@@ -521,7 +519,7 @@ class Resolver:
         record = self.ledger.get(step.name)
         if record and entry.acceptance_invalid:
             from _repro_acceptance import current_state, state_differences
-            state = current_state(self.graph, step, self.paths, self.cache)
+            state = current_state(self.graph, step, self.paths, self.cache, entry=self.lock.get(step.name))
             resolved = self._resolved_paths(step)
             return [(step, d['node'].removesuffix('::product'), d['kind'], d['before'], d['after'],
                      resolved.get(d['node'].removesuffix('::product')), True)
@@ -530,21 +528,22 @@ class Resolver:
         return self._lock_changes(entry)
 
     def _resolved_paths(self, step) -> dict[str, str]:
-        deps, products = step_nodes(step, output_nodes(self.graph))
-        return {node[0]: node[1] for node in deps + directory_dep_nodes(self.graph, step) + products}
+        deps, products = state_nodes(self.graph, step)
+        return {node[0]: node[1] for node in deps + products}
 
     def _lock_changes(self, entry) -> list[tuple]:
         step = entry.step
         lock = self.lock.get(step.name)
-        deps, products = step_nodes(step, output_nodes(self.graph))
-        dep_nodes = {n[0]: n for n in deps + directory_dep_nodes(self.graph, step)}
+        deps, products = state_nodes(self.graph, step)
+        dep_nodes = {n[0]: n for n in deps}
         out_nodes = {n[0]: n for n in products}
         root = self.paths.project_root
         changes = entry.changes
         if step.kind == 'check' and lock and any(c.node == stamp_ref(step.name) for c in changes):
             # A missing stamp hides the inputs that moved since the lock's run.
             from _repro_state import _changed_nodes
-            changes = _changed_nodes(step, lock, self.paths, self.cache, deps, [])
+            declared, _ = step_nodes(step, self.graph.outputs.nodes)
+            changes = _changed_nodes(step, lock, self.paths, self.cache, declared, [])
         rows = []
         for change in changes:
             node, kind = change.node, change.kind
@@ -875,7 +874,7 @@ def path_target(graph, target, project_root):
     writers = []
     if node is None:
         dep = next(d for d in consumers[0].deps if text in (d.logical, d.resolved))
-        node, resolved = output_nodes(graph).get(dep.resolved, (dep.logical, dep.resolved))[:2]
+        node, resolved = graph.outputs.nodes.get(dep.resolved, (dep.logical, dep.resolved))[:2]
         if dep.glob:  # a glob's writers are the steps whose outs it overlaps
             writers = sorted({src for src, _, via in graph.step_edges if via == dep.logical})
     return dict(path=text, node=node, resolved=resolved, producer=producer, consumers=consumers,

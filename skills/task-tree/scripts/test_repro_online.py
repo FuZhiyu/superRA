@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 import _repro_state
-from _repro_acceptance import accept, inspect_baseline
+from _repro_acceptance import accept, current_state, inspect_baseline
 from _repro_scope import _bytes_verified
 from _repro_state import DOWNLOAD_NOTES, SF_DATALESS, HashCache, ReproStateError, Unread, read_lock
 from test_repro_acceptance import review
@@ -189,13 +189,13 @@ def test_a_directory_is_checked_before_it_is_listed(tmp_path, monkeypatch):
 
 
 def test_the_no_match_check_never_lists_an_online_only_folder(tmp_path, monkeypatch):
-    from _repro import check_reproduction
+    from task_check import run_checks
     proj = Project(tmp_path / "glob")
     proj.write("superRA/01-agg/task.md", DIR_TASK.replace("      - Data/panel\n", '      - "Data/panel/*/*.csv"\n'))
     proj.write("Data/panel/y2020/p.csv", "1\n")
     offline = Offline(monkeypatch, proj.root)
     offline.evict("Data/panel")
-    assert not any("matches no file" in f.message for f in check_reproduction(proj.plan_root))
+    assert not any("matches no file" in f.message for f in run_checks(proj.plan_root, "reproduction"))
     assert os.path.realpath(proj.root / "Data/panel") not in offline.listed
 
 
@@ -395,7 +395,11 @@ def test_accept_refuses_a_file_it_cannot_hash_and_its_preview_never_opens_one(pr
     with pytest.raises(ReproStateError, match=r"build-a: cannot record 1 file\(s\) this machine cannot hash:\n"
                                               r"\s+Code/a.sh\s+\d+ B\s+online-only here\n.*online-only-files.md"):
         accept(project.graph(), project.paths, ["01-a#build-a"], "reviewed", {})
-    details = inspect_baseline(project.graph(), project.graph().step("build-a"), project.paths)
+    graph = project.graph()
+    step = graph.step("build-a")
+    entry = read_lock(project.paths.lock_file)[step.name]
+    state = current_state(graph, step, project.paths, HashCache(), entry=entry)
+    details = inspect_baseline(step, project.paths, entry, None, state)
     row = next(r for r in details["diffs"] if r["node"] == "Code/a.sh")
     assert row["diff"] is None and row["history"] == "unavailable"
 

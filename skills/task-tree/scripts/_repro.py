@@ -19,7 +19,9 @@ import os
 import posixpath
 import re
 import subprocess
+from bisect import bisect_left
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Callable
 
@@ -230,12 +232,20 @@ class PathRef:
         return {"logical": self.logical, "resolved": self.resolved}
 
 
+Node = tuple[str, str, str | None]  # lock id, path to hash, path that must exist
+
+
 @dataclass(frozen=True)
 class Out:
     """A declared output, with the optional sidecar the runner hashes instead."""
 
     path: PathRef
     sidecar: PathRef | None = None
+
+    @property
+    def node(self) -> Node:
+        return (self.path.logical, (self.sidecar or self.path).resolved,
+                self.path.resolved if self.sidecar else None)
 
     def to_dict(self) -> dict:
         return {
@@ -317,6 +327,42 @@ class ExternalInput:
         }
 
 
+class OutputIndex:
+    """One graph's declarations, including collisions needed by validation and build guards."""
+
+    def __init__(self, steps: list[Step]):
+        self.entries = [(step, out) for step in steps for out in step.outs]
+        self.nodes = {out.path.resolved: out.node for _, out in self.entries}
+        self._positions: dict[str, list[int]] = {}
+        for i, (_, out) in enumerate(self.entries):
+            self._positions.setdefault(out.path.resolved, []).append(i)
+        self._paths = sorted(self._positions)
+
+    def covering(self, path: str) -> list[tuple[Step, Out]]:
+        """Exact declarations and enclosing directory outs, nearest first."""
+        result = []
+        while True:
+            result.extend(self.entries[i] for i in self._positions.get(path, ()))
+            path, sep, _ = path.rpartition("/")
+            if not sep:
+                return result
+
+    def below(self, path: str) -> list[tuple[Step, Out]]:
+        """Strict descendants, in declaration order."""
+        prefix = path + "/"
+        i = bisect_left(self._paths, prefix)
+        positions = []
+        while i < len(self._paths) and self._paths[i].startswith(prefix):
+            positions.extend(self._positions[self._paths[i]])
+            i += 1
+        return [self.entries[i] for i in sorted(positions)]
+
+    def matching(self, path: str, glob: bool) -> list[tuple[Step, Out]]:
+        if glob:
+            return [(s, out) for s, out in self.entries if overlaps(path, out.path.resolved, glob=True)]
+        return self.covering(path) + self.below(path)
+
+
 @dataclass
 class Graph:
     """The whole reproduction graph plus the findings its construction raised."""
@@ -336,14 +382,39 @@ class Graph:
     unregistered: dict[str, list[PathRef] | None] = field(default_factory=dict)
     step_cycles: dict[str, set[str]] = field(default_factory=dict)  # finding message -> its steps
 
-    def step(self, name: str) -> Step | None:
+    # Declarations are final once linking starts. Each new graph gets its own indexes.
+    @cached_property
+    def outputs(self) -> OutputIndex:
+        return OutputIndex(self.steps)
+
+    @cached_property
+    def by_name(self) -> dict[str, Step]:
+        return {s.name: s for s in self.steps}
+
+    @cached_property
+    def _by_task(self) -> dict[str, list[Step]]:
+        grouped = {}
         for step in self.steps:
-            if step.name == name:
-                return step
-        return None
+            grouped.setdefault(step.task_path, []).append(step)
+        return grouped
+
+    @cached_property
+    def external_paths(self) -> set[str]:
+        return {e.path.logical for e in self.external_inputs}
+
+    def parents(self, names) -> dict[str, list[str]]:
+        """Distinct producers in the selection, in edge order."""
+        parents = {name: {} for name in names}
+        for src, dst, _ in self.step_edges:
+            if src in parents and dst in parents:
+                parents[dst][src] = None
+        return {name: list(links) for name, links in parents.items()}
+
+    def step(self, name: str) -> Step | None:
+        return self.by_name.get(name)
 
     def steps_for(self, task_path: str) -> list[Step]:
-        return [s for s in self.steps if s.task_path == task_path]
+        return list(self._by_task.get(task_path, ()))
 
 
 def graph_to_dict(graph: Graph) -> dict:
@@ -1074,21 +1145,24 @@ def build_graph(
     labels = {f"@archived:{i}:{s.name}": s.name for i, s in enumerate(graph.archived_steps)}
     archived_declarations = [replace(s, name=alias)
                              for alias, s in zip(labels, graph.archived_steps)]
-    declared = Graph(steps=[*graph.steps, *archived_declarations])
-    _link(declared, project_root)
-    for step in graph.archived_steps:
-        if step.name in step_names:
-            _finding(step.task_path, "warning", f"archived step name {step.name!r} also belongs to active task {step_names[step.name]!r}")
-    for finding in declared.findings:
-        if finding.severity == "error" and finding.task_path in archived:
-            _finding(finding.task_path, "warning", finding.message)
+    declared = graph
+    if archived_declarations:
+        declared = Graph(steps=[*graph.steps, *archived_declarations])
+        _link(declared, project_root)
+        for step in graph.archived_steps:
+            if step.name in step_names:
+                _finding(step.task_path, "warning", f"archived step name {step.name!r} also belongs to active task {step_names[step.name]!r}")
+        for finding in declared.findings:
+            if finding.severity == "error" and finding.task_path in archived:
+                _finding(finding.task_path, "warning", finding.message)
     graph.section_tasks = [p for p in graph.section_tasks if p not in archived]
     _link(graph, project_root)
     for component in cyclic_components((a, b) for a, b, _ in graph.step_edges):
         inner = [(a, b) for a, b, _ in graph.step_edges if a in component and b in component]
         cycle = cycle_path(inner)
+        pairs = set(zip(cycle, cycle[1:]))
         witness = [f"{a} -> {b} via {via}" for a, b, via in graph.step_edges
-                   if (a, b) in set(zip(cycle, cycle[1:]))]
+                   if (a, b) in pairs]
         message = "step cycle: " + " -> ".join(cycle) + "; " + "; ".join(witness)
         _finding("", "error", message)
         graph.step_cycles[message] = component
@@ -1126,7 +1200,7 @@ def step_errors(graph: Graph, names, tasks=()) -> tuple[list[Finding], list[str]
     `depends_on` errors never touch builds.
     """
     names = set(names)
-    steps = [graph.step(n) for n in names if graph.step(n) is not None]
+    steps = [graph.by_name[n] for n in names if n in graph.by_name]
     owners = {s.task_path for s in steps} | set(tasks)
     errors = []
     for f in graph.findings:
@@ -1186,7 +1260,6 @@ def _link(graph: Graph, project_root: Path) -> None:
                 continue
             graph.producers[out.path.resolved] = step.name
 
-    producer_paths = sorted(graph.producers, key=len, reverse=True)
     externals: dict[str, ExternalInput] = {}
     edges: set[tuple[str, str, str]] = set()
 
@@ -1214,12 +1287,12 @@ def _link(graph: Graph, project_root: Path) -> None:
             glob = dep.glob
             on_disk = project_root / (glob_base(dep.resolved) if glob else dep.resolved)
             if glob:
-                inside = {graph.producers[p] for p in producer_paths if overlaps(dep.resolved, p, glob=True)}
+                inside = {graph.producers[out.path.resolved] for _, out in graph.outputs.matching(dep.resolved, glob=True)}
             else:
-                producer = _producing_step(dep.resolved, producer_paths, graph.producers)
-                inside = {graph.producers[p] for p in producer_paths if p.startswith(dep.resolved + "/")}
-                if producer is not None:
-                    inside.add(producer)
+                covering = graph.outputs.covering(dep.resolved)
+                inside = {graph.producers[out.path.resolved] for _, out in graph.outputs.below(dep.resolved)}
+                if covering:
+                    inside.add(covering[0][0].name)
                 elif ({"kind": "declared"} in step.dependency_origins.get(dep.logical, [])
                         and on_disk.is_dir()):
                     findings.append(Finding(task_path=step.task_path, category=CATEGORY, severity="warning",
@@ -1263,36 +1336,18 @@ def _link(graph: Graph, project_root: Path) -> None:
     )
 
 
-def _producing_step(
-    dep: str, producer_paths: list[str], producers: dict[str, str]
-) -> str | None:
-    """Match a dep to its producer, treating a directory out as its whole subtree."""
-    if dep in producers:
-        return producers[dep]
-    for out in producer_paths:
-        if dep.startswith(out + "/"):
-            return producers[out]
-    return None
-
-
 # ---------------------------------------------------------------------------
 # task check entry point
 # ---------------------------------------------------------------------------
 
-def check_reproduction(plan_root: Path, root: Task | None = None) -> list[Finding]:
-    """Return the ``reproduction`` findings for a tree.
-
-    Never-built outs are runner state, not a finding, so a fresh clone with a
-    complete graph checks clean. An external glob that matches no file is
-    reported here, not in `build_graph`, so the hook's graph never walks one.
-    """
-    graph = build_graph(plan_root, root=root)
-    project_root = plan_root.resolve().parent
+def check_external_globs(graph: Graph, project_root: Path) -> list[Finding]:
+    """Walk external globs only during explicit validation, never in the hook."""
+    findings = []
     for entry in graph.external_inputs:
         if entry.path.glob and entry.exists and not _glob_has_match(project_root / entry.path.resolved):
-            graph.findings.append(Finding(task_path=graph.step(entry.consumers[0]).task_path, category=CATEGORY,
+            findings.append(Finding(task_path=graph.step(entry.consumers[0]).task_path, category=CATEGORY,
                 severity="warning", message=f"{entry.path.logical} matches no file on disk"))
-    return graph.findings
+    return findings
 
 
 def _glob_has_match(path: Path) -> bool:

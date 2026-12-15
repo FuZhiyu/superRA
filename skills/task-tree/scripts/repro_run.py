@@ -56,12 +56,11 @@ from _repro_state import (  # noqa: E402
     capped,
     capped_join,
     compute_status,
-    directory_dep_nodes,
+    state_nodes,
     ensure_state_dir,
     adopt_root_state,
     format_status,
     node_sizes,
-    output_nodes,
     prune_lock,
     read_lock,
     read_run_record,
@@ -130,15 +129,6 @@ class Build:
 
     def command(self, verb: str, *flags: str) -> str:
         return repro_command(verb, self.targets, *(["--only"] if self.only else []), *flags)
-
-    def parents(self) -> dict[str, list[str]]:
-        """Each selected step's producers inside the selection (directory outs included)."""
-        selected = set(self.names)
-        parents: dict[str, list[str]] = {name: [] for name in self.names}
-        for src, dst, _ in self.graph.step_edges:
-            if src in selected and dst in selected and src not in parents[dst]:
-                parents[dst].append(src)
-        return parents
 
 
 def _decide(build: Build, step: Step):
@@ -216,8 +206,8 @@ def _run_step(build: Build, step: Step, entry) -> str:
             for out in step.outs
             if out.sidecar is not None
         }
-        before = current_state(graph, step, paths, build.cache, recorded=False)
-        before["boundary_inputs"] = boundary_inputs(graph, build.names, paths, build.cache, consumers={step.name})
+        before = current_state(graph, step, paths, build.cache, entry=None)
+        before["boundary_inputs"] = boundary_inputs(graph, build.names, paths, build.cache, consumers=[step])
 
         started = time.time()
         write_run_record(paths, step.name, {"outcome": "running", "forced": must_retry, "started_at": started,
@@ -289,11 +279,11 @@ def _run_step(build: Build, step: Step, entry) -> str:
         record.update(outcome="failed", forced=must_retry or record.get("forced", False), error=str(exc))
         write_run_record(paths, step.name, record)
         raise
-    deps, products = step_nodes(step, output_nodes(graph))
+    deps, products = state_nodes(graph, step)
     entry = LockEntry(depends_on=receipt["state"]["deps"], produces=receipt["state"]["products"],
                       built_on={"platform": platform_name()},
                       sizes=node_sizes(build.cache, paths.project_root,
-                                       deps + directory_dep_nodes(graph, step) + products))
+                                       deps + products))
     write_lock_entry(paths, step.name, entry)
     build.completed[step.name] = entry
     record = read_run_record(paths, step.name)
@@ -360,7 +350,7 @@ def _stop(build: Build) -> None:
 
 def _schedule(build: Build, n_workers: int) -> None:
     """Run the selection in dependency order; a failure skips its descendants only."""
-    parents = build.parents()
+    parents = build.graph.parents(build.names)
     order = {name: index for index, name in enumerate(build.names)}
     pending = list(build.names)
     futures: dict = {}
@@ -512,7 +502,7 @@ def _gate(build: Build, will_run: list[str], report: StatusReport) -> str | None
 
     Records them in `build.gated`; the build leaves them as they are and runs the rest.
     """
-    outputs = output_nodes(build.graph)
+    outputs = build.graph.outputs.nodes
     written = {node[0] for name in will_run for node in step_nodes(build.graph.step(name), outputs)[1]}
     rows: dict[str, tuple] = {}
     for name in will_run:

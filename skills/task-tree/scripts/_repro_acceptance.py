@@ -14,10 +14,10 @@ from pathlib import Path
 import _repro_layout as layout
 from _repro import is_glob
 from _repro_state import (
-    BLOCKING, RECORD_LOCK, Change, HashCache, ReproStateError, absolute, compute_status, dependency_state,
-    directory_dep_nodes, dropbox_ignore, is_online_only,
-    node_state, output_nodes, read_lock, read_run_record, select_steps, spec_hash,
-    spec_node_id, step_nodes, unread, unread_file_lines, unread_phrase, _topological, repro_command,
+    RECORD_LOCK, Change, HashCache, ReproStateError, absolute, dependency_state,
+    dropbox_ignore, is_online_only, local_status,
+    node_state, read_lock, read_run_record, select_steps, spec_hash,
+    spec_node_id, state_nodes, unread, unread_file_lines, unread_phrase, _topological, repro_command,
 )
 
 LEDGER = 'repro-acceptance'  # at the project root; `paths.acceptance_dir` is where the records are
@@ -197,10 +197,11 @@ def _read_legacy(paths):
     return value['steps']
 
 
-def read_ledger(paths):
-    """Every trusted acceptance; a malformed or conflicted record is set aside alone, with a warning."""
-    records = dict(_read_legacy(paths) or {})
-    for path in sorted(paths.acceptance_dir.glob('*.json')):
+def read_ledger(paths, *, only=None):
+    """Read trusted acceptances, setting malformed or conflicted records aside individually."""
+    records = {k: v for k, v in (_read_legacy(paths) or {}).items() if only is None or k in only}
+    files = paths.acceptance_dir.glob('*.json')
+    for path in sorted(p for p in files if only is None or p.stem in only):
         try:
             records[path.stem] = json.loads(path.read_text(encoding='utf-8'))
         except (OSError, ValueError):
@@ -256,23 +257,15 @@ def lock_digest(entry):
     return identity(lock_state(entry)) if entry else None
 
 
-def state_nodes(graph, step):
-    """A step's dependency nodes, directory deps included, and its products."""
-    deps, products = step_nodes(step, output_nodes(graph))
-    return deps + directory_dep_nodes(graph, step), products
-
-
 def state_paths(step, paths, deps, products):
     """The files `current_state` hashes, bar the out behind a saved input's missing sidecar."""
     hashed = [node[1] for node in deps + products] + [out.path.resolved for out in step.outs]
     return [absolute(paths.project_root, path) for path in hashed]
 
 
-def current_state(graph, step, paths, cache=None, *, recorded=True):
-    cache = cache or HashCache()
+def current_state(graph, step, paths, cache, *, entry):
     deps, products = state_nodes(graph, step)
     cache.warm_paths(state_paths(step, paths, deps, products))
-    entry = read_lock(paths.lock_file).get(step.name) if recorded else None
     prior = entry.depends_on if entry else {}
     state = {
         'deps': {node[0]: dependency_state(cache, paths.project_root, node, prior.get(node[0])) for node in deps},
@@ -288,6 +281,23 @@ def current_state(graph, step, paths, cache=None, *, recorded=True):
 
 def receipt_path(paths, name):
     return paths.state_dir / 'baselines' / f'{name}.json'
+
+
+def read_receipt(paths, name):
+    """Intact historical evidence, whether or not the current lock still names that build."""
+    receipt = read_json(receipt_path(paths, name), {})
+    if receipt and receipt.get('id') == identity({k: v for k, v in receipt.items() if k != 'id'}):
+        return receipt
+    return {}
+
+
+def matching_receipt(paths, name, entry):
+    """Only a receipt for the locked build can attest to its outputs and saved inputs."""
+    receipt = read_receipt(paths, name)
+    state = receipt.get('state', {})
+    if receipt and {key: state.get(key) for key in ('deps', 'products')} == lock_state(entry):
+        return receipt
+    return {}
 
 
 def source_snapshots(step, paths, state):
@@ -313,7 +323,7 @@ def source_snapshots(step, paths, state):
 
 
 def capture_receipt(graph, step, paths, before, cache):
-    state = current_state(graph, step, paths, cache, recorded=False)
+    state = current_state(graph, step, paths, cache, entry=None)
     if state['deps'] != before['deps']:
         raise ReproStateError(f'{step.name}: dependencies changed during execution; rerun')
     if any(value is None for group in state.values() for value in group.values()):
@@ -326,7 +336,7 @@ def capture_receipt(graph, step, paths, before, cache):
                'run': dict(read_run_record(paths, step.name), outcome='success')}
     from _repro_scope import boundary_inputs
     scope = getattr(graph, '_execution_names', {s.name for s in graph.steps})
-    boundary = boundary_inputs(graph, scope, paths, cache, consumers={step.name})
+    boundary = boundary_inputs(graph, scope, paths, cache, consumers=[step])
     old_boundary = before.get('boundary_inputs', [])
     fingerprints = lambda rows: {(r['logical'], r['resolved']): r['digest'] for r in rows}
     if fingerprints(boundary) != fingerprints(old_boundary):
@@ -346,13 +356,11 @@ def baseline(step, paths, entry, *, required=True):
             raise ReproStateError(f'{step.name}: never built')
         return {'lock': None, 'outputs': {}, 'receipt': None, 'snapshots': {}, 'spec': None, 'run': {}}
     recorded = lock_state(entry)
-    receipt = read_json(receipt_path(paths, step.name), {})
-    if receipt and receipt.get('id') == identity({k: v for k, v in receipt.items() if k != 'id'}):
-        state = receipt.get('state', {})
-        if {key: state.get(key) for key in ('deps', 'products')} == recorded:
-            return {'lock': recorded, 'outputs': state['outputs'], 'receipt': receipt['id'],
-                    'snapshots': receipt.get('snapshots', {}), 'spec': receipt.get('spec'), 'run': receipt.get('run', {}),
-                    'boundary_inputs': receipt.get('boundary_inputs', [])}
+    receipt = matching_receipt(paths, step.name, entry)
+    if receipt:
+        return {'lock': recorded, 'outputs': receipt['state']['outputs'], 'receipt': receipt['id'],
+                'snapshots': receipt.get('snapshots', {}), 'spec': receipt.get('spec'), 'run': receipt.get('run', {}),
+                'boundary_inputs': receipt.get('boundary_inputs', [])}
     sidecar = any(out.sidecar for out in step.outs)
     if sidecar and required:
         raise ReproStateError(f'{step.name}: no verified output digest for sidecar baseline; rerun this step')
@@ -371,20 +379,16 @@ def unread_nodes(state):
             for node, value in group.items() if unread(value)]
 
 
-def validate_record(graph, step, paths, record, locks, cache=None, unknown=None):
+def validate_record(step, paths, record, lock_entry, cache, state, unknown):
     """Return the reason reuse is invalid; callers already validate upstream state.
 
     A file that cannot be hashed here invalidates nothing: it lands in
     *unknown* as (node, why), and the record reads unverified.
     """
-    if not record:
-        return 'no acceptance'
-    if record['lock'] != lock_digest(locks.get(step.name)):
+    if record['lock'] != lock_digest(lock_entry):
         return 'successful baseline changed'
     if read_run_record(paths, step.name).get('outcome') in ('failed', 'running', 'pending'):
         return 'last execution did not succeed'
-    cache = cache or HashCache()
-    unknown = [] if unknown is None else unknown
     current_paths = {dep.logical: dep.resolved for dep in step.deps}
     for item in record.get('boundary_inputs', []):
         resolved = current_paths.get(item['logical'])
@@ -394,7 +398,6 @@ def validate_record(graph, step, paths, record, locks, cache=None, unknown=None)
             unknown.append((item['logical'], unread_phrase(current)))
         elif resolved is None or current != item['digest']:
             return 'saved input bytes changed'
-    state = current_state(graph, step, paths, cache)
     if any(value is None for group in state.values() for value in group.values()):
         return 'required input or output missing'
     known = {group: {node: value for node, value in values.items() if not unread(value)}
@@ -411,56 +414,39 @@ def supersede(paths, name):
     write_record(paths, name, None)
 
 
-def apply_to_status(report, paths, cache, ledger=None, lock=None):
-    """Apply exact reviewed state, then propagate selected producer uncertainty."""
-    ledger = read_ledger(paths) if ledger is None else ledger
-    lock = read_lock(paths.lock_file) if lock is None else lock
-    by_name = {entry.step.name: entry for entry in report.entries}
-    parents = {name: [] for name in by_name}
-    for src, dst, _ in report.graph.step_edges:
-        if src in by_name and dst in parents and src not in parents[dst]:
-            parents[dst].append(src)
+def apply_acceptance(entry, graph, paths, cache, lock_entry, record, state):
+    """Apply a review only to the exact state it covered."""
     from _repro import step_errors
-    origins = {}  # blocking step -> the furthest-upstream blocking step on its path
-    for name in _topological(by_name, parents):
-        entry = by_name[name]
-        record = ledger['steps'].get(name)
-        blocked = next((p for p in parents[name] if by_name[p].status in BLOCKING), None)
-        unknown = []
-        invalid = validate_record(report.graph, entry.step, paths, record, lock, cache, unknown) if record else None
-        if record and not invalid and not step_errors(report.graph, [name])[0]:
-            entry.status, entry.reason, entry.acceptance = 'fresh', 'reviewed baseline', record
-            if unknown:
-                entry.status = 'unverified'
-                entry.reason = f'reviewed baseline; {unknown[0][0]} is {unknown[0][1]}' + (
-                    f' (and {len(unknown) - 1} more)' if len(unknown) > 1 else '')
-            entry.changes = []
-        elif record and invalid and entry.status == 'fresh' and baseline(
-                entry.step, paths, lock.get(name), required=False)['outputs'] == current_state(
-                    report.graph, entry.step, paths, cache)['outputs']:
-            # Bytes that match the successful build stand on their own; a sidecar
-            # lock alone does not verify them.
-            entry.acceptance_invalid = invalid
-            ref = f"{entry.step.task_path or '.'}#{name}"
-            entry.reason = f"up to date with the lock; acceptance no longer valid ({invalid}), clear it with `superra repro revoke '{ref}'`"
-        elif record and invalid:
-            entry.acceptance_invalid = invalid
-            state = current_state(report.graph, entry.step, paths, cache)
-            entry.changes = [Change(c['node'], c['kind'], 'missing' if c['after'] is None else 'changed')
-                             for c in state_differences(record['state'], state) if not unread(c['after'])] + [
-                                 c for c in entry.changes if c.kind == 'boundary']
-            if entry.status == 'fresh' or (entry.status == 'missing' and all(
-                    v is not None for group in state.values() for v in group.values())):
-                entry.status, entry.reason = 'stale', invalid
-            if read_run_record(paths, name).get('outcome') in ('failed', 'running', 'pending'):
-                entry.status, entry.reason = 'failed', 'last execution did not succeed'
-        entry.local_status, entry.local_reason = entry.status, entry.reason
-        if blocked and entry.status in ('fresh', 'unverified'):
-            entry.origin = origins.get(blocked, blocked)  # a cycle can order a producer later
-            origin = by_name[entry.origin]
-            entry.status, entry.reason = 'stale', f'upstream step {entry.origin!r} is {origin.local_status}'
-        if entry.status in BLOCKING:
-            origins[name] = origins.get(blocked, blocked) if blocked else name
+    step = entry.step
+    if state is None:
+        state = current_state(graph, step, paths, cache, entry=lock_entry)
+    unknown = []
+    invalid = validate_record(step, paths, record, lock_entry, cache, state, unknown)
+    if not invalid:
+        if step_errors(graph, [step.name])[0]:
+            return
+        entry.status, entry.reason, entry.acceptance = 'fresh', 'reviewed baseline', record
+        if unknown:
+            entry.status = 'unverified'
+            entry.reason = f'reviewed baseline; {unknown[0][0]} is {unknown[0][1]}' + (
+                f' (and {len(unknown) - 1} more)' if len(unknown) > 1 else '')
+        entry.changes = []
+        return
+
+    entry.acceptance_invalid = invalid
+    # Bytes matching the successful build stand on their own. A sidecar lock alone cannot verify them.
+    if entry.status == 'fresh' and baseline(step, paths, lock_entry, required=False)['outputs'] == state['outputs']:
+        ref = f"{step.task_path or '.'}#{step.name}"
+        entry.reason = f"up to date with the lock; acceptance no longer valid ({invalid}), clear it with `superra repro revoke '{ref}'`"
+        return
+    entry.changes = [Change(c['node'], c['kind'], 'missing' if c['after'] is None else 'changed')
+                     for c in state_differences(record['state'], state) if not unread(c['after'])] + [
+                         c for c in entry.changes if c.kind == 'boundary']
+    if entry.status == 'fresh' or (entry.status == 'missing' and all(
+            v is not None for group in state.values() for v in group.values())):
+        entry.status, entry.reason = 'stale', invalid
+    if read_run_record(paths, step.name).get('outcome') in ('failed', 'running', 'pending'):
+        entry.status, entry.reason = 'failed', 'last execution did not succeed'
 
 
 def state_differences(before, after):
@@ -478,19 +464,16 @@ def state_differences(before, after):
     return changes
 
 
-def inspect_baseline(graph, step, paths, cache=None):
-    accepted = read_ledger(paths)['steps'].get(step.name)
+def inspect_baseline(step, paths, entry, accepted, now):
     reviewed = None
     if accepted:
         diffs = [dict(row, diff=None, history='unavailable')
-                 for row in state_differences(accepted['state'], current_state(graph, step, paths, cache))]
+                 for row in state_differences(accepted['state'], now)]
         reviewed = {'available': True, 'basis': 'reviewed', 'receipt': None, 'diffs': diffs}
-    entry = read_lock(paths.lock_file).get(step.name)
     try:
         before = baseline(step, paths, entry)
     except ReproStateError as exc:
         return reviewed or {'available': False, 'reason': str(exc), 'diffs': []}
-    now = current_state(graph, step, paths, cache)
     diffs = []
     by_logical = {d.logical: d for d in step.deps}
     for change in differences(before['lock']['deps'], now['deps']):
@@ -544,13 +527,12 @@ def preview(graph, paths, targets, reason, reviews, cache=None, progress=None):
         raise ReproStateError('select exact step or task targets: ' + ', '.join(unknown))
     if step_errors(graph, names)[0]:
         raise ReproStateError('invalid graph; acceptance is unavailable')
+    paths.settled()
     ledger = read_ledger(paths)
     lock = read_lock(paths.lock_file)
-    parents = {s.name: [] for s in graph.steps}
-    for src, dst, _ in graph.step_edges:
-        parents[dst].append(src)
+    names = set(names)
     rows = []
-    selected = [name for name in _topological({s.name: s for s in graph.steps}, parents) if name in names]
+    selected = [name for name in _topological(graph.by_name, graph.parents(graph.by_name)) if name in names]
     if progress:
         progress.steps(len(selected))
     cache.warm_paths(path for step in map(graph.step, selected)
@@ -561,8 +543,9 @@ def preview(graph, paths, targets, reason, reviews, cache=None, progress=None):
             progress.step(name, position, len(selected))
         if read_run_record(paths, name).get('outcome') in ('failed', 'running', 'pending'):
             raise ReproStateError(f'{name}: last execution did not succeed')
-        before = baseline(step, paths, lock.get(name), required=step.kind == 'check')
-        state = current_state(graph, step, paths, cache)
+        entry = lock.get(name)
+        before = baseline(step, paths, entry, required=step.kind == 'check')
+        state = current_state(graph, step, paths, cache, entry=entry)
         if any(v is None for group in state.values() for v in group.values()):
             raise ReproStateError(f'{name}: required input or output is missing')
         unhashed = {node: (node, unread_phrase(value), value.size) for group in state.values()
@@ -580,7 +563,7 @@ def preview(graph, paths, targets, reason, reviews, cache=None, progress=None):
             'products': (before['lock'] or {}).get('products', {}), 'outputs': before['outputs']}
         changes = state_differences(previous_state, state)
         from _repro_scope import boundary_inputs
-        boundary = boundary_inputs(graph, {name}, paths, cache, lock, consumers={name})
+        boundary = boundary_inputs(graph, {name}, paths, cache, lock, consumers=[step])
         previous_boundary = {item['logical']: item for item in
                              (previous_record or before).get('boundary_inputs', [])}
         for item in boundary:
@@ -590,7 +573,7 @@ def preview(graph, paths, targets, reason, reviews, cache=None, progress=None):
                                 'before': previous['digest'], 'after': item['digest']})
         # A step its own status reads fresh keeps its evidence; anything that
         # status reports, such as an unverified saved input, is a change.
-        local = compute_status(graph, paths, targets=[f"{step.task_path or '.'}#{name}"], cache=cache).entry(name)
+        local = local_status(graph, step, paths, cache, entry, previous_record, boundary, state=state)
         digests = {item['logical']: item['digest'] for item in boundary}
         for change in local.changes:
             node = change.node + '::boundary'
@@ -599,10 +582,11 @@ def preview(graph, paths, targets, reason, reviews, cache=None, progress=None):
         unchanged = local.local_status == 'fresh' and not local.acceptance_invalid and name not in ledger['set_aside']
         coverage = {change['node']: reviews[change['node']] for change in changes if change['node'] in reviews}
         record = None if unchanged else portable_record(
-            {'lock': lock_digest(lock.get(name)), 'state': state, 'boundary_inputs': boundary,
+            {'lock': lock_digest(entry), 'state': state, 'boundary_inputs': boundary,
              'reason': reason, 'reviews': coverage})
         rows.append({'step': name, 'changes': changes, 'record': record,
-                     'baseline_details': inspect_baseline(graph, step, paths, cache)})
+                     'baseline_details': inspect_baseline(step, paths, entry, previous_record, state)})
+    paths.settled()
     return {'steps': rows, 'reason': reason, 'ready': bool(reason.strip())}
 
 

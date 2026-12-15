@@ -15,14 +15,6 @@ def test_task_and_qualified_step_targets(project):
     assert set(select_steps(project.graph(), ['.'])[0]) == {'build-a', 'build-b', 'check-b', 'build-x'}
 
 
-def test_scoped_build_uses_existing_unrecorded_inputs(project):
-    project.write('output/a.txt', 'saved without a build record\n')
-    assert project.run('build', '02-b', '--only') == 0
-    assert set(project.run_times()) == {'build-b', 'check-b'}
-    assert compute_status(project.graph(), project.paths, targets=['02-b']).ok
-    assert not compute_status(project.graph(), project.paths, targets=['02-b'], upstream=True).ok
-
-
 def test_scoped_build_survives_failed_upstream_and_rebuilds_changed_inputs(project):
     assert project.run('build', *CHAIN) == 0
     project.write('Code/a.sh', 'exit 1\n')
@@ -35,24 +27,30 @@ def test_scoped_build_survives_failed_upstream_and_rebuilds_changed_inputs(proje
     assert compute_status(project.graph(), project.paths, targets=['02-b']).ok
 
 
-def test_only_refuses_a_missing_saved_input_and_the_default_builds_its_producer(project):
-    assert project.run('build', '02-b', '--only') != 0
+def test_only_refuses_a_missing_saved_input_and_the_default_builds_its_producer(project, capsys):
+    assert project.run('build', '02-b', '--only') == 1
+    err = capsys.readouterr().err
+    assert 'missing saved inputs: ${OUT}/a.txt (producer build-a)' in err
+    assert 'build without --only to include their producers' in err
     assert not (project.root / 'output/a.txt').exists()
     assert project.run('build', '02-b') == 0
     assert set(project.run_times()) == {'build-a', 'build-b', 'check-b'}
 
 
-@pytest.mark.parametrize('jobs', ['2'])
-def test_unrelated_task_creation_during_execution_is_allowed(project, jobs):
+def test_unrelated_task_creation_during_execution_is_allowed(project):
     project.write('new-task.txt', TASK_X.replace('build-x', 'build-new').replace('x.txt', 'new.txt'))
     project.write('Code/a.sh', project.read('Code/a.sh') + 'mkdir -p superRA/unrelated\ncp new-task.txt superRA/unrelated/task.md\n')
-    assert project.run('build', '01-a', '-j', jobs) == 0
+    assert project.run('build', '01-a', '-j', '2') == 0
     assert read_run_record(project.paths, 'build-a')['outcome'] == 'success'
 
 
 def test_saved_input_evidence_and_unchanged_repeat(project):
     project.write('output/a.txt', 'unverified\n')
     assert project.run('build', '02-b', '--only') == 0
+    assert set(project.run_times()) == {'build-b', 'check-b'}
+    graph = project.graph()
+    assert compute_status(graph, project.paths, targets=['02-b']).ok
+    assert not compute_status(graph, project.paths, targets=['02-b'], upstream=True).ok
     receipt = json.loads(receipt_path(project.paths, 'build-b').read_text())
     assert receipt['boundary_inputs'][0]['provenance'] == 'no successful build recorded'
     assert receipt['boundary_inputs'][0]['digest']
@@ -62,6 +60,22 @@ def test_saved_input_evidence_and_unchanged_repeat(project):
     assert project.run_times() == before
     assert project.run('status', '02-b', '--only') == 3
     assert project.run('status', '02-b') == 3  # build-b's own state is fresh; only its producer is not
+
+
+def test_receipt_history_and_current_lock_evidence_are_distinct(project):
+    from _repro_acceptance import matching_receipt, read_receipt
+    from _repro_state import read_lock
+
+    assert project.run('build', *CHAIN) == 0
+    lock = read_lock(project.paths.lock_file)
+    receipt = read_receipt(project.paths, 'build-a')
+    assert receipt and matching_receipt(project.paths, 'build-a', lock['build-a']) == receipt
+    assert not matching_receipt(project.paths, 'build-a', lock['build-b'])
+    assert not matching_receipt(project.paths, 'build-a', None)
+    receipt['snapshots']['Code/a.sh'] = 'changed since the run'
+    receipt_path(project.paths, 'build-a').write_text(json.dumps(receipt))
+    assert not read_receipt(project.paths, 'build-a')
+    assert not matching_receipt(project.paths, 'build-a', lock['build-a'])
 
 
 def test_task_reader_preserves_global_freshness_and_local_evidence(project):
@@ -101,8 +115,7 @@ def test_sidecar_does_not_hide_saved_input_change(project):
     assert project.run_times() == after
 
 
-@pytest.mark.parametrize('drop_receipt', [False])
-def test_acceptance_cannot_hide_changed_saved_bytes(project, drop_receipt):
+def test_acceptance_cannot_hide_changed_saved_bytes(project):
     from test_repro_runner import _use_a_sidecar
     from test_repro_acceptance import review
     _use_a_sidecar(project)
@@ -110,8 +123,6 @@ def test_acceptance_cannot_hide_changed_saved_bytes(project, drop_receipt):
     assert project.run('build', '02-b') == 0
     project.write('Code/b.sh', project.read('Code/b.sh') + '# harmless\n')
     review(project, ['02-b#build-b'])
-    if drop_receipt:
-        receipt_path(project.paths, 'build-b').unlink()
     assert project.run('status', '02-b') == 0
     project.write('output/a.txt', 'changed with unchanged sidecar\n')
     assert project.run('status', '02-b') == 1
@@ -135,7 +146,7 @@ def test_batch_acceptance_tracks_inputs_between_accepted_steps(project):
     assert project.run('status', '02-b') == 1
 
 
-@pytest.mark.parametrize('accepted', [False])
+@pytest.mark.parametrize('accepted', [False, True])
 def test_saved_input_evidence_follows_logical_path_relocation(project, accepted):
     import shutil
     from test_repro_runner import _use_a_sidecar
@@ -165,7 +176,7 @@ def test_partial_selection_leaves_intervening_producer_untouched(project):
     assert project.run('status', '02-b#check-b') == 3  # check-b's own state is fresh
 
 
-@pytest.mark.parametrize('change', ['path'])
+@pytest.mark.parametrize('change', ['path', 'ownership', 'archive'])
 def test_relevant_declaration_change_during_execution_is_rejected(project, change):
     if change == 'path':
         project.write('replacement.txt', project.read('superRA/config.yaml').replace('OUT: output', 'OUT: elsewhere'))
