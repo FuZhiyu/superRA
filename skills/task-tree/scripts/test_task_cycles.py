@@ -300,6 +300,23 @@ def hook_gate():
     return task_cycle_gate
 
 
+def test_cycle_gate_reconstructs_only_in_place_patch_edits(tmp_path):
+    gate = hook_gate()
+    command = """*** Begin Patch
+*** Update File: superRA/source/task.md
+*** Move to: superRA/moved/task.md
++status: approved
+*** Add File: superRA/new/task.md
++status: implemented
+*** Update File: superRA/unverifiable/task.md
+-missing
++status: approved
+*** Delete File: superRA/old/task.md
+*** End Patch"""
+    proposed = gate._proposed("apply_patch", {"command": command}, tmp_path)
+    assert proposed == {tmp_path / "superRA/new/task.md": "status: implemented\n"}
+
+
 def test_an_edit_leaving_the_graph_alone_builds_none(looped, monkeypatch):
     import _task_snapshot
     gate = hook_gate()

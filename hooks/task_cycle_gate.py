@@ -10,58 +10,33 @@ surfaces as the `task check` warning.
 from __future__ import annotations
 
 import json
-import os
 import sys
 import warnings
 from pathlib import Path
 
-from task_approval_gate import (
-    _deny,
-    _edit_result,
-    _empty,
-    _ensure_scripts_on_path,
-    _is_task_md,
-    _resolve,
-    _write_result,
+from gate_common import (
+    deny, disk_text, empty, ensure_scripts_on_path, proposed_write, task_patches, tool_call,
 )
 
 
 def _proposed(tool_name: str, tool_input: dict, cwd: Path) -> dict[Path, str]:
-    """Each `task.md` the call writes, with its reconstructed text."""
+    """Each task.md the call writes in place, with its reconstructed text."""
     if tool_name in ("Edit", "Write"):
-        raw = tool_input.get("file_path", "")
-        path = _resolve(raw, cwd) if isinstance(raw, str) and raw else None
-        if path is None or not _is_task_md(path):
-            return {}
-        result = _edit_result(path, tool_input) if tool_name == "Edit" else _write_result(tool_input)
-        return {path: result} if result is not None else {}
-    command = tool_input.get("command", "")
+        edit = proposed_write(tool_name, tool_input, cwd)
+        return {edit[0]: edit[1]} if edit else {}
+    command = tool_input.get("command")
     if tool_name != "apply_patch" or not isinstance(command, str) or not command:
         return {}
-    _ensure_scripts_on_path()
-    from _apply_patch import apply_to_text, parse_patch
-
-    edits: dict[Path, str] = {}
-    for patch in parse_patch(command):
-        path = _resolve(patch.path, cwd)
-        if patch.kind == "delete" or patch.move_to or not _is_task_md(path):
-            continue
-        result = apply_to_text(patch, _disk_text(path))
-        if result is not None:
-            edits[path] = result
-    return edits
-
-
-def _disk_text(path: Path) -> str:
-    try:
-        return path.read_text(encoding="utf-8")
-    except OSError:
-        return ""
+    return {
+        target: result
+        for _, _, target, result in task_patches(command, cwd, include_moves=False)
+        if result is not None
+    }
 
 
 def _graph_inputs(text: str) -> tuple:
     """What a task contributes to the graph: archival, `depends_on`, its steps."""
-    _ensure_scripts_on_path()
+    ensure_scripts_on_path()
     from _task_io import parse_body_sections, parse_frontmatter
 
     fm, body = parse_frontmatter(text)
@@ -73,7 +48,7 @@ def _graph_inputs(text: str) -> tuple:
 
 
 def _refusal(edits: dict[Path, str]) -> str | None:
-    changed = {p: t for p, t in edits.items() if _graph_inputs(t) != _graph_inputs(_disk_text(p))}
+    changed = {p: t for p, t in edits.items() if _graph_inputs(t) != _graph_inputs(disk_text(p))}
     if not changed:
         return None
     from _task_io import _find_plan_root, is_opaque_task_path
@@ -99,20 +74,17 @@ def _refusal(edits: dict[Path, str]) -> str | None:
 
 def main() -> None:
     try:
-        data = json.load(sys.stdin)
-        tool_input = data.get("tool_input") or {}
-        tool_name = data.get("tool_name", "") or data.get("tool", "")
-        cwd = Path(data.get("cwd", "") or os.getcwd())
+        tool_name, tool_input, cwd = tool_call(json.load(sys.stdin))
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             reason = _refusal(_proposed(tool_name, tool_input, cwd))
     except Exception:
-        _empty()
+        empty()
         return
     if reason:
-        _deny(reason)
+        deny(reason)
     else:
-        _empty()
+        empty()
 
 
 if __name__ == "__main__":
