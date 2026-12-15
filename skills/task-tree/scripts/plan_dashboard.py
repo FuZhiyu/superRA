@@ -53,6 +53,7 @@ import _artifacts as artifacts
 import _data_preview
 import _config
 import dashboard_remote
+import build_plan
 import dashboard_jobs
 from dashboard_jobs import REPRO_LOG_TAIL_BYTES, _log_tail
 import _repro_state
@@ -1484,6 +1485,7 @@ class _StatusSlot:
     run: _StatusRun | None = None
     payload: dict | None = None  # the last result that was computed, shown while a later one runs
     payload_generation: int = -1
+    graph: object | None = None
     late: dict | None = None  # what a run that outlasted the budget ended with: a result or its failure
     late_generation: int = -1
     late_until: float = 0.0
@@ -1633,6 +1635,7 @@ async def _run_repro_status(state: WorktreeState, slot: _StatusSlot, run: _Statu
             payload = {**_empty_status_payload(state), "unavailable": f"status could not be computed: {exc}"}
         if not failed and run.generation >= slot.payload_generation:  # an older run may end after a newer one
             slot.payload, slot.payload_generation = payload, run.generation
+            slot.graph = state.graph_cache[2] if state.graph_cache else None
         if run.waited_out and run.generation >= slot.late_generation:
             slot.late, slot.late_generation = payload, run.generation
             slot.late_until = time.monotonic() + REPRO_STATUS_LATE_TTL
@@ -2147,6 +2150,25 @@ def _validate_build_target(graph, target) -> str:
     if unknown or not names:
         raise HTTPException(status_code=400, detail=f"No step or task matches {target}")
     return target
+
+
+@app.get("/api/repro/estimate")
+async def repro_estimate(request: Request, target: str):
+    """Use the active worktree's last complete snapshot. Never trigger another scan."""
+    state = await resolve_worktree(request)
+    slot = _repro_status_slots.get(state.wt_id)
+    if (not _repro_actions_enabled() or not slot or not slot.graph or not slot.payload
+            or slot.payload_generation != slot.generation):
+        return {}
+    graph, snapshot = slot.graph, slot.payload
+    _validate_build_target(graph, target)
+    try:
+        estimates = await asyncio.to_thread(build_plan.estimates, graph, snapshot["steps"], target)
+    except build_plan.CycleError:
+        return {}
+    if slot.payload is not snapshot or slot.payload_generation != slot.generation:
+        return {}
+    return estimates
 
 
 @app.get("/api/repro/build")

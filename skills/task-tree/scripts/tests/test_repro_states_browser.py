@@ -226,6 +226,29 @@ def test_file_view_of_an_online_only_file_shows_its_size_and_never_loads_it(brow
     page.close()
 
 
+def test_late_estimate_cannot_repaint_another_worktree(browser, states):
+    page = open_view(browser, states)
+    page.wait_for_selector('.rp-task[data-task="02-panel-model"] .rp-build-chip')
+    result = page.evaluate("""async () => {
+      const chip = document.querySelector('.rp-task[data-task="02-panel-model"] .rp-build-chip');
+      const saved = window.fetch, wt = ACTIVE_WT;
+      const menu = document.createElement('div');
+      menu.innerHTML = '<button data-mode="only"><span class="rp-build-est">newer</span></button>';
+      document.body.appendChild(menu);
+      let finish;
+      window.fetch = () => new Promise(resolve => { finish = resolve; });
+      const loading = reproLoadEstimates(menu, chip, null);
+      ACTIVE_WT = 'other';
+      finish({ok:true, json: async () => ({only:{run:0}})});
+      await loading;
+      window.fetch = saved;
+      ACTIVE_WT = wt;
+      return menu.textContent;
+    }""")
+    assert result == 'newer'
+    page.close()
+
+
 def test_build_menu_sends_only_and_shows_a_gated_builds_files(browser, states):
     page = open_view(browser, states)
     page.wait_for_selector('.rp-task[data-task="02-panel-model"] .rp-build-chip')
@@ -242,6 +265,7 @@ def test_build_menu_sends_only_and_shows_a_gated_builds_files(browser, states):
     menu = page.locator('#rp-build-menu')
     assert menu.locator('[data-mode=only] code').inner_text() == 'superra repro build 02-panel-model --only'
     assert menu.locator('[data-mode=""] code').inner_text() == 'superra repro build 02-panel-model'
+    page.wait_for_function("""() => !document.querySelector('[data-mode=force] .rp-build-est').textContent.includes('Estimating')""")
     assert menu.locator('[data-mode=force] .rp-build-est').inner_text().endswith(
         ' · 1 blocked: 1 file not on this machine (2.3 MiB): Data/vendor.csv')
     menu.locator('[data-mode=only]').click()

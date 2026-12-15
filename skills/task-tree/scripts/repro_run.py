@@ -37,6 +37,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import build_plan  # noqa: E402
 from _repro import Graph, Out, Step, build_graph, step_errors  # noqa: E402
 from _repro_acceptance import capture_receipt, check_sources, current_state, mutation_lock, supersede  # noqa: E402
 from _repro_builds import platform_name  # noqa: E402
@@ -71,7 +72,6 @@ from _repro_state import (  # noqa: E402
     spec_hash,
     spec_node_id,
     stamp_ref,
-    step_nodes,
     unread,
     unread_file_lines,
     unreadable_inputs,
@@ -164,7 +164,7 @@ def _unwritten_inputs(build: Build, step: Step) -> str:
     """
     would = {name for name, (outcome, _) in build.outcomes.items() if outcome == "would execute"}
     writers = input_writers(build.graph, step)
-    rows = [row for row in _unreadable_inputs(build, step) if not writers(row[0]) & would]
+    rows = build_plan.unwritten(_unreadable_inputs(build, step), writers, would)
     if not rows:
         return ""
     return "\n".join([f"{len(rows)} input(s) not on this machine:",
@@ -476,7 +476,7 @@ def _will_run(build: Build) -> tuple[list[str], StatusReport]:
     """
     report = compute_status(build.graph, build.paths, targets=[build.target(build.graph.step(n)) for n in build.names],
                             cache=build.cache, completed_locks=build.completed, scope=build.names)
-    return [n for n in build.names if n in build.forced or report.entry(n).local_status in BLOCKING], report
+    return build_plan.will_run(build.names, build.forced, lambda n: report.entry(n).local_status), report
 
 
 def _scope_line(build: Build, report: StatusReport) -> str:
@@ -502,13 +502,8 @@ def _gate(build: Build, will_run: list[str], report: StatusReport) -> str | None
 
     Records them in `build.gated`; the build leaves them as they are and runs the rest.
     """
-    outputs = build.graph.outputs.nodes
-    written = {node[0] for name in will_run for node in step_nodes(build.graph.step(name), outputs)[1]}
-    rows: dict[str, tuple] = {}
-    for name in will_run:
-        for node, why, size in _unreadable_inputs(build, build.graph.step(name)):
-            if why != "missing" and node not in written:
-                rows.setdefault(node, (node, why, size, []))[3].append(name)
+    rows = build_plan.gate_rows(build.graph, will_run,
+                                lambda name: _unreadable_inputs(build, build.graph.step(name)))
     if not rows:
         return None
     build.gated = {name for row in rows.values() for name in row[3]}
@@ -1085,8 +1080,7 @@ def main(argv: list[str] | None = None, *, build_result: dict | None = None) -> 
         tasks = {"" if t in (".", "./") else t.partition("#")[0].removeprefix("./").rstrip("/")
                  for t in args.targets}
         try:
-            names, unknown = select_steps(graph, args.targets, include_ancestors=not args.only)
-            requested = select_steps(graph, args.targets)[0]
+            names, requested, unknown = build_plan.selection(graph, args.targets, args.only)
         except ReproStateError as exc:
             _refuse(step_errors(graph, [], tasks)[0], build_result)
             _build_error(exc, build_result)

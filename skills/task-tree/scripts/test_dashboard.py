@@ -6807,109 +6807,94 @@ class TestReproBuildRoutes:
         assert not (plan.parent / ".superra-repro").exists() and not (plan / ".repro").exists()
 
 
-    # --- Client estimate (node-backed) ------------------------------------
+    def test_estimates_reuse_the_completed_snapshot(self, plan, monkeypatch):
+        with self._client(plan) as c:
+            assert c.get("/api/repro/status").json()["steps"]
+            def unexpected(*args, **kwargs):
+                pytest.fail("menu re-scanned project")
+            monkeypatch.setattr(plan_dashboard, "compute_status", unexpected)
+            monkeypatch.setattr(plan_dashboard, "_repro_graph", unexpected)
+            url = "/api/repro/estimate?target=02-panel"
+            estimates = c.get(url).json()
+            assert estimates[""]["run"] == 2
+            assert estimates["only"]["run"] == 0
+            assert estimates["only"]["files"] == ["${OUT}/crsp.csv"]
+            assert estimates["force"]["run"] == 2
+            assert c.get("/api/repro/estimate?target=nope").status_code == 400
+            plan_dashboard._invalidate_repro_status(plan_dashboard._launch_wt_id)
+            assert c.get(url).json() == {}
 
     @pytest.mark.skipif(_NODE is None, reason="node not available")
     def test_menu_estimate_and_command_follow_the_selection(self):
-        defs = _extract_js_defs([
-            "REPRO_STATES", "REPRO_GLYPHS", "REPRO_CLOUD", "_reproBuild", "reproStatusIndex", "reproStateOf",
-            "reproChannels", "reproUnverifiedCause", "reproAbsentExternal", "reproWithin", "reproDuration", "reproShellWord", "reproBuildCommand", "reproBuildScope",
-            "reproBuildEstimate", "reproGatedFiles", "formatArtifactBytes",
-        ])
-        # a (stale) -> b (fresh, stale through a) and y (unverified, stale through a); c missing; x unverified.
-        # x and y read the online-only D/cloud.csv; nothing writes it.
-        # `unavailable` is the server's list of a step's inputs not on this machine, each with the steps that write it.
-        cloud = ("files:[{node:'D/cloud.csv',role:'dependency',outcome:'unknown',online_only:true,size:2048}],"
-                 "unavailable:[{node:'D/cloud.csv',why:'not on this machine',size:2048,producers:[]}]")
-        harness = (
-            "var _reproData={graph:{steps:[{name:'a',task:'t1'},{name:'b',task:'t2'},{name:'c',task:'t2/sub'},{name:'x',task:'t2'},{name:'y',task:'t2'}],"
-            "step_edges:[{from:'a',to:'b'},{from:'a',to:'y'}]},status:{steps:[{name:'a',status:'stale',duration:2},"
-            "{name:'b',status:'stale',local_status:'fresh',origin:'a',duration:1},{name:'c',status:'missing',duration:null},"
-            "{name:'x',status:'unverified',duration:3," + cloud + "},"
-            "{name:'y',status:'stale',local_status:'unverified',origin:'a',duration:4," + cloud + "}]}};"
-            "console.log(JSON.stringify({"
-            "scope:reproBuildScope(_reproData.graph,'t2',false).sort(), up:reproBuildScope(_reproData.graph,'t2#b',true).sort(),"
-            "only:reproBuildEstimate('t2#b','only'), chain:reproBuildEstimate('t2#b',''), task:reproBuildEstimate('t2',''),"
-            "force:reproBuildEstimate('t2','force'), forceB:reproBuildEstimate('t2#b','force'), forceX:reproBuildEstimate('t2#x','force'),"
-            "writtenFirst:reproGatedFiles([{name:'p'},{name:'c',unavailable:[{node:'o',why:'online-only here',producers:['p']}]}]),"
-            "cmd:reproBuildCommand('t2#b','only'), plain:reproBuildCommand('t2',''),"
-            # Last, since it rewrites a: its last run failed and it reads the online-only file.
-            "failedBelow:(function(){var a=_reproData.status.steps[0];a.status='failed';"
-            "a.unavailable=[{node:'D/cloud.csv',why:'not on this machine',size:2048,producers:[]}];return reproBuildEstimate('t2#b','force');})(),"
-            # A never-built producer blocked on absent data: its consumer's input is absent too.
-            "absentBelow:(function(){_reproData={graph:{steps:[{name:'p',task:'t'},{name:'c',task:'t'}],step_edges:[{from:'p',to:'c'}]},"
-            "status:{steps:[{name:'p',status:'missing',duration:null,unavailable:[{node:'D/ext.csv',why:'not on this machine',size:null,producers:[]}],files:[{node:'D/ext.csv',role:'dependency',outcome:'unknown'},"
-            "{node:'o/p.txt',role:'output',outcome:'absent'}]},{name:'c',status:'missing',duration:null,files:["
-            "{node:'o/p.txt',role:'dependency',outcome:'absent'},{node:'o/c.txt',role:'output',outcome:'absent'}],"
-            "unavailable:[{node:'o/p.txt',why:'missing',producers:['p']}]}]}};"
-            "return reproBuildEstimate('t','');})(),"
-            # --only selects A and C of A -> B -> C: A's failure reaches C only through B, which the build leaves out.
-            "onlyChain:(function(){_reproData={graph:{steps:[{name:'A',task:'t1'},{name:'B',task:'t2'},{name:'C',task:'t1'}],"
-            "step_edges:[{from:'A',to:'B'},{from:'B',to:'C'}]},status:{steps:[{name:'A',status:'failed',duration:1,"
-            + cloud + "},{name:'B',status:'fresh',duration:1},{name:'C',status:'stale',duration:5}]}};"
-            "return reproBuildEstimate('t1','only');})(),"
-            # A directory out: the consumer of parts/a.csv waits on the blocked producer.
-            "dirOut:(function(){_reproData={graph:{steps:[{name:'P',task:'t'},{name:'C',task:'t'}],"
-            "step_edges:[{from:'P',to:'C',via:'parts/a.csv'}]},status:{steps:[{name:'P',status:'missing',duration:null,unavailable:[{node:'D/vendor.csv',why:'not on this machine',size:null,producers:[]}],files:["
-            "{node:'D/vendor.csv',role:'dependency',outcome:'unknown'},{node:'parts',role:'output',outcome:'absent'}]},"
-            "{name:'C',status:'missing',duration:null,files:[{node:'parts/a.csv',role:'dependency',outcome:'absent'}],"
-            "unavailable:[{node:'parts/a.csv',why:'missing',producers:['P']}]}]}};"
-            "return reproBuildEstimate('t','');})(),"
-            # A fan-in: the blocked producer's output is online-only here, so the join cannot run either.
-            "fanIn:(function(){_reproData={graph:{steps:[{name:'A',task:'t'},{name:'B',task:'t'},{name:'J',task:'t'}],"
-            "step_edges:[{from:'A',to:'J',via:'o/a.txt'},{from:'B',to:'J',via:'o/b.txt'}]},status:{steps:["
-            "{name:'A',status:'stale',duration:2,files:[{node:'o/a.txt',role:'output',outcome:'matches'}]},"
-            "{name:'B',status:'stale',duration:1,unavailable:[{node:'D/cloud.csv',why:'not on this machine',size:2048,producers:[]}],files:[{node:'D/cloud.csv',role:'dependency',outcome:'unknown',online_only:true,size:2048},"
-            "{node:'o/b.txt',role:'output',outcome:'unknown',online_only:true}]},"
-            "{name:'J',status:'stale',duration:4,files:[{node:'o/a.txt',role:'dependency',outcome:'matches'},"
-            "{node:'o/b.txt',role:'dependency',outcome:'unknown',online_only:true}],"
-            "unavailable:[{node:'o/b.txt',why:'online-only here',producers:['B']}]}]}};"
-            "return reproBuildEstimate('t','');})(),"
-            # A glob reader: its own row for the literal wildcard reads absent, but the blocked producer's file is on disk.
-            "globSaved:(function(){_reproData={graph:{steps:[{name:'P',task:'t'},{name:'C',task:'t'}],"
-            "step_edges:[{from:'P',to:'C',via:'parts/*.csv'}]},status:{steps:[{name:'P',status:'missing',duration:null,unavailable:[{node:'D/vendor.csv',why:'not on this machine',size:null,producers:[]}],files:["
-            "{node:'D/vendor.csv',role:'dependency',outcome:'unknown'},{node:'parts/a.csv',role:'output',outcome:null}]},"
-            "{name:'C',status:'missing',duration:null,files:[{node:'parts/*.csv',role:'dependency',outcome:'absent'}]}]}};"
-            "return reproBuildEstimate('t','');})(),"
-            # Two producers behind one glob: the blocked one's file is gone, so the reader cannot run though the other can.
-            "globMixed:(function(){_reproData={graph:{steps:[{name:'P1',task:'t'},{name:'P2',task:'t'},{name:'C',task:'t'}],"
-            "step_edges:[{from:'P1',to:'C',via:'parts/*.csv'},{from:'P2',to:'C',via:'parts/*.csv'}]},status:{steps:["
-            "{name:'P1',status:'missing',duration:null,unavailable:[{node:'D/vendor.csv',why:'not on this machine',size:null,producers:[]}],files:[{node:'D/vendor.csv',role:'dependency',outcome:'unknown'},"
-            "{node:'parts/a.csv',role:'output',outcome:'absent'}]},"
-            "{name:'P2',status:'stale',duration:2,files:[{node:'parts/b.csv',role:'output',outcome:'matches'}]},"
-            "{name:'C',status:'stale',duration:4,files:[{node:'parts/*.csv',role:'dependency',outcome:'changed'}],"
-            "unavailable:[{node:'parts/a.csv',why:'missing',producers:['P1']}]}]}};"
-            "return reproBuildEstimate('t','');})(),"
-            "root:reproBuildCommand('.','force')}));"
-        )
-        proc = subprocess.run([_NODE, "-e", defs + "\n" + harness], capture_output=True, text=True, timeout=20)
-        assert proc.returncode == 0, proc.stderr
-        out = json.loads(proc.stdout.strip().splitlines()[-1])
-        assert out["scope"] == ["b", "c", "x", "y"] and out["up"] == ["a", "b"]
+        from _repro import Graph, Step
+        from build_plan import estimates
+        graph = Graph(steps=[Step("a", "t1"), Step("b", "t2"), Step("c", "t2/sub"),
+                             Step("x", "t2"), Step("y", "t2")],
+                      step_edges=[("a", "b", "file"), ("a", "y", "file")])
+        cloud = [dict(node="D/cloud.csv", why="online-only here", size=2048, producers=[])]
+        steps = [
+            dict(name="a", status="stale", duration=2, unavailable=[]),
+            dict(name="b", status="stale", local_status="fresh", origin="a", duration=1, unavailable=[]),
+            dict(name="c", status="missing", unavailable=[]),
+            dict(name="x", status="unverified", duration=3, unavailable=cloud),
+            dict(name="y", status="stale", local_status="unverified", origin="a", duration=4, unavailable=cloud)]
+        plans = [estimates(graph, steps, target) for target in ("t2#b", "t2", "t2#x")]
+        steps[0].update(status="failed", unavailable=cloud)
+        assert estimates(graph, steps, "t2#b")["force"]["run"] == 0
+        defs = _extract_js_defs(["reproDuration", "reproShellWord", "reproBuildCommand",
+                                 "reproBuildEstimate", "formatArtifactBytes"])
+        script = defs + """
+var [step,task,x]=JSON.parse(require('fs').readFileSync(0,'utf8'));
+console.log(JSON.stringify({
+  only:reproBuildEstimate(step.only), chain:reproBuildEstimate(step['']),
+  task:reproBuildEstimate(task['']), force:reproBuildEstimate(task.force),
+  forceX:reproBuildEstimate(x.force), forceB:reproBuildEstimate(step.force),
+  cmd:reproBuildCommand('t2#b','only'), plain:reproBuildCommand('t2',''), root:reproBuildCommand('.','force')
+}));
+"""
+        out = json.loads(subprocess.check_output([_NODE, "-e", script], input=json.dumps(plans), text=True))
         assert out["only"] == "Nothing stale"
         assert out["chain"] == "1 step would run · ~2.0s by last runs · 1 more if their inputs change"
         assert out["task"] == ("2 steps would run · ~2.0s by last runs · 1 never ran · 1 more if their inputs change"
                                " · 1 need online-only files if their inputs change · 1 online-only, not run")
-        # The runner's gate: forced x and y read D/cloud.csv, so they are blocked and the rest run.
         assert out["force"] == ("3 steps would run · ~3.0s by last runs · 1 never ran"
                                 " · 2 blocked: 1 file not on this machine (2.0 KiB): D/cloud.csv")
         assert out["forceX"] == "Would run nothing: 1 file not on this machine (2.0 KiB): D/cloud.csv"
-        # A blocked step whose last run failed skips the forced step below it.
-        assert out["failedBelow"] == "Would run nothing: 1 file not on this machine (2.0 KiB): D/cloud.csv"
-        assert out["absentBelow"] == "Would run nothing: 1 file not on this machine: D/ext.csv"
-        assert out["dirOut"] == "Would run nothing: 1 file not on this machine: D/vendor.csv"
-        assert out["globSaved"] == "1 step would run · 1 never ran · 1 blocked: 1 file not on this machine: D/vendor.csv"
-        assert out["globMixed"] == ("1 step would run · ~2.0s by last runs"
-                                    " · 2 blocked: 1 file not on this machine: D/vendor.csv")
-        assert out["fanIn"] == ("1 step would run · ~2.0s by last runs"
-                                " · 2 blocked: 1 file not on this machine (2.0 KiB): D/cloud.csv")
-        assert out["onlyChain"] == ("1 step would run · ~5.0s by last runs"
-                                    " · 1 blocked: 1 file not on this machine (2.0 KiB): D/cloud.csv")
         assert out["forceB"] == "2 steps would run · ~3.0s by last runs"
-        assert out["writtenFirst"] == []
         assert out["cmd"] == "superra repro build 't2#b' --only"
         assert out["plain"] == "superra repro build t2"
         assert out["root"] == "superra repro build . --force"
+
+    @pytest.mark.parametrize("dep,output", [("parts/a.csv","parts"), ("parts/*.csv","parts/a.csv"),
+                                            ("parts/a.csv","parts/a.csv")])
+    def test_blocked_producer_with_and_without_saved_files(self, dep, output):
+        from _repro import Graph, Step, Out, PathRef
+        from build_plan import estimates
+        graph = Graph(steps=[Step("P", "t", outs=[Out(PathRef(output, output))]),
+                             Step("B", "t", outs=[Out(PathRef("parts/b.csv", "parts/b.csv"))]),
+                             Step("C", "t")], step_edges=[("P","C",dep), ("B","C",dep)])
+        steps = [dict(name="P", status="missing", unavailable=[dict(node="ext", why="offline", producers=[])]),
+                 dict(name="B", status="stale", duration=2, unavailable=[]),
+                 dict(name="C", status="missing", unavailable=[])]
+        assert estimates(graph, steps, "t")[""]["run"] == 2  # saved input remains
+        for why in ("missing", "online-only here"):
+            steps[-1]["unavailable"] = [dict(node=output, why=why, producers=["P"])]
+            plan = estimates(graph, steps, "t")[""]
+            assert (plan["run"], plan["blocked"], plan["files"]) == (1, 2, ["ext"])
+        steps[0]["unavailable"] = []
+        assert estimates(graph, steps, "t")[""]["run"] == 3
+
+    def test_only_does_not_skip_through_an_unselected_step(self):
+        from _repro import Graph, Step
+        from build_plan import estimates
+        graph = Graph(steps=[Step("A", "t"), Step("B", "other"), Step("C", "t")],
+                      step_edges=[("A","B","a"), ("B","C","b")])
+        steps = [dict(name="A", status="failed", unavailable=[dict(node="ext", why="offline", producers=[])]),
+                 dict(name="B", status="fresh", unavailable=[]),
+                 dict(name="C", status="stale", unavailable=[])]
+        plans = estimates(graph, steps, "t")
+        assert plans["only"]["run"] == 1 and plans[""]["run"] == 0
+
 
 class TestReproExportSnapshot:
     def _fragments(self, html):

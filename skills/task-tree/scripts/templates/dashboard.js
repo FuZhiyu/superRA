@@ -4342,8 +4342,8 @@ async function reproCopyCommand(button) {
 
 /* ── Graph actions: the Build menu, card timings, and the explain hover card ──
    A card's Build menu runs `superra repro build` through POST /api/repro/build
-   and polls GET /api/repro/build while it runs. The menu's estimate and the card
-   timings read the payloads already loaded; the hover card fetches
+   and polls GET /api/repro/build while it runs. The estimate reads cached
+   status on the server. The hover card fetches
    /api/repro/explain once per target until the next refresh. */
 var _reproBuild = { running: false, job: null, steps: {}, wt: null, error: '', seen: false };
 var _reproBuildTimer = null, _reproExplainCache = {}, _reproExplainTimer = null, _reproExplainPinned = false;
@@ -4373,87 +4373,37 @@ function reproChipHTML(target, label, cls, name, style) {
     + (style ? ' style="' + style + '"' : '') + '>' + escapeHtml(building && !cls ? 'Building…' : label) + '</button>';
 }
 
-/* The steps a build of *target* selects: a task with its descendants, or one
-   step; with producers, also every transitive file producer. */
-function reproBuildScope(graph, target, producers) {
-  var steps = graph.steps || [], names = new Set(), hash = target.indexOf('#');
-  if (hash >= 0) steps.forEach(function(s) { if ((s.task || '.') === target.slice(0, hash) && s.name === target.slice(hash + 1)) names.add(s.name); });
-  else steps.forEach(function(s) { if (reproWithin(s.task, target === '.' ? '' : target)) names.add(s.name); });
-  if (producers) {
-    var from = {};
-    (graph.step_edges || []).forEach(function(e) { (from[e.to] || (from[e.to] = [])).push(e.from); });
-    var queue = Array.from(names);
-    while (queue.length) (from[queue.pop()] || []).forEach(function(p) { if (!names.has(p)) { names.add(p); queue.push(p); } });
+function reproBuildEstimate(plan) {
+  if (!plan) return 'Estimate unavailable';
+  var blocked = '', n = plan.run;
+  if (plan.blocked) {
+    var count = plan.file_count;
+    blocked = (n ? ' · ' + plan.blocked + ' blocked: ' : 'Would run nothing: ')
+      + count + ' file' + (count === 1 ? '' : 's') + ' not on this machine'
+      + (plan.bytes != null ? ' (' + formatArtifactBytes(plan.bytes) + ')' : '') + ': '
+      + plan.files.join(', ') + (count > plan.files.length ? ', +' + (count - plan.files.length) + ' more' : '');
+    if (!n) return blocked;
   }
-  return Array.from(names);
+  var tail = (plan.maybe ? ' · ' + plan.maybe + ' more if their inputs change' : '')
+    + (plan.needs ? ' · ' + plan.needs + ' need online-only files if their inputs change' : '')
+    + (plan.online ? ' · ' + plan.online + ' online-only, not run' : '') + blocked;
+  if (!n) return 'Nothing stale' + tail;
+  return n + ' step' + (n === 1 ? '' : 's') + ' would run'
+    + (n > plan.unknown ? ' · ~' + reproDuration(plan.duration) + ' by last runs' : '')
+    + (plan.unknown ? ' · ' + plan.unknown + ' never ran' : '') + tail;
 }
-/* What the build would run, costed from each step's last recorded run: the
-   steps whose own state is stale, missing, or failed, plus the forced targets.
-   A step stale only through upstream reruns if its inputs change; an
-   `unverified` one then needs its online-only files, and otherwise never runs.
-   Mirrors the runner's download gate: a step that will run and reads a file
-   not on this machine that no running step writes first is blocked; the rest run. */
-function reproBuildEstimate(target, mode) {
-  var statuses = reproStatusIndex(_reproData), targets = new Set(reproBuildScope(_reproData.graph, target, false));
-  var scope = new Set(reproBuildScope(_reproData.graph, target, mode !== 'only'));
-  var run = [], maybe = 0, needs = 0, online = 0, total = 0, unknown = 0;
-  scope.forEach(function(name) {
-    var entry = statuses[name], ch = reproChannels(entry), upstream = entry && entry.origin && scope.has(entry.origin);
-    if ((mode === 'force' && targets.has(name)) || ['stale', 'missing', 'failed'].indexOf(ch.own) >= 0) run.push(entry);
-    else if (ch.own === 'unverified') { if (upstream) needs++; else online++; }
-    else if (upstream) maybe++;
+
+async function reproLoadEstimates(menu, chip, stage) {
+  var wt = ACTIVE_WT, data = _reproData, plans = {};
+  try {
+    var response = await fetch(wtUrl('/api/repro/estimate?target=' + encodeURIComponent(menu.dataset.target)));
+    if (response.ok) plans = await response.json();
+  } catch (e) { /* The commands still work without an estimate. */ }
+  if (!menu.isConnected || wt !== ACTIVE_WT || data !== _reproData) return;
+  menu.querySelectorAll('[data-mode]').forEach(function(item) {
+    item.querySelector('.rp-build-est').textContent = reproBuildEstimate(plans[item.dataset.mode]);
   });
-  /* Which steps are blocked is the server's answer. Each step's `unavailable` lists its inputs not on
-     this machine with the steps that write them, by the runner's own check; a step that runs is blocked
-     when one of those inputs has no producer that runs. */
-  var blockedNames = {}, running = {}, blocked = '';
-  run.forEach(function(entry) { if (entry) running[entry.name] = true; });
-  for (var grew = true; grew;) {
-    grew = false;
-    run.forEach(function(entry) {
-      if (!entry || blockedNames[entry.name]) return;
-      if ((entry.unavailable || []).some(function(input) {
-        return !(input.producers || []).some(function(p) { return running[p] && !blockedNames[p]; });
-      })) blockedNames[entry.name] = grew = true;
-    });
-  }
-  var all = Object.keys(blockedNames).length;
-  if (all) {
-    var gate = reproGatedFiles(run), sized = gate.filter(function(f) { return f.size != null; }), bytes = 0;
-    sized.forEach(function(f) { bytes += f.size; });
-    /* A blocked step whose last run failed skips every step below it in the build. */
-    var below = {}, queue = run.filter(function(entry) { return entry && blockedNames[entry.name] && reproChannels(entry).own === 'failed'; }).map(function(entry) { return entry.name; });
-    while (queue.length) {
-      var at = queue.pop();
-      (_reproData.graph.step_edges || []).forEach(function(e) { if (e.from === at && scope.has(e.to) && !below[e.to]) { below[e.to] = true; queue.push(e.to); } });
-    }
-    run = run.filter(function(entry) { return !(entry && (blockedNames[entry.name] || below[entry.name])); });
-    blocked = (run.length ? ' · ' + all + ' blocked: ' : 'Would run nothing: ')
-      + gate.length + ' file' + (gate.length === 1 ? '' : 's') + ' not on this machine'
-      + (sized.length ? ' (' + formatArtifactBytes(bytes) + ')' : '') + ': '
-      + gate.slice(0, 3).map(function(f) { return f.node; }).join(', ') + (gate.length > 3 ? ', +' + (gate.length - 3) + ' more' : '');
-    if (!run.length) return blocked;
-  }
-  var tail = (maybe ? ' · ' + maybe + ' more if their inputs change' : '')
-    + (needs ? ' · ' + needs + ' need online-only files if their inputs change' : '')
-    + (online ? ' · ' + online + ' online-only, not run' : '') + blocked;
-  if (!run.length) return 'Nothing stale' + tail;
-  run.forEach(function(entry) { if (entry && entry.duration != null) total += entry.duration; else unknown++; });
-  return run.length + ' step' + (run.length === 1 ? '' : 's') + ' would run'
-    + (run.length > unknown ? ' · ~' + reproDuration(total) + ' by last runs' : '')
-    + (unknown ? ' · ' + unknown + ' never ran' : '') + tail;
-}
-/* The files the runner's gate lists: the inputs not on this machine that no step in *run* writes,
-   read from each step's `unavailable`. */
-function reproGatedFiles(run) {
-  var running = {}, gated = {};
-  run.forEach(function(entry) { if (entry) running[entry.name] = true; });
-  run.forEach(function(entry) {
-    (entry && entry.unavailable || []).forEach(function(input) {
-      if (!(input.producers || []).some(function(p) { return running[p]; })) gated[input.node] = input;
-    });
-  });
-  return Object.keys(gated).sort().map(function(node) { return gated[node]; });
+  reproPlaceFloat(menu, chip, stage);
 }
 
 /* Place a floating panel in the graph stage, or the viewport when *stage* is
@@ -4491,7 +4441,7 @@ function reproOpenBuildMenu(chip) {
   menu.innerHTML = '<p class="rp-float-head">' + escapeHtml(title) + '</p>' + items.map(function(item) {
     return (item[0] === 'force' ? '<hr>' : '') + '<button type="button" class="hc-btn rp-build-item" role="menuitem" data-rp-action="build" data-value="' + escapeAttr(target)
       + '" data-mode="' + item[0] + '"' + (busy ? ' disabled' : '') + '><span class="rp-build-label">' + item[1] + '</span><code>' + escapeHtml(reproBuildCommand(target, item[0]))
-      + '</code><span class="rp-build-est">' + escapeHtml(reproBuildEstimate(target, item[0])) + '</span></button>';
+      + '</code><span class="rp-build-est">Estimating…</span></button>';
   }).join('') + (busy ? '<p class="repro-hint">A build is running in this worktree.</p>' : '');
   menu.onkeydown = function(e) {
     var items = Array.from(menu.querySelectorAll('button:not([disabled])')), at = items.indexOf(document.activeElement);
@@ -4502,6 +4452,7 @@ function reproOpenBuildMenu(chip) {
   if (stage) stage.appendChild(menu); else { menu.onclick = onReproClick; document.body.appendChild(menu); }
   chip.setAttribute('aria-expanded', 'true');
   reproPlaceFloat(menu, chip, stage);
+  reproLoadEstimates(menu, chip, stage);
   var first = menu.querySelector('button:not([disabled])');
   if (first) first.focus({ preventScroll: true });
 }
@@ -4520,20 +4471,23 @@ async function reproBuildRequest(url, body) {
   return payload;
 }
 async function reproStartBuild(target, mode) {
+  var wt = ACTIVE_WT;
   reproCloseBuildMenu(false);
   _reproBuild.error = '';
   try {
     var job = await reproBuildRequest('/api/repro/build', { target: target, only: mode === 'only', force: mode === 'force' });
+    if (wt !== ACTIVE_WT) return;
     _reproBuild.job = Object.assign({ alive: true }, job);
     _reproBuild.running = true;
     _reproBuild.seen = true;
-  } catch (e) { _reproBuild.error = 'Build not started: ' + e.message; }
+  } catch (e) { if (wt !== ACTIVE_WT) return; _reproBuild.error = 'Build not started: ' + e.message; }
   reproPaintBuild();
   if (_reproBuild.running) reproPollBuild();
 }
 async function reproStopBuild() {
+  var wt = ACTIVE_WT;
   try { await reproBuildRequest('/api/repro/build/stop', {}); }
-  catch (e) { _reproBuild.error = 'Could not stop the build: ' + e.message; reproPaintBuild(); }
+  catch (e) { if (wt !== ACTIVE_WT) return; _reproBuild.error = 'Could not stop the build: ' + e.message; reproPaintBuild(); }
   reproPollBuild();
 }
 async function reproPollBuild() {
