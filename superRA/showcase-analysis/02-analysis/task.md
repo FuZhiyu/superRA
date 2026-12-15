@@ -44,22 +44,79 @@ With matplotlib (PEP 723, headless `Agg`), save PNGs into this task's `attachmen
 
 Report the regression results as 5×5 grids (CAPM alphas, FF3 alphas with t-stats, FF3 SMB and HML loadings) and the GRS results as a two-model table in `## Results`. Check against the expected results in the root `### Context`: FF3 alphas smaller and less dispersed than CAPM; `SMALL LoBM` retains a notable negative FF3 alpha; HML loadings rise growth→value, SMB loadings fall small→big; both models typically rejected on the modern sample, with FF3's GRS statistic and mean absolute alpha well below CAPM's. Cross-check the GRS implementation directly on the residual covariance (confirm $\hat{\Sigma}$ symmetric positive-definite, $T-N-K>0$) rather than trusting a black-box one-liner. State each model's verdict (reject / fail to reject) explicitly, and flag any loading sign reversal before marking done.
 
+## Details
+
+### Hold the sample fixed
+
+We fit CAPM and FF3 to all 25 portfolios in the [monthly panel](../data/ff_panel.parquet). Both models use the same 758 months (July 1963 through August 2026), so the sample stays fixed when we add the size and value factors.
+
+```repro
+name: estimate-test-plot
+title: "Compare CAPM and FF3 across 25 portfolios"
+description: "Estimate both models, test the intercepts jointly and plot the pricing errors and factor exposures."
+runner: uv
+script: superRA/showcase-analysis/analysis/02_analysis.py
+deps:
+  - superRA/showcase-analysis/data/ff_panel.parquet
+outs:
+  - superRA/showcase-analysis/data/regression_estimates.parquet
+  - superRA/showcase-analysis/data/grs_results.csv
+  - superRA/showcase-analysis/02-analysis/attachments/fig1_alpha_grids.png
+  - superRA/showcase-analysis/02-analysis/attachments/fig2_realized_vs_predicted.png
+  - superRA/showcase-analysis/02-analysis/attachments/fig3_cumulative_factors.png
+  - superRA/showcase-analysis/02-analysis/attachments/fig4_ff3_hml_loadings.png
+```
+
+### Check the model comparison
+
+Average absolute alpha can fall even when the joint test still rejects zero alpha. The [GRS table](../data/grs_results.csv) lets us check both claims without repeating the regressions.
+
+```repro
+name: check-grs-headline
+title: "Verify the model comparison"
+description: "Check that both models are rejected at 1% and that FF3 improves the GRS statistic and halves mean absolute alpha."
+kind: check
+runner: uv
+script: superRA/showcase-analysis/analysis/check_grs.py
+deps:
+  - superRA/showcase-analysis/data/grs_results.csv
+```
+
+### Inspect individual portfolios
+
+We build the interactive grid from the [portfolio estimates](../data/regression_estimates.parquet). Changing the display therefore leaves estimation untouched.
+
+```repro
+name: alpha-explorer
+title: "Create the interactive alpha explorer"
+description: "Map the portfolio estimates onto a size and book-to-market grid for each model."
+runner: uv
+script: superRA/showcase-analysis/analysis/alpha_explorer.py
+deps:
+  - superRA/showcase-analysis/data/regression_estimates.parquet
+outs:
+  - superRA/showcase-analysis/02-analysis/attachments/alpha-explorer.html
+```
+
+The grid can look plausible even if two portfolios swap places. We match each value to its model, portfolio and statistic and check missing entries separately.
+
+```repro
+name: check-alpha-explorer
+title: "Verify the interactive exhibit"
+description: "Compare the values embedded in the explorer with the regression estimates."
+kind: check
+runner: uv
+script: superRA/showcase-analysis/analysis/check_alpha_explorer.py
+deps:
+  - superRA/showcase-analysis/02-analysis/attachments/alpha-explorer.html
+  - superRA/showcase-analysis/data/regression_estimates.parquet
+```
+
 ## Results
-
-Estimated CAPM and FF3 for all 25 size × book-to-market portfolios on the baseline panel (758 months, 1963-07 → 2026-08), ran the Gibbons-Ross-Shanken joint test on each, and produced the four showcase figures. The registered step [estimate-test-plot](#step-estimate-test-plot) writes every output below, and the check step [check-grs-headline](#step-check-grs-headline) guards the headline in [grs_results.csv](../data/grs_results.csv): both models rejected at 1%, FF3's GRS statistic below CAPM's, and FF3's mean |α| at most half of CAPM's (0.44 of it here). Both steps are `fresh`, and `superra repro build showcase-analysis` rebuilds them with the [01-data](../01-data/task.md) steps upstream.
-
-**Scripts (committed):**
-- [../analysis/02_analysis.py](../analysis/02_analysis.py) — PEP 723 / `uv run --script` (pandas, numpy, scipy, statsmodels, matplotlib, pyarrow), headless `Agg`. Jupytext percent format.
-- [../analysis/check_grs.py](../analysis/check_grs.py) — the stdlib script used to [verify the model comparison](#step-check-grs-headline).
-
-**Outputs:**
-- [grs_results.csv](../data/grs_results.csv) — the two-model GRS table (committed; tiny, useful for the writeup).
-- [regression_estimates.parquet](../data/regression_estimates.parquet) — full per-portfolio estimate table, 50 portfolio-model rows (committed, so a clean checkout reads the step `fresh`).
-- Figures in [attachments/](attachments/).
 
 ### Headline result
 
-Adding SMB and HML to the market factor **halves the average pricing error** — mean |α| falls from 0.197 to 0.087 %/month and the alpha dispersion collapses (std 0.212 → 0.129) — yet **both models are still rejected** by the GRS test on the modern sample, exactly the textbook answer. FF3 explains most of the size-value cross-section but is defeated by a few precisely-estimated residual alphas, chiefly the small-growth corner.
+Adding SMB and HML **reduces mean absolute alpha by 56%**, from 0.197% to 0.087% per month. The standard deviation of alpha across portfolios falls from 0.212% to 0.129%. The [GRS test](../data/grs_results.csv) still **rejects both models at 1%**. A few portfolios retain precisely estimated pricing errors, especially small growth stocks. The [model comparison check](#step-check-grs-headline) guards both the reduction and the rejection.
 
 | Model | GRS $F(df_1,df_2)$ | $p$-value | Verdict | mean \|α\| (%/mo) | $\hat\alpha'\hat\Sigma^{-1}\hat\alpha$ (monthly) |
 |---|---:|---:|:--|---:|---:|
@@ -141,7 +198,7 @@ Both gradients are checked monotone in the run log, and hard sign-guard asserts 
 
 ### Figures
 
-[Alpha explorer](attachments/alpha-explorer.html "embed") is an interactive page of all 50 portfolio-model estimates. Its first view states the fall in mean |α| and the small-growth FF3 alpha above the grid; pick CAPM or FF3 and a statistic (alpha, t-statistic, or a factor loading), then tap a cell for both models side by side. The static figures below stay the record. [alpha_explorer.py](../analysis/alpha_explorer.py) writes the page from `regression_estimates.parquet`, and [check_alpha_explorer.py](../analysis/check_alpha_explorer.py) confirms its 350 embedded numbers match the parquet.
+[Alpha explorer](attachments/alpha-explorer.html "embed") is an interactive page of all 50 portfolio-model estimates. Its first view states the fall in mean |α| and the small-growth FF3 alpha above the grid; pick CAPM or FF3 and a statistic (alpha, t-statistic, or a factor loading), then tap a cell for both models side by side. The [exhibit check](#step-check-alpha-explorer) confirms that all 350 embedded numbers match the portfolio estimates.
 
 **Figure 1 — Pricing errors collapse from CAPM to FF3.** Two 5×5 alpha heatmaps on a shared diverging scale centered at zero. The CAPM panel is saturated (deep red on the value/large-cap cells, deep blue on small-growth); the FF3 panel is visibly washed out toward white, mean |α| falling 0.197 → 0.087 %/mo. Small-growth (top-left) stays blue in both — the alpha FF3 cannot remove.
 
@@ -167,49 +224,3 @@ Every benchmark in the root `### Context` is met, no divergences to flag:
 - `SMALL LoBM` retains a notable negative FF3 alpha (−0.465 %/mo, $t=-5.1$). ✓
 - HML loadings rise monotonically growth→value; SMB loadings fall monotonically small→big; sign guards pass — no loading reversals. ✓
 - Both models rejected on the modern sample, with FF3's GRS statistic (3.64 < 4.20) and mean |α| (0.087 < 0.197) well below CAPM's. ✓
-
-## Reproduction
-
-```yaml
-steps:
-  - name: estimate-test-plot
-    title: "Compare CAPM and FF3 across 25 portfolios"
-    description: "Estimate both models, test the intercepts jointly and plot the pricing errors and factor exposures."
-    runner: uv
-    script: superRA/showcase-analysis/analysis/02_analysis.py
-    deps:
-      - superRA/showcase-analysis/data/ff_panel.parquet
-    outs:
-      - superRA/showcase-analysis/data/regression_estimates.parquet
-      - superRA/showcase-analysis/data/grs_results.csv
-      - superRA/showcase-analysis/02-analysis/attachments/fig1_alpha_grids.png
-      - superRA/showcase-analysis/02-analysis/attachments/fig2_realized_vs_predicted.png
-      - superRA/showcase-analysis/02-analysis/attachments/fig3_cumulative_factors.png
-      - superRA/showcase-analysis/02-analysis/attachments/fig4_ff3_hml_loadings.png
-  - name: check-grs-headline
-    title: "Verify the model comparison"
-    description: "Check that both models are rejected at 1% and that FF3 improves the GRS statistic and halves mean absolute alpha."
-    kind: check
-    runner: uv
-    script: superRA/showcase-analysis/analysis/check_grs.py
-    deps:
-      - superRA/showcase-analysis/data/grs_results.csv
-  - name: alpha-explorer
-    title: "Create the interactive alpha explorer"
-    description: "Map the portfolio estimates onto a size and book-to-market grid for each model."
-    runner: uv
-    script: superRA/showcase-analysis/analysis/alpha_explorer.py
-    deps:
-      - superRA/showcase-analysis/data/regression_estimates.parquet
-    outs:
-      - superRA/showcase-analysis/02-analysis/attachments/alpha-explorer.html
-  - name: check-alpha-explorer
-    title: "Verify the interactive exhibit"
-    description: "Compare the values embedded in the explorer with the regression estimates."
-    kind: check
-    runner: uv
-    script: superRA/showcase-analysis/analysis/check_alpha_explorer.py
-    deps:
-      - superRA/showcase-analysis/02-analysis/attachments/alpha-explorer.html
-      - superRA/showcase-analysis/data/regression_estimates.parquet
-```
