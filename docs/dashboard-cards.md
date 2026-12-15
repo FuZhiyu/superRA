@@ -33,8 +33,9 @@ Use the [existing state model](../skills/task-tree/references/internals.md#dashb
 
 ## Trace a task’s steps
 
-**Reproduction** sits after Objective. It shows the task’s own steps and folds each child task into one node. A task with two to six steps opens the graph by default. The reader remembers the disclosure for each task and worktree. The graph loads when the open section comes into view.
+**Reproduction** sits after Objective and counts all steps in the task’s subtree. With two to six steps, the graph opens by default. The reader remembers the disclosure for each task and worktree. The graph loads when the open section comes into view.
 
+- **Subtasks** appear only if they or their descendants have steps. Each folded node summarizes freshness for that subtree. Select its chevron to expand it. File edges retain their evidence in either view.
 - **Show in graph** on a step card focuses its node. Select a node for its files and **Show step card** to return to the method. Select an edge to inspect the files it carries. With no selection, Inputs lists files the subtree reads from outside, including scripts. Outputs lists files consumed outside the subtree or left as final products.
 - **Enlarge** keeps the same steps, folds and selection. Escape returns to the reader. A narrow pane lays out the same dependencies from top to bottom.
 - **Drag** to pan, pinch or Ctrl-scroll to zoom. Ordinary scrolling moves the page. On the focused canvas use arrow keys to pan, plus and minus to zoom, and zero to fit. Tab reaches steps and edges. Enter selects them.
