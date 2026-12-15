@@ -310,9 +310,11 @@ def test_one_reader_names_are_links(browser, workspace):
     for path, state in [('analysis-1', {}), ('analysis-1', {'selected': 'step-1-3'}), ('analysis-1', {'file': 'out/1-3.txt'})]:
         page = browser.new_page(viewport={'width': 1400, 'height': 900})
         page.goto(workspace['url'] + f'#/{path}?repro=' + quote(json.dumps({**state, 'layout': 'tree'})))
-        page.wait_for_load_state('networkidle')
+        page.wait_for_function(READER_AT, arg=path)
+        page.wait_for_selector('#active-node .repro-steps', state='attached')
+        page.wait_for_selector('#repro-detail[data-step]' if 'selected' in state else
+                               '#repro-detail[data-file]' if 'file' in state else '#active-node .repro-steps')
         page.evaluate("document.querySelectorAll('#task-preview details').forEach(d => d.open = true)")
-        page.wait_for_selector('#active-node .repro-steps, #repro-detail[data-step], #repro-detail[data-file]')
         assert page.evaluate(UNLINKED_NAMES) == [], state
         page.close()
 
@@ -353,8 +355,8 @@ def test_one_reader_layout_switch_keeps_place_and_back(browser, workspace, first
     page.wait_for_selector('#active-node .active-node-title')
     page.evaluate("reproFollowTask('analysis-0')")
     page.wait_for_function("document.querySelector('#active-node .active-node-title').textContent.startsWith('Analysis 0')")
-    page.wait_for_selector('#active-node .repro-steps')
-    page.wait_for_load_state('networkidle')
+    page.wait_for_selector('#active-node .section-content.uncapped .repro-steps')
+    page.evaluate('document.fonts.ready')
     assert page.locator('#task-preview').evaluate('el => (el.scrollTop = 260, el.scrollTop)') == 260
     marker = """() => { const bar = document.querySelector('.reader-topline').getBoundingClientRect(), pane = document.getElementById('task-preview');
       window._anchor = window._anchor || document.elementFromPoint(pane.getBoundingClientRect().left + pane.clientWidth / 2, bar.bottom + 8);
