@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Reproduction graph model for the task tree.
 
-Turns a task tree into a validated build graph: parse each task's
-``## Reproduction`` section and the ``reproduction:`` key of
-the user and project settings, resolve variables, expand Julia ``include`` closures,
+Turns a task tree into a validated build graph: parse task declarations
+and the ``reproduction:`` key of the user and project settings,
+resolve variables, expand Julia ``include`` closures,
 infer step-to-step and task-to-task edges, and report findings.
 
 Stdlib only. This module never executes a build; the runner, the task CLI, the
@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from _config import CONFIG_FILENAME, YamlSubsetError, parse_yaml_subset, read_section
-from _task_io import VALID_STATUSES, Task, parse_body_sections, walk_plan
+from _task_io import VALID_STATUSES, Task, markdown_fences, parse_body_sections, walk_plan
 from _task_dependencies import Dependencies, archived_paths, compose, cycle_path, cyclic_components, within
 from _task_validate import Finding
 from _repro_layout import project_ref, repro_home, root_leftovers, stamps_ref
@@ -160,50 +160,75 @@ def overlaps(dep: str, path: str, glob: bool | None = None) -> bool:
 # Section extraction
 # ---------------------------------------------------------------------------
 
-_FENCE_RE = re.compile(r"^[ \t]*(?P<marker>```+|~~~+)[ \t]*(?P<info>\S*)[ \t]*$")
-
-
 def extract_repro_block(section: str) -> str:
-    """Return the YAML text of a ``## Reproduction`` section body.
-
-    The body is exactly one fenced ``yaml`` block. Prose outside the fence is a
-    contract violation and raises ``YamlSubsetError``.
-    """
-    inner: list[str] | None = None
-    closed = False
-    collecting = False
-    for number, line in enumerate(section.split("\n"), 1):
-        fence = _FENCE_RE.match(line)
-        if fence and not collecting:
-            if closed:
-                raise YamlSubsetError(
-                    "a Reproduction section holds exactly one fenced yaml block", number
-                )
-            if fence.group("info") != "yaml":
-                raise YamlSubsetError(
-                    f"the fence must be ```yaml, found {fence.group('info') or '(none)'!r}",
-                    number,
-                )
-            collecting = True
-            inner = []
-            continue
-        if fence and collecting:
-            collecting = False
-            closed = True
-            continue
-        if collecting:
-            inner.append(line)
-        elif line.strip():
-            raise YamlSubsetError(
-                "prose outside the fenced yaml block is not allowed in a "
-                "Reproduction section",
-                number,
-            )
-    if collecting:
-        raise YamlSubsetError("the fenced yaml block is never closed")
-    if inner is None:
+    """The legacy section holds exactly one fenced YAML document."""
+    lines = section.split("\n")
+    blocks = list(markdown_fences(lines))
+    if not blocks:
         raise YamlSubsetError("the section body must be one fenced yaml block")
-    return "\n".join(inner)
+    start, close, info = blocks[0]
+    if info != "yaml":
+        raise YamlSubsetError(f"the fence must be ```yaml, found {info or '(none)'!r}", start + 1)
+    if close is None:
+        raise YamlSubsetError("the fenced yaml block is never closed")
+    if len(blocks) > 1:
+        raise YamlSubsetError("a Reproduction section holds exactly one fenced yaml block", blocks[1][0] + 1)
+    for i, line in enumerate(lines):
+        if not start <= i <= close and line.strip():
+            raise YamlSubsetError(
+                "prose outside the fenced yaml block is not allowed in a Reproduction section", i + 1
+            )
+    return "\n".join(lines[start + 1:close])
+
+
+@dataclass(frozen=True)
+class ReproSource:
+    text: str
+    details_index: int | None = None
+    closed: bool = True
+
+    @property
+    def label(self) -> str:
+        if self.details_index is None:
+            return f"## {REPRO_SECTION}"
+        return f"## Details repro fence {self.details_index + 1}"
+
+    def document(self) -> dict:
+        """Normalize one source to a steps document before validation."""
+        if self.details_index is None:
+            document = parse_yaml_subset(extract_repro_block(self.text))
+            if document is None:
+                return {}
+            if not isinstance(document, dict):
+                raise YamlSubsetError("the block must be a mapping")
+            return document
+        if not self.closed:
+            raise YamlSubsetError("the repro fence is never closed")
+        step = parse_yaml_subset(self.text)
+        if not isinstance(step, dict):
+            raise YamlSubsetError("expected one step mapping")
+        return {"steps": [step]}
+
+
+def details_sources(section: str) -> list[ReproSource]:
+    sources = []
+    if "repro" in section:
+        lines = section.split("\n")
+        for start, close, info in markdown_fences(lines):
+            if info == "repro" and not lines[start].startswith(" "):
+                sources.append(ReproSource("\n".join(lines[start + 1:close]), len(sources), close is not None))
+    return sources
+
+
+def reproduction_sources(body: str) -> list[ReproSource]:
+    """All declaration sources, including malformed blocks, without prose."""
+    sources = []
+    for heading, section in parse_body_sections(body).items():
+        if heading == REPRO_SECTION:
+            sources.append(ReproSource(section))
+        elif heading == "Details":
+            sources.extend(details_sources(section))
+    return sources
 
 
 # ---------------------------------------------------------------------------
@@ -264,6 +289,7 @@ class Step:
     title: str = ""
     description: str = ""
     stamp: str = ""  # a check step's stamp file, project-relative; set when the graph is built
+    details_index: int | None = field(default=None, compare=False)
 
     def to_dict(self) -> dict:
         return {
@@ -331,9 +357,9 @@ class Graph:
     findings: list[Finding] = field(default_factory=list)
     dependencies: Dependencies | None = None
     archived_steps: list[Step] = field(default_factory=list)
-    # Task path -> outs of its steps that failed to register; None when its
-    # whole section failed, so what it produces is unknown.
-    unregistered: dict[str, list[PathRef] | None] = field(default_factory=dict)
+    # A broken block can coexist with another whose outputs we can still identify.
+    unregistered: dict[str, list[PathRef]] = field(default_factory=dict)
+    unparsed: dict[str, str] = field(default_factory=dict)
     step_cycles: dict[str, set[str]] = field(default_factory=dict)  # finding message -> its steps
 
     def step(self, name: str) -> Step | None:
@@ -350,7 +376,10 @@ def graph_to_dict(graph: Graph) -> dict:
     """Serialize a graph to the JSON shape the dashboard consumes."""
     def record(step: Step) -> dict:
         # Keep display copy out of the execution receipts that use Step.to_dict().
-        return {**step.to_dict(), "title": step.title, "description": step.description}
+        data = {**step.to_dict(), "title": step.title, "description": step.description}
+        if step.details_index is not None:
+            data["details_index"] = step.details_index
+        return data
 
     dependencies = graph.dependencies.to_dict() if graph.dependencies else None
     return {
@@ -1000,46 +1029,33 @@ def build_graph(
             _finding(task.path, "error", f"invalid task status {task.status!r}")
     step_names: dict[str, str] = {}
 
-    for task in tasks:
-        section = parse_body_sections(task.body).get(REPRO_SECTION)
-        if section is None:
-            continue
-        try:
-            document = parse_yaml_subset(extract_repro_block(section))
-        except YamlSubsetError as exc:
-            _finding(task.path, "error", f"## {REPRO_SECTION}: {exc}")
-            graph.unregistered[task.path] = None
-            continue
-        if document is None:
-            document = {}
-        if not isinstance(document, dict):
-            _finding(
-                task.path, "error", f"## {REPRO_SECTION}: the block must be a mapping"
-            )
-            graph.unregistered[task.path] = None
-            continue
-        for key in document:
-            if key in RETIRED_KEYS:
-                _finding(
-                    task.path,
-                    "warning",
-                    f"## {REPRO_SECTION}: " + RETIRED_KEY_WARNING.format(key=key),
-                )
-            elif key not in SECTION_KEYS:
-                _finding(
-                    task.path,
-                    "error",
-                    f"## {REPRO_SECTION}: unknown key {key!r}; "
-                    f"expected one of {list(SECTION_KEYS)}",
-                )
-        graph.section_tasks.append(task.path)
+    def declarations(task):
+        registered = False
+        for source in reproduction_sources(task.body):
+            try:
+                document = source.document()
+                raw_steps = document.get("steps") or []
+                if not isinstance(raw_steps, list):
+                    raise YamlSubsetError("'steps' must be a list")
+            except YamlSubsetError as exc:
+                _finding(task.path, "error", f"{source.label}: {exc}")
+                graph.unparsed.setdefault(task.path, source.label)
+                graph.unregistered.setdefault(task.path, [])
+                continue
+            for key in document:
+                if key in RETIRED_KEYS:
+                    _finding(task.path, "warning", f"{source.label}: " + RETIRED_KEY_WARNING.format(key=key))
+                elif key not in SECTION_KEYS:
+                    _finding(task.path, "error", f"{source.label}: unknown key {key!r}; "
+                             f"expected one of {list(SECTION_KEYS)}")
+            if not registered:
+                graph.section_tasks.append(task.path)
+                registered = True
+            for raw_step in raw_steps:
+                yield source, raw_step
 
-        raw_steps = document.get("steps") or []
-        if not isinstance(raw_steps, list):
-            _finding(task.path, "error", f"## {REPRO_SECTION}: 'steps' must be a list")
-            graph.unregistered[task.path] = None
-            continue
-        for raw_step in raw_steps:
+    for task in tasks:
+        for source, raw_step in declarations(task):
             try:
                 step = _build_step(
                     raw_step,
@@ -1050,7 +1066,7 @@ def build_graph(
                     strict_vars=resolve_vars,
                 )
             except _StepError as exc:
-                _finding(task.path, "error", f"## {REPRO_SECTION}: {exc}")
+                _finding(task.path, "error", f"{source.label}: {exc}")
                 _unregister(graph, task.path, _raw_outs(raw_step, graph.config.variables))
                 continue
             if task.path not in archived:
@@ -1061,6 +1077,7 @@ def build_graph(
                     _unregister(graph, task.path, [o.path for o in step.outs])
                     continue
                 step_names[step.name] = task.path
+            step.details_index = source.details_index
             step.cleaners = step_cleaners(step.outs, graph.config.normalize, project_root)
             if step.kind == "check":
                 step.stamp = f"{stamps_ref(project_root, plan_root)}/{step.name}.stamp"
@@ -1100,8 +1117,7 @@ def build_graph(
 
 
 def _unregister(graph: Graph, task_path: str, outs: list[PathRef]) -> None:
-    if graph.unregistered.get(task_path, []) is not None:
-        graph.unregistered.setdefault(task_path, []).extend(outs)
+    graph.unregistered.setdefault(task_path, []).extend(outs)
 
 
 def _raw_outs(raw: Any, variables: dict[str, str]) -> list[PathRef]:
@@ -1142,11 +1158,9 @@ def step_errors(graph: Graph, names, tasks=()) -> tuple[list[Finding], list[str]
             errors.append(f)
     notes = []
     for task_path, outs in sorted(graph.unregistered.items()):
-        if outs is None:
-            if any(names & set(e.consumers) for e in graph.external_inputs):
-                notes.append(f"task {task_path or '(root)'}: ## {REPRO_SECTION} did not parse, so none of "
-                             "its files is registered; an external input of this selection may be one of them")
-            continue
+        if task_path in graph.unparsed and any(names & set(e.consumers) for e in graph.external_inputs):
+            notes.append(f"task {task_path or '(root)'}: {graph.unparsed[task_path]} did not parse; "
+                         "an external input of this selection may be one of its outputs")
         for step in steps:
             for dep in step.deps:
                 if any(dep.logical == o.logical or (overlaps(dep.resolved, o.resolved, glob=True) if dep.glob

@@ -69,6 +69,24 @@ def text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def test_details_deps_and_step_citations_follow_a_move(project):
+    reader = project / "03-reader/task.md"
+    reader.write_text(reader.read_text().partition("## Reproduction")[0] + f"""
+## Details
+
+[Source](../01-group/01-mover/task.md#step-build)
+
+```repro
+name: read
+cmd: python Code/read.py
+deps: [Code/read.py, "{OUT}"]
+```
+""")
+    move(project)
+    assert "[Source](../02-other/01-mover/task.md#step-build)" in reader.read_text()
+    assert ("build", "read", f"{NEW}/attachments/out.csv") in build_graph(project).step_edges
+
+
 def test_reproduction_paths_follow_the_task_across_the_tree(project):
     move(project)
     moved = text(project / "02-other" / "01-mover" / "task.md")

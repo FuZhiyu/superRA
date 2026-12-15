@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 from urllib.parse import unquote, urlsplit
 
-from _task_io import _iter_contained_markdown, _MARKDOWN_LINK_RE
+from _task_io import _iter_contained_markdown, _MARKDOWN_LINK_RE, prose_lines
 from _task_validate import Finding
 
 
@@ -15,19 +15,9 @@ def check_step_links(plan_root: Path, graph) -> list[Finding]:
         owners.setdefault((root / step.task_path / "task.md").resolve(), set()).add(step.name)
     findings = []
     for source in _iter_contained_markdown(root, root):
-        fence = None
-        for number, line in enumerate(source.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-            marker = re.match(r"^\s{0,3}(`{3,}|~{3,})", line)
-            if marker:
-                value = marker.group(1)
-                if fence is None:
-                    fence = value
-                elif value[0] == fence[0] and len(value) >= len(fence):
-                    fence = None
-                continue
-            if fence:
-                continue
-            line = re.sub(r"(`+).*?\1", "", line)
+        lines = source.read_text(encoding="utf-8", errors="replace").splitlines()
+        for i in prose_lines(lines):
+            line = re.sub(r"(`+).*?\1", "", lines[i])
             for match in _MARKDOWN_LINK_RE.finditer(line):
                 if match.group(1).startswith("!"):
                     continue
@@ -44,6 +34,6 @@ def check_step_links(plan_root: Path, graph) -> list[Finding]:
                     findings.append(Finding(
                         task_path=source.parent.relative_to(root).as_posix(),
                         category="links", severity="error",
-                        message=f"{source.name}:{number}: step {name!r} is not declared in {destination.relative_to(root)}",
+                        message=f"{source.name}:{i + 1}: step {name!r} is not declared in {destination.relative_to(root)}",
                     ))
     return findings

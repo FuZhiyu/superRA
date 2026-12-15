@@ -752,9 +752,9 @@ def _origin_text(origin) -> str:
 
 def source_signature(root, cache=None):
     """Graph declarations only: human prose and active status rollups are independent."""
-    from _task_io import VALID_STATUSES, iter_task_markdown_files, parse_body_sections, parse_task
+    from _task_io import VALID_STATUSES, iter_task_markdown_files, parse_task
     from _config import config_paths
-    from _repro import extract_repro_block, load_project_config, parse_yaml_subset
+    from _repro import load_project_config, reproduction_sources
     cache = {} if cache is None else cache
     hashes = cache.setdefault('_hashes', HashCache())
     result = {}
@@ -778,14 +778,12 @@ def source_signature(root, cache=None):
                 declaration = (settings, errors, list(rules) if isinstance(rules, dict) else [])
             else:
                 task = parse_task(path, root)
-                section = parse_body_sections(task.body).get('Reproduction')
                 declaration = {
                     'title_valid': bool(task.title),
                     'status': ('archived' if task.status == 'archived' else
                                'active' if task.status in VALID_STATUSES else task.status),
                     'depends_on': sorted(map(str, task.depends_on)),
-                    'reproduction': (parse_yaml_subset(extract_repro_block(section))
-                                     if section is not None else None),
+                    'reproduction': [source.document() for source in reproduction_sources(task.body)],
                 }
         except (OSError, ValueError) as exc:
             declaration = {'error': str(exc), 'digest': digest}

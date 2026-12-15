@@ -571,9 +571,9 @@ def _clear_repro_markers(project_root: Path, resolved_paths: set[str]) -> None:
 
 
 def _clear_reproduction_markers_for_task(plan_root: Path, task_path: str) -> None:
-    """Clear reminder markers for files this task's `## Reproduction` section names.
+    """Clear reminder markers for files this task's steps name.
 
-    Runs only when the just-edited task currently declares the section, so an
+    Runs only when the just-edited task declares steps, so an
     ordinary task.md edit costs nothing extra. It builds the graph the same way
     as `_reproduction_reminder` (`_hook_graph`), so clearing looks up the
     identical resolved path a reminder marked.
@@ -586,7 +586,7 @@ def _clear_reproduction_markers_for_task(plan_root: Path, task_path: str) -> Non
         import _task_io as task_io
         import _repro
         task = task_io.parse_task(task_dir / "task.md", plan_root)
-        if _repro.REPRO_SECTION not in task_io.parse_body_sections(task.body):
+        if not _repro.reproduction_sources(task.body):
             return
         graph = _hook_graph(plan_root)
     except Exception:

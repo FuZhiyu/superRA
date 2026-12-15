@@ -3020,8 +3020,9 @@ class TestTaskHook:
         assert "Scripts/build.jl" in context
         assert "build-panel" in context
 
-    def test_reproduction_reminder_fires_again_after_section_edit(self, tmp_path):
-        """Editing the owning `## Reproduction` section clears the file's marker."""
+    @pytest.mark.parametrize("details", [False, True])
+    def test_reproduction_reminder_fires_again_after_section_edit(self, tmp_path, details):
+        """Editing the owning task clears the file's marker."""
         plan_root = tmp_path / "superRA"
         plan_root.mkdir()
         task_dir = plan_root / "01-pipeline"
@@ -3033,6 +3034,10 @@ class TestTaskHook:
             "      - Scripts/build.jl\n"
         )
         self._write_repro_task(task_dir, block)
+        task_path = task_dir / "task.md"
+        if details:
+            header = task_path.read_text().partition("## Reproduction")[0]
+            task_path.write_text(header + "## Details\n\n```repro\nname: build-panel\ncmd: echo build\ndeps: [Scripts/build.jl]\n```\n")
         dep = tmp_path / "Scripts" / "build.jl"
         dep.parent.mkdir(parents=True)
         dep.write_text("# build\n", encoding="utf-8")
@@ -3048,9 +3053,8 @@ class TestTaskHook:
         second = self._run_hook_result(dep_payload, cwd=tmp_path)
         assert second.stdout == ""  # suppressed for the rest of the session
 
-        # Re-saving the task's Reproduction section clears the marker even
-        # when the section's content is unchanged — the edit itself triggers.
-        self._write_repro_task(task_dir, block, title="Pipeline (touched)")
+        # Re-saving the task clears the marker even when the steps are unchanged.
+        task_path.write_text(task_path.read_text().replace("Pipeline", "Pipeline (touched)"))
         task_payload = {
             "session_id": "s1",
             "tool_name": "Edit",

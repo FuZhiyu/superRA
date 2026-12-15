@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from _comments import LegacyCommentFormatError, anchored_block, load_comments
-from _repro import REPRO_SECTION, build_graph
+from _repro import build_graph, reproduction_sources
 from _task_snapshot import CURRENT, format_input, input_footer, input_producers, step_states, task_inputs
 from _task_io import (
     Task,
@@ -120,19 +120,15 @@ def _reproduction_view(
 ) -> dict | None:
     """Return the task's owned-step states and derived task edges, or ``None``.
 
-    ``None`` means the task carries no ``## Reproduction`` section: such a task
-    owns no steps and cannot appear in any task-level edge (an edge needs a
-    producing and a consuming step), so there is nothing to compute and the
-    graph is never built — this is what keeps a read cheap on a tree with no
-    Reproduction sections at all.
+    Skip graph construction for a task with no declarations.
     """
-    if REPRO_SECTION not in parse_body_sections(target_task.body):
+    if not reproduction_sources(target_task.body):
         return None
 
     tree = root if root is not None else walk_plan(plan_root)
     graph = graph or build_graph(plan_root, project_root=plan_root.resolve().parent, root=tree)
 
-    steps = sorted(graph.steps_for(target_task.path), key=lambda s: s.name)
+    steps = graph.steps_for(target_task.path)
     if states is None:
         states, unavailable = step_states(graph, plan_root, {s.name for s in steps})
 
@@ -530,7 +526,7 @@ def main(argv: list[str] | None = None) -> None:
     deps = graph.dependencies
     path = target_task.path
     dep_pairs = [(p, deps.tasks[p]) for p in deps.prerequisites(path)]
-    own = {s.name for s in graph.steps_for(path)} if REPRO_SECTION in parse_body_sections(target_task.body) else set()
+    own = {s.name for s in graph.steps_for(path)}
     states, unavailable = step_states(graph, plan_root, own | input_producers(graph, [path]))
     repro = _reproduction_view(plan_root, target_task, root, graph=graph, states=states, unavailable=unavailable)
     readiness = {"ready": deps.ready(path), "blockers": deps.blockers(path),

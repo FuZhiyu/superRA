@@ -55,7 +55,7 @@ import _data_preview
 import _config
 import dashboard_remote
 import _repro_state
-from _repro import CONFIG_FILENAME, REPRO_SECTION, build_graph, graph_to_dict
+from _repro import CONFIG_FILENAME, build_graph, details_sources, graph_to_dict, reproduction_sources
 from _repro_layout import LOCAL_DIRNAME, REPRO_DIRNAME, root_leftovers, state_dir as _repro_state_dir
 from _repro_state import (
     SF_DATALESS,
@@ -70,7 +70,8 @@ from _repro_acceptance import lock_holder
 from _task_io import (
     TASK_ROOT_DIRNAME,
     Task,
-    parse_body_sections,
+    _SECTION_ALIASES,
+    body_sections,
     _walk_children,
     collect_all_tasks,
     has_symlink_task_component,
@@ -481,16 +482,15 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
 
     if not structural:
         for task_path in changed_paths:
-            # Whether this edit can move the reproduction graph, decided before
-            # and after the reparse so both adding and removing a section
-            # counts. An edit to a task with no section on either side leaves
-            # the graph alone, and the view is not asked to refetch.
+            # Snapshot declarations before the reparse, including the last
+            # fence a deletion may remove. Prose edits need no graph refetch.
             previous = _find_task(state, task_path)
-            before = _declares_reproduction(previous)
+            before = reproduction_sources(previous.body) if previous else []
             dependency_before = (previous.title, previous.status, tuple(previous.depends_on), previous.parse_error) if previous else None
             updated, children_changed = rebuild_state_task(state, task_path)
             dependency_after = (updated.title, updated.status, tuple(updated.depends_on), updated.parse_error) if updated else None
-            if before or _declares_reproduction(updated) or dependency_before != dependency_after:
+            after = reproduction_sources(updated.body) if updated else []
+            if before != after or dependency_before != dependency_after:
                 repro_graph_changed = True
             if children_changed:
                 structural = True
@@ -919,6 +919,17 @@ async def _idle_monitor(timeout: float = IDLE_TIMEOUT, poll: float = 1.0) -> Non
 _jinja_env = None
 
 
+def _reader_sections(body):
+    """Preserve headings while indexing repro fences across repeated Details sections."""
+    index = 0
+    for heading, content in body_sections(body):
+        if _SECTION_ALIASES.get(heading, heading) == "Details":
+            yield heading, content, index
+            index += len(details_sources(content))
+        else:
+            yield heading, content, None
+
+
 def _get_jinja_env():
     """Lazy-init and return the Jinja2 environment."""
     global _jinja_env
@@ -948,6 +959,7 @@ def _get_jinja_env():
 
     env.filters["vscode_link"] = vscode_link
     env.filters["file_url"] = file_url
+    env.globals["body_sections"] = _reader_sections
     env.globals["attachment_directory"] = artifacts.attachment_directory
     env.globals["html_frame"] = {
         "sandbox": artifacts.HTML_FRAME_SANDBOX,
@@ -1532,13 +1544,6 @@ def _note_build_state(wt_id: str, running: bool) -> None:
     _repro_build_running[wt_id] = running
 
 
-def _declares_reproduction(task: Task | None) -> bool:
-    """True when *task*'s body carries a ``## Reproduction`` section."""
-    if task is None or not task.body:
-        return False
-    return REPRO_SECTION in parse_body_sections(task.body)
-
-
 def _repro_tree_signature(state: WorktreeState) -> tuple:
     """Fingerprint of every file `build_graph` reads out of the tree."""
     def _mtime(path: Path) -> int:
@@ -1712,7 +1717,7 @@ async def _json_response(request: Request, payload: dict | list) -> Response:
 
 @app.get("/api/repro/graph")
 async def repro_graph(request: Request):
-    """The reproduction graph the tree's `## Reproduction` sections declare."""
+    """The reproduction graph declared by the task tree."""
     state = await resolve_worktree(request)
     if state.root_task is None:
         raise HTTPException(status_code=500, detail="Task tree not initialized")
