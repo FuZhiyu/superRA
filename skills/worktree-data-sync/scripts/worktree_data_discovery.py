@@ -4,12 +4,13 @@
 from __future__ import annotations
 
 import fnmatch
+import stat
 import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "task-tree" / "scripts"))
-from _online_only import is_online_only, path_online_only
+from _online_only import is_online_only
 
 # Well-known non-data names. A discovered gitignored entry whose basename
 # matches one of these (exact name or glob) is excluded from managed
@@ -159,56 +160,12 @@ def get_gitignored_paths(repo_root: Path) -> list[tuple[Path, bool]]:
     return paths
 
 
-def is_within_repo(target: Path, repo_root: Path) -> bool:
-    """Return True when target resolves under repo_root."""
-    try:
-        target.resolve().relative_to(repo_root.resolve())
-        return True
-    except ValueError:
-        return False
-
-
 def _is_under(base: str, maybe_child: str) -> bool:
     return maybe_child == base or maybe_child.startswith(base + "/")
 
 
 def _is_symlink_only(path: str, shared_roots: set[str]) -> bool:
     return any(_is_under(root, path) for root in shared_roots)
-
-
-def _entry_kind_for_source(source: Path) -> str | None:
-    if source.is_dir():
-        return "directory"
-    if source.is_file():
-        return "file"
-    return None
-
-
-def promote_ignored_path_to_symlink_dir_root(repo_root: Path, rel_path: Path) -> tuple[Path, bool]:
-    """Promote ignored descendants under symlinked dirs to the symlink directory root."""
-    current = rel_path
-    seen: set[Path] = set()
-
-    while True:
-        if current in seen:
-            break
-        seen.add(current)
-
-        item = repo_root / current
-        if item.is_symlink():
-            try:
-                resolved = item.resolve()
-            except (OSError, RuntimeError):
-                break
-            if resolved.exists() and resolved.is_dir():
-                return current, True
-
-        parent = current.parent
-        if parent == current or str(parent) in ("", "."):
-            break
-        current = parent
-
-    return rel_path, False
 
 
 def _tracked_symlink_paths(repo_root: Path) -> list[str]:
@@ -236,18 +193,64 @@ def _contains(ancestor: Path, target: Path) -> bool:
         return False
 
 
-def online_parent(path: Path, checked: set[Path]) -> Path | None:
-    """Check explicit paths from the outside in, sharing local ancestors across a pass."""
+def _parent_obstacle(path: Path, checked: set[Path]):
+    """Inspect ancestors outside-in, never stat through an unchecked link."""
     pending = []
     for parent in path.parents:
         if parent in checked:
             break
         pending.append(parent)
     for parent in reversed(pending):
-        if path_online_only(parent):
-            return parent
+        try:
+            info = parent.lstat()
+        except FileNotFoundError:
+            break
+        if stat.S_ISLNK(info.st_mode):
+            return parent, "linked"
+        if is_online_only(parent, info):
+            return parent, "online-only"
         checked.add(parent)
     return None
+
+
+def parent_problem(path: Path, checked: set[Path]) -> str | None:
+    """A managed root may be a link, but writes must never cross one."""
+    try:
+        obstacle = _parent_obstacle(path, checked)
+    except OSError as error:
+        return str(error)
+    if obstacle:
+        parent, kind = obstacle
+        return f"{kind} parent folder {parent}"
+    return None
+
+
+def _managed_source(path: Path, checked: set[Path], *, promote=False):
+    """Expand links one hop at a time, checking the entire target prefix before each lookup."""
+    root = path
+    seen = set()
+    while path not in seen and len(seen) < 40:
+        seen.add(path)
+        obstacle = _parent_obstacle(path, checked)
+        if obstacle:
+            link, kind = obstacle
+            if kind != "linked":
+                return root, path, "blocked", f"{kind} parent folder {link}"
+            if promote and link in root.parents:
+                root = path = link  # An ignored child of a linked folder manages the whole folder.
+        else:
+            info = path.lstat()
+            if not stat.S_ISLNK(info.st_mode):
+                if stat.S_ISDIR(info.st_mode):
+                    kind = "directory"
+                elif stat.S_ISREG(info.st_mode):
+                    kind = "file"
+                else:
+                    return None
+                return root, path.resolve(), kind, None
+            link = path
+        path = link.parent / link.readlink() / path.relative_to(link)
+    return root, path, "blocked", f"link cycle or too many links at {root}"
 
 
 def discover_managed_entries(source_worktree: Path, dest_worktree: Path | None = None) -> list[dict]:
@@ -259,6 +262,7 @@ def discover_managed_entries(source_worktree: Path, dest_worktree: Path | None =
     gitignored directory of the source (e.g., `/repo/.worktrees/foo`
     seeded from `/repo` where `.worktrees/` is gitignored).
     """
+    source_worktree = source_worktree.resolve()
     shared_roots = parse_data_sync_annotations(source_worktree)
     by_path: dict[str, dict] = {}
     priority: dict[str, int] = {}
@@ -266,34 +270,34 @@ def discover_managed_entries(source_worktree: Path, dest_worktree: Path | None =
 
     checked = set()
 
-    def blocked(rel_path: str) -> bool:
-        source = source_worktree / rel_path
-        if online_parent(source, checked) is None:
-            return False
-        by_path[rel_path] = {
-            "path": rel_path, "source": str(source), "entry_kind": "blocked",
-            "symlink_only": _is_symlink_only(rel_path, shared_roots),
-        }
-        return True
-
-    def add_entry(path: str, source: Path, origin_priority: int) -> None:
-        if not path:
+    def add_entry(rel_path: str, origin_priority: int, *, promote=False):
+        if not rel_path or Path(rel_path).is_absolute() or ".." in Path(rel_path).parts:
             return
-        kind = _entry_kind_for_source(source)
-        if kind is None:
+        try:
+            result = _managed_source(source_worktree / rel_path, checked, promote=promote)
+        except (FileNotFoundError, NotADirectoryError):
             return
+        except OSError as error:
+            result = source_worktree / rel_path, source_worktree / rel_path, "blocked", str(error)
+        if result is None:
+            return
+        root, source, kind, reason = result
+        path = str(root.relative_to(source_worktree))
+        if origin_priority == 20 and not reason and (_contains(source_worktree, source) or not root.is_symlink()):
+            return  # Git checks out tracked internal links itself.
         if dest_resolved is not None and _contains(source, dest_resolved):
             return
-        if path in priority and priority[path] > origin_priority:
+        if priority.get(path, 0) > origin_priority:
             return
-
         by_path[path] = {
             "path": path,
             "source": str(source),
             "entry_kind": kind,
             "symlink_only": _is_symlink_only(path, shared_roots),
+            **({"blocked_reason": reason} if reason else {}),
         }
         priority[path] = origin_priority
+        return path if kind == "directory" else None
 
     ignored_candidates = sorted(
         get_gitignored_paths(source_worktree),
@@ -303,78 +307,25 @@ def discover_managed_entries(source_worktree: Path, dest_worktree: Path | None =
     tracked_symlinks = set(_tracked_symlink_paths(source_worktree))
 
     for rel_path, is_dir_hint in ignored_candidates:
-        if any(_is_under(root, str(rel_path)) for root in ignored_dir_roots):
-            continue
-        if blocked(str(rel_path)):
-            continue
-        promoted_path, promoted_dir_hint = promote_ignored_path_to_symlink_dir_root(source_worktree, rel_path)
-        rel_str = str(promoted_path)
-        is_dir_hint = is_dir_hint or promoted_dir_hint
+        rel_str = str(rel_path)
         if any(_is_under(root, rel_str) for root in ignored_dir_roots):
             continue
-
-        if rel_str not in shared_roots and is_denylisted(Path(rel_str).name):
+        if rel_str not in shared_roots and is_denylisted(rel_path.name):
             if is_dir_hint:
                 ignored_dir_roots.append(rel_str)
             continue
-
-        src_item = source_worktree / promoted_path
-        if not (src_item.exists() or src_item.is_symlink()):
-            continue
-
-        try:
-            resolved = src_item.resolve()
-        except (OSError, RuntimeError):
-            continue
-
-        if not resolved.exists():
-            continue
-
-        add_entry(rel_str, resolved, origin_priority=30)
-        if is_dir_hint:
-            ignored_dir_roots.append(rel_str)
+        folder = add_entry(rel_str, 30, promote=True)
+        if folder:
+            ignored_dir_roots.append(folder)
 
     for rel_path in tracked_symlinks:
-        if blocked(rel_path):
-            continue
-        src_item = source_worktree / rel_path
-        if not src_item.is_symlink():
-            continue
-
-        try:
-            resolved = src_item.resolve()
-        except (OSError, RuntimeError):
-            continue
-
-        if not resolved.exists() or is_within_repo(resolved, source_worktree):
-            continue
-
-        add_entry(rel_path, resolved, origin_priority=20)
+        add_entry(rel_path, 20)
 
     for item in source_worktree.iterdir():
-        if item.name == ".git" or not item.is_symlink() or item.name in tracked_symlinks:
-            continue
-        try:
-            resolved = item.resolve()
-        except (OSError, RuntimeError):
-            continue
-        if resolved.exists():
-            add_entry(item.name, resolved, origin_priority=10)
+        if item.name != ".git" and item.is_symlink() and item.name not in tracked_symlinks:
+            add_entry(item.name, 10)
 
     for root in sorted(shared_roots):
-        if blocked(root):
-            continue
-        src_item = source_worktree / root
-        if not (src_item.exists() or src_item.is_symlink()):
-            continue
-        try:
-            resolved = src_item.resolve()
-        except (OSError, RuntimeError):
-            continue
-        if not resolved.exists():
-            continue
-        add_entry(root, resolved, origin_priority=40)
-        if root in by_path:
-            by_path[root]["symlink_only"] = True
+        add_entry(root, 40)
 
     return [by_path[path] for path in sorted(by_path)]
