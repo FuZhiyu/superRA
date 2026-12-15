@@ -7422,6 +7422,13 @@ function switchWorktree(token) {
    re-render the panels for *path* (or its nearest surviving ancestor). Used by
    the selector and by back/forward across a ?wt= boundary. */
 async function applyWorktree(wtId, path, artifactPath) {
+  /* Finish an existing inline edit against its owner before changing routes.
+     Old controls and in-flight reader responses must not reach the next tree. */
+  _dismissActiveEdit();
+  _commentEditPaths = {};
+  loadActiveNode._token = (loadActiveNode._token || 0) + 1;
+  ++_artifactPreviewToken;
+  document.getElementById('active-node').replaceChildren();
   _reproWorktrees[ACTIVE_WT]={projectMap:_projectMap,file:_reproFile,fileOverview:_fileOverview,nav:JSON.parse(JSON.stringify(_reproNav)),viewport:Object.assign({},_reproViewport),entered:_reproEntered,view:currentView,inspectorClosed:_reproInspectorClosed,notice:_reproNotice,filters:JSON.parse(JSON.stringify(_workspaceFilters))};
   ACTIVE_WT = wtId || '';
   var remembered=_reproWorktrees[ACTIVE_WT];
@@ -7448,6 +7455,7 @@ async function applyWorktree(wtId, path, artifactPath) {
     history.replaceState({ path: target, wt: ACTIVE_WT }, '', location.pathname + location.search + '#/' + target);
   }
   setActive(target, target === (path || '') ? (artifactPath || '') : '');
+  scheduleTreeCommentBadgeRefresh();
   showView(remembered?remembered.view:'workspace');
   history.replaceState({wt:ACTIVE_WT,fileOverview:_fileOverview},'',reproHash());
   applyWorkspaceFilters(false);
@@ -7625,12 +7633,12 @@ function commentTaskNode(taskPath) {
 }
 
 function loadComments(taskPath) {
+  var taskNode = commentTaskNode(taskPath);
+  if (!taskNode || taskNode._wt !== ACTIVE_WT) return;
   fetch(wtUrl('/api/task/' + taskPath + '/comments'))
     .then(function(resp) { return resp.ok ? resp.json() : []; })
     .then(function(comments) {
-      /* Find the task node holding this task's commentable blocks (the card). */
-      var taskNode = commentTaskNode(taskPath);
-      if (!taskNode) return;
+      if (!taskNode.isConnected || taskNode._wt !== ACTIVE_WT) return;
 
       /* Remove existing comment threads in this task */
       taskNode.querySelectorAll('.comment-thread').forEach(function(t) { t.remove(); });
@@ -7785,9 +7793,11 @@ function scheduleTreeCommentBadgeRefresh() {
 }
 
 function updateTreeCommentBadges() {
+  var wt = ACTIVE_WT;
   fetch(wtUrl('/api/comments/summary'))
     .then(function(resp) { return resp.ok ? resp.json() : {}; })
     .then(function(summary) {
+      if (wt !== ACTIVE_WT) return;
       /* Build a map: target task-row element -> aggregated count */
       var targetCounts = new Map();
 
@@ -7874,7 +7884,7 @@ function _dismissActiveEdit() {
   /* Fire-and-forget API save if content changed */
   if (changed) {
     _commentEditPaths[prev.taskPath] = Date.now();
-    fetch(wtUrl('/api/task/' + prev.taskPath + '/comment/' + prev.commentId), {
+    fetch(prev.url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ body: newBody })
@@ -7885,6 +7895,7 @@ function _dismissActiveEdit() {
 function startEditComment(item, bodyEl, comment, taskPath) {
   /* Single-edit mode: close any already-open editor first */
   _dismissActiveEdit();
+  var url = wtUrl('/api/task/' + taskPath + '/comment/' + comment.id);
 
   /* Replace body text with an editable textarea + Save/Cancel */
   var originalText = comment.body;
@@ -7911,13 +7922,13 @@ function startEditComment(item, bodyEl, comment, taskPath) {
     var newBody = ta.value.trim();
     if (!newBody || newBody === originalText) { cancelEdit(); return; }
     _commentEditPaths[taskPath] = Date.now();
-    fetch(wtUrl('/api/task/' + taskPath + '/comment/' + comment.id), {
+    fetch(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ body: newBody })
     }).then(function(resp) {
       reportCommentRefusal(resp);
-      if (resp.ok) loadComments(taskPath);
+      if (resp.ok && item.isConnected) loadComments(taskPath);
     });
   }
 
@@ -7955,7 +7966,7 @@ function startEditComment(item, bodyEl, comment, taskPath) {
   _activeCommentEdit = {
     textarea: ta, controls: controls,
     bodyEl: bodyEl, actionsDiv: actionsDiv, originalText: originalText,
-    taskPath: taskPath, commentId: comment.id
+    taskPath: taskPath, url: url
   };
 }
 

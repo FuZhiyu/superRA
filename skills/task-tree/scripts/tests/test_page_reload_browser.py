@@ -3,6 +3,7 @@
 uv run --script tests/run_tests.py \
   skills/task-tree/scripts/tests/test_page_reload_browser.py
 """
+import shutil
 import socket
 import sys
 import threading
@@ -208,6 +209,30 @@ def test_refresh_keeps_a_draft_below_a_collapsed_lazy_branch(browser, served):
     draft.press('Escape')
     _write_task_md(root / 'a/b/c/d/task.md', 'Edited', 'not-started', objective='Still live')
     page.wait_for_selector('#active-node p:text("Still live")')
+    page.close()
+
+
+def test_comment_autosave_stays_in_its_original_worktree(browser, served):
+    server, root = served
+    other = root.parent.parent / 'other/superRA'
+    shutil.copytree(root, other)
+    for tree, body in [(root, 'Source'), (other, 'Destination')]:
+        dashboard.add_comment(task_dir=tree / 'a', section='Objective', block_index=0,
+                              text_preview='a', body=body, author='Reviewer')
+    dashboard._worktree_cache['other'] = dashboard._build_worktree_state('other', other)
+    page, _ = open_page(browser, server.url)
+    page.evaluate("setActive('a')")
+    page.wait_for_selector('.comment-body:text("Source")')
+    page.get_by_text('Edit', exact=True).click()
+    page.locator('.comment-edit-textarea').fill('Edited source')
+    with page.expect_response(lambda r: r.request.method == 'PATCH') as saved:
+        page.evaluate("switchWorktree('other')")
+    assert saved.value.ok
+    page.wait_for_selector('.comment-body:text("Destination")')
+    page.get_by_text('Edit', exact=True).click()
+    assert page.locator('.comment-edit-textarea').input_value() == 'Destination'
+    assert dashboard.load_comments(root / 'a')[0].body == 'Edited source'
+    assert dashboard.load_comments(other / 'a')[0].body == 'Destination'
     page.close()
 
 
