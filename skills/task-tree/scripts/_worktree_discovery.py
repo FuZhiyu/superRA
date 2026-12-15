@@ -94,23 +94,23 @@ def _parse_plan_title(task_md_path: Path) -> str | None:
     return title_match.group(1).strip()
 
 
-def _get_last_activity(ref: str) -> float | None:
-    """Return the Unix timestamp of the last commit on *ref*, or None."""
+def _get_last_activity(blocks: list[dict[str, str]]) -> dict[str, float]:
+    """Commit timestamps for all distinct checked-out heads, including detached ones."""
+    heads = {block["HEAD"] for block in blocks if block.get("HEAD")}
+    if not heads:
+        return {}
     try:
         result = subprocess.run(
-            ["git", "log", "-1", "--format=%ct", ref],
+            ["git", "log", "--no-walk=unsorted", "--ignore-missing", "--format=%H %ct", *sorted(heads), "--"],
             capture_output=True,
             text=True,
             timeout=5,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired):
-        return None
-    if result.returncode != 0 or not result.stdout.strip():
-        return None
-    try:
-        return float(result.stdout.strip())
-    except ValueError:
-        return None
+        return {}
+    if result.returncode != 0:
+        return {}
+    return {sha: float(stamp) for sha, stamp in re.findall(r"^([0-9a-f]+) (\d+)$", result.stdout, re.M)}
 
 
 def _is_agent_worktree(path: str, branch: str | None) -> bool:
@@ -202,6 +202,7 @@ def discover_worktrees(plan_dirname: str = TASK_ROOT_DIRNAME) -> list[WorktreeIn
 
     current_path = _get_current_worktree_path()
     blocks = _parse_porcelain(result.stdout)
+    activity = _get_last_activity(blocks)
     worktrees: list[WorktreeInfo] = []
 
     for block in blocks:
@@ -229,10 +230,6 @@ def discover_worktrees(plan_dirname: str = TASK_ROOT_DIRNAME) -> list[WorktreeIn
                 plan_root = str(task_root.resolve())
                 plan_title = _parse_plan_title(task_root / "task.md")
 
-        # Activity timestamp
-        ref = branch if branch is not None else head_sha
-        last_activity = _get_last_activity(ref) if ref else None
-
         worktrees.append(
             WorktreeInfo(
                 path=resolved_path,
@@ -244,7 +241,7 @@ def discover_worktrees(plan_dirname: str = TASK_ROOT_DIRNAME) -> list[WorktreeIn
                 is_locked=is_locked,
                 is_prunable=is_prunable,
                 is_agent=_is_agent_worktree(resolved_path, branch),
-                last_activity=last_activity,
+                last_activity=activity.get(block.get("HEAD", "")),
             )
         )
 

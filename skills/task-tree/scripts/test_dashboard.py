@@ -1178,6 +1178,20 @@ class TestPerWorktreeResolution:
 
 
 class TestDataLayer:
+    def test_concurrent_worktree_switch_walks_once(self, plan_root, monkeypatch):
+        monkeypatch.setattr(plan_dashboard, "_worktree_cache", {})
+        monkeypatch.setattr(plan_dashboard, "_worktree_locks", {})
+        monkeypatch.setattr(plan_dashboard, "_discovered_worktree_map", lambda: {"other": plan_root})
+        request = plan_dashboard.Request({"type": "http", "query_string": b"wt=other"})
+
+        async def switch():
+            return await asyncio.gather(*(plan_dashboard.resolve_worktree(request) for _ in range(3)))
+
+        with patch.object(plan_dashboard, "_build_worktree_state", wraps=plan_dashboard._build_worktree_state) as walk:
+            first, second, third = asyncio.run(switch())
+            assert first is second is third
+            assert walk.call_count == 1
+
     def test_rebuild_tree_populates_index(self, plan_root):
         plan_dashboard.PLAN_ROOT = plan_root
         plan_dashboard.rebuild_tree()
@@ -1213,9 +1227,9 @@ class TestDataLayer:
         original = _launch_state(plan_dashboard).task_index["01-first"]
         assert len(original.children) == 1
 
-        # rebuild_task should re-discover existing children
         updated, children_changed = plan_dashboard.rebuild_task("01-first")
         assert updated is not None
+        assert updated.children[0] is original.children[0]
         assert len(updated.children) == 1
         assert updated.children[0].title == "Sub Task"
         assert children_changed is False
@@ -1629,9 +1643,9 @@ class TestWatcherLifecycle:
         self._seed(tmp_path, "wt-a")
         state = plan_dashboard._worktree_cache["wt-a"]
         plan_dashboard._repro_graph(state)
-        assert "wt-a" in plan_dashboard._repro_graph_cache
+        assert state.graph_cache is not None
         plan_dashboard.rebuild_worktree_state("wt-a")
-        assert "wt-a" not in plan_dashboard._repro_graph_cache
+        assert state.graph_cache is None
         self._reset()
 
     def test_watcher_start_reloads_after_unwatched_new_task(self, tmp_path):
@@ -2533,8 +2547,7 @@ class TestFrontendPolishRendered:
         async def _do():
             state = plan_dashboard._worktree_cache[plan_dashboard._launch_wt_id]
             updated = dc_replace(state.task_index[task_path], title=new_title)
-            state.task_index[task_path] = updated
-            plan_dashboard._replace_node_in_tree(state.root_task, task_path, updated)
+            plan_dashboard._replace_node_in_tree(state, updated)
             fragment = plan_dashboard._render_nav_node(updated)
             await plan_dashboard._broadcast(f"task:{task_path}", fragment, state.wt_id)
 
@@ -5183,6 +5196,22 @@ class TestClientSearch:
         assert "01-merge-guide" in by_path
         assert "left join" in by_path["01-merge-guide"]["text"].lower()
 
+    def test_page_and_search_share_index_until_edit(self, client, plan_root):
+        with patch.object(plan_dashboard, "_search_text", wraps=plan_dashboard._search_text) as flatten:
+            page = client.get("/", headers={"Accept-Encoding": "gzip"})
+            assert page.headers["content-encoding"] == "gzip"
+            before = client.get("/api/search-index", headers={"Accept-Encoding": "gzip;q=0"})
+            assert "content-encoding" not in before.headers
+            assert flatten.call_count == len(before.json())
+            _write_task_md(plan_root / "task.md", "New root", "in-progress", objective="Revised.")
+            plan_dashboard.rebuild_task("")
+            after = client.get("/api/search-index")
+            assert after.headers["content-encoding"] == "gzip"
+            assert after.json()[0]["title"] == "New root"
+            assert "Revised" in after.json()[0]["text"]
+            assert "New root" in client.get("/").text
+            assert flatten.call_count == 2 * len(before.json())
+
     def test_search_index_refreshed_on_reload(self):
         """The client re-fetches /api/search-index on a structural full-reload and
         on a worktree switch so live search stays current."""
@@ -6783,6 +6812,33 @@ def _repro_client(plan_root):
 
 
 class TestReproRoutes:
+    def test_parallel_graph_and_status_build_once(self, repro_plan, monkeypatch):
+        state = plan_dashboard._build_worktree_state("parallel", repro_plan)
+        original = plan_dashboard.build_graph
+        started = threading.Barrier(2)
+
+        def request(route):
+            started.wait(timeout=5)
+            return route(state)
+
+        def slow_build(*args, **kwargs):
+            time.sleep(0.05)
+            return original(*args, **kwargs)
+
+        async def pair():
+            return await asyncio.gather(
+                asyncio.to_thread(request, plan_dashboard._repro_graph_payload),
+                asyncio.to_thread(request, plan_dashboard._repro_status_payload),
+            )
+
+        with patch.object(plan_dashboard, "build_graph", side_effect=slow_build) as build:
+            graph, status = asyncio.run(pair())
+            assert len(graph["steps"]) == len(status["steps"]) == 3
+            assert build.call_count == 1
+            monkeypatch.setattr(plan_dashboard, "REPRO_GRAPH_TTL", 0)
+            plan_dashboard._repro_graph_payload(state)
+            assert build.call_count == 2
+
     def test_graph_route_serves_the_declared_graph(self, repro_plan):
         with _repro_client(repro_plan) as c:
             body = c.get("/api/repro/graph").json()
@@ -6862,7 +6918,6 @@ class TestReproRoutes:
         (repro_plan / "01-ingest" / "task.md").write_text(
             REPRO_INGEST.replace("sh code/fetch.sh", "[unclosed"), encoding="utf-8"
         )
-        plan_dashboard._repro_graph_cache.clear()
         with _repro_client(repro_plan) as c:
             graph = c.get("/api/repro/graph").json()
             status = c.get("/api/repro/status").json()
@@ -6908,7 +6963,6 @@ class TestReproBuildRoutes:
         monkeypatch.setattr(plan_dashboard, "DOC_MODE", False)
         monkeypatch.setattr(plan_dashboard, "_login_env", lambda root: dict(os.environ, PWD=str(root)))
         monkeypatch.delenv("SLOW", raising=False)
-        plan_dashboard._repro_graph_cache.clear()
         return repro_plan
 
     def _client(self, plan_root, base_url="http://127.0.0.1:8995"):

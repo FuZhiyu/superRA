@@ -75,6 +75,7 @@ from _task_io import (
     collect_all_tasks,
     has_symlink_task_component,
     is_opaque_task_path,
+    iter_child_task_dirs,
     parse_task,
     walk_plan,
 )
@@ -188,6 +189,14 @@ class WorktreeState:
     project_root: str
     root_task: Task | None = None
     task_index: dict[str, Task] = field(default_factory=dict)
+    search_index: list[dict[str, str]] | None = None
+    graph_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+    graph_cache: tuple[float, tuple, object] | None = None
+    revision: int = 0
+
+    def invalidate_tree(self) -> None:
+        self.revision += 1
+        self.search_index = self.graph_cache = None
 
 
 # worktree id -> WorktreeState, built lazily on first request for a worktree.
@@ -277,6 +286,7 @@ def rebuild_state_task(state: WorktreeState, task_path: str) -> tuple[Task | Non
     task_md = task_dir / "task.md"
     if not task_md.exists():
         state.task_index.pop(task_path, None)
+        state.invalidate_tree()
         return None, False
     try:
         updated = parse_task(task_md, state.plan_root)
@@ -291,34 +301,25 @@ def rebuild_state_task(state: WorktreeState, task_path: str) -> tuple[Task | Non
         if stale is None:
             return None, False
         errored = replace(stale, parse_error=str(exc) or type(exc).__name__)
-        state.task_index[task_path] = errored
-        _replace_node_in_tree(state.root_task, task_path, errored)
+        _replace_node_in_tree(state, errored)
         return errored, False
 
-    # --- Re-discover children from the filesystem ---
+    # Child edits arrive as their own events. A parent edit need only check
+    # the immediate directory names, even when it is the project root.
     existing = state.task_index.get(task_path)
-    old_child_paths: set[str] = set()
-    if existing is not None:
-        old_child_paths = {c.path for c in existing.children}
+    previous = {child.path for child in existing.children} if existing else set()
+    current = {p.relative_to(state.plan_root).as_posix() for p in iter_child_task_dirs(task_dir)}
+    children_changed = previous != current
+    if children_changed:
+        updated.children = _walk_children(task_dir, state.plan_root)
+        for gone_path in previous - current:
+            _remove_from_index(state.task_index, gone_path)
+        for child in updated.children:
+            _build_index(child, state.task_index)
+    elif existing:
+        updated.children = existing.children
 
-    # Walk current child subdirectories that contain a task.md
-    new_children = _walk_children(task_dir, state.plan_root)
-    new_child_paths = {c.path for c in new_children}
-
-    children_changed = new_child_paths != old_child_paths
-
-    updated.children = new_children
-
-    # Update the flat index: register the task itself and all discovered
-    # children; remove entries for children that no longer exist.
-    state.task_index[task_path] = updated
-    for gone_path in old_child_paths - new_child_paths:
-        _remove_from_index(state.task_index, gone_path)
-    for child in new_children:
-        _build_index(child, state.task_index)
-
-    # Patch the node inside the tree so the parent's reference stays valid
-    _replace_node_in_tree(state.root_task, task_path, updated)
+    _replace_node_in_tree(state, updated)
     return updated, children_changed
 
 
@@ -338,17 +339,18 @@ def _remove_from_index(index: dict[str, Task], task_path: str) -> None:
             _remove_from_index(index, child.path)
 
 
-def _replace_node_in_tree(node: Task | None, target_path: str, replacement: Task) -> bool:
-    """Walk the tree and swap out the node whose path matches *target_path*."""
-    if node is None:
-        return False
-    for i, child in enumerate(node.children):
-        if child.path == target_path:
-            node.children[i] = replacement
-            return True
-        if _replace_node_in_tree(child, target_path, replacement):
-            return True
-    return False
+def _replace_node_in_tree(state: WorktreeState, replacement: Task) -> None:
+    state.task_index[replacement.path] = replacement
+    if replacement.is_root:
+        state.root_task = replacement
+    else:
+        parent = state.task_index.get(replacement.path.rpartition("/")[0])
+        if parent is not None:
+            for i, child in enumerate(parent.children):
+                if child.path == replacement.path:
+                    parent.children[i] = replacement
+                    break
+    state.invalidate_tree()
 
 
 def _find_task(state: WorktreeState, path: str) -> Task | None:
@@ -426,8 +428,7 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
     """
     import watchfiles
 
-    # Paths of tasks whose parent needs re-rendering (structural changes)
-    structural_parent_paths: set[str] = set()
+    structural = False
     changed_paths: set[str] = set()
     artifact_changed_paths: set[str] = set()
     repro_lock_changed = False
@@ -468,41 +469,14 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
         except ValueError:
             continue
 
-        if change_type == watchfiles.Change.added:
+        if change_type in (watchfiles.Change.added, watchfiles.Change.deleted):
             if name == "task.md":
-                # Parent of the new task needs re-rendering
-                parent_path = str(Path(task_path).parent) if task_path else ""
-                if parent_path == ".":
-                    parent_path = ""
-                structural_parent_paths.add(parent_path)
-        elif change_type == watchfiles.Change.deleted:
-            if name == "task.md":
-                parent_path = str(Path(task_path).parent) if task_path else ""
-                if parent_path == ".":
-                    parent_path = ""
-                structural_parent_paths.add(parent_path)
+                structural = True
         else:
             changed_paths.add(task_path)
 
-    if structural_parent_paths:
-        # A task dir was added or deleted: the tree shape changed. The
-        # master-detail client rebuilds its whole sidebar and restores
-        # activePath on full-reload, so a single full-reload is both the
-        # correct and the simplest signal here — no per-parent fragment
-        # juggling, no descendant fold/highlight to preserve by hand.
-        rebuild_worktree_state(state.wt_id)
-        await _broadcast("full-reload", "{}", state.wt_id)
-        if state.root_task is not None:
-            summary_html = _render_summary(state.root_task)
-            await _broadcast("summary-updated", summary_html, state.wt_id)
-
-    # Process content-only changes (skip paths already covered by the
-    # structural full-reload above).
-    content_paths = changed_paths - structural_parent_paths
-    if content_paths:
-        any_children_changed = False
-
-        for task_path in content_paths:
+    if not structural:
+        for task_path in changed_paths:
             # Whether this edit can move the reproduction graph, decided before
             # and after the reparse so both adding and removing a section
             # counts. An edit to a task with no section on either side leaves
@@ -515,10 +489,9 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
             if before or _declares_reproduction(updated) or dependency_before != dependency_after:
                 repro_graph_changed = True
             if children_changed:
-                # A task.md edit that changes this task's own child set is
-                # structural too — let the client rebuild the sidebar.
-                any_children_changed = True
-            elif updated is not None and state.root_task is not None:
+                structural = True
+                break
+            if updated is not None and state.root_task is not None:
                 # Pure content edit: swap the body-free sidebar row. The
                 # client's active-card / children-DAG refresh keys off the
                 # event name, not this fragment, so a nav (no-body) row is
@@ -526,15 +499,15 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
                 fragment = _render_nav_node(updated)
                 await _broadcast(f"task:{task_path}", fragment, state.wt_id)
 
-        if any_children_changed:
-            rebuild_worktree_state(state.wt_id)
-            await _broadcast("full-reload", "{}", state.wt_id)
+    if structural:
+        fresh = await asyncio.to_thread(_build_worktree_state, state.wt_id, state.plan_root)
+        rebuild_worktree_state(state.wt_id, fresh)
+        await _broadcast("full-reload", "{}", state.wt_id)
 
-        if content_paths and state.root_task is not None:
-            summary_html = _render_summary(state.root_task)
-            await _broadcast("summary-updated", summary_html, state.wt_id)
+    if (structural or changed_paths) and state.root_task is not None:
+        await _broadcast("summary-updated", _render_summary(state.root_task), state.wt_id)
 
-    if repro_lock_changed or repro_graph_changed or structural_parent_paths:
+    if repro_lock_changed or repro_graph_changed or structural:
         await _broadcast("repro-updated", "{}", state.wt_id)
 
     # Companion changes never rebuild the task tree or active card. Emit one
@@ -568,12 +541,12 @@ def rebuild_worktree_state(wt_id: str, refreshed: WorktreeState | None = None) -
         return None
     if refreshed is None:
         refreshed = _build_worktree_state(wt_id, existing.plan_root)
-    # A graph built from the replaced tree must not answer the refetch.
-    _repro_graph_cache.pop(wt_id, None)
     # Refresh in place so any handler/watcher holding the same object sees it.
     existing.root_task = refreshed.root_task
     existing.task_index = refreshed.task_index
     existing.project_root = refreshed.project_root
+    existing.invalidate_tree()
+    _invalidate_repro_status(wt_id)
     return existing
 
 
@@ -721,7 +694,7 @@ async def _ensure_watcher(wt: str) -> None:
         if existing is not None and not existing.done():
             return
         state = _worktree_cache.get(wt)
-        fresh = _build_worktree_state(wt, state.plan_root) if state is not None else None
+        fresh = await asyncio.to_thread(_build_worktree_state, wt, state.plan_root) if state is not None else None
         changed = fresh is not None and _tree_snapshot(fresh) != _tree_snapshot(state)
         if changed:
             rebuild_worktree_state(wt, fresh)
@@ -1246,9 +1219,12 @@ async def _resolve_worktree(request: Request) -> WorktreeState:
     if plan_root is None:
         raise HTTPException(status_code=404, detail=f"Unknown worktree: {wt_name}")
 
-    state = await asyncio.to_thread(_build_worktree_state, wt_name, plan_root)
-    _worktree_cache[wt_name] = state
-    return state
+    # A worktree switch opens several routes at once. The watcher and every
+    # response must share the same state, including its graph lock.
+    async with _worktree_lock(wt_name):
+        if wt_name not in _worktree_cache:
+            _worktree_cache[wt_name] = await asyncio.to_thread(_build_worktree_state, wt_name, plan_root)
+        return _worktree_cache[wt_name]
 
 
 # --- Route: GET / ----------------------------------------------------------
@@ -1280,9 +1256,9 @@ async def index(request: Request):
         local_open=_is_local_viewer(request),
         remote=request.scope.get("superra.remote", False),
         repro_actions=_repro_actions_enabled(),
-        search_index=_build_search_index(state.root_task, all_tasks),
+        search_index=_live_search_index(state, all_tasks),
     )
-    return HTMLResponse(content=html)
+    return await _encoded_response(request, html, "text/html")
 
 
 # --- Route: GET /static/{name} (dashboard CSS/JS + vendored render libs) ---
@@ -1477,9 +1453,6 @@ REPRO_LOG_TAIL_BYTES = 64 * 1024
 # the environment is still re-resolved on the next repaint.
 REPRO_GRAPH_TTL = 2.0
 
-# worktree id -> (built at, tree signature, Graph)
-_repro_graph_cache: dict[str, tuple[float, tuple, object]] = {}
-
 # How long a status request waits for the computation it joined. A computation
 # that has changed files to read can run for minutes; past the budget the
 # request answers with the previous result, and the finished one is announced.
@@ -1575,37 +1548,38 @@ def _repro_tree_signature(state: WorktreeState) -> tuple:
         except OSError:
             return -1
 
+    revision = state.revision  # The watcher may replace the tree while a graph builds.
     root = state.root_task
     tasks = [root, *collect_all_tasks(root)] if root is not None else []
     return (
+        revision,
         str(state.plan_root),
         # A check step's stamp path is fixed when the graph is built, so a moved state directory rebuilds it.
         str(_repro_state_dir(Path(state.project_root), state.plan_root)),
         # Root-level records beside task-root ones are a graph finding; a merge can bring one in.
         tuple(root_leftovers(Path(state.project_root), state.plan_root)),
         *(_mtime(p) for p in _config.config_paths(state.plan_root)),
-        tuple((t.path, _mtime(t.dir_path / "task.md")) for t in tasks),
+        tuple(sorted((t.path, _mtime(t.dir_path / "task.md")) for t in tasks)),
     )
 
 
 def _repro_graph(state: WorktreeState):
     """Build the graph over the worktree's already-walked tree, or reuse a
     build made in the last `REPRO_GRAPH_TTL` seconds from the same files."""
-    signature = _repro_tree_signature(state)
-    cached = _repro_graph_cache.get(state.wt_id)
-    if (
-        cached is not None
-        and cached[1] == signature
-        and time.monotonic() - cached[0] < REPRO_GRAPH_TTL
-    ):
-        return cached[2]
-    graph = build_graph(
-        state.plan_root,
-        project_root=Path(state.project_root),
-        root=state.root_task,
-    )
-    _repro_graph_cache[state.wt_id] = (time.monotonic(), signature, graph)
-    return graph
+    # Graph and status arrive concurrently. Serialize only the build for this
+    # worktree, never status computation or requests in another worktree.
+    with state.graph_lock:
+        signature = _repro_tree_signature(state)
+        cached = state.graph_cache
+        if cached and cached[1] == signature and time.monotonic() - cached[0] < REPRO_GRAPH_TTL:
+            return cached[2]
+        graph = build_graph(
+            state.plan_root,
+            project_root=Path(state.project_root),
+            root=state.root_task,
+        )
+        state.graph_cache = (time.monotonic(), signature, graph)
+        return graph
 
 
 def _repro_graph_payload(state: WorktreeState) -> dict:
@@ -1718,20 +1692,23 @@ def _repro_status_payload(state: WorktreeState) -> dict:
     return payload
 
 
-def _repro_json_response(request: Request, payload: dict) -> Response:
-    """*payload* as JSON, gzip-compressed for a client that accepts it.
-
-    The graph and status of a large project run to several hundred kilobytes
-    of repeated paths, which compress about eightfold in a few milliseconds.
-    Both payloads are plain JSON values already, as `--json` prints them.
-    """
-    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+async def _encoded_response(request: Request, content: str, media_type: str) -> Response:
+    """Compress large dashboard payloads off-loop without buffering event streams."""
+    body = content.encode("utf-8")
     headers = {"Vary": "Accept-Encoding"}
-    accepted = {token.split(";")[0].strip() for token in request.headers.get("accept-encoding", "").lower().split(",")}
-    if "gzip" in accepted:
-        body = gzip.compress(body, compresslevel=1)
-        headers["Content-Encoding"] = "gzip"
-    return Response(body, media_type="application/json", headers=headers)
+    for value in request.headers.get("accept-encoding", "").lower().split(","):
+        coding, _, params = value.partition(";")
+        if coding.strip() == "gzip" and not re.fullmatch(r"\s*q=0(?:\.0*)?\s*", params):
+            body = await asyncio.to_thread(gzip.compress, body, compresslevel=1)
+            headers["Content-Encoding"] = "gzip"
+            break
+    return Response(body, media_type=media_type, headers=headers)
+
+
+async def _json_response(request: Request, payload: dict | list) -> Response:
+    return await _encoded_response(
+        request, json.dumps(payload, ensure_ascii=False, separators=(",", ":")), "application/json"
+    )
 
 
 @app.get("/api/repro/graph")
@@ -1740,7 +1717,7 @@ async def repro_graph(request: Request):
     state = await resolve_worktree(request)
     if state.root_task is None:
         raise HTTPException(status_code=500, detail="Task tree not initialized")
-    return _repro_json_response(request, await asyncio.to_thread(_repro_graph_payload, state))
+    return await _json_response(request, await asyncio.to_thread(_repro_graph_payload, state))
 
 
 @app.get("/api/repro/status")
@@ -1749,7 +1726,7 @@ async def repro_status(request: Request):
     state = await resolve_worktree(request)
     if state.root_task is None:
         raise HTTPException(status_code=500, detail="Task tree not initialized")
-    return _repro_json_response(request, await _repro_status_within_budget(state))
+    return await _json_response(request, await _repro_status_within_budget(state))
 
 
 # --- Route: GET /files/{path} ----------------------------------------------
@@ -2193,14 +2170,6 @@ def _write_job(paths, job: dict) -> None:
     atomic_json(_job_file(paths), job)
 
 
-def _pid_alive(pid) -> bool:
-    try:
-        os.kill(int(pid), 0)
-    except (OSError, ValueError, TypeError):
-        return False
-    return True
-
-
 def _job_alive(job: dict | None, holder: int | None) -> bool:
     """True while the page's job is the build running here: its process group holds
     the mutation lock, or it was spawned moments ago and has not taken it yet.
@@ -2455,7 +2424,7 @@ async def search_index(request: Request):
     if state.root_task is None:
         raise HTTPException(status_code=500, detail="Task tree not initialized")
     all_tasks = collect_all_tasks(state.root_task)
-    return _build_search_index(state.root_task, all_tasks)
+    return await _json_response(request, _live_search_index(state, all_tasks))
 
 
 # --- Companion-file routes -------------------------------------------------
@@ -2710,9 +2679,7 @@ async def remove_comment(path: str, comment_id: int, request: Request):
 # --- Worktree routes -------------------------------------------------------
 
 def _list_worktrees_sync() -> dict:
-    """Blocking core of ``/api/worktrees``: discovery spawns a ``git`` subprocess
-    per worktree (``worktree list``, ``rev-parse``, ``log -1``), so it runs once,
-    off-loop, and this only reads module state (no mutation)."""
+    """Discover selectors and their activity in one off-loop pass."""
     launch_dir = str(PLAN_ROOT.resolve().parent)
     all_wts = discover_worktrees()
     if not all_wts:
@@ -3209,6 +3176,12 @@ def _search_text(body: str) -> str:
     return " ".join(text.split())
 
 
+def _live_search_index(state: WorktreeState, all_tasks: list[Task]) -> list[dict[str, str]]:
+    if state.search_index is None:
+        state.search_index = _build_search_index(state.root_task, all_tasks)
+    return state.search_index
+
+
 def _build_search_index(root_task: Task, all_tasks: list[Task]) -> list[dict[str, str]]:
     """Build the client search index: one record per node (root included) with
     its tree ``path``, ``slug``, ``title``, and flattened body ``text``.
@@ -3551,6 +3524,8 @@ def _pid_alive(pid: int) -> bool:
     accurate.  In normal CLI use launch and stop are separate processes, so the
     background server is never this process's child and ``waitpid`` is a no-op.
     """
+    if type(pid) is not int or not 0 < pid <= 2_147_483_647:
+        return False
     try:
         reaped, _ = os.waitpid(pid, os.WNOHANG)
         if reaped == pid:

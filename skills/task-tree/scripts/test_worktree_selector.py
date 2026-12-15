@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -226,12 +227,15 @@ class TestGetGitCommonDir:
 # ===========================================================================
 
 
+def _git_responses(porcelain, activity=""):
+    return [MagicMock(returncode=0, stdout=output) for output in (porcelain, activity)]
+
+
 class TestDiscoverWorktrees:
-    @patch("_worktree_discovery._get_last_activity")
     @patch("_worktree_discovery._get_current_worktree_path")
     @patch("_worktree_discovery.subprocess.run")
     def test_discovers_worktrees_with_plans(
-        self, mock_run, mock_current, mock_activity, tmp_path
+        self, mock_run, mock_current, tmp_path
     ):
         # Set up two worktrees with superRA/ directories
         wt1 = tmp_path / "main"
@@ -250,9 +254,9 @@ class TestDiscoverWorktrees:
             "HEAD def456abc123def456abc123def456abc123def456\n"
             "branch refs/heads/feature\n"
         )
-        mock_run.return_value = MagicMock(returncode=0, stdout=porcelain)
+        heads = re.findall(r"HEAD (\w+)", porcelain)
+        mock_run.side_effect = _git_responses(porcelain, f"{heads[1]} 1700000001\n{heads[0]} 1700000000\n")
         mock_current.return_value = str(wt1.resolve())
-        mock_activity.return_value = 1700000000.0
 
         result = discover_worktrees()
         assert len(result) == 2
@@ -262,6 +266,9 @@ class TestDiscoverWorktrees:
         assert result[1].is_current is False
         assert result[0].branch == "main"
         assert result[1].branch == "feature"
+        assert [w.last_activity for w in result] == [1700000000, 1700000001]
+        assert mock_run.call_count == 2
+        assert set(heads).issubset(mock_run.call_args.args[0])
 
     @patch("_worktree_discovery.subprocess.run")
     def test_empty_on_non_git(self, mock_run):
@@ -272,11 +279,10 @@ class TestDiscoverWorktrees:
     def test_empty_when_git_missing(self, mock_run):
         assert discover_worktrees() == []
 
-    @patch("_worktree_discovery._get_last_activity")
     @patch("_worktree_discovery._get_current_worktree_path")
     @patch("_worktree_discovery.subprocess.run")
     def test_prunable_skips_plan_check(
-        self, mock_run, mock_current, mock_activity, tmp_path
+        self, mock_run, mock_current, tmp_path
     ):
         """Prunable worktrees skip filesystem checks; plan_root remains None."""
         wt = tmp_path / "prunable-wt"
@@ -289,20 +295,18 @@ class TestDiscoverWorktrees:
             "branch refs/heads/old\n"
             "prunable gitdir file points to non-existent location\n"
         )
-        mock_run.return_value = MagicMock(returncode=0, stdout=porcelain)
+        mock_run.side_effect = _git_responses(porcelain)
         mock_current.return_value = None
-        mock_activity.return_value = None
 
         result = discover_worktrees()
         assert len(result) == 1
         assert result[0].is_prunable is True
         assert result[0].plan_root is None
 
-    @patch("_worktree_discovery._get_last_activity")
     @patch("_worktree_discovery._get_current_worktree_path")
     @patch("_worktree_discovery.subprocess.run")
     def test_no_plan_dir_sets_plan_root_none(
-        self, mock_run, mock_current, mock_activity, tmp_path
+        self, mock_run, mock_current, tmp_path
     ):
         """Worktree without a task-root directory has plan_root=None."""
         wt = tmp_path / "no-plan"
@@ -313,20 +317,18 @@ class TestDiscoverWorktrees:
             "HEAD abc123def456abc123def456abc123def456abc123\n"
             "branch refs/heads/main\n"
         )
-        mock_run.return_value = MagicMock(returncode=0, stdout=porcelain)
+        mock_run.side_effect = _git_responses(porcelain)
         mock_current.return_value = None
-        mock_activity.return_value = 1000.0
 
         result = discover_worktrees()
         assert len(result) == 1
         assert result[0].plan_root is None
         assert result[0].plan_title is None
 
-    @patch("_worktree_discovery._get_last_activity")
     @patch("_worktree_discovery._get_current_worktree_path")
     @patch("_worktree_discovery.subprocess.run")
     def test_discovers_legacy_plan_root(
-        self, mock_run, mock_current, mock_activity, tmp_path
+        self, mock_run, mock_current, tmp_path
     ):
         """Legacy .plan/ worktrees remain visible during migration."""
         wt = tmp_path / "legacy"
@@ -338,20 +340,18 @@ class TestDiscoverWorktrees:
             "HEAD abc123def456abc123def456abc123def456abc123\n"
             "branch refs/heads/legacy\n"
         )
-        mock_run.return_value = MagicMock(returncode=0, stdout=porcelain)
+        mock_run.side_effect = _git_responses(porcelain)
         mock_current.return_value = None
-        mock_activity.return_value = 1000.0
 
         result = discover_worktrees()
         assert len(result) == 1
         assert result[0].plan_root == str((wt / ".plan").resolve())
         assert result[0].plan_title == "Legacy Plan"
 
-    @patch("_worktree_discovery._get_last_activity")
     @patch("_worktree_discovery._get_current_worktree_path")
     @patch("_worktree_discovery.subprocess.run")
     def test_broken_task_md_sets_plan_title_none(
-        self, mock_run, mock_current, mock_activity, tmp_path
+        self, mock_run, mock_current, tmp_path
     ):
         """Worktree with superRA/task.md but broken frontmatter has plan_root set, title None."""
         wt = tmp_path / "broken"
@@ -365,20 +365,18 @@ class TestDiscoverWorktrees:
             "HEAD abc123def456abc123def456abc123def456abc123\n"
             "branch refs/heads/broken\n"
         )
-        mock_run.return_value = MagicMock(returncode=0, stdout=porcelain)
+        mock_run.side_effect = _git_responses(porcelain)
         mock_current.return_value = None
-        mock_activity.return_value = 500.0
 
         result = discover_worktrees()
         assert len(result) == 1
         assert result[0].plan_root is not None
         assert result[0].plan_title is None
 
-    @patch("_worktree_discovery._get_last_activity")
     @patch("_worktree_discovery._get_current_worktree_path")
     @patch("_worktree_discovery.subprocess.run")
     def test_agent_worktree_detected_by_branch(
-        self, mock_run, mock_current, mock_activity, tmp_path
+        self, mock_run, mock_current, tmp_path
     ):
         wt = tmp_path / "agent-wt"
         wt.mkdir()
@@ -389,19 +387,17 @@ class TestDiscoverWorktrees:
             "HEAD abc123def456abc123def456abc123def456abc123\n"
             "branch refs/heads/worktree-agent-cleanup\n"
         )
-        mock_run.return_value = MagicMock(returncode=0, stdout=porcelain)
+        mock_run.side_effect = _git_responses(porcelain)
         mock_current.return_value = None
-        mock_activity.return_value = 2000.0
 
         result = discover_worktrees()
         assert len(result) == 1
         assert result[0].is_agent is True
 
-    @patch("_worktree_discovery._get_last_activity")
     @patch("_worktree_discovery._get_current_worktree_path")
     @patch("_worktree_discovery.subprocess.run")
     def test_agent_worktree_detected_by_path(
-        self, mock_run, mock_current, mock_activity, tmp_path
+        self, mock_run, mock_current, tmp_path
     ):
         wt = tmp_path / ".claude" / "worktrees" / "agent-task1"
         wt.mkdir(parents=True)
@@ -412,19 +408,17 @@ class TestDiscoverWorktrees:
             "HEAD abc123def456abc123def456abc123def456abc123\n"
             "branch refs/heads/some-branch\n"
         )
-        mock_run.return_value = MagicMock(returncode=0, stdout=porcelain)
+        mock_run.side_effect = _git_responses(porcelain)
         mock_current.return_value = None
-        mock_activity.return_value = 3000.0
 
         result = discover_worktrees()
         assert len(result) == 1
         assert result[0].is_agent is True
 
-    @patch("_worktree_discovery._get_last_activity")
     @patch("_worktree_discovery._get_current_worktree_path")
     @patch("_worktree_discovery.subprocess.run")
     def test_detached_head_branch_is_none(
-        self, mock_run, mock_current, mock_activity, tmp_path
+        self, mock_run, mock_current, tmp_path
     ):
         wt = tmp_path / "detached"
         wt.mkdir()
@@ -434,9 +428,8 @@ class TestDiscoverWorktrees:
             "HEAD abc123def456abc123def456abc123def456abc123\n"
             "detached\n"
         )
-        mock_run.return_value = MagicMock(returncode=0, stdout=porcelain)
+        mock_run.side_effect = _git_responses(porcelain)
         mock_current.return_value = None
-        mock_activity.return_value = None
 
         result = discover_worktrees()
         assert len(result) == 1
