@@ -207,7 +207,7 @@ def _run_step(build: Build, step: Step, entry) -> str:
             if out.sidecar is not None
         }
         before = current_state(graph, step, paths, build.cache, entry=None)
-        before["boundary_inputs"] = boundary_inputs(graph, build.names, paths, build.cache, consumers={step.name})
+        before["boundary_inputs"] = boundary_inputs(graph, build.names, paths, build.cache, consumers=[step])
 
         started = time.time()
         write_run_record(paths, step.name, {"outcome": "running", "forced": must_retry, "started_at": started,

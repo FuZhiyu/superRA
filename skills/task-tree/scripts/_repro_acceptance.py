@@ -197,10 +197,11 @@ def _read_legacy(paths):
     return value['steps']
 
 
-def read_ledger(paths):
-    """Every trusted acceptance; a malformed or conflicted record is set aside alone, with a warning."""
-    records = dict(_read_legacy(paths) or {})
-    for path in sorted(paths.acceptance_dir.glob('*.json')):
+def read_ledger(paths, *, only=None):
+    """Read trusted acceptances, setting malformed or conflicted records aside individually."""
+    records = {k: v for k, v in (_read_legacy(paths) or {}).items() if only is None or k in only}
+    files = paths.acceptance_dir.glob('*.json')
+    for path in sorted(p for p in files if only is None or p.stem in only):
         try:
             records[path.stem] = json.loads(path.read_text(encoding='utf-8'))
         except (OSError, ValueError):
@@ -318,7 +319,7 @@ def capture_receipt(graph, step, paths, before, cache):
                'run': dict(read_run_record(paths, step.name), outcome='success')}
     from _repro_scope import boundary_inputs
     scope = getattr(graph, '_execution_names', {s.name for s in graph.steps})
-    boundary = boundary_inputs(graph, scope, paths, cache, consumers={step.name})
+    boundary = boundary_inputs(graph, scope, paths, cache, consumers=[step])
     old_boundary = before.get('boundary_inputs', [])
     fingerprints = lambda rows: {(r['logical'], r['resolved']): r['digest'] for r in rows}
     if fingerprints(boundary) != fingerprints(old_boundary):
@@ -547,7 +548,7 @@ def preview(graph, paths, targets, reason, reviews, cache=None, progress=None):
             'products': (before['lock'] or {}).get('products', {}), 'outputs': before['outputs']}
         changes = state_differences(previous_state, state)
         from _repro_scope import boundary_inputs
-        boundary = boundary_inputs(graph, {name}, paths, cache, lock, consumers={name})
+        boundary = boundary_inputs(graph, {name}, paths, cache, lock, consumers=[step])
         previous_boundary = {item['logical']: item for item in
                              (previous_record or before).get('boundary_inputs', [])}
         for item in boundary:

@@ -395,6 +395,10 @@ def test_reviewed_chain_reads_each_record_once_per_pass(project, monkeypatch):
     result = accept(graph, project.paths, CHAIN, 'reviewed', {})
     assert all(row['record'] is None for row in result['steps'])
     assert counts == dict.fromkeys(files, 2)  # independent recheck before writing
+    counts.clear()
+    assert project.run('build', *CHAIN, '--dry-run') == 0
+    # One preflight and one recheck when the owning step starts.
+    assert all(counts[path] == 2 for path in files if path != project.paths.lock_file)
 
 
 def test_a_cached_acceptance_records_what_a_fresh_read_records(project):

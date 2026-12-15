@@ -17,12 +17,11 @@ def boundary_inputs(graph, names, paths, cache=None, lock=None, consumers=None):
     """
     from _repro_acceptance import baseline
     cache = cache if cache is not None else HashCache(paths.cache_file)
-    lock = read_lock(paths.lock_file) if lock is None else lock
     names = set(names)
     rows = {}
     baselines = {}
-    for step in graph.steps:
-        if step.name not in names or (consumers is not None and step.name not in consumers):
+    for step in (graph.steps if consumers is None else consumers):
+        if step.name not in names:
             continue
         for dep in step.deps:
             owners = (graph.outputs.matching(dep.resolved, glob=True) if dep.glob
@@ -42,6 +41,8 @@ def boundary_inputs(graph, names, paths, cache=None, lock=None, consumers=None):
                     continue
                 key = (dep.logical, dep.resolved, producer.name)
                 if key not in rows:
+                    if lock is None:
+                        lock = read_lock(paths.lock_file)
                     rows[key] = _boundary_row(dep, producer, outs, paths, cache, lock, baselines, baseline)
                 rows[key]['consumers'].append(step.name)
     return list(rows.values())

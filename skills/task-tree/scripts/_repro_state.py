@@ -1439,7 +1439,9 @@ def compute_status(
     outputs = graph.outputs.nodes
     from _repro_acceptance import read_ledger
     from _repro_scope import boundary_inputs
-    ledger = read_ledger(paths)
+    # A build rechecks one step at a time. Read its current review again without
+    # reopening every other step's record after the initial status pass.
+    ledger = read_ledger(paths) if completed_locks is None else read_ledger(paths, only=needed)
     memo: dict = {}
     report = StatusReport(
         project_root=paths.project_root, graph=graph,
@@ -1449,7 +1451,7 @@ def compute_status(
     steps = [graph.by_name[name] for name in names]
     cache.warm_paths(path for step in steps
                      for path in _compared_paths(step, lock.get(step.name), paths, outputs))
-    report.boundary_inputs = boundary_inputs(graph, needed | set(scope or ()), paths, cache, lock, consumers=needed)
+    report.boundary_inputs = boundary_inputs(graph, needed | set(scope or ()), paths, cache, lock, consumers=steps)
     by_consumer = {}
     for row in report.boundary_inputs:
         for name in row['consumers']:
