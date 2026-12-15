@@ -15,9 +15,8 @@ advisory reproduction signals, both non-blocking: a reminder, once per file
 per session, when a changed file is a registered step's dep/script (or sits in
 a declared dependency directory), an unregistered script under a task root, or
 a new script of a configured runner's language beside the registered scripts,
-naming the steps the edit stales (`_reproduction_reminder`, emitted through
-`_repro_emit`); and, once
-per transition, a reminder when a leaf reaches `implemented` with results
+naming the steps the edit stales (`_reproduction_reminder`); and, once per
+transition, a reminder when a leaf reaches `implemented` with results
 files no step produces or reads (`_implemented_coverage_reminder`).
 It does not write the dashboard; a static dashboard is produced only on
 explicit `superra dashboard export`. Always exits 0 — never blocks the agent.
@@ -49,6 +48,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -370,58 +370,78 @@ def _hook_wrote() -> None:
         _GRAPHS.clear()
 
 
-def _repro_owning_steps(graph, rel: str) -> list[str]:
-    """Names of steps whose deps (declared, script, or Julia closure) reach rel."""
-    from _repro import covers
-    names = []
-    for step in graph.steps:
-        for dep in step.deps:
-            if covers(dep.resolved, rel, glob=dep.glob):
-                names.append(step.name)
-                break
-    return names
+class _HookInputs:
+    """Group shared deps once for the watch list and changed-file lookup."""
+
+    def __init__(self, graph):
+        from _repro import glob_base
+
+        self.by_base: dict[str, dict[tuple[str, bool], set[str]]] = {}
+        for step in graph.steps:
+            for dep in step.deps:
+                path, glob = dep.resolved, dep.glob
+                base = glob_base(path) if glob else path
+                if "${" in path or (base not in self.by_base and graph.outputs.covering(base)):
+                    continue
+                group = self.by_base.setdefault(base, {})
+                group.setdefault((path, glob), set()).add(step.name)
+
+    def owners(self, rel: str) -> list[str]:
+        from _repro import covers
+
+        names = set()
+        base = rel
+        while True:
+            for (path, glob), readers in self.by_base.get(base, {}).items():
+                if covers(path, rel, glob=glob):
+                    names.update(readers)
+            if not base:
+                return sorted(names)
+            base = base.rpartition("/")[0]
 
 
-def _repro_is_out(graph, rel: str) -> bool:
-    """A step's out is rewritten by a rerun, even when another step reads it."""
-    return any(rel == out or rel.startswith(out + "/") for out in graph.producers)
+def _hook_inputs(plan_root: Path, graph) -> _HookInputs:
+    return _shared_graph(plan_root, "inputs", lambda: _HookInputs(graph))
 
 
 # More reminders than this in one call (a checkout, a merge) collapse to one line.
 REPRO_REMINDER_CAP = 5
 
 
-def _repro_status_targets(graph, owners: list[str]) -> str:
-    """`superra repro status` targets for *owners* — the command needs at least
-    one, and `.` selects every registered step when no step owns the file."""
-    by_name = {step.name: step for step in graph.steps}
-    targets = sorted(
-        f"{by_name[name].task_path}#{name}" for name in owners if name in by_name
-    )
-    return " ".join(targets) if targets else "."
+def _repro_message(graph, project_root: Path, rel: str, owners: list[str]) -> str:
+    """Only read histories for the steps shown, even for one widely shared input."""
+    from _task_validate import OUTPUT_CAP
 
+    owner_text = ", ".join(owners[:OUTPUT_CAP]) or "none"
+    targets = "."
+    truncated = len(owners) > OUTPUT_CAP
+    if truncated:
+        owner_text += f" and {len(owners) - OUTPUT_CAP} more"
+    elif owners:
+        targets = " ".join(sorted(
+            f"{shlex.quote(graph.by_name[name].task_path or '.')}#{name}" for name in owners
+        ))
 
-def _repro_message(rel: str, owners: list[str], fan_out: str = "", targets: str = ".") -> str:
-    owner_text = ", ".join(sorted(owners)) if owners else "none"
-    stales = f"Stales {fan_out}. " if fan_out else ""
+    stales = ""
+    if owners:
+        try:
+            import _repro_signals
+            names = _repro_signals.downstream_steps(graph, owners)
+            shown = names[:OUTPUT_CAP]
+            durations = _repro_signals.step_durations(project_root, shown)
+            stales = "Stales " + _repro_signals.format_fan_out(shown, durations)
+            if len(names) > len(shown):
+                stales += f" and {len(names) - len(shown)} more"
+                truncated = True
+            stales += ". "
+        except Exception:
+            stales = ""
+    if truncated:
+        stales += f"Full impact: `superra repro impact --json -- {shlex.quote(rel)}`. "
     return (
         f"Reproduction: {rel} changed (owning step(s): {owner_text}). {stales}Update the "
         f"step's deps/outs or register a new step, then run `superra repro status {targets}`."
     )
-
-
-def _repro_fan_out(graph, project_root: Path, owners: list[str]) -> str:
-    """The steps this edit stales and what rerunning them last cost."""
-    if not owners:
-        return ""
-    try:
-        import _repro_signals
-        names = _repro_signals.downstream_steps(graph, owners)
-        return _repro_signals.format_fan_out(
-            names, _repro_signals.step_durations(project_root, names)
-        )
-    except Exception:
-        return ""
 
 
 def _repro_soft_message(rel: str) -> str:
@@ -429,47 +449,6 @@ def _repro_soft_message(rel: str) -> str:
         f"Reproduction: new script {rel}. If it produces retained results it may "
         "need a step (`superRA:reproducibility` has the call); many scripts never do."
     )
-
-
-def _repro_emit(
-    data: dict,
-    graph,
-    project_root: Path,
-    rel_paths: list[str],
-    soft: frozenset[str] = frozenset(),
-) -> list[str]:
-    """Message each changed path once per session, with its staleness fan-out.
-
-    Takes project-relative paths from whichever detector found them, so every
-    detector draws the identical reminder under one marker per file per
-    session. Paths in *soft* are new scripts no step owns: they draw the
-    lighter reminder.
-    """
-    feedback: list[str] = []
-    session_key: str | None = None
-    for rel in rel_paths:
-        if session_key is None:
-            session_key = _repro_session_key(data)
-        marker = _repro_marker_path(project_root, session_key, rel)
-        if marker.exists():
-            continue
-        owners = _repro_owning_steps(graph, rel)
-        if rel in soft:
-            feedback.append(_repro_soft_message(rel))
-        else:
-            feedback.append(
-                _repro_message(
-                    rel,
-                    owners,
-                    _repro_fan_out(graph, project_root, owners),
-                    _repro_status_targets(graph, owners),
-                )
-            )
-        try:
-            _touch_marker(marker)
-        except OSError:
-            pass
-    return feedback
 
 
 def _reproduction_reminder(data: dict, file_paths: list[Path]) -> list[str]:
@@ -498,8 +477,9 @@ def _reproduction_reminder(data: dict, file_paths: list[Path]) -> list[str]:
         if plan_root is not None:
             by_plan_root.setdefault(plan_root, []).append(file_path)
 
-    feedback: list[str] = []
-
+    session_key = _repro_session_key(data)
+    pending = []
+    count = 0
     for plan_root, paths in by_plan_root.items():
         project_root = plan_root.parent
         try:
@@ -510,42 +490,44 @@ def _reproduction_reminder(data: dict, file_paths: list[Path]) -> list[str]:
             if not _repro_signals.has_reproduction(graph):
                 continue  # no reproduction config anywhere: nothing to match
             script_suffixes = set(_edit_detect.runner_suffixes(graph.config.runners))
+            inputs = _hook_inputs(plan_root, graph)
+            base = project_root.resolve()
         except Exception:
             continue
 
-        task_root_prefix = plan_root.name + "/"
-        relevant: list[str] = []
-        soft: set[str] = set()
         for file_path in paths:
             try:
-                rel = file_path.resolve().relative_to(project_root.resolve())
+                resolved = file_path.resolve()
+                rel = _repro._norm(resolved.relative_to(base).as_posix())
             except (ValueError, OSError):
                 continue
-            rel_str = _repro._norm(rel.as_posix())
-            if _repro_is_out(graph, rel_str):
+            if graph.outputs.covering(rel):
                 continue
-            unregistered_companion = rel_str.startswith(
-                task_root_prefix
-            ) and _edit_detect.is_script(file_path)
-            owned = bool(_repro_owning_steps(graph, rel_str))
-            new_script = (
-                not owned
-                and not unregistered_companion
-                and file_path.suffix.lower() in script_suffixes
-                and str(file_path.resolve()) in _CREATED
-            )
-            if owned or unregistered_companion or new_script:
-                relevant.append(rel_str)
-                if new_script:
-                    soft.add(rel_str)
-        feedback.extend(_repro_emit(data, graph, project_root, relevant, frozenset(soft)))
+            owners = inputs.owners(rel)
+            companion = rel.startswith(plan_root.name + "/") and _edit_detect.is_script(file_path)
+            soft = not owners and not companion
+            if soft and (file_path.suffix.lower() not in script_suffixes or str(resolved) not in _CREATED):
+                continue
+            marker = _repro_marker_path(project_root, session_key, rel)
+            if marker.exists():
+                continue
+            count += 1
+            if count <= REPRO_REMINDER_CAP:
+                pending.append((graph, project_root, rel, owners, soft))
+            try:
+                _touch_marker(marker)
+            except OSError:
+                pass
 
-    if len(feedback) > REPRO_REMINDER_CAP:
+    if count > REPRO_REMINDER_CAP:
         return [
-            f"Reproduction: {len(feedback)} tracked files changed. Run "
+            f"Reproduction: {count} tracked files changed. Run "
             "`superra repro status .` to see the steps they stale."
         ]
-    return feedback
+    return [
+        _repro_soft_message(rel) if soft else _repro_message(graph, root, rel, owners)
+        for graph, root, rel, owners, soft in pending
+    ]
 
 
 def _clear_repro_markers(project_root: Path, resolved_paths: set[str]) -> None:
@@ -1196,19 +1178,16 @@ def _repro_watch(plan_root: Path) -> tuple[list[str], list[list]]:
     scripts of a configured runner's language), skipping the task root.
     """
     import _edit_detect
-    from _repro import glob_base
     from _repro_state import glob_split
     project_root = plan_root.parent
     graph = _hook_graph(plan_root)
     suffixes = _edit_detect.runner_suffixes(graph.config.runners)
     files: list[str] = []
     dirs: dict[tuple, list[str] | None] = {}
-    for step in graph.steps:
-        for dep in step.deps:
-            path = project_root / dep.resolved
-            split = glob_split(path) if dep.glob else None
-            if "${" in dep.resolved or _repro_is_out(graph, glob_base(dep.resolved) if split else dep.resolved):
-                continue
+    for group in _hook_inputs(plan_root, graph).by_base.values():
+        for resolved, glob in group:
+            path = project_root / resolved
+            split = glob_split(path) if glob else None
             if split:
                 if split[0].is_dir():
                     dirs[(str(split[0]), split[1])] = None
