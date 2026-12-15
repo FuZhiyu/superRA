@@ -125,6 +125,11 @@ def test_simultaneous_graphs(browser, site):
     local.locator('dialog[open] .rp-task-fold').press('Enter')
     local.locator('[data-step=child]').wait_for()
     assert not local.locator('[data-step=peer],[data-step=clean]').count()
+    local.locator('[data-step=child]').press('Enter')
+    local.locator('.rp-task-fold').press('Enter')
+    assert local.locator('.rp-task-summary').is_visible()
+    assert not local.locator('.rp-selected-inside').is_visible()
+    local.locator('.rp-task-fold').press('Enter')
     local.locator('[data-rp-action=fit]').click()
     plot = local.locator('.repro-plot')
     initial = plot.get_attribute('style')
@@ -209,6 +214,20 @@ def test_reader_scroll_refresh_and_worktree_boundary(browser, site):
     assert graph.locator('.is-selected.rp-failed[data-step=count]').count() == 1
     assert page.evaluate("document.querySelector('task-graph-view').layout === originalLayout")
     assert graph.locator('.repro-plot').evaluate('p => p.style.transform') == saved
+    # Reproduce a jump from the previous card while a graph reload is pending.
+    page.evaluate("""async () => {
+      const snapshot = _reproData;
+      let finish;
+      _reproPending = new Promise(resolve => {finish = resolve;});
+      _reproData = null;
+      const jump = document.querySelector('.task-graph').locate('verify');
+      _reproData = {...snapshot};
+      refreshReproCards();
+      finish(_reproData);
+      _reproPending = null;
+      await jump;
+    }""")
+    assert graph.locator('.repro-node.is-selected[data-step=verify]').count() == 1
     graph.locator('[data-rp-action=enlarge]').click()
     # The worktree switch must discard the old dialog synchronously,
     # even before the next worktree's graph or task resolves.

@@ -1598,8 +1598,8 @@ function toggleSection(toggleEl, event) {
 /* ════════════════════════════════════════════════════════════════════════
    Reproduction view — reviewing the build graph the task tree declares
    ──────────────────────────────────────────────────────────────────────
-   Two payloads back this view: /api/repro/graph (what the `## Reproduction`
-   sections declare) and /api/repro/status (what the committed lock says each
+   Two payloads back this view: /api/repro/graph (what the tasks declare)
+   and /api/repro/status (what the committed lock says each
    step's freshness is, plus its log tail). Both are fetched once and cached
    here; the node detail panel and the task-page step cards read the same cached
    pair, so opening a task costs no request, and the standalone export embeds
@@ -4872,7 +4872,12 @@ function renderTaskGraph(owner, data) {
       }
     };
     view.initialOpen = details.open;
-    details.locate = function(name) {
+    details.locate = async function(name) {
+      // A live refresh can leave the previous card on screen until both
+      // payloads arrive. Never focus a step that moved or disappeared.
+      if (!_reproData && _reproPending) await _reproPending.catch(() => {});
+      if (!details.isConnected || view.data !== _reproData ||
+          workspaceStepIndex()?.byName[name]?.task !== path) return;
       details.open = true;
       view.mount();
       view.select(name, true);
@@ -4883,7 +4888,8 @@ function renderTaskGraph(owner, data) {
   var scene = details.lastElementChild;
   scene.path = path;
   scene.data = data;
-  if (scene.canvas && details.open) scene.draw();
+  if (details.open && scene.canvas) scene.draw();
+  else if (details.open && scene.inView) scene.mount();
 }
 
 customElements.define('task-graph-view', class extends HTMLElement {
@@ -4891,7 +4897,8 @@ customElements.define('task-graph-view', class extends HTMLElement {
     this.expanded = new Set();
     this.selected = '';
     this.visible = new IntersectionObserver(entries => {
-      if (this.isConnected && entries[0].isIntersecting && this.parentElement.open) this.mount();
+      this.inView = entries[entries.length - 1].isIntersecting;
+      if (this.isConnected && this.inView && this.parentElement.open) this.mount();
     });
     this.visible.observe(this);
   }
@@ -4902,6 +4909,7 @@ customElements.define('task-graph-view', class extends HTMLElement {
     if (peek && this.contains(peek._anchor)) filePeekClose();
   }
   mount() {
+    if (!this.data || this.data !== _reproData) return;
     if (this.canvas) { if (this.rendered !== this.data) this.draw(); return; }
     this.innerHTML = '<dialog aria-label="Enlarged task graph"></dialog><div class="task-scene">'
       + '<div class="task-graph-controls">' + readerButton('−','zoom-out',null,'Zoom out')
@@ -4941,7 +4949,7 @@ customElements.define('task-graph-view', class extends HTMLElement {
     reproBindViewport(this, this);
     this.draw();
     this.resize = new ResizeObserver(() => {
-      if (!this.isConnected || !this.canvas.clientWidth) return;
+      if (!this.isConnected || this.data !== _reproData || !this.canvas.clientWidth) return;
       if (this.rendered !== this.data || this.layout.model.vertical !== (this.canvas.clientWidth < 590)) this.draw();
       var size = [this.canvas.clientWidth, this.canvas.clientHeight].join('/');
       if (this.size !== size) { this.size = size; this.fit(true); }
@@ -4966,8 +4974,9 @@ customElements.define('task-graph-view', class extends HTMLElement {
     this.style.setProperty('--scene-height', this.layout.height + 4 + 'px');
     this.plot.style.width = this.layout.width + 'px';
     this.plot.style.height = this.layout.height + 'px';
+    if (model.reps[this.selected] !== this.selected) this.selected = '';
     this.plot.innerHTML = reproGraphHTML(this.layout, reproStatusIndex(this.data), this);
-    this.select(model.reps[this.selected] === this.selected ? this.selected : '', false,
+    this.select(this.selected, false,
       this.edge && this.plot.querySelector('#' + CSS.escape(this.edge)));
     if (changed) this.fit(true);
     if (focused) this.querySelector('#' + CSS.escape(focused))?.focus({preventScroll:true});
