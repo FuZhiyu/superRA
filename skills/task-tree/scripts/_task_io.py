@@ -374,7 +374,13 @@ _HTML_BLOCK = re.compile(
     r"head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|"
     r"p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=\s|/?>|$)", re.I
 )
-_HTML_TAG = re.compile(r"</?[A-Za-z][\w-]*(?:\s+[^<>]*)?/?>\s*$")
+_HTML_TAG = re.compile(
+    r"""(?:<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9:._-]*"""
+    r"""(?:\s*=\s*(?:[^"'=<>`\x00-\x20]+|'[^']*'|"[^"]*"))?)*\s*/?>"""
+    r"""|</[A-Za-z][A-Za-z0-9-]*\s*>)\s*$"""
+)
+_PARAGRAPH_BREAK = re.compile(r"^ {0,3}(?:#{1,6}(?:\s|$)|(?:=+|-+|(?:\* *){3,}|(?:_ *){3,})\s*$)")
+_LIST_MARKER = re.compile(r"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)]) {1,4}(?! )")
 
 
 def markdown_fences(lines: list[str]):
@@ -383,38 +389,53 @@ def markdown_fences(lines: list[str]):
     HTML has no fence info. A code fence without a matching close ends at EOF
     with close=None, so consumers can diagnose unterminated declarations.
     """
-    i = 0
+    i = indent = 0
+    paragraph = False
     while i < len(lines):
-        line = lines[i]
+        line = lines[i].expandtabs(4)
         start = i
         i += 1
+        if line.strip() and not line.startswith(" " * indent):
+            indent = 0
+        line = line[indent:]
+        while item := _LIST_MARKER.match(line):
+            indent += item.end()
+            line = line[item.end():]
+            paragraph = False
         tag = line.lstrip(" ")
         if tag.startswith("<") and len(line) - len(tag) < 4:
             end = next((end for opening, end in _HTML_TERMINATORS if opening.match(tag)), None)
             if end:
                 while not end.search(lines[i - 1]) and i < len(lines):
                     i += 1
-            elif _HTML_BLOCK.match(tag) or (_HTML_TAG.match(tag) and (not start or not lines[start - 1].strip())):
-                while i < len(lines) and lines[i].strip():
+            elif _HTML_BLOCK.match(tag) or (not paragraph and _HTML_TAG.match(tag)):
+                while i < len(lines) and lines[i].strip() and lines[i].expandtabs(4).startswith(" " * indent):
                     i += 1
             else:
+                paragraph = True
                 continue
+            paragraph = False
             yield start, i - 1, None
             continue
         opening = _FENCE_RE.match(line)
-        if not opening:
+        if not opening or (opening[1][0] == "`" and "`" in opening[2]):
+            paragraph = bool(line.strip()) and not _PARAGRAPH_BREAK.match(line)
             continue
         marker, info = opening.groups()
-        if marker[0] == "`" and "`" in info:
-            continue
+        paragraph = False
         while i < len(lines):
-            closing = _FENCE_RE.match(lines[i])
+            candidate = lines[i].expandtabs(4)
+            # A list's indented code ends with its item, even without a closer.
+            if indent and candidate.strip() and not candidate.startswith(" " * indent):
+                yield start, i - 1, None
+                break
+            closing = _FENCE_RE.match(candidate[indent:])
             i += 1
             if closing and closing[1].startswith(marker) and not closing[2].strip():
-                yield start, i - 1, info.strip()
+                yield start, i - 1, None if indent else info.strip()
                 break
         else:
-            yield start, None, info.strip()
+            yield start, None, None if indent else info.strip()
 
 
 def prose_lines(lines: list[str]):

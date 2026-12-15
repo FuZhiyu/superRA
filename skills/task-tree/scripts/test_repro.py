@@ -326,6 +326,43 @@ def test_html_examples_are_inert_and_do_not_advance_the_index(tmp_path, tag):
     assert [(s.name, s.details_index) for s in _graph(root).steps] == [("real", 0)]
 
 
+@pytest.mark.parametrize("opening", [
+    "### Example\n<code>", '\n<code title="x > y">', "\n<code title='x > y'>", "~~~text\n~~~\n<code>",
+])
+def test_html_block_after_a_boundary_hides_the_example_only(tmp_path, opening):
+    root = _plan(tmp_path)
+    details = f"""## Details
+{opening}
+~~~repro
+name: example
+cmd: echo hidden
+~~~
+</code>
+
+~~~repro
+name: real
+cmd: echo real
+~~~
+"""
+    _write_repro_task(root / "flow", "Flow", None, objective=details)
+    assert [(s.name, s.details_index) for s in _graph(root).steps] == [("real", 0)]
+
+
+@pytest.mark.parametrize("prefix, indent, fence", [
+    ("- ", "  ", "~~~"), ("1. ", "   ", "```"), ("10) ", "    ", "~~~"),
+    ("- Example\n  ", "  ", "```"),
+])
+@pytest.mark.parametrize("closed", [True, False])
+def test_list_fence_ends_before_the_next_declaration(tmp_path, prefix, indent, fence, closed):
+    root = _plan(tmp_path)
+    example = f"{prefix}{fence}python\n{indent}print(1)\n"
+    if closed:
+        example += f"{indent}{fence}\n"
+    details = f"## Details\n\n{example}{fence}repro\nname: real\ncmd: echo ok\n{fence}"
+    _write_repro_task(root / "flow", "Flow", None, objective=details)
+    assert [(s.name, s.details_index) for s in _graph(root).steps] == [("real", 0)]
+
+
 def test_cross_format_duplicate_is_active_only(tmp_path):
     root = _plan(tmp_path)
     details = "## Details\n\n```repro\nname: shared\ncmd: echo hi\n```"
