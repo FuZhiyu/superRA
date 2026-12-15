@@ -4,13 +4,13 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import shlex
 import sys
 from pathlib import Path
 
 import skill_ledger
+from gate_common import deny, empty, ensure_scripts_on_path, resolve, tool_call
 
 
 COMMUNICATE = "superRA:communicate"
@@ -20,54 +20,30 @@ _SKILL_MD_RE = re.compile(r"skills[/\\]communicate[/\\]SKILL\.md", re.IGNORECASE
 _READ_VERBS = ("cat", "head", "tail", "bat", "less")
 
 
-def _empty() -> None:
-    print("{}")
-
-
-def _scripts_dir() -> Path:
-    return Path(__file__).resolve().parent.parent / "skills" / "task-tree" / "scripts"
-
-
-def _shared_module():
-    try:
-        scripts = str(_scripts_dir())
-        if scripts not in sys.path:
-            sys.path.insert(0, scripts)
-        import _apply_patch
-
-        return _apply_patch
-    except Exception:
-        return None
-
-
-def _resolve(path: str, cwd: Path) -> Path:
-    candidate = Path(path.strip().strip("'\""))
-    return candidate if candidate.is_absolute() else cwd / candidate
-
-
 def markdown_targets(data: dict) -> list[Path]:
     """Return confidently parsed Markdown mutation targets."""
-    tool_name = data.get("tool_name", "") or data.get("tool", "")
-    tool_input = data.get("tool_input", {}) or {}
-    cwd_raw = data.get("cwd", "") or os.getcwd()
     try:
-        cwd = Path(cwd_raw)
+        tool_name, tool_input, cwd = tool_call(data)
     except (TypeError, ValueError):
         return []
 
     raw_paths: list[str]
     if tool_name in ("Edit", "Write"):
-        file_path = tool_input.get("file_path", "") if isinstance(tool_input, dict) else ""
+        file_path = tool_input.get("file_path", "")
         raw_paths = [file_path] if isinstance(file_path, str) and file_path else []
     elif tool_name in ("apply_patch", "Bash"):
-        command = tool_input.get("command", "") if isinstance(tool_input, dict) else ""
-        shared = _shared_module()
-        if shared is None or not isinstance(command, str) or not command:
+        command = tool_input.get("command", "")
+        if not isinstance(command, str) or not command:
+            return []
+        try:
+            ensure_scripts_on_path()
+            import _apply_patch
+        except ImportError:
             return []
         if tool_name == "apply_patch":
-            raw_paths = shared.patch_paths(command)
+            raw_paths = _apply_patch.patch_paths(command)
         else:
-            raw_paths = shared.bash_markdown_mutation_targets(command)
+            raw_paths = _apply_patch.bash_markdown_mutation_targets(command)
     else:
         return []
 
@@ -75,7 +51,7 @@ def markdown_targets(data: dict) -> list[Path]:
     seen: set[Path] = set()
     for raw_path in raw_paths:
         try:
-            target = _resolve(raw_path, cwd)
+            target = resolve(raw_path, cwd)
         except (TypeError, ValueError):
             return []
         if target.suffix.lower() != ".md" or target in seen:
@@ -169,38 +145,38 @@ def main() -> None:
     try:
         data = json.load(sys.stdin)
     except Exception:
-        _empty()
+        empty()
         return
 
     # Claude exposes agent_id/agent_type only inside a subagent tool call. The
     # hard gate is deliberately main-thread-only; harnesses without this
     # evidence fail open.
     if data.get("agent_id") or data.get("agent_type"):
-        _empty()
+        empty()
         return
 
     targets = markdown_targets(data)
     if not targets:
-        _empty()
+        empty()
         return
 
     if COMMUNICATE.lower() in skill_ledger.loaded(data):
-        _empty()
+        empty()
         return
 
     transcript_raw = data.get("transcript_path", "")
     if not isinstance(transcript_raw, str) or not transcript_raw:
-        _empty()
+        empty()
         return
     transcript_path = Path(transcript_raw)
     try:
         transcript = transcript_path.read_text(encoding="utf-8")
     except OSError:
-        _empty()
+        empty()
         return
     evidence = _transcript_evidence(transcript)
     if evidence is None:
-        _empty()
+        empty()
         return
 
     if not _transcript_has_skill(evidence):
@@ -208,21 +184,10 @@ def main() -> None:
             f"Before editing Markdown, load `{COMMUNICATE}` and its "
             "`references/markdown.md`, then retry the same tool call."
         )
-        print(
-            json.dumps(
-                {
-                    "hookSpecificOutput": {
-                        "hookEventName": "PreToolUse",
-                        "permissionDecision": "deny",
-                        "permissionDecisionReason": reason,
-                    }
-                },
-                separators=(",", ":"),
-            )
-        )
+        deny(reason)
         return
 
-    _empty()
+    empty()
 
 
 if __name__ == "__main__":

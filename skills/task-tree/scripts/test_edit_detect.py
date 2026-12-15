@@ -278,6 +278,95 @@ class TestBoundedFeedback:
 
 
 class TestReproductionReminder:
+    @pytest.mark.parametrize("direct", [True, False])
+    def test_one_edit_bounds_readers_costs_and_targets(self, project, monkeypatch, direct):
+        import shlex
+        import _repro_signals
+        import task_hook
+        from _task_validate import OUTPUT_CAP
+
+        path = project / "shared input.csv"
+        path.write_text("one\n")
+        names = [f"reader-{index:03}" for index in range(OUTPUT_CAP + 21)]
+        steps = "".join(
+            f"  - name: {name}\n    cmd: echo run\n"
+            f"    deps: ['{path.name if direct or i == 0 else 'result.csv'}']\n"
+            + ("    outs: [result.csv]\n" if not direct and i == 0 else "")
+            for i, name in enumerate(names)
+        )
+        _task(project / "superRA/task.md", "Root", "in-progress",
+              "\n## Reproduction\n\n```yaml\nsteps:\n" + steps + "```\n")
+        histories = []
+        monkeypatch.setattr(_repro_signals, "step_durations",
+                            lambda root, shown: histories.extend(shown) or {})
+        message, = task_hook._reproduction_reminder({"session_id": "cap"}, [path])
+        assert histories == names[:OUTPUT_CAP]
+        assert names[OUTPUT_CAP] not in message
+        assert message.count("and 21 more") == (2 if direct else 1)
+        target = "." if direct else ".#reader-000"
+        assert f"`superra repro status {target}`" in message
+        command = next(part for part in message.split("`") if part.startswith("superra repro impact"))
+        args = shlex.split(command)
+        assert args[-1] == path.name
+        result = subprocess.run([sys.executable, str(SCRIPTS_DIR / "cli.py"), *args[1:]],
+                                cwd=project, capture_output=True, text=True, check=True)
+        assert [step["step"] for step in json.loads(result.stdout)["affected"]] == names
+
+    def test_bulk_edit_marks_files_without_reading_run_records(self, project, monkeypatch):
+        import _repro_signals
+        import task_hook
+
+        _task(project / "superRA/task.md", "Root", "in-progress",
+              STEPS.replace("Code/build.jl", "Code"))
+        paths = [project / f"Code/file-{i}.jl" for i in range(task_hook.REPRO_REMINDER_CAP + 1)]
+        monkeypatch.setattr(_repro_signals, "step_durations", lambda *_: pytest.fail("read run history"))
+        data = {"session_id": "bulk"}
+        message, = task_hook._reproduction_reminder(data, paths)
+        assert f"{len(paths)} tracked files changed" in message
+        assert task_hook._reproduction_reminder(data, paths[:1]) == []
+
+    def test_owners_match_once_per_dep_and_skip_output_subtrees(self, project, monkeypatch):
+        import _repro
+        import task_hook
+
+        data = project / "data"
+        data.mkdir()
+        (data / "built").mkdir()
+        path = data / "shared.csv"
+        path.write_text("1\n")
+        generated = data / "built/result.csv"
+        generated.write_text("2\n")
+        _task(project / "superRA/task.md", "Root", "in-progress", """
+## Reproduction
+
+```yaml
+steps:
+  - name: build-panel
+    cmd: echo build
+    deps: [data/shared.csv]
+    outs: [data/built]
+  - name: fit-model
+    cmd: echo fit
+    deps: [data/built/result.csv, data/shared.csv, 'data/*.csv']
+    outs: [out/fit.csv]
+```
+""")
+        watched, dirs = task_hook._repro_watch(project / "superRA")
+        assert watched == [str(path)]
+        assert dirs == [[str(data), None, "*.csv"]]
+        calls = []
+        covers = _repro.covers
+
+        def record(dep, rel, glob=None):
+            calls.append((dep, rel))
+            return covers(dep, rel, glob=glob)
+
+        monkeypatch.setattr(_repro, "covers", record)
+        message, = task_hook._reproduction_reminder({"session_id": "shared"}, [path, generated])
+        assert "owning step(s): build-panel, fit-model" in message
+        assert calls.count(("data/shared.csv", "data/shared.csv")) == 1
+        assert not any(rel == "data/built/result.csv" for _, rel in calls)
+
     def test_registered_script_reminds_once_per_session(self, repro_project):
         assert _bash(repro_project) == ""
         script = repro_project / "Code" / "build.jl"

@@ -17,11 +17,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from _task_status import VALID_STATUSES, approval_blocked, branch_status, invalid_status_message
+
 
 FRONTMATTER_RE = re.compile(r"\A---\n(.*?\n)---\n(.*)", re.DOTALL)
 BOM = "﻿"
 
-VALID_STATUSES = ("not-started", "in-progress", "implemented", "revise", "approved", "archived", "postponed")
 TASK_ROOT_DIRNAME = "superRA"
 LEGACY_TASK_ROOT_DIRNAME = ".plan"
 TASK_ROOT_DIRNAMES = (TASK_ROOT_DIRNAME, LEGACY_TASK_ROOT_DIRNAME)
@@ -500,9 +501,6 @@ def parse_task(
     # invalid status as a finding; downstream rollup/icon lookups already fall
     # back safely on unrecognized values.
     if status not in VALID_STATUSES:
-        # Lazy import: _task_validate imports from this module at top level,
-        # so the message source is pulled in at call time to avoid a cycle.
-        from _task_validate import invalid_status_message
         warnings.warn(
             f"{task_md_path}: {invalid_status_message(status)}. "
             f"Treating as-is; run `superra task check` to fix.",
@@ -1263,40 +1261,9 @@ def resolve_path(plan_root: Path, task_path: str) -> Path:
 
 
 def compute_status(task: Task) -> str:
-    """Compute rolled-up status for a branch task from its children.
-
-    Parked children (archived and postponed) are excluded from rollup.
-    Rules checked in order:
-    1. No active children remain (all parked) -> postponed if any child is
-       postponed, else archived (a deferred child dominates an abandoned one)
-    2. All children approved -> approved
-    3. Any child revise -> revise
-    4. All children implemented or approved -> implemented (the subtree's
-       work product exists; review is still open)
-    5. Any child in-progress or implemented -> in-progress
-    6. Any child approved (but not all) -> in-progress
-    7. Otherwise -> not-started
-    """
     if task.is_leaf:
         return task.status
-
-    all_statuses = [c.effective_status() for c in task.children]
-    child_statuses = [s for s in all_statuses if s not in ("archived", "postponed")]
-
-    if not child_statuses:
-        return "postponed" if any(s == "postponed" for s in all_statuses) else "archived"
-
-    if all(s == "approved" for s in child_statuses):
-        return "approved"
-    if any(s == "revise" for s in child_statuses):
-        return "revise"
-    if all(s in ("implemented", "approved") for s in child_statuses):
-        return "implemented"
-    if any(s in ("in-progress", "implemented") for s in child_statuses):
-        return "in-progress"
-    if any(s == "approved" for s in child_statuses):
-        return "in-progress"
-    return "not-started"
+    return branch_status({child.effective_status() for child in task.children})
 
 
 def propagate_parent_status(
@@ -1355,19 +1322,15 @@ def roll_up_status(task: Task, feedback: list[str] | None = None) -> bool:
         return False
 
     rolled_status = compute_status(task)
-    if rolled_status == "approved" and task.status != "approved":
-        from _task_validate import _review_notes_block_approval
-
-        if _review_notes_block_approval(rolled_status, task.review_notes):
-            if feedback is not None:
-                prefix = task.path if task.path else "(root)"
-                feedback.append(
-                    f"{prefix}: children approved but parent Review Notes still "
-                    "carry [BLOCKING]; clear or re-review"
-                )
-            return False
-
     if task.status == rolled_status:
+        return False
+    if approval_blocked(rolled_status, task.review_notes):
+        if feedback is not None:
+            prefix = task.path or "(root)"
+            feedback.append(
+                f"{prefix}: children approved but parent Review Notes still "
+                "carry [BLOCKING]; clear or re-review"
+            )
         return False
     task.status = rolled_status
     write_task(task)
