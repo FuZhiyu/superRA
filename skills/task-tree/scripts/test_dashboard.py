@@ -6823,6 +6823,50 @@ class TestReproBuildRoutes:
         assert not (plan.parent / ".superra-repro").exists() and not (plan / ".repro").exists()
 
 
+    @pytest.mark.parametrize("output,dep,present,refused", [
+        ("${OUT}/crsp.csv", "${OUT}/crsp.csv", None, True),
+        ("${OUT}/crsp.csv", "build/crsp.csv", None, True),
+        ("${OUT}/parts", "build/parts/a.csv", "build/parts/b.csv", True),
+        ("${OUT}/crsp.csv", "build/*.csv", None, True),
+        ("${OUT}/crsp.csv", "build/*.csv", "build/other.csv", False),
+        ("${OUT}/crsp.csv", "build", None, False),
+    ])
+    def test_only_estimate_matches_whole_build_refusal(self, plan, output, dep, present, refused):
+        import repro_run
+
+        (plan / "01-ingest/task.md").write_text(REPRO_INGEST.replace("${OUT}/crsp.csv", output))
+        panel = REPRO_PANEL.replace("${OUT}/crsp.csv", dep).replace("${OUT}/panel.csv", "report.csv")
+        panel = panel.replace("  - name: merge-panel", """  - name: independent
+    kind: check
+    cmd: sh code/check.sh
+    deps:
+      - code/check.sh
+  - name: merge-panel""")
+        (plan / "02-panel/task.md").write_text(panel)
+        marker = plan.parent / "sibling-ran"
+        (plan.parent / "code/check.sh").write_text("touch sibling-ran\n")
+        if present:
+            (plan.parent / present).parent.mkdir(parents=True)
+            (plan.parent / present).write_text("saved")
+        with self._client(plan) as c:
+            assert c.get("/api/repro/status").json()["steps"]
+            with patch.object(plan_dashboard, "_repro_graph", side_effect=AssertionError("rescanned graph")), \
+                 patch.object(repro_run.HashCache, "path_state", side_effect=AssertionError("rescanned input")):
+                estimate = c.get("/api/repro/estimate?target=02-panel").json()["only"]
+        result = {}
+        with pytest.raises(SystemExit) as exit_code:
+            repro_run.main(["--root", str(plan), "build", "02-panel", "--only"], build_result=result)
+        assert exit_code.value.code == 1
+        assert marker.exists() is not refused
+        if refused:
+            assert estimate["run"] == 0 and estimate["blocked"] == 2
+            assert "missing saved inputs" in estimate["refusal"]
+            assert result["summary"] == "Error: " + estimate["refusal"]
+            assert estimate["files"] == [dep]
+        else:
+            assert "refusal" not in estimate and estimate["run"] == 1
+            assert result["counts"] == {"executed": 1, "blocked": 1}
+
     def test_estimates_reuse_the_completed_snapshot(self, plan, monkeypatch):
         with self._client(plan) as c:
             assert c.get("/api/repro/status").json()["steps"]

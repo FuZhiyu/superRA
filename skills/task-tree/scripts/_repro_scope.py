@@ -11,15 +11,9 @@ from _repro_records import baseline, identity, lock_digest, matching_receipt, re
 from _repro_store import ReproStateError, atomic_json, read_lock, read_run_record
 
 
-def boundary_inputs(graph, names, paths, cache=None, lock=None, consumers=None):
-    """Describe actual consumed files whose registered producers are out of scope.
-
-    A file this machine cannot hash has digest None and says why under `here`.
-    """
-    cache = cache if cache is not None else HashCache(paths.cache_file)
+def boundary_sources(graph, names, consumers=None):
+    """Yield declared inputs read from producers outside the build selection."""
     names = set(names)
-    rows = {}
-    baselines = {}
     for step in (graph.steps if consumers is None else consumers):
         if step.name not in names:
             continue
@@ -39,12 +33,24 @@ def boundary_inputs(graph, names, paths, cache=None, lock=None, consumers=None):
             for producer, outs in groups:
                 if producer.name in names:
                     continue
-                key = (dep.logical, dep.resolved, producer.name)
-                if key not in rows:
-                    if lock is None:
-                        lock = read_lock(paths.lock_file)
-                    rows[key] = _boundary_row(dep, producer, outs, paths, cache, lock, baselines)
-                rows[key]['consumers'].append(step.name)
+                yield step, dep, producer, outs
+
+
+def boundary_inputs(graph, names, paths, cache=None, lock=None, consumers=None):
+    """Describe actual consumed files whose registered producers are out of scope.
+
+    A file this machine cannot hash has digest None and says why under `here`.
+    """
+    cache = cache if cache is not None else HashCache(paths.cache_file)
+    rows = {}
+    baselines = {}
+    for step, dep, producer, outs in boundary_sources(graph, names, consumers):
+        key = (dep.logical, dep.resolved, producer.name)
+        if key not in rows:
+            if lock is None:
+                lock = read_lock(paths.lock_file)
+            rows[key] = _boundary_row(dep, producer, outs, paths, cache, lock, baselines)
+        rows[key]['consumers'].append(step.name)
     return list(rows.values())
 
 

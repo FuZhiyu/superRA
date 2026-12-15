@@ -33,6 +33,7 @@ function reproChipHTML(target, label, cls, name, style) {
 
 function reproBuildEstimate(plan) {
   if (!plan) return 'Estimate unavailable';
+  if (plan.refusal) return 'Would run nothing: ' + plan.refusal;
   var blocked = '', n = plan.run;
   if (plan.blocked) {
     var count = plan.file_count;
