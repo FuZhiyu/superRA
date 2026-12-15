@@ -31,71 +31,66 @@ def archived_paths(root: Task) -> set[str]:
     return {p for p in tasks if any(within(p, a) for a in parked)}
 
 
+def _walk(links) -> tuple[list[str], list[str] | None]:
+    """DFS finish order and first closed loop, preserving each node's edge order."""
+    order, seen, active = [], set(), {}
+    cycle = None
+    for root in sorted(links):
+        if root in seen:
+            continue
+        seen.add(root)
+        active[root] = 0
+        stack = [(root, iter(links[root]))]
+        while stack:
+            node, children = stack[-1]
+            child = next(children, None)
+            if child is None:
+                order.append(node)
+                del active[node]
+                stack.pop()
+            elif child not in seen:
+                seen.add(child)
+                active[child] = len(stack)
+                stack.append((child, iter(links.get(child, ()))))
+            elif cycle is None and child in active:
+                cycle = [name for name, _ in stack[active[child]:]] + [child]
+    return order, cycle
+
+
+def dependency_order(parents: dict[str, list[str]]) -> list[str]:
+    """Visit prerequisites before each consumer, breaking cycles at the back edge."""
+    return _walk(parents)[0]
+
+
 def cycle_path(edges) -> list[str] | None:
     adjacency = {}
     for source, target in edges:
         adjacency.setdefault(source, set()).add(target)
-    seen, visiting, chain = set(), set(), []
-
-    def visit(node):
-        if node in visiting:
-            return chain[chain.index(node):] + [node]
-        if node in seen:
-            return None
-        visiting.add(node)
-        chain.append(node)
-        for target in sorted(adjacency.get(node, ())):
-            cycle = visit(target)
-            if cycle:
-                return cycle
-        chain.pop()
-        visiting.remove(node)
-        seen.add(node)
-        return None
-
-    for node in sorted(adjacency):
-        cycle = visit(node)
-        if cycle:
-            return cycle
-    return None
+    return _walk({name: sorted(links) for name, links in adjacency.items()})[1]
 
 
 def cyclic_components(edges) -> list[set[str]]:
-    """Strongly connected components that hold a cycle, in a stable order."""
-    adjacency: dict[str, list[str]] = {}
+    """Kosaraju's two passes, retaining self-loops and nontrivial components."""
+    forward, reverse = {}, {}
     for a, b in edges:
-        adjacency.setdefault(a, []).append(b)
-        adjacency.setdefault(b, [])
-    index: dict[str, int] = {}
-    low: dict[str, int] = {}
-    stack: list[str] = []
-    on_stack: set[str] = set()
-    components: list[set[str]] = []
-
-    def visit(node: str) -> None:
-        index[node] = low[node] = len(index)
-        stack.append(node)
-        on_stack.add(node)
-        for target in sorted(adjacency[node]):
-            if target not in index:
-                visit(target)
-                low[node] = min(low[node], low[target])
-            elif target in on_stack:
-                low[node] = min(low[node], index[target])
-        if low[node] == index[node]:
-            component = set()
-            while True:
-                member = stack.pop()
-                on_stack.discard(member)
-                component.add(member)
-                if member == node:
-                    break
-            if len(component) > 1 or node in adjacency[node]:
-                components.append(component)
-
-    for node in sorted(adjacency):
-        if node not in index:
-            visit(node)
+        forward.setdefault(a, []).append(b)
+        reverse.setdefault(b, []).append(a)
+    order, _ = _walk(forward)
+    seen, components = set(), []
+    for root in reversed(order):
+        if root in seen:
+            continue
+        component = {root}
+        seen.add(root)
+        stack = [root]
+        while stack:
+            for parent in reverse.get(stack.pop(), ()):
+                if parent not in seen:
+                    seen.add(parent)
+                    component.add(parent)
+                    stack.append(parent)
+        if len(component) > 1 or root in forward.get(root, ()):
+            components.append(component)
     return sorted(components, key=min)
 
 

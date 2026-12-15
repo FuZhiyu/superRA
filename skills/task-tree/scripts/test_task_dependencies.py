@@ -313,3 +313,40 @@ def test_archived_names_and_outputs_cannot_suppress_active_producers(tmp_path):
     current = graph(root)
     assert any("already used" in f.message for f in current.findings if f.severity == "error")
     assert current.dependencies.valid
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_deep_step_chain_and_cycle(tmp_path, reverse):
+    from _repro_state import compute_status, runner_paths
+    from _task_dependencies import dependency_order
+
+    root = tmp_path / "superRA"
+    names = [f"s{i:04d}" for i in range(1100)]
+    if reverse:
+        names.reverse()
+    steps = [(name, [names[i - 1]] if i else [], [name]) for i, name in enumerate(names)]
+    task(root, "chain", steps=steps)
+    chain = graph(root)
+    assert not chain.step_cycles
+    report = compute_status(chain, runner_paths(tmp_path, root), targets=[names[-1]], upstream=True)
+    assert {entry.step.name for entry in report.entries} == set(names)
+    assert dependency_order(chain.parents(chain.by_name)) == names
+
+    steps[0] = (names[0], [names[-1]], [names[0]])
+    task(root, "chain", steps=steps)
+    [(message, members)] = graph(root).step_cycles.items()
+    assert members == set(names)
+    start = names.index(min(names))
+    witness = names[start:] + names[:start + 1]
+    assert message.split(";", 1)[0] == "step cycle: " + " -> ".join(witness)
+
+
+def test_order_uses_parent_order_and_cycle_witnesses_use_name_order():
+    from _task_dependencies import cycle_path, cyclic_components, dependency_order
+
+    parents = {"d": [], "a": ["c", "b"], "b": ["d"], "c": ["d"], "e": []}
+    assert dependency_order(parents) == ["d", "c", "b", "a", "e"]
+    edges = [("x", "x"), ("a", "c"), ("c", "a"), ("a", "b"), ("b", "a"), ("b", "x")]
+    assert cycle_path(edges) == cycle_path(reversed(edges)) == ["a", "b", "a"]
+    assert cyclic_components(edges) == [{"a", "b", "c"}, {"x"}]
+    assert cycle_path([("x", "x")]) == ["x", "x"]

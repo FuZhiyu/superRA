@@ -12,12 +12,13 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import _repro_layout as layout
+from _task_dependencies import dependency_order
 from _repro import is_glob
 from _repro_state import (
     RECORD_LOCK, Change, HashCache, ReproStateError, absolute, dependency_state,
     dropbox_ignore, is_online_only, local_status,
     node_state, read_lock, read_run_record, select_steps, spec_hash,
-    spec_node_id, state_nodes, unread, unread_file_lines, unread_phrase, _topological, repro_command,
+    spec_node_id, state_nodes, unread, unread_file_lines, unread_phrase, repro_command,
 )
 
 LEDGER = 'repro-acceptance'  # at the project root; `paths.acceptance_dir` is where the records are
@@ -532,7 +533,7 @@ def preview(graph, paths, targets, reason, reviews, cache=None, progress=None):
     lock = read_lock(paths.lock_file)
     names = set(names)
     rows = []
-    selected = [name for name in _topological(graph.by_name, graph.parents(graph.by_name)) if name in names]
+    selected = [name for name in dependency_order(graph.parents(graph.by_name)) if name in names]
     if progress:
         progress.steps(len(selected))
     cache.warm_paths(path for step in map(graph.step, selected)

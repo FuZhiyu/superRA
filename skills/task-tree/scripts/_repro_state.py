@@ -32,6 +32,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
+from _task_dependencies import dependency_order
+
 if __package__:
     from ._repro import Graph, Node, Step, glob_base, glob_could_hold, glob_regex, is_glob
     from ._task_validate import OUTPUT_CAP
@@ -1505,7 +1507,7 @@ def _cascade(report: StatusReport) -> None:
     by_name = {entry.step.name: entry for entry in report.entries}
     parents = report.graph.parents(by_name)
     origins = {}
-    for name in _topological(by_name, parents):
+    for name in dependency_order(parents):
         entry = by_name[name]
         blocked = next((p for p in parents[name] if by_name[p].status in BLOCKING), None)
         if blocked and entry.status in ('fresh', 'unverified'):
@@ -1750,27 +1752,6 @@ def _file_rows(
             rows.append({"node": node[0], "role": role, "outcome": result,
                          "online_only": online, "size": size})
     return rows
-
-
-def _topological(by_name: dict, upstream: dict[str, list[str]]) -> list[str]:
-    """Steps in dependency order; a cycle falls back to name order."""
-    ordered: list[str] = []
-    seen: set[str] = set()
-    visiting: set[str] = set()
-
-    def _visit(name: str) -> None:
-        if name in seen or name in visiting:
-            return
-        visiting.add(name)
-        for parent in upstream.get(name, []):
-            _visit(parent)
-        visiting.discard(name)
-        seen.add(name)
-        ordered.append(name)
-
-    for name in sorted(by_name):
-        _visit(name)
-    return ordered
 
 
 def _plural(head: str, extra: int) -> str:
