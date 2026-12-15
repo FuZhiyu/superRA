@@ -76,9 +76,7 @@
     <a class="open-btn" id="worktree-open-btn" target="_blank"
        style="display:none"></a>
     {%- endif %}
-    <div class="header-stats" id="summary-bar"
-         sse-swap="summary-updated"
-         hx-swap="innerHTML">
+    <div class="header-stats" id="summary-bar">
       {%- include "summary_bar.html" %}
     </div>
     {%- if remote %}
@@ -118,6 +116,7 @@
 <!-- ── Content ── -->
 <div class="main-content"{% if not standalone %} hx-ext="sse" sse-connect="/events{% if wt_id %}?wt={{ wt_id | urlencode }}{% endif %}"{% endif %}>
   {% if not standalone %}
+  <div hidden sse-swap="summary-updated" hx-target="#summary-bar" hx-swap="innerHTML"></div>
   {#- Hidden element to catch full-reload SSE events -#}
   <div id="sse-full-reload" sse-swap="full-reload" hx-swap="none" style="display:none;"></div>
   {#- A build rewrote the reproduction lock: refresh the freshness the

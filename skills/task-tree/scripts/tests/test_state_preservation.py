@@ -267,6 +267,16 @@ class TestWatcherDecisionLogic:
         _write_task_md(child / "task.md", "Task B", "not-started")
         assert self.events(("added", child / "task.md")) == ["full-reload", "summary-updated"]
 
+    def test_atomic_save_updates_one_row(self, dashboard):
+        task = dashboard / "01-first/task.md"
+        replacement = task.with_suffix(".tmp")
+        replacement.write_text(task.read_text() + "\nAtomic edit.\n")
+        replacement.replace(task)
+        assert self.events(("deleted", task), ("added", task)) == [
+            "task:01-first", "summary-updated"
+        ]
+        assert "Atomic edit." in _launch_state(plan_dashboard).task_index["01-first"].body
+
     def test_parent_edit_discovers_new_child(self, dashboard):
         child = dashboard / "03-third/sub-dynamic"
         child.mkdir()

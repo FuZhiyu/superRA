@@ -372,6 +372,11 @@ def _find_task(state: WorktreeState, path: str) -> Task | None:
 _QUEUE_CLOSE = object()
 
 
+def _sse_message(event: str, data: str) -> str:
+    data_lines = "".join(f"data: {line}\n" for line in data.split("\n"))
+    return f"event: {event}\n{data_lines}\n"
+
+
 async def _broadcast(event: str, data: str, wt: str) -> None:
     """Send an SSE-formatted message to every client viewing worktree *wt*.
 
@@ -388,8 +393,7 @@ async def _broadcast(event: str, data: str, wt: str) -> None:
     room for a ``_QUEUE_CLOSE`` sentinel, ending that connection through the
     same generator-owned teardown path as a normal disconnect.
     """
-    data_lines = "".join(f"data: {line}\n" for line in data.split("\n"))
-    message = f"event: {event}\n{data_lines}\n"
+    message = _sse_message(event, data)
     clients = _worktree_clients.get(wt, set())
     for q in clients:
         try:
@@ -426,8 +430,6 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
     Renders the ``full-reload`` / ``summary-updated`` / ``task:<path>`` fragments
     from *state* so the rebuild-and-render path is worktree-scoped throughout.
     """
-    import watchfiles
-
     structural = False
     changed_paths: set[str] = set()
     artifact_changed_paths: set[str] = set()
@@ -436,7 +438,7 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
     _invalidate_repro_status(state.wt_id)
     lock_file = runner_paths(Path(state.project_root), state.plan_root).lock_file
 
-    for change_type, file_path_str in changes:
+    for _, file_path_str in changes:
         fp = Path(file_path_str)
         name = fp.name
 
@@ -469,10 +471,12 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
         except ValueError:
             continue
 
-        if change_type in (watchfiles.Change.added, watchfiles.Change.deleted):
-            if name == "task.md":
-                structural = True
-        else:
+        # Editors often save by renaming a new file over the old one. The
+        # final membership, not the sequence of file events, defines the tree.
+        known = task_path in state.task_index
+        if name == "task.md" and known != fp.is_file():
+            structural = True
+        elif known:
             changed_paths.add(task_path)
 
     if not structural:
@@ -483,9 +487,9 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
             # the graph alone, and the view is not asked to refetch.
             previous = _find_task(state, task_path)
             before = _declares_reproduction(previous)
-            dependency_before = (previous.status, tuple(previous.depends_on), previous.parse_error) if previous else None
+            dependency_before = (previous.title, previous.status, tuple(previous.depends_on), previous.parse_error) if previous else None
             updated, children_changed = rebuild_state_task(state, task_path)
-            dependency_after = (updated.status, tuple(updated.depends_on), updated.parse_error) if updated else None
+            dependency_after = (updated.title, updated.status, tuple(updated.depends_on), updated.parse_error) if updated else None
             if before or _declares_reproduction(updated) or dependency_before != dependency_after:
                 repro_graph_changed = True
             if children_changed:
@@ -627,10 +631,6 @@ async def _watch_worktree(wt: str, stop_event: asyncio.Event) -> None:
                     user_signature = current
                     changes = set(changes) | {(watchfiles.Change.modified, str(user_config))}
                 if changes:
-                    # watchfiles already debounces (default 1600ms); the sleep
-                    # adds a short extra window so rapid back-to-back writes
-                    # coalesce.
-                    await asyncio.sleep(0.2)
                     lock_read = _signature(lock_file)
                     await _rebuild_and_broadcast(state, changes)
                     if watching_lock and any(_is_lock(Path(path), lock_file) for _, path in changes):
@@ -1385,8 +1385,8 @@ async def sse_events(request: Request):
         _worktree_clients.setdefault(wt, set()).add(queue)
         try:
             await _ensure_watcher(wt)
-            # Send an initial heartbeat so the connection is established.
-            yield ": heartbeat\n\n"
+            # A worktree switch or reconnect reuses the header from the old page.
+            yield ": heartbeat\n\n" + _sse_message("summary-updated", _render_summary(state.root_task))
             while True:
                 try:
                     # Wait up to HEARTBEAT_INTERVAL for an event; if none

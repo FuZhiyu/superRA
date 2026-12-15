@@ -125,8 +125,65 @@ def test_one_structural_reload_updates_links_and_fetches_one_graph(browser, serv
     page.wait_for_function("window._reproData?.graph.dependencies.tasks.some(t => t.path === 'b')", timeout=10000)
     assert page.evaluate("resolveInternalTaskPath('b/task.md', '')") == 'b'
     page.wait_for_selector('#nav-tree [data-path="b"]')
+    page.wait_for_function("document.querySelector('#stat-tasks strong').textContent === '2'")
     for path in ('/nav', '/api/repro/graph', '/api/repro/status'):
         assert paths.count(path) == 1, (path, paths)
+    page.close()
+
+
+def test_live_edits_preserve_reading_position_and_wait_for_comment_drafts(browser, served):
+    server, root = served
+    page, paths = open_page(browser, server.url)
+    task = root / 'a/task.md'
+    results = 'Paragraph.\n\n' * 100
+    _write_task_md(task, 'Alpha', 'not-started', objective='First', results=results)
+    page.evaluate("setActive('a')")
+    page.wait_for_selector('#active-node [data-section="Results"] .rendered-md p')
+    page.locator('.active-node-body > [data-section="Objective"] .section-toggle').click()
+    page.wait_for_selector('#active-node [data-section="Objective"] .section-content', state='hidden')
+    assert page.locator('#task-preview').evaluate('el => (el.scrollTop = 420, el.scrollTop)') == 420
+    paths.clear()
+    replacement = task.with_suffix('.tmp')
+    _write_task_md(replacement, 'Updated', 'not-started', objective='Second', results=results + 'New result')
+    replacement.replace(task)
+    page.wait_for_selector('#active-node p:text("New result")')
+    assert page.locator('.active-node-title').inner_text() == 'Updated'
+    assert not page.locator('#active-node [data-section="Objective"] .section-content').is_visible()
+    assert page.locator('#task-preview').evaluate('el => el.scrollTop') == 420
+    page.locator('#active-node [data-section="Results"] .comment-gutter-btn').first.evaluate('b => b.click()')
+    draft = page.locator('.comment-form textarea')
+    draft.fill('Unsent')
+    _write_task_md(task, 'Third', 'not-started', objective='Third', results='Last edit')
+    title_shown(page, 'Third')
+    assert draft.input_value() == 'Unsent'
+    draft.press('Escape')
+    page.wait_for_selector('#active-node p:text("Last edit")')
+    page.click('#btn-find')
+    page.fill('#search-palette-input', 'Last edit')
+    page.wait_for_selector('#search-palette-results :text("Third")')
+    assert '/' not in paths and '/nav' not in paths
+    page.close()
+
+
+def test_structural_refresh_keeps_the_open_drawer_and_reader(browser, served):
+    server, root = served
+    page, paths = open_page(browser, server.url)
+    page.set_viewport_size({'width': 390, 'height': 800})
+    page.evaluate("setActive('a')")
+    page.wait_for_selector('.active-node-body[data-path="a"] p')
+    page.evaluate("window.original = document.querySelector('.active-node-body')")
+    page.click('#nav-hamburger')
+    paths.clear()
+    (root / 'b').mkdir()
+    _write_task_md(root / 'b/task.md', 'Beta', 'not-started')
+    page.wait_for_function("window._reproData?.graph.dependencies.tasks.some(t => t.path === 'b')")
+    assert page.locator('#nav-hamburger').get_attribute('aria-expanded') == 'true'
+    assert page.evaluate('original.isConnected')
+    (root / 'b/task.md').unlink()
+    page.wait_for_function("window._reproData && !_reproData.graph.dependencies.tasks.some(t => t.path === 'b')")
+    assert page.locator('#nav-hamburger').get_attribute('aria-expanded') == 'true'
+    assert page.evaluate('original.isConnected && location.hash === "#/a"')
+    assert '/' not in paths
     page.close()
 
 

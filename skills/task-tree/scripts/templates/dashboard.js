@@ -1380,6 +1380,7 @@ function openSearchPalette() {
   backdrop.classList.add('open');
   palette.classList.add('open');
   input.value = '';
+  if (searchNeedsRefresh) refreshSearchIndex();
   renderSearchResults('');
   positionDialogs();
   input.focus({preventScroll:true});
@@ -1393,16 +1394,23 @@ function closeSearchPalette() {
   if (palette) palette.classList.remove('open');
 }
 
-/* Refresh the embedded index from the server after a structural full-reload so
-   live search reflects the current tree. No-op in standalone (no server). */
+/* Refresh after a tree change. For individual edits defer the full index
+   transfer until someone is searching. */
+var searchNeedsRefresh = false;
 async function refreshSearchIndex() {
   if (window.STANDALONE) return;
+  var seq = refreshSearchIndex.seq = (refreshSearchIndex.seq || 0) + 1;
+  searchNeedsRefresh = false;
   try {
     var wt = ACTIVE_WT, resp = await fetch(wtUrl('/api/search-index'));
-    if (!resp.ok) return;
+    if (!resp.ok) throw new Error('Search unavailable');
     var entries = await resp.json();
-    if (wt === ACTIVE_WT) SEARCH_INDEX = entries;
-  } catch (e) { /* keep the embedded index on failure */ }
+    if (wt !== ACTIVE_WT || seq !== refreshSearchIndex.seq) return;
+    SEARCH_INDEX = entries;
+    if (document.getElementById('search-palette').classList.contains('open')) onSearchPaletteInput();
+  } catch (e) {
+    if (seq === refreshSearchIndex.seq) searchNeedsRefresh = true;
+  }
 }
 
 /* Global key shortcut: '/' or Ctrl/Cmd-K opens the palette (unless the user is
@@ -1464,36 +1472,9 @@ function toggleSection(toggleEl, event) {
     recapForCollapse(content);
     if (preview) preview.style.display = '';
   } else {
-    /* Expand */
-    content.classList.add('open');
-    icon.classList.add('expanded');
-    uncapAfterTransition(content);
-
-    /* Determine section name from parent's data-section or the label */
-    var sectionWrapper = toggleEl.closest('[data-section]');
-    var sectionName = sectionWrapper ? sectionWrapper.getAttribute('data-section') : '';
-
-    /* Get the task path for resolving relative paths */
     var taskNode = toggleEl.closest('.task-node');
-    var taskPath = taskNode ? taskNode.dataset.path : '';
-
-    /* Lazy-render markdown on first expand */
-    var renderedMd = content.querySelector('.rendered-md');
-    if (renderedMd && !renderedMd.dataset.rendered) {
-      var tmpl = renderedMd.querySelector('script[type="text/x-markdown"]');
-      if (tmpl) {
-        renderedMd.innerHTML = renderMarkdown(tmpl.textContent, sectionName, taskPath);
-        renderedMd.dataset.rendered = 'true';
-        hydrateHtmlEmbeds(renderedMd);
-      }
-      if (sectionName === REPRO_SECTION) renderReproStepTable(renderedMd, taskPath);
-    }
-    if (preview) preview.style.display = 'none';
-
-    /* Load comments for this task's section */
-    if (taskNode) {
-      loadComments(taskNode.dataset.path);
-    }
+    revealCardSection(toggleEl.parentElement, taskNode ? taskNode.dataset.path : '');
+    if (taskNode) loadComments(taskNode.dataset.path);
   }
 }
 
@@ -4913,9 +4894,31 @@ document.addEventListener('click', function(e) {
   openLocalPath(el.getAttribute('data-open-path'), el.getAttribute('data-open-target'));
 });
 
+/* Leave a draft attached to its original paragraph. Once the last editor
+   closes, read the latest version, even if several saves arrived meanwhile. */
+function deferForComment(card) {
+  var editors = '.comment-form textarea, .comment-edit-textarea';
+  if (!card.querySelector(editors)) return false;
+  if (!card._waiting) {
+    card._waiting = new MutationObserver(function() {
+      if (card.isConnected && card.querySelector(editors)) return;
+      card._waiting.disconnect();
+      card._waiting = null;
+      if (card.isConnected && card._wt === ACTIVE_WT && card.dataset.path === activePath && !activeArtifactPath)
+        loadActiveNode(activePath);
+    });
+    card._waiting.observe(card.parentNode, {childList:true, subtree:true});
+  }
+  return true;
+}
+
 async function loadActiveNode(path) {
   var region = document.getElementById('active-node');
   if (!region) return;
+  var card = region.querySelector('.active-node-body');
+  if (card && (card._wt !== ACTIVE_WT || card.dataset.path !== path || _moveFocusOnLoad)) card = null;
+  if (card && deferForComment(card)) return;
+  ++_artifactPreviewToken;
 
   /* Guard against a slow fetch landing after the user has navigated away. */
   var token = (loadActiveNode._token = (loadActiveNode._token || 0) + 1);
@@ -4926,6 +4929,7 @@ async function loadActiveNode(path) {
     var resp = await fetch(wtUrl('/node/' + path));
     if (token !== loadActiveNode._token) return;  /* superseded */
     if (!resp.ok) {
+      if (card) return;
       region.innerHTML = '<p style="color:var(--text-mute)">Could not load this task.</p>';
       /* The card names no task now, so neither may the tab — leaving the
          previously shown task there would describe a page that is gone. Falls
@@ -4935,6 +4939,7 @@ async function loadActiveNode(path) {
     }
     var body = await resp.text();
     if (token !== loadActiveNode._token) return;  /* superseded */
+    if (card && deferForComment(card)) return;
 
     /* Read title + status after the fetch resolves: updateSidebar (started in
        the same setActive tick) has had time to materialize the row, so its
@@ -4951,6 +4956,18 @@ async function loadActiveNode(path) {
     /* The tab names this task; at the root the tree's own name is that name. */
     setTabTitle(path ? title : SITE_TITLE);
     var status = navRowStatus(path);
+    var pane = document.getElementById('task-preview');
+    var top = pane.scrollTop;
+    var folded = new Set();
+    if (card) {
+      if (card._source === body && card._title === title && card._status === status) {
+        loadComments(path);
+        return;
+      }
+      card.querySelectorAll(':scope > [data-section]').forEach(function(section) {
+        if (!section.querySelector(':scope > .section-content.open')) folded.add(section.dataset.section);
+      });
+    }
     /* With the local-open route the button hands task.md to whatever application
        this machine uses for markdown; a standalone export keeps the vscode://
        deep link.  A live page on another machine has nothing to open it with,
@@ -5019,14 +5036,16 @@ async function loadActiveNode(path) {
       titleEl.focus({ preventScroll: true });
     }
 
-    /* Expand every section by default and render its markdown + comments.
-       Scope to the card's own top-level section wrappers — renderMarkdown adds
-       nested [data-section] commentable-blocks, which must not be re-revealed. */
     var taskNode = region.querySelector('.task-node[data-path]');
     if (taskNode) {
+      Object.assign(taskNode, {_wt:ACTIVE_WT, _source:body, _title:title, _status:status});
       taskNode.querySelectorAll(':scope > [data-section]').forEach(function(wrapper) {
+        if (folded.has(wrapper.dataset.section)) return;
+        /* A live replacement must have its final height before restoring scroll. */
+        if (card) wrapper.querySelector('.section-content').classList.add('uncapped');
         revealCardSection(wrapper, path);
       });
+      if (card) pane.scrollTop = top;
       loadComments(path);
     }
 
@@ -5038,6 +5057,7 @@ async function loadActiveNode(path) {
     if (path && !pathTitles[path]) patchTabTitleWhenReady(path, token);
   } catch (e) {
     if (token !== loadActiveNode._token) return;
+    if (card && card.isConnected) return;
     region.innerHTML = '<p style="color:var(--st-rev-t)">Load error: ' + escapeHtml(e.message) + '</p><button type="button" class="hc-btn" id="retry-task-load">Retry</button>';
     region.querySelector('#retry-task-load').onclick=function(){loadActiveNode(path);};
     setTabTitle('');   /* same card/tab agreement as the not-ok branch above */
@@ -5809,6 +5829,7 @@ function syncAttachmentRowActive(taskPath, artifactPath) {
 function loadActiveArtifact(taskPath, artifactPath) {
   var region = document.getElementById('active-node');
   if (!region) return;
+  loadActiveNode._token = (loadActiveNode._token || 0) + 1;
   var token = ++_artifactPreviewToken;
   /* The same live HTML attachment stays in place: a refresh swaps only its
      frame src, so the pane's scroll and the route survive an edit. */
@@ -6307,7 +6328,7 @@ function initRouter() {
    deeper (>=3) branches stay lazy until their caret first opens. */
 async function loadNavTree() {
   var container = document.getElementById('nav-tree');
-  if (container) await loadNavFragment(container, '/nav');
+  return container && loadNavFragment(container, '/nav');
 }
 
 /* Only newly inserted rows need titles, tree levels and attachment branches.
@@ -6498,12 +6519,16 @@ async function updateSidebar(path) {
   await expandNavNode(target);
   if (path !== activePath || !target.isConnected) return;
 
-  var row = target.querySelector(':scope > .task-row');
+  highlightSidebar(target, true);
+}
+
+function highlightSidebar(target, reveal) {
+  var row = target && target.querySelector(':scope > .task-row');
   if (row) {
     row.classList.add('nav-active');
     row.setAttribute('aria-selected', 'true');
     refreshRovingTabindex();
-    requestAnimationFrame(function() {
+    if (reveal) requestAnimationFrame(function() {
       row.scrollIntoView({ block: 'nearest' });
     });
   }
@@ -7025,6 +7050,11 @@ function parentPath(path) {
 /* Capture open branches before htmx replaces the node, then hydrate only
    that subtree. A parent edit can replace the active row too. */
 function onTaskUpdate(path) {
+  searchNeedsRefresh = true;
+  if (document.getElementById('search-palette').classList.contains('open')) {
+    clearTimeout(onTaskUpdate.searchTimer);
+    onTaskUpdate.searchTimer = setTimeout(refreshSearchIndex, 100);
+  }
   var oldNode = document.getElementById(navNodeId(path));
   var folds = oldNode ? expandedNavPaths(oldNode) : [];
   var wt = ACTIVE_WT;
@@ -7034,43 +7064,45 @@ function onTaskUpdate(path) {
     initNavRows(node);
     await restoreExpandedNavPaths(folds);
     if (!node.isConnected || wt !== ACTIVE_WT) return;
-    if (reproWithin(activePath, path)) _lastSidebarUpdate = updateSidebar(activePath);
+    if (reproWithin(activePath, path)) highlightSidebar(document.getElementById(navNodeId(activePath)));
     updateBreadcrumb(activePath, activeArtifactPath);
-    if (path === activePath) {
-      if (activeArtifactPath) loadActiveArtifact(path, activeArtifactPath);
-      else loadActiveNode(path);
-    }
+    if (reproWithin(activePath, path) && !activeArtifactPath) loadActiveNode(activePath);
     if (path !== activePath && parentPath(path) === activePath) renderSubtasks();
   }, 0);
 }
 
-/* ── full-reload: a structural add/delete within the active worktree ──
-   The tree shape changed, so rebuild the whole sidebar from /nav, then re-run
-   setActive(activePath) to restore highlight + breadcrumb + main panel + folds.
-   If activePath no longer exists, fall back to its nearest surviving ancestor
-   and replaceState the corrected hash (no new history entry — this is a server
-   signal, not a user navigation). A worktree switch is a client navigation now
-   (applyWorktree), not a server full-reload, so this only fires for in-worktree
-   structural edits and never crosses worktrees. */
+/* A tree change or reconnect is navigation only when the selection vanished. */
 async function onFullReload() {
   var wt = ACTIVE_WT;
+  var nav = document.getElementById('nav-tree');
+  var top = nav.scrollTop;
+  var focused = nav.contains(document.activeElement) && document.activeElement.closest('.task-node');
   /* Capture the open branches before the rebuild wipes them, so the tree
      reopens where the user left it instead of folding back to the root. */
   var expanded = getExpandedNavPaths();
   _artifactManifests = Object.create(null);
   var metadata = Promise.all([refreshSearchIndex(), fetchWorktrees()]);
-  await loadNavTree();
-  if (wt !== ACTIVE_WT) return;
+  if (!await loadNavTree() || wt !== ACTIVE_WT) return;
   await Promise.all([restoreExpandedNavPaths(expanded), metadata]);
   if(wt!==ACTIVE_WT)return;
   var wanted=activePath,target = resolveSurvivingPath(wanted);
-  restoring = true;
   if (target !== wanted) {
-    /* Relative '#/...' preserves the ?wt= in location.search. */
+    restoring = true;
     history.replaceState({ path: target, wt: ACTIVE_WT }, '', '#/' + target);
+    setActive(target);
+    restoring = false;
+  } else {
+    highlightSidebar(document.getElementById(navNodeId(target)));
+    if (focused && document.activeElement === document.body) {
+      var row = document.getElementById(focused.id);
+      if (row) row.querySelector('.task-row').focus({preventScroll:true});
+    }
+    nav.scrollTop = top;
+    updateBreadcrumb(target, activeArtifactPath);
+    renderSubtasks();
+    if (activeArtifactPath) loadActiveArtifact(target, activeArtifactPath);
+    else loadActiveNode(target);
   }
-  setActive(target, target === wanted ? activeArtifactPath : '');
-  restoring = false;
   onReproUpdated();
 }
 
