@@ -4,9 +4,8 @@ Load when designing, changing, consolidating, or integration-checking a `superRA
 
 ## Writing Objectives and Details
 
-`## Objective` is the contract — with the user at planning time, with the implementer and reviewer at dispatch. It states what must be true when the task is done, and nothing else. Keep it short: a goal statement (often a close paraphrase of the user's request) plus a few binding bullets, following `superRA:communicate`. The same contract binds `## Details` and every other planning artifact.
+**Keep `## Objective` to the contract.** Apply the [binding test](../../task-tree/references/task-file-contract.md#task-anatomy) to each line.
 
-Sort each line by the binding-versus-information test (`task-tree/references/task-file-contract.md` §Task Anatomy). Four kinds of line are binding:
 - **The goal** — what the task must produce or verify, naming the artifacts that define its scope.
 - **Decisions** — user or methodology choices that must be preserved.
 - **Constraints** — what to avoid, what to keep intact.
@@ -18,19 +17,11 @@ Binding conventions that live elsewhere enter as pointers, not prose (§Context 
 
 The implementer's working context is the assembled set of: auto-loaded `CLAUDE.md` / `AGENTS.md` (project-level plus any nested in a directory it reads), manifest-loaded skills, the assigned task and its ancestor chain via `superra task read`, and on-demand directory walking. The objective makes that set *sufficient* — pointing into it so the right standing context and files are reachable — rather than reproducing it.
 
-`## Details` is the planner's information handoff: what planning discovered that the implementer would otherwise re-derive — candidate files and their roles, data locations and quirks, the suggested route and why, known dead ends. Any route satisfying `## Objective` is acceptable.
+**Seed `## Details` only with task-specific guidance** the implementer would otherwise re-derive — a suggested method and why, candidate files, data quirks, dead ends. Prose alone suffices. Reserve [step declarations](../../task-tree/references/task-file-contract.md#reproduction-section) for actual commands.
 
 Work whose result is high-stakes or hard to verify from its own output: say so here, with the review tier and focuses you would want. Whoever executes decides on the day (`using-superra/references/main-agent.md` §Deciding on Review) — never schedule review by writing it into the tree as a task.
 
-A line belongs in details only if it is task-specific and was learned during planning. Holds for any task in this domain, or already in the implementer's standing context: delete. Nothing qualifies: omit the section.
-
-**Steps vs. subtasks vs. suggestions:**
-- Necessary steps needing independent tracking and review become subtasks.
-- Suggested approaches go in `## Details`, e.g. "Consider using a left join on fund_id x date."
-- No implementation steps unless the step itself is the deliverable.
-- Do prescribe validation criteria.
-
-Task files without `## Details` remain valid — split objective/details opportunistically on creation or material rewrite, never as a bulk migration.
+**Split objective and details on creation or material rewrite only.** Preserve the method already implemented when proposing further work.
 
 ## Context Distillation
 
@@ -119,4 +110,4 @@ Creating `superRA/` from existing work:
 3. Write each objective as for planned work, per §Writing Objectives and Details.
 4. `approved` for work complete and verified.
 5. `implemented` for work done with the approval decision still open.
-6. Populate `## Results` from existing findings.
+6. Reconstruct the method and findings from the artifacts per `using-superra` §Task Interface.

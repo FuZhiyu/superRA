@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Read the method and its executable steps together.** In `## Details`, place [one `repro` fence per build or check](skills/task-tree/references/task-file-contract.md#reproduction-section). The dashboard maps the task’s steps in place, even when expanded. Existing `## Reproduction` sections still work and can coexist with fences. Move each step once, preserving its name and definition to keep links and freshness intact. **Upgrade all coauthors before using fences.** Older clients silently omit these steps from the graph, including builds and checks.
 - **Reproduction cards** show each step’s command, state, inputs and outputs. Select a file card or a Markdown link to a declared file to inspect its connections. The [card design spec](docs/dashboard-cards.md) covers each display.
 - **Steps accept optional `title` and `description` fields.** Keep `name` as the stable ID. Upgrade all coauthors before adding the fields because older parsers reject unknown keys.
 

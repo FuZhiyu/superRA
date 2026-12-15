@@ -101,7 +101,7 @@ One source of truth per concern; other mentions point to it. Skill-level groupin
 | Phase choreography, stop points, status transitions | `superplan`, `superimplement`, `superintegrate`; the default interactive loop in `using-superra/references/interactive-mode.md` |
 | Dispatch-prompt shape, relay, verdict adjudication | `agent-orchestration` — except the planning-review dispatch (`superplan` §Agent Review) and its reviewer mechanics (`superplan/references/planning-review.md`) |
 | Role protocol and per-role task ownership | `implement-task`, `review-task` |
-| Task-file contract: anatomy, status lifecycle, body sections, `## Reproduction` schema | `task-tree/references/task-file-contract.md` |
+| Task-file contract: anatomy, status lifecycle, body sections, reproduction schema | `task-tree/references/task-file-contract.md` |
 | Task-tree design: objectives, splitting, placement, replans | `superplan/references/task-tree-design.md` |
 | Reproduction discipline vs. mechanics | `reproducibility` vs. `task-tree` (schema, `superra repro` CLI, hooks) |
 | Task companion files | `using-superra/references/task-companion-files.md` |

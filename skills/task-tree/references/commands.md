@@ -69,7 +69,7 @@ It re-points every relative Markdown link the move would break: links inside the
 
 It also re-points each literal `superRA/<task-path>` to the new path, in these files:
 
-- **Task-tree Markdown** — `## Reproduction` declarations and prose alike.
+- **Task-tree Markdown** — step declarations and prose alike.
 - **Tracked source files** in this project — code, notebooks, `.tex`, config, and project Markdown, by file type. Outside git, the move names the path to search for by hand.
 - **Left unchanged** — logs, JSON, data files, `comments.yaml`, and the reproduction records in `superRA/.repro/` keep the path they recorded. Untracked files do too, as does a path assembled at runtime (`joinpath("superRA", slug)`).
 - **Not matched** — a URL, any file inside another project in the same repo, and a path whose prefix does not lead here. A path needs no prefix, a root variable (`$ROOT/`), or a prefix resolving to this project from the citing file or the project root.
@@ -98,7 +98,7 @@ Findings are prefixed `[ERROR]` (blocking; tree inconsistent), `[WARNING]` (advi
 
 ## Reproduction
 
-`superra repro` runs the build graph the `## Reproduction` sections declare (schema and records: [task-file-contract.md](task-file-contract.md) §Reproduction Section).
+`superra repro` runs the build graph [declared in task files](task-file-contract.md#reproduction-section).
 
 ```bash
 superra repro status .                    # every registered step's freshness

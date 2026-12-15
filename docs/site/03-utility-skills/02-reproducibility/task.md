@@ -41,7 +41,7 @@ The full list of what invalidates a step, including how Julia `include`s are fol
 
 ## Example: an edit to the showcase panel builder
 
-The [showcase study](#/06-showcase) has two build steps and one check, all reading two committed Ken French CSVs (an external input):
+The [showcase study](#/06-showcase) starts with two committed Ken French CSVs. Follow the branch that produces and checks the model comparison.
 
 ```text
 data/raw/*.csv  ->  build-panel       ->  estimate-test-plot        ->  check-grs-headline
@@ -81,29 +81,41 @@ Had the edit only fixed a comment, the same three steps would read `stale`. Two 
 
 The agent accepts on its own only when the diff proves the change cannot move a result (a comment, whitespace, a logging line). Otherwise it rebuilds cheap steps, asks you before costly ones, and leaves a script private to one task's `attachments/` stale and tells you. The rule is in [rerun-or-accept.md](skills/reproducibility/references/rerun-or-accept.md).
 
-## Reading the `## Reproduction` section
+## Read a check beside the method it tests
 
-The agent writes each task's steps in its `## Reproduction` section; read it to see what produces what. The showcase's data task:
+In the [showcase analysis](superRA/showcase-analysis/02-analysis/task.md), one step writes a table comparing two models. A second step checks the headline finding. Here is a shortened example.
 
-```yaml
-steps:
-  - name: build-panel
-    title: "Build the monthly portfolio panel"
-    description: "Align 25 portfolio returns with the Fama–French factors and compute excess returns."
-    runner: uv
-    script: superRA/showcase-analysis/analysis/01_build_panel.py
-    deps:
-      - superRA/showcase-analysis/data/raw/F-F_Research_Data_Factors.csv
-      - superRA/showcase-analysis/data/raw/25_Portfolios_5x5.csv
-    outs:
-      - superRA/showcase-analysis/data/ff_panel.parquet
+````markdown
+## Details
+
+Use the GRS test to assess whether all 25 pricing errors are jointly zero.
+Verify that the test rejects both models at 1%, that FF3 has a smaller GRS statistic
+and that its mean absolute pricing error is at most half of CAPM’s.
+
+```repro
+name: check-grs-headline
+title: "Verify the model comparison"
+kind: check
+runner: uv
+script: superRA/showcase-analysis/analysis/check_grs.py
+deps:
+  - superRA/showcase-analysis/data/grs_results.csv
 ```
+
+## Results
+
+The test rejects both models. FF3’s mean absolute pricing error is
+44% of CAPM’s. See the [estimates](../data/grs_results.csv) and
+[headline check](#step-check-grs-headline).
+````
+
+Each top-level `repro` fence in `## Details` declares one step. The table in `deps` connects this check to the build that writes it.
 
 - Keep `name` stable for links and builds. The optional `title` and `description` explain the step on the dashboard. Editing either leaves the build signature unchanged.
 - `runner: uv` names a command template in `superRA/config.yaml`, here `uv run --script {script}`; the script counts as an input automatically.
-- `deps` are the other inputs, `outs` the outputs. A `kind: check` step has no outputs and reruns when its inputs change.
+- `deps` lists the other inputs. A build lists its outputs in `outs`. A `kind: check` step omits `outs` and reruns when its inputs change.
 
-The schema is in [the task-file contract](skills/task-tree/references/task-file-contract.md#reproduction-section).
+**Existing tasks still work.** Keep the `steps:` list in a single `yaml` block under `## Reproduction`, even alongside new fences. Declare each step once. Upgrade all coauthors before using `repro` fences because older versions ignore them. See the [full syntax and build example](skills/task-tree/references/task-file-contract.md#reproduction-section).
 
 ## Commands
 
