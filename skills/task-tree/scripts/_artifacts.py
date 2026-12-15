@@ -300,16 +300,22 @@ def _artifact_file(path: Path, relative: str, limits: ArtifactLimits) -> Artifac
     )
 
 
+def attachment_directory(task_dir: Path) -> Path | None:
+    """Cheap navigation hint. Reading still requires full containment checks."""
+    directory = task_dir / ATTACHMENTS_DIRNAME
+    try:
+        return directory if stat.S_ISDIR(directory.lstat().st_mode) else None
+    except OSError:
+        return None
+
+
 def _attachment_candidates(
     task_dir: Path,
     limits: ArtifactLimits,
     traversal: _TraversalState,
 ):
-    attachments = task_dir / ATTACHMENTS_DIRNAME
-    try:
-        if attachments.is_symlink() or not attachments.is_dir():
-            return
-    except OSError:
+    attachments = attachment_directory(task_dir)
+    if attachments is None:
         return
 
     pending = [attachments]

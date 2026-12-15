@@ -163,22 +163,11 @@ function resolveArtifactRelativePath(sourcePath, href) {
   return out.join('/');
 }
 
-/* Membership oracle for in-tree task references. Every task's tree path, as a
-   set, so renderMarkdown can decide whether a relative body link points at a
-   real task in this tree (-> internal navigation) or at a plain file (-> the
-   vscode:// rewrite). Built from the full tree both render paths pass in, so it
-   is complete even though the sidebar nav lazy-loads deep branches. */
-var TASK_PATHS = (function () {
-  var set = {};
-  ALL_TASK_PATHS.forEach(function (p) { set[p] = true; });
-  return set;
-})();
-
 /* Resolve a task-relative href (`task.md`, `../merge/task.md`, `sibling/task.md`)
    against the active task's tree path and, if it names a real task, return that
    task's canonical tree path; otherwise null (caller keeps the vscode:// path).
    A target is an in-tree task when, after dropping a trailing `/task.md` or a
-   bare trailing `/`, the normalized tree path is in TASK_PATHS. */
+   bare trailing `/`, the search index names it, even in an unloaded branch. */
 function resolveInternalTaskPath(href, taskPath, contentBaseDir) {
   /* Strip any #fragment / ?query — they don't affect which task is referenced. */
   var clean = href.replace(/[?#].*$/, '');
@@ -222,7 +211,7 @@ function resolveInternalTaskPath(href, taskPath, contentBaseDir) {
   if (out.length && out[out.length - 1] === 'task.md') out.pop();
 
   var path = out.join('/');
-  return TASK_PATHS[path] ? path : null;
+  return path && workspaceTaskIndex().searchByPath[path] ? path : null;
 }
 
 /**
@@ -610,21 +599,25 @@ function workspaceLineage() {
   }
   return memo.set;
 }
-/* Each step's reported state (the one its Graph card shows) and each task's
-   steps, or null before the graph loads. */
+/* Filters, tree badges and readers share one index per graph/status pair. */
 function workspaceStepIndex() {
-  if(!_reproData)return null;
-  if(!_workspaceStepMemo||_workspaceStepMemo.data!==_reproData){
-    var statuses=reproStatusIndex(_reproData),state={},byTask={};
-    (_reproData.graph.steps||[]).forEach(function(s){state[s.name]=reproChannels(statuses[s.name]).state;(byTask[s.task]||(byTask[s.task]=[])).push(s.name);});
-    _workspaceStepMemo={data:_reproData,state:state,byTask:byTask};
+  if (!_reproData) return null;
+  if (!_workspaceStepMemo || _workspaceStepMemo.data !== _reproData) {
+    var statuses = reproStatusIndex(_reproData);
+    var state = Object.create(null), byTask = Object.create(null), byName = Object.create(null);
+    (_reproData.graph.steps || []).forEach(function(step) {
+      byName[step.name] = step;
+      state[step.name] = reproChannels(statuses[step.name]).state;
+      (byTask[step.task] || (byTask[step.task] = [])).push(step.name);
+    });
+    _workspaceStepMemo = {data: _reproData, state: state, byTask: byTask, byName: byName};
   }
   return _workspaceStepMemo;
 }
 function lineageAnchorLabel(anchor) { return anchor.file?reproLeaf(anchor.file):anchor.step?anchor.step:workspaceTaskTitle(anchor.task); }
 function lineageAnchorLead(anchor) { return LINEAGE_DIRECTIONS[anchor.direction]; }
 function workspaceTaskTitle(path) {
-  var task=(SEARCH_INDEX||[]).find(function(t){return t.path===path;});
+  var task=workspaceTaskIndex().searchByPath[path];
   return task&&task.title||reproTaskTitle(path);
 }
 /* Adds an anchor, or sets the direction of one already present. */
@@ -642,12 +635,24 @@ function workspaceScopeAdd(path, list) {
   var scope=_workspaceFilters.scope;
   scope[list]=workspaceScopeRoots(workspaceStrings(scope[list].concat([path])));
 }
-function workspaceTasks() {
-  var tasks={};
-  (SEARCH_INDEX||[]).forEach(function(t){tasks[t.path]=t;});
-  if(_reproData)(_reproData.graph.dependencies&&_reproData.graph.dependencies.tasks||[]).forEach(function(t){tasks[t.path]=Object.assign({},tasks[t.path],t);});
-  return Object.values(tasks).sort(function(a,b){return a.path.localeCompare(b.path);});
+function workspaceTaskIndex() {
+  var memo = workspaceTaskIndex.memo;
+  if (!memo || memo.search !== SEARCH_INDEX || memo.data !== _reproData) {
+    var searchByPath = Object.create(null);
+    (SEARCH_INDEX || []).forEach(function(t) { searchByPath[t.path] = t; });
+    var tasks = Object.assign(Object.create(null), searchByPath);
+    var deps = _reproData && _reproData.graph.dependencies;
+    (deps && deps.tasks || []).forEach(function(t) {
+      tasks[t.path] = Object.assign({}, tasks[t.path], t);
+    });
+    memo = workspaceTaskIndex.memo = {
+      search: SEARCH_INDEX, data: _reproData, byPath: tasks, searchByPath: searchByPath,
+      ordered: Object.values(tasks).sort(function(a,b) { return a.path.localeCompare(b.path); })
+    };
+  }
+  return memo;
 }
+function workspaceTasks() { return workspaceTaskIndex().ordered; }
 /* A step passes the step-state and dependency filters; `skip` leaves one facet
    out, for faceted counts. Step states wait for the graph. */
 function workspaceStepMatches(name, skip, lineage) {
@@ -668,7 +673,7 @@ function workspaceTaskMatches(path, task, skip) {
   var index=f.steps.length&&skip!=='steps'?workspaceStepIndex():null;
   if(index&&!(index.byTask[path]||[]).some(function(n){return workspaceStepMatches(n,null,lineage);}))return false;
   if(skip==='status'||!f.status.values.length)return true;
-  task=task||workspaceTasks().find(function(t){return t.path===path;});
+  task=task||workspaceTaskIndex().byPath[path];
   return !!task&&f.status.values.includes(task.status)!==f.status.neg;
 }
 function workspaceVisibility() {
@@ -1099,17 +1104,23 @@ function workspaceSearchRecords() {
   });
   return records;
 }
-function syncTreeRollups() {
-  if(!_reproData)return;
-  var byTask={},statuses=reproStatusIndex(_reproData);(_reproData.graph.steps||[]).forEach(function(s){(byTask[s.task]||(byTask[s.task]=[])).push(s);});
-  document.querySelectorAll('#nav-tree .task-node').forEach(function(node){
-    var steps=byTask[node.dataset.path]||[],row=node.querySelector(':scope > .task-row'),badge=row&&row.querySelector(':scope > .nav-repro-rollup');
-    if(!steps.length){if(badge)badge.remove();return;}
-    if(!row)return;
-    var rollup=reproRollup(steps,statuses);
-    /* Beside the status badge: the title absorbs the width first. */
-    if(!badge){badge=document.createElement('span');row.insertBefore(badge,row.querySelector(':scope > .badge'));}
-    badge.className='nav-repro-rollup'+(rollup.hatched?' rp-hatched':'');badge.innerHTML=rollup.compact;badge.title=steps.length+' steps: '+rollup.text;
+function syncTreeRollups(nodes) {
+  var index = workspaceStepIndex();
+  if (!index) return;
+  var statuses = reproStatusIndex(_reproData);
+  (nodes || document.querySelectorAll('#nav-tree .task-node')).forEach(function(node) {
+    var names = index.byTask[node.dataset.path];
+    var row = node.querySelector(':scope > .task-row');
+    var badge = row.querySelector(':scope > .nav-repro-rollup');
+    if (!names) { if (badge) badge.remove(); return; }
+    var rollup = reproRollup(names, statuses);
+    if (!badge) {
+      badge = document.createElement('span');
+      row.insertBefore(badge, row.querySelector(':scope > .badge'));
+    }
+    badge.className = 'nav-repro-rollup' + (rollup.hatched ? ' rp-hatched' : '');
+    badge.innerHTML = rollup.compact;
+    badge.title = names.length + ' steps: ' + rollup.text;
   });
 }
 function updateNavigationToggle() {
@@ -1154,7 +1165,7 @@ function initWorkspaceControls() {
   }
   document.addEventListener('scroll',function(e){if(_wfPop&&!_wfPop.el.contains(e.target))workspacePopPosition();},{capture:true,passive:true});
   initRowMenu();
-  loadReproData(false).then(function(){syncTreeRollups();updateSidebar(activePath);applyWorkspaceFilters(false);renderReproDetail(_reproSelected);reproReaderControls();workspacePopRender();}).catch(function(){});
+  loadReproData(false).then(function(){renderReproDetail(_reproSelected);reproReaderControls();workspacePopRender();}).catch(function(){});
 }
 
 /* ── View switching ── Tree and Graph ── */
@@ -1195,7 +1206,7 @@ function showView(view) {
     if(!restoring&&previousView==='workspace'&&activePath)reproRevealOwner(_reproSelected?activePath:parentPath(activePath));
     renderReproView(false);
   } else {
-    _lastSidebarUpdate=updateSidebar(activePath).then(function(){applyWorkspaceFilters(false);});
+    _lastSidebarUpdate=updateSidebar(activePath);
     renderReproDetail(_reproSelected);
   }
   /* The layout is a view of the current entry, not a step Back retraces. */
@@ -1387,8 +1398,10 @@ function closeSearchPalette() {
 async function refreshSearchIndex() {
   if (window.STANDALONE) return;
   try {
-    var resp = await fetch(wtUrl('/api/search-index'));
-    if (resp.ok) SEARCH_INDEX = await resp.json();
+    var wt = ACTIVE_WT, resp = await fetch(wtUrl('/api/search-index'));
+    if (!resp.ok) return;
+    var entries = await resp.json();
+    if (wt === ACTIVE_WT) SEARCH_INDEX = entries;
   } catch (e) { /* keep the embedded index on failure */ }
 }
 
@@ -1484,133 +1497,6 @@ function toggleSection(toggleEl, event) {
   }
 }
 
-/* ── Search/Filter (client-side, descendant-aware) ── */
-/* Fold-state snapshot captured the moment a filter becomes active (from the
-   no-filter state), so clearing the filter restores the user's prior folds
-   instead of leaving the tree force-expanded. Null whenever no filter is
-   active. Keyed by data-path -> expanded?(bool). */
-var preFilterFoldState = null;
-
-/* Debounce entry point: base.html wires oninput/onchange straight to this
-   name, so keeping it as the debounced wrapper (rather than editing those
-   attributes) coalesces a fast keystroke burst into one tree scan instead of
-   one full descendant scan per keystroke. */
-var FILTER_DEBOUNCE_MS = 150;
-var _filterDebounceTimer = null;
-function applyFilters() {
-  clearTimeout(_filterDebounceTimer);
-  _filterDebounceTimer = setTimeout(applyFiltersNow, FILTER_DEBOUNCE_MS);
-}
-
-function applyFiltersNow() { applyWorkspaceFilters(false); }
-
-/* Single post-order pass: each node's own row is evaluated once and combined
-   bottom-up with its already-computed children, so no subtree is walked more
-   than once per applyFiltersNow() call (the prior nodeMatchesStatus/
-   nodeMatchesSearch each independently re-recursed a node's whole subtree,
-   on top of applyFiltersToNode's own recursion into children — a row at
-   depth d was visited once per ancestor).
-
-   Status-match and search-match are accumulated independently across the
-   subtree (a node's returned statusMatch/searchMatch is true if *any* node in
-   its subtree — itself or a descendant — matches that filter alone), then
-   ANDed for the node's own visibility. This reproduces the prior
-   nodeMatchesStatus(el) && nodeMatchesSearch(el) semantics exactly, including
-   its cross-descendant case: a branch can show as visible when one descendant
-   satisfies the status pill and a different descendant satisfies the search
-   text, with neither descendant matching both on its own. */
-function applyFiltersToNode(el, status, search) {
-  var statusMatch = !status || el.dataset.status === status;
-  var searchMatch = !search;
-  if (search) {
-    var titleEl = el.querySelector(':scope > .task-row > .task-title-text');
-    var slugEl = el.querySelector(':scope > .task-row > .task-slug');
-    var title = titleEl ? titleEl.textContent.toLowerCase() : '';
-    var slug = slugEl ? slugEl.textContent.toLowerCase() : '';
-    var path = (el.dataset.path || '').toLowerCase();
-    searchMatch = title.includes(search) || slug.includes(search) || path.includes(search);
-  }
-  el.querySelectorAll(':scope > .task-children > .task-node').forEach(function(child) {
-    var childResult = applyFiltersToNode(child, status, search);
-    if (childResult.statusMatch) statusMatch = true;
-    if (childResult.searchMatch) searchMatch = true;
-  });
-  var visible = statusMatch && searchMatch;
-  el.classList.toggle('hidden', !visible);
-  return { statusMatch: statusMatch, searchMatch: searchMatch };
-}
-
-/* Record each loaded non-leaf nav node's expanded state by path, so it can be
-   restored verbatim when the filter clears. */
-function snapshotNavFolds() {
-  var state = {};
-  document.querySelectorAll('#nav-tree .task-node').forEach(function(node) {
-    var toggle = node.querySelector(':scope > .task-row > .task-toggle');
-    if (!toggle || toggle.classList.contains('leaf')) return;
-    var p = node.dataset.path;
-    if (p === undefined) return;
-    state[p] = toggle.classList.contains('expanded');
-  });
-  return state;
-}
-
-/* Set one node's fold open/closed without lazy-loading (search must not pull
-   in deep branches). Mirrors expandNavNode's class/display contract. */
-function setNavFold(node, open) {
-  var toggle = node.querySelector(':scope > .task-row > .task-toggle');
-  var children = node.querySelector(':scope > .task-children');
-  if (!toggle || toggle.classList.contains('leaf') || !children) return;
-  toggle.classList.toggle('expanded', open);
-  children.style.display = open ? '' : 'none';
-  var row = node.querySelector(':scope > .task-row');
-  if (row) row.setAttribute('aria-expanded', open ? 'true' : 'false');
-}
-
-/* Restore folds from a snapshot; any node that appeared since (e.g. a branch
-   the user lazy-loaded while searching) defaults to collapsed. */
-function restoreNavFolds(state) {
-  document.querySelectorAll('#nav-tree .task-node').forEach(function(node) {
-    var p = node.dataset.path;
-    if (p === undefined) return;
-    setNavFold(node, state[p] === true);
-  });
-}
-
-/* After filtering, expand the ancestor chain of every still-visible matching
-   row so matches are on screen. A node is a "match anchor" if it is not hidden
-   and its own row matches (independent of descendants); we expand all of its
-   ancestors. Operates only on rows already in the DOM. */
-function revealFilterMatches(status, search) {
-  document.querySelectorAll('#nav-tree .task-node').forEach(function(node) {
-    if (node.classList.contains('hidden')) return;
-    if (!nodeOwnRowMatches(node, status, search)) return;
-    /* Walk up through ancestor .task-node containers, expanding each. */
-    var parent = node.parentElement
-      ? node.parentElement.closest('.task-node') : null;
-    while (parent) {
-      setNavFold(parent, true);
-      parent = parent.parentElement
-        ? parent.parentElement.closest('.task-node') : null;
-    }
-  });
-}
-
-/* Whether this node's OWN row (not its descendants) satisfies the filter. */
-function nodeOwnRowMatches(el, status, search) {
-  if (status && el.dataset.status !== status) return false;
-  if (search) {
-    var titleEl = el.querySelector(':scope > .task-row > .task-title-text');
-    var slugEl = el.querySelector(':scope > .task-row > .task-slug');
-    var title = titleEl ? titleEl.textContent.toLowerCase() : '';
-    var slug = slugEl ? slugEl.textContent.toLowerCase() : '';
-    var path = (el.dataset.path || '').toLowerCase();
-    if (!(title.includes(search) || slug.includes(search) || path.includes(search))) {
-      return false;
-    }
-  }
-  return true;
-}
-
 /* ════════════════════════════════════════════════════════════════════════
    Reproduction view — reviewing the build graph the task tree declares
    ──────────────────────────────────────────────────────────────────────
@@ -1651,7 +1537,7 @@ REPRO_STATES.forEach(function(s) { REPRO_GLYPHS[s.key] = s.glyph; });
    when every step's own state is `unverified`. */
 function reproRollup(steps, statuses) {
   var counts = {}, unverified = 0;
-  steps.forEach(function(s) { var ch = reproChannels(statuses[s.name]); counts[ch.state] = (counts[ch.state] || 0) + 1; if (ch.cls.indexOf('rp-hatched') >= 0) unverified++; });
+  steps.forEach(function(s) { var ch = reproChannels(statuses[typeof s === 'string' ? s : s.name]); counts[ch.state] = (counts[ch.state] || 0) + 1; if (ch.cls.indexOf('rp-hatched') >= 0) unverified++; });
   var present = REPRO_STATES.filter(function(s) { return counts[s.key]; });
   return { counts: counts, hatched: steps.length > 0 && unverified === steps.length,
     text: present.map(function(s) { return s.glyph + ' ' + s.key + ' ' + counts[s.key]; }).join(' · '),
@@ -1744,8 +1630,8 @@ function reproFileLink(path, action, value, label, o) {
 }
 /* A task's workflow status: its sidebar row, else the search index. */
 function reproTaskStatus(path) {
-  var task;
-  return navRowStatus(path) || (task = (SEARCH_INDEX || []).find(function(t) { return t.path === path; })) && task.status || '';
+  var task = workspaceTaskIndex().searchByPath[path];
+  return navRowStatus(path) || (task && task.status) || '';
 }
 function reproTaskLink(path, title, cls) {
   var status = reproTaskStatus(path);
@@ -1852,12 +1738,12 @@ var _reproFilesMemo=null;
 function reproFiles(){
   if(!_reproData)return null;
   if(_reproFilesMemo&&_reproFilesMemo.data===_reproData)return _reproFilesMemo.files;
-  var files={};
+  var files=Object.create(null);
   function file(ref){var k=ref.logical;return files[k]||(files[k]={logical:k,resolved:ref.resolved||k,type:reproFileType(k),producers:[],readers:[],members:[]});}
   function add(list,name){if(list.indexOf(name)<0)list.push(name);}
-  var outs=[];
+  var outs=new Set();
   (_reproData.graph.steps||[]).forEach(function(s){
-    (s.outs||[]).forEach(function(o){add(file(o.path).producers,s.name);add(outs,o.path.logical);});
+    (s.outs||[]).forEach(function(o){add(file(o.path).producers,s.name);outs.add(o.path.logical);});
     (s.deps||[]).forEach(function(d){add(file(d).readers,s.name);});
   });
   (_reproData.graph.step_edges||[]).forEach(function(e){var f=file({logical:e.via});add(f.producers,e.from);add(f.readers,e.to);});
@@ -2018,7 +1904,7 @@ function reproReadState(fromHistory) {
     var view=fromHistory&&!(_linkEntry&&n.layout)?currentView:n.layout==='tree'?'workspace':'reproduction';
     var previous=restoring;restoring=true;showView(view);restoring=previous;
     applyWorkspaceFilters(false);
-    if(view==='workspace')loadReproData(false).then(function(){renderReproDetail(_reproSelected);syncTreeRollups();});
+    if(view==='workspace')loadReproData(false).then(function(){renderReproDetail(_reproSelected);});
     return true;
   } catch(e){return false;}
 }
@@ -2041,7 +1927,12 @@ async function loadReproData(force) {
     var g = both[0], s = both[1];
     if (!g.ok || !s.ok) throw new Error('reproduction data unavailable');
     var loaded = { graph: await g.json(), status: await s.json() };
-    if (seq === _reproLoadSeq) { _reproData = loaded; refreshProseStepRefs(); }
+    if (seq === _reproLoadSeq) {
+      _reproData = loaded;
+      refreshProseStepRefs();
+      syncTreeRollups();
+      applyWorkspaceFilters(false);
+    }
     return loaded;
   })();
   _reproPending = pending;
@@ -2050,9 +1941,13 @@ async function loadReproData(force) {
 
 /* step name -> its status entry, for the states the graph's nodes wear. */
 function reproStatusIndex(data) {
-  var byName = {};
-  (data.status.steps || []).forEach(function(e) { byName[e.name] = e; });
-  return byName;
+  if (reproStatusIndex.data !== data) {
+    var byName = Object.create(null);
+    (data.status.steps || []).forEach(function(e) { byName[e.name] = e; });
+    reproStatusIndex.data = data;
+    reproStatusIndex.byName = byName;
+  }
+  return reproStatusIndex.byName;
 }
 
 function reproStateOf(entry) { return entry ? entry.status : 'unknown'; }
@@ -2069,7 +1964,7 @@ function renderReproView(force) {
   var wt = ACTIVE_WT;
   loadReproData(force).then(function(data) {
     if (wt === ACTIVE_WT && data === _reproData) {
-      var selected=(data.graph.steps||[]).find(function(s){return s.name===_reproSelected;});
+      var selected=workspaceStepIndex().byName[_reproSelected];
       var reveal=!!selected&&_reproLegacyReveal;
       if(_reproLinkOwner!==null&&(!selected||selected.task!==_reproLinkOwner)){
         _reproNotice='Step '+_reproSelected+' is not declared in '+reproTaskTitle(_reproLinkOwner)+'.';
@@ -2573,7 +2468,7 @@ function reproPortHTML(f,side,nested,info){
   var meta=side==='in'?(f.producers.length>1?f.producers.length+' steps':f.producers[0]||'external'):(f.readers.length?'→ '+f.readers.length:'final');
   if(info){
     /* The reader names the connected step as a link, the rest behind the file's Open. */
-    var list=side==='in'?f.producers:f.readers,step=list.length&&(_reproData.graph.steps||[]).find(function(s){return s.name===list[0];});
+    var list=side==='in'?f.producers:f.readers,step=list.length&&workspaceStepIndex().byName[list[0]];
     meta=list.length?(side==='in'?'':'→ ')+reproStepLink(list[0])+(step&&!workspaceTaskMatches(step.task)?'<span class="repro-hint">Hidden from navigation</span>':'')
       +(list.length>1?' <button type="button" class="rp-port-more-steps" data-rp-action="file-open" data-value="'+value+'" title="'+escapeAttr(list.slice(1).join(', '))+'">+'+(list.length-1)+'</button>':''):escapeHtml(meta);
   }
@@ -2594,17 +2489,17 @@ function reproFileSummary(f){
    writes; an output is a file some step outside reads, or no step reads. */
 function reproPortOwner(){
   var graph=_reproData&&_reproData.graph,steps=graph&&graph.steps||[];
-  var step=_reproSelected&&steps.find(function(s){return s.name===_reproSelected;});
+  var step=graph&&_reproSelected&&workspaceStepIndex().byName[_reproSelected];
   if(step)return {id:step.name,name:step.name,ins:(step.deps||[]).map(function(d){return d.logical;}),outs:(step.outs||[]).map(function(o){return o.path.logical;})};
   if(_reproSelected||!activePath||!graph)return null;
-  var files=reproFiles(),inside={},ins=[],outs=[];
+  var files=reproFiles(),inside=Object.create(null),ins=new Set(),outs=[];
   steps.forEach(function(s){if(reproWithin(s.task,activePath))inside[s.name]=true;});
   steps.forEach(function(s){
     if(!inside[s.name])return;
-    (s.deps||[]).forEach(function(d){var f=files[d.logical];if(f&&ins.indexOf(d.logical)<0&&!f.producers.some(function(n){return inside[n];}))ins.push(d.logical);});
+    (s.deps||[]).forEach(function(d){var f=files[d.logical];if(f&&!f.producers.some(function(n){return inside[n];}))ins.add(d.logical);});
     (s.outs||[]).forEach(function(o){var f=files[o.path.logical];if(f&&(!f.readers.length||f.readers.some(function(n){return !inside[n];})))outs.push(o.path.logical);});
   });
-  return {id:'task:'+activePath,name:reproTaskTitle(activePath),ins:ins,outs:outs};
+  return {id:'task:'+activePath,name:reproTaskTitle(activePath),ins:Array.from(ins),outs:outs};
 }
 function reproPortsHTML(owner,side,box){
   var files=reproFiles();
@@ -2800,7 +2695,7 @@ function inspectFile(path, follow, originSide, route){
   if(title){document.getElementById('task-preview').scrollTop=0;title.focus({preventScroll:true});}
 }
 function reproFollowFileStep(name){
-  var step=_reproData.graph.steps.find(function(s){return s.name===name;});
+  var step=workspaceStepIndex().byName[name];
   if(!step)return;
   _fileOverview.beforeStep=fileMapPosition();
   reproRevealOwner(step.task);selectReproStep(name,true);
@@ -3006,7 +2901,7 @@ function drawReproView(container,data) {
     +(findings.length?'<details class="rp-menu rp-diagnostics" data-rp-menu="diagnostics"><summary>'+escapeHtml(diagnosticLabel)+(errors?' · graph blocked':'')+'</summary><div class="rp-menu-body">'+reproFindingsHTML(findings)+'</div></details>':'')
     +(data.status.unavailable?'<span class="repro-hint">State unavailable</span>':'')+(data.status.refreshing?'<span class="repro-hint rp-refreshing" role="status">Checking changed files…</span>':'')+(reproActionsOn()?'<span id="repro-build-status" class="rp-build-status" role="status">'+reproBuildStatusHTML()+'</span>':'')+'</div>'
     +'<p id="repro-notice" role="status"></p>'
-    +'<div class="repro-stage"><div class="repro-canvas" tabindex="0" aria-label="Dependency graph. Select a task or step to inspect its files. Expand a task to see its contents. Scroll or drag to pan; pinch to zoom. Arrow keys pan, plus and minus zoom, zero fits."><div class="repro-plot" style="width:'+lay.width+'px;height:'+lay.height+'px">'+reproGraphHTML(lay,statuses)+'</div></div>'
+    +'<div class="repro-stage"><div class="repro-canvas" tabindex="0" aria-label="Dependency graph. Select a task or step to inspect its files. Expand a task to see its contents. Scroll or drag to pan; pinch to zoom. Arrow keys pan, plus and minus zoom, zero fits."><div class="repro-plot" style="width:'+lay.width+'px;height:'+lay.height+'px">'+(same?'':reproGraphHTML(lay,statuses))+'</div></div>'
     +(!model.nodes.length?'<p class="repro-empty">'+(workspaceFilterCount()?'No tasks match these filters. Clear the filter bar to restore all tasks.':paths.length?'No active tasks are available in the project graph.':'No active tasks in this tree.')+'</p>':'')
     +'<span class="repro-gesture-hint">Scroll to pan · pinch to zoom</span><div id="repro-connection-label" role="status"></div></div>';
 
@@ -3114,8 +3009,16 @@ function reproDrawConnections(owner){
   var files=reproFiles(),html=host.hidden?'':['in','out'].map(function(side){
     var group=edges.filter(function(e){return (e.to===activePath)===(side==='in');}),list=task?(side==='in'?task.ins:task.outs):[];
     if(!group.length&&!list.length)return '';
-    var via=[];group.forEach(function(e){e.evidence.forEach(function(r){if(r.via&&via.indexOf(r.via)<0)via.push(r.via);});});
-    var rest=list.filter(function(p){return via.indexOf(p)<0&&!via.some(function(v){return files[v]&&files[v].members.indexOf(p)>=0;});});
+    var connected = new Set();
+    group.forEach(function(edge) {
+      edge.evidence.forEach(function(record) {
+        var path = record.via;
+        if (!path || connected.has(path)) return;
+        connected.add(path);
+        if (files[path]) files[path].members.forEach(function(member) { connected.add(member); });
+      });
+    });
+    var rest = list.filter(function(path) { return !connected.has(path); });
     var label=side==='in'?'Upstream':'Downstream',other=side==='in'?'inputs':'outputs';
     return '<section class="rp-dep-group" data-side="'+side+'"><h3>'+label+(list.length?' · '+(side==='in'?'reads ':'writes ')+list.length:'')+'</h3>'
       +group.map(function(e){var end=side==='in'?e.from:e.to;return '<div class="rp-dep-task">'+reproTaskLink(end,reproTaskTitle(end))+reproDependencyEvidence(e)+'</div>';}).join('')
@@ -3161,7 +3064,7 @@ function reproTaskDependencies(graph,path) {
 }
 async function reproOpenDeclaration() {
   var selected=_reproSelected;
-  _reproSelected='';_reproNav.selected='';renderReproDetail('');syncTreeRollups();reproApplySelection();
+  _reproSelected='';_reproNav.selected='';renderReproDetail('');reproApplySelection();
   if(currentView==='reproduction'){var was=restoring;restoring=true;showView('workspace');restoring=was;}
   if(location.hash!==reproHash())history.pushState({wt:ACTIVE_WT},'',reproHash());
   var path=activePath;
@@ -3706,7 +3609,7 @@ function reproScopeHTML(drawn,label,set) {
       :escapeHtml(drawn.steps.length+' steps'+tail)};
 }
 function selectReproStep(name, fromFile) {
-  var step=(_reproData.graph.steps||[]).find(function(s){return s.name===name;});if(!step)return;
+  var step=workspaceStepIndex().byName[name];if(!step)return;
   if(!fromFile)leaveFileNeighborhood();
   _reproFile='';
   _reproSelected = name;
@@ -3726,7 +3629,6 @@ function selectReproStep(name, fromFile) {
   });
   reproApplySelection();
   renderReproDetail(name);
-  syncTreeRollups();
   var reader=document.getElementById('task-preview');if(reader)reader.scrollTop=0;
   var heading=document.querySelector('.repro-detail-title');if(heading)heading.focus({preventScroll:true});
 
@@ -3750,7 +3652,7 @@ function reproFileLinkAttrs(resolved, task) {
 }
 /* The details pane on one file: its path, a preview, the steps that write and read it. */
 function renderReproFile(host) {
-  var f=reproFiles()[_reproFile],step=(_reproData.graph.steps||[]).find(function(s){return s.name===_reproSelected;});
+  var f=reproFiles()[_reproFile],step=workspaceStepIndex().byName[_reproSelected];
   var anchor=_workspaceFilters.lineage.find(function(a){return a.file===f.logical;});
   document.getElementById('task-preview').classList.add('step-reading');
   var statuses=reproStatusIndex(_reproData),groups=reproFileReaderGroups(f,statuses);
@@ -4194,7 +4096,7 @@ function renderReproDetail(name) {
   if(files&&!files[_reproFile]){_reproFile='';_fileOverview=null;history.replaceState(history.state,'',reproHash());}
   else if(files&&!_reproInspectorClosed){renderReproFile(host);return;}
   host.removeAttribute('data-file');
-  var step=_reproData&&(_reproData.graph.steps||[]).find(function(s){return s.name===name;});
+  var step=_reproData&&workspaceStepIndex().byName[name];
   var visible=!!step&&!_reproInspectorClosed;
   document.getElementById('task-preview').classList.toggle('step-reading',visible);
   var crumb=!activeArtifactPath&&document.querySelector('#crumbs .crumb.active');if(crumb)crumb.disabled=!visible;
@@ -4245,7 +4147,7 @@ function renderReproDetail(name) {
     +(evidence?reproDisclosure('evidence','Run & evidence',evidence,opened.has('evidence')||(state==='failed'&&(!same||previousState!=='failed'))):'')+'</article>';
 }
 async function reproCopyCommand(button) {
-  var step=_reproData&&_reproData.graph.steps.find(function(s){return s.name===_reproSelected;});if(!step)return;
+  var step=_reproData&&workspaceStepIndex().byName[_reproSelected];if(!step)return;
   var message=document.querySelector('#repro-detail .repro-copy-status');
   try{await navigator.clipboard.writeText(step.cmd||step.cmd_logical||'');button.textContent='Copied';if(message)message.textContent='Command copied.';}
   catch(e){if(message)message.textContent='Could not copy. Select the command text to copy it.';}
@@ -4589,7 +4491,7 @@ function reproExplainRow(row, withStep, pinned) {
 function reproRenderExplain(card, result) {
   var target = card.dataset.target, hash = target.indexOf('#'), pinned = _reproExplainPinned, statuses = reproStatusIndex(_reproData), head, body = '';
   if (hash >= 0) {
-    var name = target.slice(hash + 1), entry = statuses[name], step = (_reproData.graph.steps || []).find(function(s) { return s.name === name; });
+    var name = target.slice(hash + 1), entry = statuses[name], step = workspaceStepIndex().byName[name];
     head = readerHeadHTML(step && step.kind === 'check' ? 'Check step' : 'Build step', reproStepTitle(name), name, readerStepState(reproChannels(entry)), { card: true, cls: 'reader-head-card' })
       + '<div class="rp-explain-reason">' + reproCausesHTML(entry, pinned, statuses) + '</div>';
   } else {
@@ -4626,8 +4528,8 @@ function reproDetailRow(label, valueHtml) {
 function revealReproStep(name, owner) {
   var wt=ACTIVE_WT;
   return loadReproData(false).then(function(data){
-    if(wt!==ACTIVE_WT)return;
-    var step=(data.graph.steps||[]).find(function(s){return s.name===name;});
+    if(wt!==ACTIVE_WT||data!==_reproData)return;
+    var step=workspaceStepIndex().byName[name];
     if(!step||(owner!==undefined&&step.task!==owner)){
       _reproNotice='Step '+name+' is not declared'+(owner!==undefined?' in '+reproTaskTitle(owner):' in this project')+'.';
       if(currentView!=='reproduction')showView('reproduction');
@@ -4637,15 +4539,15 @@ function revealReproStep(name, owner) {
     _reproInspectorClosed=false;reproRevealOwner(step.task);
     selectReproStep(name);
     if(currentView==='reproduction'){drawReproView(document.getElementById('view-reproduction'),data);reproBringSelectionIntoView();}
-    syncTreeRollups();
   });
 }
 
 /* Each rendered step row provides the canonical Markdown anchor. */
 function renderReproStepTable(renderedMd, taskPath) {
   loadReproData(false).then(function(data) {
-    if (!renderedMd.isConnected) return;
-    var steps = (data.graph.steps || []).filter(function(s) { return s.task === taskPath; });
+    if (!renderedMd.isConnected || data !== _reproData) return;
+    var index = workspaceStepIndex();
+    var steps = (index.byTask[taskPath] || []).map(function(name) { return index.byName[name]; });
     if (!steps.length) return;
     var byName = reproStatusIndex(data);
     var rows = steps.map(function(s) {
@@ -4691,7 +4593,12 @@ function onReproUpdated() {
   _reproData = null;
   _reproExplainCache = {};
   if (currentView === 'reproduction') renderReproView(true);
-  else loadReproData(true).then(function(){refreshReproStepTables();syncTreeRollups();applyWorkspaceFilters(false);renderReproDetail(_reproSelected);reproReaderControls();}).catch(function() {});
+  else loadReproData(true).then(function(data) {
+    if (data !== _reproData) return;
+    renderReproDetail(_reproSelected);
+    reproReaderControls();
+  }).catch(function() {});
+  refreshReproStepTables();
 }
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -4808,7 +4715,7 @@ function setActive(path, artifactPath) {
   updateBreadcrumb(path, activeArtifactPath);
   /* The header VS Code button opens the active task's file, so it follows nav. */
   updateWorktreeOpenHref();
-  _lastSidebarUpdate = updateSidebar(path).then(function(){syncTreeRollups();applyWorkspaceFilters(false);renderSubtasks();});
+  _lastSidebarUpdate = updateSidebar(path).then(renderSubtasks);
   if (activeArtifactPath) loadActiveArtifact(path, activeArtifactPath);
   else loadActiveNode(path);
 
@@ -5155,7 +5062,7 @@ function shareSubtree(path) {
 
 /* Attachment data and full-pane rendering helpers. */
 var _artifactPreviewToken = 0;
-var _artifactManifests = {};
+var _artifactManifests = Object.create(null);
 var _attachmentExpanded = {};
 
 function artifactApiUrl(taskPath, artifactPath, download) {
@@ -5191,10 +5098,7 @@ function srcdocWithFramePolicy(text) {
 }
 
 function artifactManifestEntry(taskPath, artifactPath) {
-  var manifest = _artifactManifests[taskPath];
-  if (!manifest && window.STANDALONE && window.STANDALONE_ARTIFACTS) {
-    manifest = STANDALONE_ARTIFACTS.manifests[taskPath];
-  }
+  var manifest = attachmentManifest(taskPath);
   var files = manifest && manifest.files ? manifest.files : [];
   for (var i = 0; i < files.length; i++) {
     if (files[i].path === artifactPath) return files[i];
@@ -5343,12 +5247,25 @@ function attachmentManifest(taskPath) {
     || null;
 }
 
-function fetchAttachmentManifest(taskPath) {
-  var embedded = attachmentManifest(taskPath);
-  if (embedded) return Promise.resolve(embedded);
-  if (window.STANDALONE) return Promise.resolve(null);
-  return fetch(wtUrl('/api/artifacts?task=' + encodeURIComponent(taskPath || '')))
-    .then(function(resp) { return resp.ok ? resp.json() : null; });
+/* Sidebar, embeds and reader can open the same manifest concurrently. A
+   worktree switch or full reload replaces the cache. An SSE update wins over
+   a response that started before it. */
+var _manifestRequests = new Map();
+async function fetchAttachmentManifest(taskPath) {
+  var existing = attachmentManifest(taskPath), cache = _artifactManifests;
+  if (existing || window.STANDALONE) return existing;
+  var pending = _manifestRequests.get(taskPath);
+  if (pending && pending.cache === cache) return pending.promise;
+  var promise = fetch(wtUrl('/api/artifacts?task=' + encodeURIComponent(taskPath || '')))
+    .then(function(resp) { return resp.ok ? resp.json() : null; })
+    .then(function(manifest) {
+      if (cache !== _artifactManifests) return null;
+      return cache[taskPath] || (cache[taskPath] = manifest);
+    });
+  var request = {cache: cache, promise: promise};
+  _manifestRequests.set(taskPath, request);
+  try { return await promise; }
+  finally { if (_manifestRequests.get(taskPath) === request) _manifestRequests.delete(taskPath); }
 }
 
 function attachmentTree(entries) {
@@ -5478,27 +5395,17 @@ function renderAttachmentBranch(taskPath, manifest) {
   };
   branch.appendChild(toggle);
   branch.appendChild(children);
-  if (!window.STANDALONE) {
-    var sink = document.createElement('span');
-    sink.className = 'artifact-event-sink';
-    sink.dataset.artifactOwner = taskPath;
-    sink.setAttribute('sse-swap', 'artifacts:' + taskPath);
-    sink.setAttribute('hx-swap', 'none');
-    branch.appendChild(sink);
-  }
   var childrenContainer = node.querySelector(':scope > .task-children');
   node.insertBefore(branch, childrenContainer || null);
-  if (window.htmx) htmx.process(branch);
   refreshRovingTabindex();
 }
 
-function loadAttachmentBranches(scope) {
-  var nodes = (scope || document).querySelectorAll('.task-node[data-path]');
+function loadAttachmentBranches(nodes) {
   nodes.forEach(function(node) {
+    if (!window.STANDALONE && !node.hasAttribute('data-attachments')) return;
     var owner = node.dataset.path || '';
     fetchAttachmentManifest(owner).then(function(manifest) {
-      if (!manifest) return;
-      _artifactManifests[owner] = manifest;
+      if (!manifest || !node.isConnected) return;
       renderAttachmentBranch(owner, manifest);
     }).catch(function() {
       /* Soft-fail: a missing manifest just leaves the Attachments branch absent
@@ -5703,7 +5610,7 @@ function hydrateHtmlEmbed(slot) {
   var path = slot.dataset.artifactPath;
   var entry = null;
   fetchAttachmentManifest(owner).then(function(manifest) {
-    if (manifest && !window.STANDALONE) _artifactManifests[owner] = manifest;
+    if (!slot.isConnected) return;
     entry = artifactManifestEntry(owner, path);
     if (!entry) throw new Error('This attachment is unavailable.');
     if (entry.kind !== 'html' || !entry.previewable) throw new Error(artifactUnavailableReason(entry));
@@ -5913,7 +5820,6 @@ function loadActiveArtifact(taskPath, artifactPath) {
   fetchAttachmentManifest(taskPath).then(function(manifest) {
     if (token !== _artifactPreviewToken || taskPath !== activePath
         || artifactPath !== activeArtifactPath) return;
-    _artifactManifests[taskPath] = manifest;
     renderAttachmentBranch(taskPath, manifest);
     var entry = artifactManifestEntry(taskPath, artifactPath);
     if (!entry) throw new Error('This attachment is unavailable.');
@@ -6401,49 +6307,38 @@ function initRouter() {
    deeper (>=3) branches stay lazy until their caret first opens. */
 async function loadNavTree() {
   var container = document.getElementById('nav-tree');
-  if (!container) return;
+  if (container) await loadNavFragment(container, '/nav');
+}
+
+/* Only newly inserted rows need titles, tree levels and attachment branches.
+   Selection changes leave these rows and their step summaries intact. */
+function initNavRows(scope) {
+  var nodes = Array.from(scope.querySelectorAll('.task-node'));
+  if (scope.matches('.task-node')) nodes.unshift(scope);
+  nodes.forEach(function(node) {
+    var row = node.querySelector(':scope > .task-row');
+    row.setAttribute('aria-level', String(nodeDepth(node)));
+    if (node.dataset.path) pathTitles[node.dataset.path] = row.querySelector('.task-title-text').textContent;
+  });
+  syncTreeRollups(nodes);
+  if (workspaceFilterCount()) applyWorkspaceFilters(false);
+  else refreshRovingTabindex();
+  loadAttachmentBranches(nodes);
+}
+
+async function loadNavFragment(container, url) {
+  var wt = ACTIVE_WT;
   try {
-    var resp = await fetch(wtUrl('/nav'));
-    if (!resp.ok) return;
-    container.innerHTML = await resp.text();
-    markLazyNodes();
-    syncTreeRollups();
-    indexNavTitles(container);
-    applyTreeAria();   /* tree roles + roving tabindex on the freshly-injected rows */
-    loadAttachmentBranches(container);
-    /* Bind the freshly-injected rows' declarative sse-swap="task:<path>" to the
-       live EventSource. htmx only wires sse-swap elements it has processed, and
-       innerHTML injection bypasses that — so process the new subtree explicitly.
-       Without this the sidebar never live-updates on a task:<path> event. */
+    var resp = await fetch(wtUrl(url));
+    if (!resp.ok) return false;
+    var html = await resp.text();
+    if (wt !== ACTIVE_WT || !container.isConnected) return false;
+    container.innerHTML = html;
+    initNavRows(container);
+    /* innerHTML bypasses htmx's automatic SSE wiring. */
     if (window.htmx) htmx.process(container);
-  } catch (e) { /* best-effort: a failed sidebar must not block the router */ }
-}
-
-/* nav_node.html marks depth>=3 children for lazy load via an inline <script>
-   that sets dataset.needsLoad. Those scripts do NOT run when the fragment is
-   injected via innerHTML, so flag them here instead: a node carrying an empty
-   .task-children container (children exist server-side but weren't inlined) is
-   exactly a lazy branch. Leaf nodes have no .task-children at all, so they are
-   never flagged. Idempotent; re-run after every nav fragment injection. */
-function markLazyNodes() {
-  document.querySelectorAll('#nav-tree .task-node').forEach(function(node) {
-    var kids = node.querySelector(':scope > .task-children');
-    if (kids && kids.children.length === 0 && node.dataset.needsLoad !== 'false') {
-      node.dataset.needsLoad = 'true';
-    }
-  });
-}
-
-/* Harvest path -> title from every nav row currently in the DOM into the
-   shared pathTitles map (used by updateBreadcrumb). Idempotent; re-run after
-   lazy loads bring more rows in. */
-function indexNavTitles(scope) {
-  (scope || document).querySelectorAll('#nav-tree .task-node').forEach(function(node) {
-    var p = node.dataset.path;
-    if (!p) return;
-    var titleEl = node.querySelector(':scope > .task-row > .task-title-text');
-    if (titleEl) pathTitles[p] = titleEl.textContent;
-  });
+    return true;
+  } catch (e) { return false; }
 }
 
 /* DOM id of a nav row, mirroring nav_node.html's id attribute (path with '/'
@@ -6492,36 +6387,8 @@ async function toggleNavCaret(node) {
     return;
   }
 
-  toggle.classList.add('expanded');
-  children.style.display = '';
-  if (row) row.setAttribute('aria-expanded', 'true');
-  if (node.dataset.needsLoad === 'true') {
-    node.dataset.needsLoad = 'false';
-    await loadNavChildren(node);
-  }
-  syncTreeRollups();applyWorkspaceFilters(false);refreshRovingTabindex();
-}
-
-/* Lazily fetch a node's body-free children into its .task-children container.
-   Returns true on success. Best-effort: a failed branch leaves the caret open
-   but empty and never throws. */
-async function loadNavChildren(node) {
-  var path = node.dataset.path;
-  var children = node.querySelector(':scope > .task-children');
-  if (!path || !children) return false;
-  try {
-    var resp = await fetch(wtUrl('/nav/' + path));
-    if (!resp.ok) return false;
-    children.innerHTML = await resp.text();
-    markLazyNodes();
-    syncTreeRollups();
-    indexNavTitles(children);
-    applyTreeAria();   /* tree roles + roving tabindex on the newly-loaded rows */
-    loadAttachmentBranches(children);
-    /* Wire the lazily-loaded rows' sse-swap to the EventSource (see loadNavTree). */
-    if (window.htmx) htmx.process(children);
-    return true;
-  } catch (e) { return false; }
+  await expandNavNode(node);
+  refreshRovingTabindex();
 }
 
 /* Expand a node's children in the sidebar (no toggle of activePath). Loads
@@ -6536,8 +6403,13 @@ async function expandNavNode(node) {
   var row = node.querySelector(':scope > .task-row');
   if (row) row.setAttribute('aria-expanded', 'true');
   if (node.dataset.needsLoad === 'true') {
-    node.dataset.needsLoad = 'false';
-    await loadNavChildren(node);
+    if (!node._loading) {
+      node._loading = loadNavFragment(children, '/nav/' + node.dataset.path).then(function(ok) {
+        if (ok) delete node.dataset.needsLoad;
+        node._loading = null;
+      });
+    }
+    await node._loading;
   }
 }
 
@@ -6545,12 +6417,13 @@ async function expandNavNode(node) {
    put the tree back the way the user left it instead of folding to the root.
    Returns data-path values for nodes whose own caret is open. */
 function getExpandedNavPaths() {
+  return expandedNavPaths(document.getElementById('nav-tree'));
+}
+function expandedNavPaths(scope) {
   var paths = [];
-  document.querySelectorAll('#nav-tree .task-node').forEach(function(node) {
-    var toggle = node.querySelector(':scope > .task-row > .task-toggle');
-    if (toggle && toggle.classList.contains('expanded') && node.dataset.path !== undefined) {
-      paths.push(node.dataset.path);
-    }
+  scope.querySelectorAll('.task-toggle.expanded').forEach(function(toggle) {
+    var node = toggle.closest('.task-node');
+    if (node) paths.push(node.dataset.path);
   });
   return paths;
 }
@@ -6622,27 +6495,19 @@ async function updateSidebar(path) {
      naturally expanded one level than as a closed caret the user must re-open
      to see what they just navigated into. Leaf nodes are a no-op (guarded in
      expandNavNode). */
-  syncTreeRollups();
   await expandNavNode(target);
+  if (path !== activePath || !target.isConnected) return;
 
   var row = target.querySelector(':scope > .task-row');
   if (row) {
     row.classList.add('nav-active');
     row.setAttribute('aria-selected', 'true');
-    /* Roving tabindex follows the active row so a subsequent Tab into the tree
-       lands on it. (applyTreeAria also keeps roles current after any lazy load
-       the ancestor walk just triggered.) */
-    applyTreeAria();
-    syncTreeRollups();applyWorkspaceFilters(false);
+    refreshRovingTabindex();
     requestAnimationFrame(function() {
       row.scrollIntoView({ block: 'nearest' });
     });
   }
 }
-
-/* Legacy task links. */
-function revealTask(path) { showView('workspace'); setActive(path); }
-function showTreeAndExpand(path) { return revealTask(path); }
 
 /* ════════════════════════════════════════════════════════════════════════
    Sidebar chrome — pin/unpin auto-hide, resizable width, narrow-screen drawer.
@@ -6979,42 +6844,6 @@ function onNavigationChrome() {
    aria-selected) is applied to the injected rows after every nav load.
    ════════════════════════════════════════════════════════════════════════ */
 
-/* Apply tree ARIA + roving tabindex to every nav row currently in the DOM.
-   Idempotent; re-run after each /nav and lazy /nav/{path} injection. Rows are
-   treeitems, their .task-children containers are groups, depth -> aria-level. */
-function applyTreeAria() {
-  var root = document.getElementById('nav-tree');
-  if (!root) return;
-  root.querySelectorAll('.task-node').forEach(function(node) {
-    var row = node.querySelector(':scope > .task-row');
-    if (!row) return;
-    row.setAttribute('role', 'treeitem');
-    row.setAttribute('aria-level', String(nodeDepth(node)));
-    /* Label: "<slug> — <title>, <status>" for a meaningful SR announcement. */
-    if (!row.getAttribute('aria-label')) {
-      var slug = node.dataset.path ? node.dataset.path.split('/').pop() : 'root';
-      var titleEl = row.querySelector('.task-title-text');
-      var title = titleEl ? titleEl.textContent.trim() : '';
-      var label = (slug ? slug : 'root') + (title ? ' — ' + title : '');
-      if (node.dataset.status) label += ', ' + node.dataset.status;
-      row.setAttribute('aria-label', label);
-    }
-    var toggle = row.querySelector(':scope > .task-toggle');
-    var children = node.querySelector(':scope > .task-children');
-    if (toggle && !toggle.classList.contains('leaf') && children) {
-      children.setAttribute('role', 'group');
-      row.setAttribute('aria-expanded',
-        toggle.classList.contains('expanded') ? 'true' : 'false');
-    } else {
-      row.removeAttribute('aria-expanded');
-    }
-    /* Roving tabindex: default every row out of the tab order; the active row
-       (or the first row) is made tabbable by refreshRovingTabindex. */
-    if (!row.hasAttribute('tabindex')) row.setAttribute('tabindex', '-1');
-  });
-  refreshRovingTabindex();
-}
-
 /* 1-based aria-level from the number of .task-children ancestors. */
 function nodeDepth(node) {
   var level = 1, p = node.parentElement;
@@ -7030,15 +6859,17 @@ function nodeDepth(node) {
 function refreshRovingTabindex() {
   var root = document.getElementById('nav-tree');
   if (!root) return;
-  var rows = root.querySelectorAll(
-    '.task-row, .attachment-branch-toggle, '
-    + '.attachment-directory-row, .attachment-file-row'
-  );
-  rows.forEach(function(r) { r.setAttribute('tabindex', '-1'); });
   var active = root.querySelector('.attachment-file-row.nav-active')
     || root.querySelector('.task-row.nav-active');
   var target = (active && isRowVisible(active)) ? active : firstVisibleRow();
-  if (target) target.setAttribute('tabindex', '0');
+  setTabStop(root, target);
+}
+
+function setTabStop(root, row) {
+  root.querySelectorAll('[role="treeitem"][tabindex="0"]').forEach(function(previous) {
+    if (previous !== row) previous.tabIndex = -1;
+  });
+  if (row && row.tabIndex !== 0) row.tabIndex = 0;
 }
 
 /* Visible = the row's node and all ancestor groups are displayed (not folded,
@@ -7059,10 +6890,7 @@ function isRowVisible(row) {
 function firstVisibleRow() {
   var root = document.getElementById('nav-tree');
   if (!root) return null;
-  var rows = root.querySelectorAll(
-    '.task-row, .attachment-branch-toggle, '
-    + '.attachment-directory-row, .attachment-file-row'
-  );
+  var rows = root.querySelectorAll('[role="treeitem"]');
   for (var i = 0; i < rows.length; i++) {
     if (isRowVisible(rows[i])) return rows[i];
   }
@@ -7074,23 +6902,14 @@ function visibleRows() {
   var root = document.getElementById('nav-tree');
   if (!root) return [];
   return Array.prototype.filter.call(
-    root.querySelectorAll(
-      '.task-row, .attachment-branch-toggle, '
-      + '.attachment-directory-row, .attachment-file-row'
-    ), isRowVisible);
+    root.querySelectorAll('[role="treeitem"]'), isRowVisible);
 }
 
 /* Move roving focus to a row: make it the only tabbable row and focus it. */
 function focusRow(row) {
   if (!row) return;
   var root = document.getElementById('nav-tree');
-  if (root) root.querySelectorAll(
-    '.task-row, .attachment-branch-toggle, '
-    + '.attachment-directory-row, .attachment-file-row'
-  ).forEach(function(r) {
-    r.setAttribute('tabindex', '-1');
-  });
-  row.setAttribute('tabindex', '0');
+  if (root) setTabStop(root, row);
   row.focus();
   row.scrollIntoView({ block: 'nearest' });
 }
@@ -7102,10 +6921,7 @@ function initTreeKeyboard() {
   var root = document.getElementById('nav-tree');
   if (!root) return;
   root.addEventListener('keydown', function(ev) {
-    var row = ev.target.closest ? ev.target.closest(
-      '.task-row, .attachment-branch-toggle, '
-      + '.attachment-directory-row, .attachment-file-row'
-    ) : null;
+    var row = ev.target.closest ? ev.target.closest('[role="treeitem"]') : null;
     if (!row || !root.contains(row)) return;
     var isTask = row.classList.contains('task-row');
     var node = isTask ? row.closest('.task-node') : null;
@@ -7138,7 +6954,7 @@ function initTreeKeyboard() {
           if (attachmentChild) {
             focusRow(attachmentChild);
           } else if (isParent && !expanded) {
-            toggleNavCaret(node).then(function() { applyTreeAria(); });
+            toggleNavCaret(node);
           } else if (isParent && expanded && idx < rows.length - 1) {
             focusRow(rows[idx + 1]);
           }
@@ -7170,7 +6986,6 @@ function initTreeKeyboard() {
           if (parentControl) focusRow(parentControl);
         } else if (isParent && expanded) {
           toggleNavCaret(node);                 /* collapse */
-          applyTreeAria();
         } else {
           /* Move to parent row. */
           var parentNode = node.parentElement
@@ -7199,22 +7014,7 @@ function initTreeKeyboard() {
   });
 }
 
-/* ════════════════════════════════════════════════════════════════════════
-   Live reload — the single-active-node SSE model.
-   ──────────────────────────────────────────────────────────────────────
-   Under master-detail the only open, detailed node is `activePath`; every
-   other node is a body-free sidebar row. So the heavy capture/restore tree
-   machinery is gone — the only state to preserve across a `task:<path>` echo
-   is "is this the active card?" (re-fetch /node and re-render) and "is its
-   parent the active node?" (re-render the children-DAG). htmx still owns the
-   declarative `sse-swap="task:<path>"` outerHTML swap on each sidebar row and
-   the summary bar; nothing here calls setActive from the server channel.
-
-   Three watcher events (plan_dashboard.py): `task:<path>` (content edit,
-   payload = body-free nav row), `summary-updated` (header bar, htmx-only),
-   and `full-reload` (structural add/delete or worktree switch).
-   ════════════════════════════════════════════════════════════════════════ */
-
+/* ── Live sidebar and reader updates ── */
 /* parent('a/b/c') -> 'a/b'; parent('a') -> '' (root); parent('') -> null. */
 function parentPath(path) {
   if (!path) return null;
@@ -7222,38 +7022,23 @@ function parentPath(path) {
   return i === -1 ? '' : path.slice(0, i);
 }
 
-/* A task:<path> content edit arrived (dispatched from sseBeforeMessage, i.e. just
-   *before* htmx swaps that path's body-free sidebar row). The fresh nav fragment
-   carries no nav-active class, so the active highlight is wiped when the active
-   row is the one swapped. Refresh only the detail-panel parts that depend on the
-   changed task:
-     - path === activePath  -> re-render the active card by re-running
-       loadActiveNode (same /node fetch + section render + loadComments pipeline
-       as a fresh navigation, without touching activePath / history), and re-assert
-       the nav-active highlight the imminent row swap will clear. The highlight
-       reads the row htmx is about to replace, so defer it past the swap.
-     - parent(path) === activePath -> re-render the reader's Subtasks list from
-       the swapped row, deferred past the swap with the pathTitles reindex. */
+/* Capture open branches before htmx replaces the node, then hydrate only
+   that subtree. A parent edit can replace the active row too. */
 function onTaskUpdate(path) {
   var oldNode = document.getElementById(navNodeId(path));
-  var oldBranch = oldNode
-    && oldNode.querySelector(':scope > .attachment-branch');
-  if (oldBranch) {
-    _attachmentExpanded[path] = oldBranch.classList.contains('expanded');
-  }
-  /* Re-harvest pathTitles from the freshly-swapped row (deferred past the
-     swap, same as the highlight re-assert above) so a title edit propagates
-     to the breadcrumb and — for a changed child — the Subtasks list,
-     without a structural full-reload. */
-  setTimeout(function() {
-    indexNavTitles();
-    var manifest = attachmentManifest(path);
-    if (manifest) renderAttachmentBranch(path, manifest);
+  var folds = oldNode ? expandedNavPaths(oldNode) : [];
+  var wt = ACTIVE_WT;
+  setTimeout(async function() {
+    var node = document.getElementById(navNodeId(path));
+    if (!node || node === oldNode || wt !== ACTIVE_WT) return;
+    initNavRows(node);
+    await restoreExpandedNavPaths(folds);
+    if (!node.isConnected || wt !== ACTIVE_WT) return;
+    if (reproWithin(activePath, path)) _lastSidebarUpdate = updateSidebar(activePath);
     updateBreadcrumb(activePath, activeArtifactPath);
     if (path === activePath) {
       if (activeArtifactPath) loadActiveArtifact(path, activeArtifactPath);
       else loadActiveNode(path);
-      _lastSidebarUpdate = updateSidebar(path);
     }
     if (path !== activePath && parentPath(path) === activePath) renderSubtasks();
   }, 0);
@@ -7272,18 +7057,11 @@ async function onFullReload() {
   /* Capture the open branches before the rebuild wipes them, so the tree
      reopens where the user left it instead of folding back to the root. */
   var expanded = getExpandedNavPaths();
-  /* The tree just changed structurally (and a worktree switch can route
-     through here too) — a cached children-panel render keyed to the old
-     shape must not survive into the rebuilt tree. */
-  _childrenDagCache = {};
+  _artifactManifests = Object.create(null);
+  var metadata = Promise.all([refreshSearchIndex(), fetchWorktrees()]);
   await loadNavTree();
-  await restoreExpandedNavPaths(expanded);
-  /* The tree shape/content changed — refresh the search index so live search
-     reflects the new state. */
-  await refreshSearchIndex();
-  /* Refresh PROJECT_ROOT/selector before re-rendering the active card so the VS
-     Code button bakes in the current worktree's root. */
-  await fetchWorktrees();
+  if (wt !== ACTIVE_WT) return;
+  await Promise.all([restoreExpandedNavPaths(expanded), metadata]);
   if(wt!==ACTIVE_WT)return;
   var wanted=activePath,target = resolveSurvivingPath(wanted);
   restoring = true;
@@ -7293,8 +7071,7 @@ async function onFullReload() {
   }
   setActive(target, target === wanted ? activeArtifactPath : '');
   restoring = false;
-  if (currentView === 'reproduction') renderReproView(true);
-  else loadReproData(true).then(function(){syncTreeRollups();applyWorkspaceFilters(false);renderReproDetail(_reproSelected);}).catch(function(){});
+  onReproUpdated();
 }
 
 /* Nearest still-present path at or above `path`, by walking up until a nav row
@@ -7328,10 +7105,7 @@ var _activeCommentEdit = null; /* { textarea: el, ... } — at most one open edi
         3s, preventDefault so htmx doesn't clobber the freshly-edited row, clear
         the window, and skip the detail-panel refresh (re-fetching /node mid-edit
         would clobber the open editor).
-     2. Detail-panel refresh: otherwise dispatch onTaskUpdate. The active-card and
-        children-DAG refreshes are independent fetches, but re-asserting the
-        nav-active highlight reads the row the swap is about to replace, so that
-        part is deferred to after the swap (see onTaskUpdate). */
+     2. Dispatch onTaskUpdate to restore navigation and refresh the reader. */
 function withinCommentEditWindow(taskPath) {
   var ts = _commentEditPaths[taskPath];
   return !!(ts && (Date.now() - ts) < 3000);
@@ -7556,12 +7330,13 @@ async function applyWorktree(wtId, path, artifactPath) {
   document.getElementById('workspace').classList.toggle('dag-reader-closed',_reproReaderClosed);
   _reproEntered=!!remembered;_reproSelected=_reproNav.selected;
   _reproData=null;_reproPending=null;_reproLoadSeq++;_reproLayoutCache=null;_reproInspectorClosed=!!(remembered&&remembered.inspectorClosed);_reproNotice=remembered?remembered.notice:'';_reproViewNext=remembered?'':'open';
-  _artifactManifests = {};
+  _artifactManifests = Object.create(null);
   _attachmentExpanded = {};
+  SEARCH_INDEX = [];
+  pathTitles = {};
   reconnectSse();
-  await loadNavTree();
-  await refreshSearchIndex();
-  await fetchWorktrees();
+  await Promise.all([loadNavTree(), refreshSearchIndex(), fetchWorktrees()]);
+  if (ACTIVE_WT !== (wtId || '')) return;
   var target = resolveSurvivingPath(path || '');
   restoring = true;
   if (target !== (path || '')) {
@@ -7572,6 +7347,9 @@ async function applyWorktree(wtId, path, artifactPath) {
   history.replaceState({wt:ACTIVE_WT,fileOverview:_fileOverview},'',reproHash());
   applyWorkspaceFilters(false);
   restoring = false;
+  if (currentView === 'workspace') loadReproData(false).then(function(data) {
+    if (data === _reproData) renderReproDetail(_reproSelected);
+  }).catch(function() {});
 }
 
 /* Re-point the htmx SSE stream at the active worktree's /events. The htmx sse

@@ -492,11 +492,7 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
                 structural = True
                 break
             if updated is not None and state.root_task is not None:
-                # Pure content edit: swap the body-free sidebar row. The
-                # client's active-card / children-DAG refresh keys off the
-                # event name, not this fragment, so a nav (no-body) row is
-                # the cheap, correct payload for the declarative sse-swap.
-                fragment = _render_nav_node(updated)
+                fragment = await asyncio.to_thread(_render_nav_node, updated)
                 await _broadcast(f"task:{task_path}", fragment, state.wt_id)
 
     if structural:
@@ -507,7 +503,8 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
     if (structural or changed_paths) and state.root_task is not None:
         await _broadcast("summary-updated", _render_summary(state.root_task), state.wt_id)
 
-    if repro_lock_changed or repro_graph_changed or structural:
+    # full-reload already requests both graph and status.
+    if not structural and (repro_lock_changed or repro_graph_changed):
         await _broadcast("repro-updated", "{}", state.wt_id)
 
     # Companion changes never rebuild the task tree or active card. Emit one
@@ -951,6 +948,7 @@ def _get_jinja_env():
 
     env.filters["vscode_link"] = vscode_link
     env.filters["file_url"] = file_url
+    env.globals["attachment_directory"] = artifacts.attachment_directory
     env.globals["html_frame"] = {
         "sandbox": artifacts.HTML_FRAME_SANDBOX,
         "csp": artifacts.HTML_FRAME_CSP,
@@ -1360,8 +1358,8 @@ async def nav_fragment(request: Request):
     state = await resolve_worktree(request)
     if state.root_task is None:
         raise HTTPException(status_code=500, detail="Task tree not initialized")
-    html = _render_root_or_children(state.root_task)
-    return HTMLResponse(content=html)
+    html = await asyncio.to_thread(_render_root_or_children, state.root_task)
+    return await _encoded_response(request, html, "text/html")
 
 
 # --- Route: GET /events (SSE) ---------------------------------------------
@@ -1385,8 +1383,8 @@ async def sse_events(request: Request):
         # Register before ensuring the watcher so the queue cannot miss an early
         # event (watcher-init race).
         _worktree_clients.setdefault(wt, set()).add(queue)
-        await _ensure_watcher(wt)
         try:
+            await _ensure_watcher(wt)
             # Send an initial heartbeat so the connection is established.
             yield ": heartbeat\n\n"
             while True:
@@ -2778,8 +2776,8 @@ async def get_nav(path: str, request: Request):
     task = _find_task(await resolve_worktree(request), path)
     if task is None:
         raise HTTPException(status_code=404, detail=f"Task not found: {path}")
-    html = _render_nav_children(task)
-    return HTMLResponse(content=html)
+    html = await asyncio.to_thread(_render_nav_children, task)
+    return await _encoded_response(request, html, "text/html")
 
 
 # --- Route: GET /node/{path} (active-node body-only partial) ----------------

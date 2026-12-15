@@ -24,41 +24,12 @@ SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 import plan_dashboard
-from conftest import _launch_state
+from conftest import _launch_state, _write_task_md
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-def _write_task_md(path: Path, title: str, status: str, **kwargs):
-    """Write a v2-format task.md file."""
-    review_status = kwargs.get("review_status", "~")
-    integration_status = kwargs.get("integration_status", "~")
-    depends_on = kwargs.get("depends_on", [])
-    objective = kwargs.get("objective", "")
-    results = kwargs.get("results", "")
-    body_text = kwargs.get("body_text", "")
-
-    if depends_on:
-        deps_yaml = "\n" + "".join(f"  - {d}\n" for d in depends_on)
-    else:
-        deps_yaml = " []"
-
-    body = ""
-    if body_text:
-        body = body_text
-    else:
-        body = f"## Objective\n\n{objective}\n"
-        if results:
-            body += f"\n## Results\n\n{results}\n"
-
-    content = (
-        f'---\ntitle: "{title}"\nstatus: {status}\nreview_status: {review_status}\n'
-        f"integration_status: {integration_status}\ndepends_on:{deps_yaml}\n---\n\n{body}"
-    )
-    path.write_text(content, encoding="utf-8")
-
 
 def _init_dashboard(plan_root: Path):
     """Point the dashboard module at a plan root and build the tree."""
@@ -250,9 +221,7 @@ class TestRenderNavNodeDepth:
         # Render from depth 3 — the task at level 3 has a child at level 4
         task_l3 = _launch_state(plan_dashboard).task_index["01-first/level2/level3"]
         html = plan_dashboard._render_nav_node(task_l3, depth=3)
-        # At depth 3, children should NOT be rendered inline (the
-        # container is present but empty; markLazyNodes() flags it
-        # client-side rather than a server-emitted needsLoad marker)
+        assert 'data-needs-load="true"' in html
         assert 'data-path="01-first/level2/level3/level4"' not in html
 
 
@@ -262,334 +231,68 @@ class TestRenderNavNodeDepth:
 
 
 class TestWatcherDecisionLogic:
-    """Test the watcher's broadcast event classification.
+    def events(self, *changes):
+        from watchfiles import Change
 
-    The watcher (_watch_worktree) is async and uses watchfiles.awatch(),
-    which is impractical to unit test directly. Instead, we test the decision
-    logic by simulating the change classification and broadcast calls that
-    the watcher makes.
-    """
+        state = _launch_state(plan_dashboard)
+        batch = {(Change[kind], str(path)) for kind, path in changes}
+        with patch.object(plan_dashboard, "_broadcast", new_callable=AsyncMock) as send:
+            asyncio.run(plan_dashboard._rebuild_and_broadcast(state, batch))
+        assert all(call.args[2] == state.wt_id for call in send.await_args_list)
+        return [call.args[0] for call in send.await_args_list]
 
-    def _run_watcher_logic(self, plan_root, changes, *, skip_init: bool = False):
-        """Simulate the watcher's classification and broadcast logic.
+    @pytest.mark.parametrize("parent", ["", "01-first"])
+    def test_add_and_delete_reload_once(self, dashboard, parent):
+        owner = dashboard / parent / "new"
+        owner.mkdir()
+        task = owner / "task.md"
+        _write_task_md(task, "New", "not-started")
+        key = owner.relative_to(dashboard).as_posix()
+        state = _launch_state(plan_dashboard)
+        # The structural refresh includes concurrent edits and refreshes the graph.
+        assert self.events(("added", task), ("modified", dashboard / "03-third/task.md")) == [
+            "full-reload", "summary-updated"
+        ]
+        assert key in state.task_index
+        task.unlink()
+        assert self.events(("deleted", task)) == ["full-reload", "summary-updated"]
+        assert key not in state.task_index
 
-        Takes a list of (change_type, file_path_str) tuples and returns
-        a list of (event_name, data_snippet) broadcast calls.
-
-        This mirrors the logic in _rebuild_and_broadcast() without depending on
-        watchfiles.awatch().
-
-        When *skip_init* is True, the caller is responsible for having called
-        ``_init_dashboard(plan_root)`` beforehand.  This allows tests to
-        set up dashboard state at a known point in time (e.g. before creating
-        a child directory on disk) so that ``rebuild_task()`` can detect the
-        structural change (``children_changed=True``).
-        """
-        import enum
-
-        class Change(enum.Enum):
-            added = 1
-            modified = 2
-            deleted = 3
-
-        if not skip_init:
-            _init_dashboard(plan_root)
-
-        # Classify changes (mirrors watcher logic lines 196-224)
-        structural_parent_paths: set[str] = set()
-        changed_paths: set[str] = set()
-
-        for change_type_str, file_path_str in changes:
-            fp = Path(file_path_str)
-            name = fp.name
-
-            if name not in ("task.md", "comments.yaml"):
-                continue
-
-            task_dir = fp.parent
-            try:
-                rel = task_dir.relative_to(plan_root)
-                task_path = str(rel) if str(rel) != "." else ""
-            except ValueError:
-                continue
-
-            change_type = Change[change_type_str]
-
-            if change_type == Change.added:
-                if name == "task.md":
-                    parent_path = str(Path(task_path).parent) if task_path else ""
-                    if parent_path == ".":
-                        parent_path = ""
-                    structural_parent_paths.add(parent_path)
-            elif change_type == Change.deleted:
-                if name == "task.md":
-                    parent_path = str(Path(task_path).parent) if task_path else ""
-                    if parent_path == ".":
-                        parent_path = ""
-                    structural_parent_paths.add(parent_path)
-            else:
-                changed_paths.add(task_path)
-
-        # Simulate the broadcast decisions — matches production logic in
-        # _rebuild_and_broadcast() (plan_dashboard.py).
-        broadcasts: list[tuple[str, str]] = []
-
-        if structural_parent_paths:
-            plan_dashboard.rebuild_tree()
-            root_task = _launch_state(plan_dashboard).root_task
-            if root_task is not None:
-                for parent_path in structural_parent_paths:
-                    if parent_path == "" and not (root_task.body and root_task.body.strip()):
-                        broadcasts.append(("full-reload", "{}"))
-                        break
-                    parent_task = _launch_state(plan_dashboard).task_index.get(parent_path)
-                    if parent_task is not None:
-                        fragment = plan_dashboard._render_nav_node(parent_task)
-                        broadcasts.append((f"task:{parent_path}", fragment))
-                    else:
-                        broadcasts.append(("full-reload", "{}"))
-                        break
-
-                summary_html = plan_dashboard._render_summary(root_task)
-                broadcasts.append(("summary-updated", summary_html))
-
-        # Process content-only changes — collect children_changed paths
-        # first, do one rebuild_tree(), then re-render (mirrors production).
-        content_paths = changed_paths - structural_parent_paths
-        if content_paths:
-            children_changed_paths: set[str] = set()
-
-            for task_path in content_paths:
-                updated, children_changed = plan_dashboard.rebuild_task(task_path)
-                if children_changed:
-                    children_changed_paths.add(task_path)
-                elif updated is not None and _launch_state(plan_dashboard).root_task is not None:
-                    fragment = plan_dashboard._render_nav_node(updated)
-                    broadcasts.append((f"task:{task_path}", fragment))
-
-            if children_changed_paths:
-                plan_dashboard.rebuild_tree()
-                if _launch_state(plan_dashboard).root_task is not None:
-                    for task_path in children_changed_paths:
-                        task = _launch_state(plan_dashboard).task_index.get(task_path)
-                        if task is not None:
-                            fragment = plan_dashboard._render_nav_node(task)
-                            broadcasts.append((f"task:{task_path}", fragment))
-                        else:
-                            broadcasts.append(("full-reload", "{}"))
-                            break
-
-            if content_paths and _launch_state(plan_dashboard).root_task is not None:
-                summary_html = plan_dashboard._render_summary(_launch_state(plan_dashboard).root_task)
-                broadcasts.append(("summary-updated", summary_html))
-
-        return broadcasts
-
-    def test_content_change_broadcasts_task_event(self, plan_root):
-        """Modifying a task.md broadcasts task:{path}, not full-reload."""
-        # Modify the file on disk first
-        task_md = plan_root / "01-first" / "task.md"
-        content = task_md.read_text()
-        task_md.write_text(content.replace("First Task", "Edited First"))
-
-        broadcasts = self._run_watcher_logic(plan_root, [
-            ("modified", str(task_md)),
-        ])
-
-        event_names = [e for e, _ in broadcasts]
-        assert "task:01-first" in event_names
-        assert "full-reload" not in event_names
-
-    def test_structural_add_broadcasts_parent_event(self, plan_root):
-        """Adding a new task.md broadcasts task:{parent_path}."""
-        new_dir = plan_root / "01-first" / "sub-new"
-        new_dir.mkdir()
-        _write_task_md(new_dir / "task.md", "Brand New", "not-started")
-
-        broadcasts = self._run_watcher_logic(plan_root, [
-            ("added", str(new_dir / "task.md")),
-        ])
-
-        event_names = [e for e, _ in broadcasts]
-        assert "task:01-first" in event_names
-        assert "full-reload" not in event_names
-
-    def test_structural_delete_broadcasts_parent_event(self, plan_root):
-        """Deleting a task.md broadcasts task:{parent_path}."""
-        # Create a child first, then initialize with it, then simulate deletion
-        child = plan_root / "02-second" / "doomed"
+    def test_root_without_body(self, dashboard):
+        root = dashboard / "task.md"
+        root.write_text("---\ntitle: Empty Root\nstatus: not-started\n---\n")
+        _init_dashboard(dashboard)
+        child = dashboard / "task-b"
         child.mkdir()
-        _write_task_md(child / "task.md", "Doomed", "not-started")
+        _write_task_md(child / "task.md", "Task B", "not-started")
+        assert self.events(("added", child / "task.md")) == ["full-reload", "summary-updated"]
 
-        # Now remove it from disk
-        (child / "task.md").unlink()
-        child.rmdir()
-
-        # Simulate watcher seeing the deletion
-        broadcasts = self._run_watcher_logic(plan_root, [
-            ("deleted", str(child / "task.md")),
-        ])
-
-        event_names = [e for e, _ in broadcasts]
-        assert "task:02-second" in event_names
-        assert "full-reload" not in event_names
-
-    def test_root_structural_change_with_no_body_falls_back(self, tmp_path):
-        """Root-level structural change when root has no body -> full-reload."""
-        root = tmp_path / "superRA"
-        root.mkdir()
-        # Root with truly empty body — no ## sections at all
-        bare_content = (
-            '---\ntitle: "Empty Root"\nstatus: not-started\nreview_status: ~\n'
-            'integration_status: ~\ndepends_on: []\ntags: []\n'
-            'created: 2026-01-01\n---\n'
-        )
-        (root / "task.md").write_text(bare_content, encoding="utf-8")
-
-        d1 = root / "task-a"
-        d1.mkdir()
-        _write_task_md(d1 / "task.md", "Task A", "not-started")
-
-        # Simulate adding a new top-level task
-        new_dir = root / "task-b"
-        new_dir.mkdir()
-        _write_task_md(new_dir / "task.md", "Task B", "not-started")
-
-        broadcasts = self._run_watcher_logic(root, [
-            ("added", str(new_dir / "task.md")),
-        ])
-
-        event_names = [e for e, _ in broadcasts]
-        assert "full-reload" in event_names
-
-    def test_root_structural_change_with_body_broadcasts_task(self, plan_root):
-        """Root-level structural change when root has body -> task: event."""
-        # plan_root has a root with body ("## Objective\n\nA test plan.\n")
-        new_dir = plan_root / "04-brand-new"
-        new_dir.mkdir()
-        _write_task_md(new_dir / "task.md", "Brand New Top", "not-started")
-
-        broadcasts = self._run_watcher_logic(plan_root, [
-            ("added", str(new_dir / "task.md")),
-        ])
-
-        event_names = [e for e, _ in broadcasts]
-        # Root has body, so parent ("") gets a task: event, not full-reload
-        assert "task:" in event_names
-        assert "full-reload" not in event_names
-
-    def test_children_changed_broadcasts_task_event(self, plan_root):
-        """When rebuild_task detects children_changed, broadcasts task:{path}.
-
-        The dashboard state is initialized BEFORE creating the child directory
-        on disk, so rebuild_task() sees the new child as a structural change
-        (children_changed=True).  skip_init=True prevents _run_watcher_logic
-        from re-initializing and masking the change.
-        """
-        # Initialize dashboard while 03-third has NO children
-        _init_dashboard(plan_root)
-        assert _launch_state(plan_dashboard).task_index["03-third"].children == []
-
-        # Now create a child directory on disk that the dashboard doesn't know about
-        child = plan_root / "03-third" / "sub-dynamic"
+    def test_parent_edit_discovers_new_child(self, dashboard):
+        child = dashboard / "03-third/sub-dynamic"
         child.mkdir()
         _write_task_md(child / "task.md", "Dynamic Sub", "not-started")
-
-        # Simulate a content-only change (modified) to 03-third's task.md.
-        # The watcher classifies this as a content change, but rebuild_task()
-        # will detect the new child directory -> children_changed=True.
-        task_md = plan_root / "03-third" / "task.md"
-        content = task_md.read_text()
-        task_md.write_text(content.replace("Third Task", "Third Updated"))
-
-        broadcasts = self._run_watcher_logic(plan_root, [
-            ("modified", str(task_md)),
-        ], skip_init=True)
-
-        event_names = [e for e, _ in broadcasts]
-        assert "task:03-third" in event_names
-        assert "full-reload" not in event_names
-
-        # Verify rebuild_tree() was triggered (the child should now be indexed)
+        assert self.events(("modified", child.parent / "task.md")) == ["full-reload", "summary-updated"]
         assert "03-third/sub-dynamic" in _launch_state(plan_dashboard).task_index
 
-    def test_ancillary_directory_changes_ignored(self, plan_root):
-        """Files outside direct companion placement and attachments are ignored."""
-        ancillary = plan_root / "01-first" / "scratch"
-        ancillary.mkdir()
-        random_file = ancillary / "notes.txt"
-        random_file.write_text("some notes")
+    def test_content_batch_only_swaps_changed_rows_then_summary(self, dashboard):
+        tasks = [dashboard / path / "task.md" for path in ("01-first", "02-second")]
+        for task in tasks:
+            task.write_text(task.read_text() + "\nMore text.\n")
+        events = self.events(*[("modified", task) for task in tasks])
+        assert sorted(events[:-1]) == ["task:01-first", "task:02-second"]
+        assert events[-1] == "summary-updated"
 
-        broadcasts = self._run_watcher_logic(plan_root, [
-            ("modified", str(random_file)),
-        ])
-
-        assert len(broadcasts) == 0
-
-    def test_multiple_content_changes_broadcast_each(self, plan_root):
-        """Multiple content changes in one batch produce per-task events."""
-        # Modify two tasks
-        t1 = plan_root / "01-first" / "task.md"
-        content1 = t1.read_text()
-        t1.write_text(content1.replace("First Task", "First Edited"))
-
-        t2 = plan_root / "02-second" / "task.md"
-        content2 = t2.read_text()
-        t2.write_text(content2.replace("Second Task", "Second Edited"))
-
-        broadcasts = self._run_watcher_logic(plan_root, [
-            ("modified", str(t1)),
-            ("modified", str(t2)),
-        ])
-
-        event_names = [e for e, _ in broadcasts]
-        assert "task:01-first" in event_names
-        assert "task:02-second" in event_names
-        assert "full-reload" not in event_names
-
-    def test_summary_updated_after_content_change(self, plan_root):
-        """Content changes emit summary-updated after task events."""
-        task_md = plan_root / "01-first" / "task.md"
-        content = task_md.read_text()
-        task_md.write_text(content.replace("First Task", "First Edited"))
-
-        broadcasts = self._run_watcher_logic(plan_root, [
-            ("modified", str(task_md)),
-        ])
-
-        event_names = [e for e, _ in broadcasts]
-        assert "summary-updated" in event_names
-        # summary-updated should come after the task event
-        task_idx = event_names.index("task:01-first")
-        summary_idx = event_names.index("summary-updated")
-        assert summary_idx > task_idx
-
-    def test_summary_updated_after_structural_change(self, plan_root):
-        """Structural changes emit summary-updated after parent events."""
-        new_dir = plan_root / "01-first" / "sub-new"
-        new_dir.mkdir()
-        _write_task_md(new_dir / "task.md", "Brand New", "not-started")
-
-        broadcasts = self._run_watcher_logic(plan_root, [
-            ("added", str(new_dir / "task.md")),
-        ])
-
-        event_names = [e for e, _ in broadcasts]
-        assert "summary-updated" in event_names
-        assert "task:01-first" in event_names
+    def test_ancillary_directory_changes_ignored(self, dashboard):
+        assert self.events(("modified", dashboard / "01-first/scratch/notes.txt")) == []
 
 
 # ---------------------------------------------------------------------------
-# TestBroadcastIntegration (async, mocking _broadcast)
+# TestBroadcastIntegration
 # ---------------------------------------------------------------------------
 
 
 class TestBroadcastIntegration:
-    """Test that _broadcast() is called with correct event names.
-
-    Uses AsyncMock to capture actual _broadcast calls without needing
-    real SSE clients.
-    """
+    """Verify the SSE frames delivered to each queue."""
 
     def test_broadcast_formats_task_event_correctly(self):
         """_broadcast produces SSE frames with event: task:{path} naming."""

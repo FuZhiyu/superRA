@@ -270,11 +270,11 @@ class TestServerRoutes:
             "content-disposition", ""
         )
         html = resp.text
-        # Re-based subtree children (consumed by dashboard.js's TASK_PATHS set)
+        # Re-based subtree children (consumed by the shared search index)
         # present; out-of-subtree sibling absent.
-        m = re.search(r"var ALL_TASK_PATHS = (\[.*?\]);", html)
+        m = re.search(r"var SEARCH_INDEX = (\[.*?\]);", html)
         assert m is not None
-        paths = json.loads(m.group(1))
+        paths = {record["path"] for record in json.loads(m.group(1))}
         assert "a" in paths
         assert "01-flat" not in paths
 
@@ -2700,104 +2700,6 @@ def _extract_js_defs(names):
 
 
 # ---------------------------------------------------------------------------
-# applyFiltersToNode (node-backed): single-pass sidebar filter walk
-#
-# A minimal DOM shim (no browser needed) so the recursive filter walk itself
-# runs, not just a string search over the source.  `_makeFilterNode` builds a
-# tree of stub elements exposing exactly the surface applyFiltersToNode reads
-# (dataset, classList.toggle, querySelector/querySelectorAll scoped to
-# `.task-row`/`.task-children`).
-# ---------------------------------------------------------------------------
-
-_FILTER_NODE_SHIM = r"""
-function _makeFilterNode(path, status, title, children) {
-  var classes = {};
-  var kids = children || [];
-  return {
-    dataset: { status: status, path: path },
-    classList: {
-      toggle: function (cls, force) { classes[cls] = !!force; },
-      contains: function (cls) { return !!classes[cls]; },
-    },
-    querySelector: function (sel) {
-      if (sel === ':scope > .task-row > .task-title-text') {
-        TITLE_QUERY_COUNT++;
-        return { textContent: title };
-      }
-      return null;
-    },
-    querySelectorAll: function (sel) {
-      return sel === ':scope > .task-children > .task-node' ? kids : [];
-    },
-  };
-}
-var TITLE_QUERY_COUNT = 0;
-"""
-
-
-@pytest.mark.skipif(_NODE is None, reason="node not available")
-class TestFilterSinglePassClientLogic:
-    def _run(self, harness_body):
-        defs = _extract_js_defs(["applyFiltersToNode"])
-        script = _FILTER_NODE_SHIM + defs + "\n" + harness_body
-        proc = subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=20)
-        assert proc.returncode == 0, f"node failed:\n{proc.stderr}"
-        return json.loads(proc.stdout.strip().splitlines()[-1])
-
-    def test_visits_each_node_exactly_once(self):
-        """A linear 6-node chain where only the deepest leaf's title matches
-        the search term (every ancestor's own row does not, forcing a full
-        descendant scan before returning at every level under the pre-fix
-        algorithm): the prior per-node nodeMatchesSearch recursion plus
-        applyFiltersToNode's own recursion cost 6+5+4+3+2+1=21 title lookups
-        (O(n^2), confirmed against the pre-fix code in a scratch repro); the
-        single-pass walk costs exactly 6 (one per node)."""
-        out = self._run(
-            "var n5=_makeFilterNode('a/b/c/d/e/f','not-started','unique-target',[]);"
-            "var n4=_makeFilterNode('a/b/c/d/e','not-started','plain',[n5]);"
-            "var n3=_makeFilterNode('a/b/c/d','not-started','plain',[n4]);"
-            "var n2=_makeFilterNode('a/b/c','not-started','plain',[n3]);"
-            "var n1=_makeFilterNode('a/b','not-started','plain',[n2]);"
-            "var n0=_makeFilterNode('a','not-started','plain',[n1]);"
-            "applyFiltersToNode(n0, '', 'unique-target');"
-            "console.log(JSON.stringify({count: TITLE_QUERY_COUNT}));"
-        )
-        assert out["count"] == 6
-
-    def test_cross_descendant_match_preserved(self):
-        """Filter semantics are unchanged: a branch is visible when one
-        descendant alone satisfies the status pill and a different descendant
-        alone satisfies the search text, even though neither descendant (nor
-        the branch's own row) satisfies both together — the pre-fix
-        nodeMatchesStatus(el) && nodeMatchesSearch(el) behavior."""
-        out = self._run(
-            "var a=_makeFilterNode('r/a','approved','Alpha',[]);"          # status only
-            "var b=_makeFilterNode('r/b','not-started','target-zzz',[]);"  # search only
-            "var root=_makeFilterNode('r','in-progress','Root',[a,b]);"
-            "applyFiltersToNode(root, 'approved', 'zzz');"
-            "console.log(JSON.stringify({"
-            "  root: !root.classList.contains('hidden'),"
-            "  a: !a.classList.contains('hidden'),"
-            "  b: !b.classList.contains('hidden')}));"
-        )
-        assert out["root"] is True   # visible via the cross-descendant match
-        assert out["a"] is False     # status-only match alone stays hidden
-        assert out["b"] is False     # search-only match alone stays hidden
-
-    def test_no_match_anywhere_hides_whole_branch(self):
-        out = self._run(
-            "var leaf=_makeFilterNode('r/x','not-started','Nothing',[]);"
-            "var root=_makeFilterNode('r','not-started','Root',[leaf]);"
-            "applyFiltersToNode(root, 'approved', 'zzz');"
-            "console.log(JSON.stringify({"
-            "  root: !root.classList.contains('hidden'),"
-            "  leaf: !leaf.classList.contains('hidden')}));"
-        )
-        assert out["root"] is False
-        assert out["leaf"] is False
-
-
-# ---------------------------------------------------------------------------
 # renderMarkdown image-rewrite (node-backed, behavioral)
 #
 # The server-mode `<img src>` rewrite is a code path inside renderMarkdown that
@@ -4061,7 +3963,7 @@ class TestDashboard:
         a future refactor can't silently drop the feature from the static export."""
         html = plan_dashboard.generate_dashboard(plan_root).read_text("utf-8")
         assert "resolveInternalTaskPath" in html
-        assert "TASK_PATHS" in html
+        assert "workspaceTaskIndex" in html
 
     def test_generate_accepts_repo_file_base_for_static_links(self, plan_root):
         """GitHub artifact exports carry a repository blob base so standalone
@@ -4205,9 +4107,9 @@ class TestDashboard:
             plan_with_branches, out, root="01-data-prep"
         )
         html = out.read_text("utf-8")
-        m = re.search(r"var ALL_TASK_PATHS = (\[.*?\]);", html)
+        m = re.search(r"var SEARCH_INDEX = (\[.*?\]);", html)
         assert m is not None
-        paths = json.loads(m.group(1))
+        paths = {record["path"] for record in json.loads(m.group(1))}
         # Re-based: the subtree's children appear under their relative paths.
         assert "01-load" in paths
         assert "02-merge" in paths
@@ -4764,7 +4666,7 @@ class TestDocMode:
             "encodeRepoPath",
             "repoFileHref",
             "isRelativeResource",
-            "resolveInternalTaskPath",
+            "workspaceTaskIndex", "resolveInternalTaskPath",
             "artifactDirectory",
             "resolveArtifactRelativePath",
             "isHtmlArtifactPath",
@@ -4827,7 +4729,7 @@ var DOMPurify = { sanitize: function (html) { return html; } };
                 + "var REPO_ROOT_PREFIX = 'site';\n"
                 + "var REPO_FILE_BASE = 'https://gh/owner/repo/blob/sha';\n"
                 + "var DOC_LOCAL_LINKS = " + json.dumps(local_links) + ";\n"
-                + "var TASK_PATHS = {};\n"
+                + "var SEARCH_INDEX = [], _reproData = null;\n"
                 + defs + "\n"
                 + "var out = renderMarkdown(" + json.dumps(body) + ", null, "
                 + json.dumps(task_path) + ");\n"
@@ -5096,7 +4998,7 @@ class TestServerSideEscaping:
     ):
         """The same escaping holds in a standalone export. The root title
         renders directly (server-escaped as in the live page); per-task nav
-        rows and the kanban card are delivered as pre-rendered HTML fragments
+        rows are delivered as pre-rendered HTML fragments
         embedded via `| tojson` for client-side swap-in, so their HTML-escaped
         text is additionally JSON-string-encoded (`<` -> `\\u003c` etc.)
         rather than appearing as a literal `&lt;` substring."""
@@ -5108,12 +5010,12 @@ class TestServerSideEscaping:
         assert "<script>alert(2)</script>" not in html
         assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html  # <title>, literal
 
-        # Kanban card / sidebar row render the leaf title escaped
+        # Both the visible title and the accessible row label must be escaped.
         # (the search-index "title" field is a separate, inert JSON payload
         # escaped by the client's escapeHtml at display time, per
         # TestClientSearch — not asserted here).
         escaped_leaf_title = "\\u0026lt;script\\u0026gt;alert(2)\\u0026lt;/script\\u0026gt;"
-        assert html.count(escaped_leaf_title) == 1  # nav row
+        assert html.count(escaped_leaf_title) == 2
 
         # The x-markdown payload (client DOMPurify gate) stays raw even inside
         # the JSON-embedded fragment — only JSON-string-encoded, not
@@ -5286,11 +5188,7 @@ class TestMasterDetailPartials:
     def test_nav_lazy_loads_deep_children(self, tmp_path):
         with self._client(self._deep_plan(tmp_path)) as c:
             r = c.get("/nav")
-            # Depth >=3 children are not inlined: the depth-3 boundary node
-            # renders an EMPTY .task-children container (its child node is
-            # absent), which the sidebar's markLazyNodes() flags client-side
-            # for lazy load. No server-emitted needsLoad flag is shipped.
-            assert "needsLoad" not in r.text
+            assert 'data-needs-load="true"' in r.text
             assert 'id="02-b-02-y-01-deep-children"' in r.text
             assert 'id="task-02-b-02-y-01-deep-01-deeper"' not in r.text
 
@@ -7362,7 +7260,7 @@ def _run_repro_render_node(harness_body):
         "reproTasks", "reproStronglyConnected", "reproCycleMembers", "reproHierarchy",
         "reproHierarchyLayout", "reproGraphHTML", "reproEdgeLabel", "reproLogicalOnly", "parentPath",
         "reproLegendHTML", "reproFindingsHTML", "reproNodeId", "reproDuration",
-        "reproRef", "reproTaskMark", "reproTaskStatus", "reproTaskLink", "navRowStatus", "navNodeId", "workspaceTaskTitle",
+        "reproRef", "reproTaskMark", "reproTaskStatus", "reproTaskLink", "navRowStatus", "navNodeId", "workspaceTaskIndex", "workspaceTaskTitle",
         "onReproClick", "reproNavigate", "reproHash", "fileFocusAnchor", "_projectMap",
         "_reproBuild", "reproActionsOn", "reproExplainable", "reproStepTarget", "reproTaskTarget",
         "reproIsRunning", "reproNodeMeta", "reproChipHTML", "reproBuildStatusHTML",

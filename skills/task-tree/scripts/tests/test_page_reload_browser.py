@@ -113,6 +113,23 @@ def test_a_first_load_fetches_each_payload_once(browser, served):
     page.close()
 
 
+def test_one_structural_reload_updates_links_and_fetches_one_graph(browser, served):
+    server, root = served
+    page, paths = open_page(browser, server.url)
+    page.wait_for_function("!!window._reproData")
+    assert '/api/artifacts' not in paths
+    assert page.evaluate("resolveInternalTaskPath('b/task.md', '')") is None
+    paths.clear()
+    (root / 'b').mkdir()
+    _write_task_md(root / 'b/task.md', 'Beta', 'not-started')
+    page.wait_for_function("window._reproData?.graph.dependencies.tasks.some(t => t.path === 'b')", timeout=10000)
+    assert page.evaluate("resolveInternalTaskPath('b/task.md', '')") == 'b'
+    page.wait_for_selector('#nav-tree [data-path="b"]')
+    for path in ('/nav', '/api/repro/graph', '/api/repro/status'):
+        assert paths.count(path) == 1, (path, paths)
+    page.close()
+
+
 def test_a_page_open_across_a_server_restart_shows_the_edit_made_while_down(browser, served):
     server, root = served
     page, _ = open_page(browser, server.url)

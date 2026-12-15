@@ -248,9 +248,6 @@ var REPO_ROOT_PREFIX = {{ repo_root_prefix | default('') | tojson }} || ROOT_PRE
    repo file, so it is left as a plain relative href instead of being rebased
    to REPO_FILE_BASE. Empty (the default) outside doc-mode. #}
 var DOC_LOCAL_LINKS = {{ doc_local_links | default([]) | tojson }};
-{# Every task's tree path (all_tasks, root excluded), consumed by dashboard.js's
-   TASK_PATHS membership set — see its comment there. #}
-var ALL_TASK_PATHS = {{ all_tasks | map(attribute='path') | list | tojson }};
 {# Full-text search index: one record per node ({path, slug, title, text}) built
    server-side from titles + flattened body prose. Embedded at render time so it
    covers both server and standalone; in server mode it is re-fetched from

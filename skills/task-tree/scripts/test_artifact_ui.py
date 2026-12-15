@@ -390,6 +390,32 @@ class TestAttachmentSurfaceServer:
 
 @pytest.mark.skipif(not _have_chromium(), reason="playwright+chromium unavailable")
 class TestAttachmentSurfaceBrowser:
+    def test_only_attachment_owners_fetch_manifests_and_empty_rows_stay_live(self, tmp_path):
+        from playwright.sync_api import sync_playwright
+
+        root = _attachment_tree(tmp_path)
+        port, server, loop, thread = _start_server(root)
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch()
+                page = browser.new_page()
+                requests = []
+                page.on("request", lambda r: requests.append(r.url) if "/api/artifacts?" in r.url else None)
+                page.goto(f"http://127.0.0.1:{port}/#/01-reader?attachment=attachments/note.md")
+                page.wait_for_function("window._sseOpened && document.querySelector('#task-01-reader .attachment-branch')")
+                assert len(requests) == 1 and "task=01-reader" in requests[0]
+                folder = root / "02-following/attachments"
+                folder.mkdir()
+                (folder / "first.txt").write_text("New")
+                _broadcast_manifest(loop, "02-following")
+                item = page.locator("#task-02-following .attachment-file-row")
+                item.wait_for(state="attached", timeout=5000)
+                assert item.get_attribute("data-artifact-path") == "attachments/first.txt"
+                assert len(requests) == 1
+                browser.close()
+        finally:
+            _stop_server(server, thread)
+
     def test_tree_routing_renderers_history_and_hot_reload(self, tmp_path):
         from playwright.sync_api import sync_playwright
 

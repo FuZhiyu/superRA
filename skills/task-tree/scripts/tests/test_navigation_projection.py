@@ -139,7 +139,7 @@ FILTER_DEFS = ['reproWithin', 'reproTasks', 'reproLineageKey', 'reproLineage', '
     'reproStatusIndex', 'reproStateOf', 'reproChannels', 'reproUnverifiedCause', 'reproAbsentExternal', 'reproTaskTitle', 'WORKSPACE_STATUSES', 'emptyWorkspaceFilters',
     'workspaceStrings', 'workspaceScopeRoots', 'workspaceScopeFromSelection', 'normalizeWorkspaceFilters', 'workspaceAnchorKey',
     'normalizeLineageFilter', 'workspaceFilterCount', 'workspaceFiltersForHash', 'workspaceLineage', 'workspaceStepIndex',
-    'lineageAnchorLabel', 'workspaceTaskTitle', 'workspaceScopeAdd', 'workspaceTasks', 'workspaceStepMatches',
+    'lineageAnchorLabel', 'workspaceTaskTitle', 'workspaceScopeAdd', 'workspaceTaskIndex', 'workspaceTasks', 'workspaceStepMatches',
     'workspaceTaskMatches', 'workspaceVisibility', 'workspaceFacetCounts', 'workspaceResultCount', 'workspaceGraph',
     'REPRO_FILE_TYPES', 'REPRO_TYPE_OF', 'reproLeaf', 'reproFileType', '_reproFilesMemo', 'reproGlobRe', 'reproFiles', 'reproEdgeCarries',
     'LINEAGE_DIRECTIONS', 'lineageAnchorLead', 'reproFileTypeTag']

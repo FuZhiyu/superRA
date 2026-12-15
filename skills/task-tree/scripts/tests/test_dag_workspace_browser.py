@@ -1004,3 +1004,25 @@ def test_sidebar_rail_leaves_reader_clickable(browser, workspace):
     assert page.locator('#pin-toggle:focus').count()
     assert divider.evaluate("el => getComputedStyle(el).pointerEvents") == 'auto'
     page.close()
+
+
+def test_selection_reuses_sidebar_badges_and_refresh_updates_both_views(browser, workspace):
+    page = browser.new_page()
+    page.goto(workspace['url'] + '/#/analysis-0')
+    badge = '#task-analysis-0 .nav-repro-rollup'
+    page.wait_for_selector(badge)
+    page.evaluate("""() => {
+        window.originalGlyph = document.querySelector('#task-analysis-0 .nav-repro-rollup .repro-glyph');
+        setActive('analysis-1');
+        return _lastSidebarUpdate;
+    }""")
+    assert page.evaluate("originalGlyph.isConnected")
+    page.evaluate("showView('reproduction')")
+    page.wait_for_selector('.rp-task')
+    page.route('**/api/repro/status*', lambda route: route.fulfill(json={
+        'steps': [{'name': 'step-0-0', 'status': 'failed'}]
+    }))
+    page.evaluate("onReproUpdated()")
+    page.wait_for_selector('.rp-task[data-task="analysis-0"] .rp-failed')
+    assert page.locator(badge + ' .rp-failed').count() == 1
+    page.close()

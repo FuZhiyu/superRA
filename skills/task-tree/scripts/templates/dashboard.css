@@ -1037,7 +1037,6 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .active-node-body { display: block; }
 
 /* ── Task companion-file canvas ── */
-.artifact-event-sink { display: none; }
 
 /* Attachment navigation lives directly under its owning task row. It is
    intentionally quieter than a task node: no status dot, badge, or task slug. */

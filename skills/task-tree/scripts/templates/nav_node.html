@@ -7,8 +7,7 @@
     data-status, and sse-swap="task:<path>" so SSE row swaps keep working.
 
     Inlines children to depth 2; depth >=3 children are left as an empty
-    .task-children container, which the sidebar's markLazyNodes() flags
-    data-needsLoad='true' client-side for lazy load via GET /nav/{path}.
+    .task-children container marked for lazy load via GET /nav/{path}.
 
     Usage:
       {% from "nav_node.html" import render_nav_node %}
@@ -23,13 +22,17 @@
 <div class="task-node"
      data-path="{{ task.path }}"
      data-status="{{ eff_status }}"
+     {% if attachment_directory(task.dir_path) %}data-attachments{% endif %}
+     {% if has_children and depth >= 3 %}data-needs-load="true"{% endif %}
      {% if task.parse_error %}data-parse-error="true"{% endif %}
      id="task-{{ path_id }}"
      sse-swap="task:{{ task.path }}"
      hx-swap="outerHTML">
 
   {#- Navigation row (always visible) -#}
-  <div class="task-row">
+  <div class="task-row" role="treeitem" tabindex="-1"
+       aria-label="{{ task.slug or 'root' }}{% if task.title %} — {{ task.title }}{% endif %}, {{ eff_status }}"
+       {% if has_children %}aria-expanded="false"{% endif %}>
     <span class="task-toggle{{ '' if has_children else ' leaf' }}">&#9656;</span>
     {% if task.slug %}
     <span class="task-slug">{{ task.slug }}</span>
@@ -49,9 +52,12 @@
     <button class="task-row-more" type="button" tabindex="-1" aria-haspopup="menu" aria-expanded="false" aria-label="Filter options">&#8943;</button>
   </div>
 
+  {#- Listen even while empty so a first attachment appears without a reload. -#}
+  <span hidden data-artifact-owner="{{ task.path }}" sse-swap="artifacts:{{ task.path }}" hx-swap="none"></span>
+
   {#- Children container -#}
   {% if has_children %}
-  <div class="task-children" id="{{ path_id }}-children" style="display:none;">
+  <div class="task-children" id="{{ path_id }}-children" role="group" style="display:none;">
     {% if depth < 3 %}
       {#- Render children inline for depth 0, 1, and 2 -#}
       {% for child in task.children %}
