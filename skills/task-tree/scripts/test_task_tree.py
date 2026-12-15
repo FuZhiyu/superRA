@@ -4516,6 +4516,18 @@ class TestTreeHookInvariants:
             )
         return root, parent
 
+    def test_io_checks_status_without_loading_validators(self, tmp_path, monkeypatch):
+        root, parent = self._tree(tmp_path, parent_body_extra="\n## Review Notes\n\n[blocking]\n")
+        path = parent / "task.md"
+        path.write_text(path.read_text().replace("status: in-progress", "status: unknown"))
+        monkeypatch.setitem(sys.modules, "_task_validate", None)
+        with pytest.warns(UserWarning) as warnings:
+            task = _task_io.parse_task(path, root)
+            _task_io.propagate_parent_status(root, "parent/child-a")
+        assert task.status == "unknown"
+        assert _task_validate.validate_frontmatter(task)[0] in str(warnings[0].message)
+        assert "status: unknown" in path.read_text()
+
     def test_no_approved_rollup_onto_blocking_parent(self, tmp_path):
         root, parent = self._tree(
             tmp_path,

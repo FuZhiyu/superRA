@@ -17,11 +17,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from _task_status import VALID_STATUSES, approval_blocked, invalid_status_message
+
 
 FRONTMATTER_RE = re.compile(r"\A---\n(.*?\n)---\n(.*)", re.DOTALL)
 BOM = "﻿"
 
-VALID_STATUSES = ("not-started", "in-progress", "implemented", "revise", "approved", "archived", "postponed")
 TASK_ROOT_DIRNAME = "superRA"
 LEGACY_TASK_ROOT_DIRNAME = ".plan"
 TASK_ROOT_DIRNAMES = (TASK_ROOT_DIRNAME, LEGACY_TASK_ROOT_DIRNAME)
@@ -500,9 +501,6 @@ def parse_task(
     # invalid status as a finding; downstream rollup/icon lookups already fall
     # back safely on unrecognized values.
     if status not in VALID_STATUSES:
-        # Lazy import: _task_validate imports from this module at top level,
-        # so the message source is pulled in at call time to avoid a cycle.
-        from _task_validate import invalid_status_message
         warnings.warn(
             f"{task_md_path}: {invalid_status_message(status)}. "
             f"Treating as-is; run `superra task check` to fix.",
@@ -1355,19 +1353,15 @@ def roll_up_status(task: Task, feedback: list[str] | None = None) -> bool:
         return False
 
     rolled_status = compute_status(task)
-    if rolled_status == "approved" and task.status != "approved":
-        from _task_validate import _review_notes_block_approval
-
-        if _review_notes_block_approval(rolled_status, task.review_notes):
-            if feedback is not None:
-                prefix = task.path if task.path else "(root)"
-                feedback.append(
-                    f"{prefix}: children approved but parent Review Notes still "
-                    "carry [BLOCKING]; clear or re-review"
-                )
-            return False
-
     if task.status == rolled_status:
+        return False
+    if approval_blocked(rolled_status, task.review_notes):
+        if feedback is not None:
+            prefix = task.path or "(root)"
+            feedback.append(
+                f"{prefix}: children approved but parent Review Notes still "
+                "carry [BLOCKING]; clear or re-review"
+            )
         return False
     task.status = rolled_status
     write_task(task)

@@ -1,20 +1,12 @@
 #!/usr/bin/env python3
-"""Validation suite for the task-tree skill.
-
-Owns every task-tree validity rule and its message text. ``parse_task``'s
-lenient warning and ``task_check``'s strict findings both consume
-``invalid_status_message`` so the status-validity rule has exactly one
-message source.
-"""
+"""Task-tree validators and diagnostics."""
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from _task_io import (
-    VALID_STATUSES,
     Task,
     _has_nonempty_section,
     iter_child_task_dirs,
@@ -22,6 +14,7 @@ from _task_io import (
     parse_frontmatter,
     parse_task,
 )
+from _task_status import VALID_STATUSES, approval_blocked, invalid_status_message
 
 
 # Default agent-facing output lists at most this many findings per group; the
@@ -55,11 +48,6 @@ class Finding:
             "severity": self.severity,
             "message": self.message,
         }
-
-
-def invalid_status_message(status: str) -> str:
-    """The single message source for the status-validity rule."""
-    return f"invalid status {status!r}; expected one of {list(VALID_STATUSES)}"
 
 
 def validate_frontmatter(task: Task) -> list[str]:
@@ -105,20 +93,14 @@ def approved_with_blocking_review_notes(text: str) -> bool:
     """Return whether task Markdown violates the approval-review invariant."""
     fm, body = parse_frontmatter(text)
     review_notes = parse_body_sections(body).get("Review Notes", "")
-    return _review_notes_block_approval(
+    return approval_blocked(
         str(fm.get("status", "not-started")), review_notes
-    )
-
-
-def _review_notes_block_approval(status: str, review_notes: str) -> bool:
-    return status == "approved" and bool(
-        re.search(r"\[BLOCKING\]", review_notes, re.IGNORECASE)
     )
 
 
 def validate_review_notes(task: Task) -> list[str]:
     """Warn when an approved task retains blocking review findings."""
-    if not _review_notes_block_approval(task.status, task.review_notes):
+    if not approval_blocked(task.status, task.review_notes):
         return []
     return [
         "approved task still carries a [BLOCKING] item in ## Review Notes; "
