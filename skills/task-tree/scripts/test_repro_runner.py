@@ -225,6 +225,37 @@ def project(tmp_path) -> Project:
     return proj
 
 
+def test_details_migration_preserves_freshness_and_guards_executable_edits(project):
+    from _repro_acceptance import bind_sources, check_sources
+    from _repro_scope import BuildGuard
+
+    assert project.run("build", "02-b") == 0
+    times = project.run_times()
+    path = project.plan_root / "02-b/task.md"
+    header = TASK_B.partition("## Reproduction")[0]
+    build = '```repro\nname: build-b\nrunner: sh\nscript: Code/b.sh\ndeps: ["${OUT}/a.txt"]\nouts: ["${OUT}/b.txt"]\n```'
+    check = '```repro\nname: check-b\nkind: check\ncmd: test -s output/b.txt\ndeps: ["${OUT}/b.txt"]\n```'
+    methods = f"{header}## Details\n\n{build}\n\nCheck it.\n\n{check}\n"
+    path.write_text(methods)
+    assert set(project.states("02-b").values()) == {"fresh"}
+    assert project.run("build", "02-b") == 0 and project.run_times() == times
+
+    graph = project.graph()
+    bind_sources(graph, project.plan_root)
+    guard = BuildGuard(graph, project.plan_root, {"build-b", "check-b"})
+    path.write_text(methods.replace("Check it.", "Check that the file has content."))
+    check_sources(graph)
+    guard.check()
+    path.write_text(methods.replace("test -s", "test -f"))
+    with pytest.raises(_repro_state.ReproStateError, match="declarations"):
+        check_sources(graph)
+    with pytest.raises(_repro_state.ReproStateError, match="check-b"):
+        guard.check()
+    path.write_text(f"{header}## Details\n\n{check}\n\n{build}\n")
+    guard.check()
+    assert set(project.states("02-b").values()) == {"fresh"}
+
+
 @pytest.fixture
 def dir_project(tmp_path) -> Project:
     """A producer whose out is a directory, and a consumer of one file inside it.

@@ -219,6 +219,128 @@ class TestSectionExtraction:
 
 
 # ---------------------------------------------------------------------------
+# Details declarations
+# ---------------------------------------------------------------------------
+
+def test_details_only_registers_top_level_repro_fences_in_document_order(tmp_path):
+    root = _plan(tmp_path)
+    _write_repro_task(root / "flow", "Flow", "steps:\n  - name: other\n    cmd: echo old", objective="""
+```repro
+name: wrong-section
+```
+
+## Details
+
+````markdown
+## Results
+```repro
+name: example
+```
+~~~
+## Objective
+````
+
+> ```repro
+> name: quoted
+> ```
+
+<!--
+```repro
+name: hidden
+```
+-->
+
+    ```repro
+    name: indented-code
+    ```
+
+- Nested
+  ```repro
+  name: list
+  ```
+
+```yaml
+name: ordinary-yaml
+```
+
+~~~ repro
+name: z-build
+cmd: echo a > a.txt
+outs: [a.txt]
+~~~~
+
+### Verify the output
+
+````repro
+name: a-check
+kind: check
+cmd: test -s a.txt
+deps: [a.txt]
+````
+
+## Results
+
+```repro
+name: ignored
+```
+""")
+    graph = _graph(root)
+    assert not _messages(graph, "error")
+    assert graph.section_tasks == ["flow"]
+    assert graph.step_edges == [("z-build", "a-check", "a.txt")]
+    assert all("details_index" not in s.to_dict() for s in graph.steps)
+    build, check, other = graph_to_dict(graph)["steps"]
+    assert [build["name"], check["name"], other["name"]] == ["z-build", "a-check", "other"]
+    assert (build["details_index"], check["details_index"]) == (0, 1)
+    assert "details_index" not in other
+
+
+@pytest.mark.parametrize("bad", ["", "name: [broken", "- name: list", "steps: []", "name: no-command"])
+def test_malformed_details_keeps_other_sources_and_their_indices(tmp_path, bad):
+    root = _plan(tmp_path)
+    _write_repro_task(root / "flow", "Flow", "steps:\n  - name: old\n    cmd: echo old",
+                      objective=f"## Details\n\n```repro\n{bad}\n```\n\n```repro\nname: next\ncmd: echo next\n```")
+    graph = _graph(root)
+    assert _has(graph, "error", "## Details repro fence 1")
+    assert [(s.name, s.details_index) for s in graph.steps] == [("next", 1), ("old", None)]
+
+
+@pytest.mark.parametrize("end", ["", "~~~", "```", "````yaml"])
+def test_unclosed_details_fence_is_never_registered(tmp_path, end):
+    root = _plan(tmp_path)
+    _write_repro_task(root / "flow", "Flow", None,
+                      objective=f"## Details\n\n````repro\nname: build\ncmd: echo hi\n{end}")
+    graph = _graph(root)
+    assert _has(graph, "error", "never closed") and not graph.steps
+
+
+@pytest.mark.parametrize("tag", ["pre", "style", "script", "textarea", "summary", "div", "code"])
+def test_html_examples_are_inert_and_do_not_advance_the_index(tmp_path, tag):
+    root = _plan(tmp_path)
+    literal = tag in ("pre", "style", "script", "textarea")
+    blank = "\n" if literal else ""
+    example = f"<{tag} class='example'>\n{blank}```repro\nname: example\ncmd: echo wrong\n```\n</{tag}>"
+    following = "\n" if literal else "\n\n"
+    details = f"## Details\n\n{example}{following}```repro\nname: real\ncmd: echo ok\n```"
+    _write_repro_task(root / "flow", "Flow", None, objective=details)
+    assert [(s.name, s.details_index) for s in _graph(root).steps] == [("real", 0)]
+
+
+def test_cross_format_duplicate_is_active_only(tmp_path):
+    root = _plan(tmp_path)
+    details = "## Details\n\n```repro\nname: shared\ncmd: echo hi\n```"
+    legacy = "steps:\n  - name: shared\n    cmd: echo old"
+    _write_repro_task(root / "flow", "Flow", legacy, objective=details)
+    assert _has(_graph(root), "error", "already used")
+    _write_repro_task(root / "flow", "Flow", legacy)
+    _write_repro_task(root / "retired", "Retired", None, objective=details, status="archived")
+    graph = _graph(root)
+    assert not _messages(graph, "error")
+    assert graph.step("shared").cmd == "echo old"
+    assert graph_to_dict(graph)["archived_steps"][0]["details_index"] == 0
+
+
+# ---------------------------------------------------------------------------
 # Variables
 # ---------------------------------------------------------------------------
 

@@ -355,40 +355,96 @@ def parse_body_sections(body: str) -> dict[str, str]:
     return dict(sections if sections is not None else _parse_body_sections(body))
 
 
+_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+
+
+# CommonMark HTML blocks in the dashboard's Markdown renderer. Literal blocks
+# consume through a terminator; ordinary block tags run to a blank line.
+_HTML_TERMINATORS = (
+    (re.compile(r"<(?:script|pre|style|textarea)(?=\s|>|$)", re.I),
+     re.compile(r"</(?:script|pre|style|textarea)>", re.I)),
+    (re.compile(r"<!--"), re.compile("-->")),
+    (re.compile(r"<\?"), re.compile(r"\?>")),
+    (re.compile(r"<![A-Z]"), re.compile(">")),
+    (re.compile(r"<!\[CDATA\["), re.compile(r"\]\]>")),
+)
+_HTML_BLOCK = re.compile(
+    r"</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|"
+    r"details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|"
+    r"head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|"
+    r"p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=\s|/?>|$)", re.I
+)
+_HTML_TAG = re.compile(r"</?[A-Za-z][\w-]*(?:\s+[^<>]*)?/?>\s*$")
+
+
+def markdown_fences(lines: list[str]):
+    """Yield a code or HTML block's opening index, closing index and info.
+
+    HTML has no fence info. A code fence without a matching close ends at EOF
+    with close=None, so consumers can diagnose unterminated declarations.
+    """
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        start = i
+        i += 1
+        tag = line.lstrip(" ")
+        if tag.startswith("<") and len(line) - len(tag) < 4:
+            end = next((end for opening, end in _HTML_TERMINATORS if opening.match(tag)), None)
+            if end:
+                while not end.search(lines[i - 1]) and i < len(lines):
+                    i += 1
+            elif _HTML_BLOCK.match(tag) or (_HTML_TAG.match(tag) and (not start or not lines[start - 1].strip())):
+                while i < len(lines) and lines[i].strip():
+                    i += 1
+            else:
+                continue
+            yield start, i - 1, None
+            continue
+        opening = _FENCE_RE.match(line)
+        if not opening:
+            continue
+        marker, info = opening.groups()
+        if marker[0] == "`" and "`" in info:
+            continue
+        while i < len(lines):
+            closing = _FENCE_RE.match(lines[i])
+            i += 1
+            if closing and closing[1].startswith(marker) and not closing[2].strip():
+                yield start, i - 1, info.strip()
+                break
+        else:
+            yield start, None, info.strip()
+
+
+def prose_lines(lines: list[str]):
+    """Yield zero-based line numbers outside fenced examples."""
+    index = 0
+    for start, close, _ in markdown_fences(lines):
+        yield from range(index, start)
+        if close is None:
+            return
+        index = close + 1
+    yield from range(index, len(lines))
+
+
+def body_sections(body: str):
+    """Yield original headings and content in document order, including repeats."""
+    lines = body.split("\n")
+    headers = [i for i in prose_lines(lines) if lines[i].startswith("## ") and len(lines[i]) > 3]
+    for start, end in zip(headers, [*headers[1:], len(lines)]):
+        yield lines[start][3:], "\n".join(lines[start + 1:end])
+
+
 def _parse_body_sections(body: str) -> dict[str, str]:
     sections: dict[str, str] = {}
-    current_name: str | None = None
-    current_lines: list[str] = []
-    in_fence = False
-
-    def _store(name: str, lines: list[str]) -> None:
-        # An alias collision (e.g. legacy ## Planner Guidance beside ## Details)
-        # merges both bodies with a blank line between — never drop planner text.
-        content = "\n".join(lines)
-        existing = sections.get(name)
-        if existing is None:
-            sections[name] = content
-        elif not existing.strip():
+    for heading, content in body_sections(body):
+        name = _SECTION_ALIASES.get(heading, heading)
+        existing = sections.get(name, "")
+        if not existing.strip():
             sections[name] = content
         elif content.strip():
             sections[name] = existing.rstrip("\n") + "\n\n" + content.lstrip("\n")
-
-    for line in body.split("\n"):
-        if re.match(r"^[ \t]*(```|~~~)", line):
-            in_fence = not in_fence
-            if current_name is not None:
-                current_lines.append(line)
-            continue
-        m = None if in_fence else re.match(r"^## (.+)$", line)
-        if m:
-            if current_name is not None:
-                _store(current_name, current_lines)
-            current_name = _SECTION_ALIASES.get(m.group(1), m.group(1))
-            current_lines = []
-        elif current_name is not None:
-            current_lines.append(line)
-    if current_name is not None:
-        _store(current_name, current_lines)
     return sections
 
 
@@ -396,7 +452,7 @@ def _has_nonempty_section(body: str, section: str) -> bool:
     """True if ``body`` has a non-empty ``## <section>`` header outside fenced code.
 
     Delegates to ``parse_body_sections`` so header matching is identical in
-    both places: exact ``^## (.+)$`` regex outside a fence, same fence toggle
+    both places: exact ``^## (.+)$`` regex outside a fence, same fence matching
     rules.  A section is non-empty when its parsed content has at least one
     non-blank character.
     """
@@ -607,7 +663,6 @@ def cascade_depends_on_rename(parent_dir: Path, old_slug: str, new_slug: str) ->
 
 
 _MARKDOWN_LINK_RE = re.compile(r"(!?\[[^\]\n]*\]\()(<[^>\n]+>|[^)\s\n]+)(\))")
-_FENCE_RE = re.compile(r"^\s*(```|~~~)")
 
 
 def _is_local_markdown_target(target: str) -> bool:
@@ -647,7 +702,6 @@ def _rewrite_relative_links(
     other link is left byte-for-byte. Path math is lexical (``resolve()`` does not
     require existence), so this works whether computed before or after the rename.
     """
-    in_fence = False
     from_dir_resolved = from_dir.resolve()
 
     def replace(match: re.Match[str]) -> str:
@@ -675,15 +729,9 @@ def _rewrite_relative_links(
             new_target = f"<{new_target}>"
         return f"{match.group(1)}{new_target}{match.group(3)}"
 
-    rewritten_lines: list[str] = []
-    for line in text.splitlines(keepends=True):
-        if _FENCE_RE.match(line):
-            in_fence = not in_fence
-            rewritten_lines.append(line)
-        elif in_fence:
-            rewritten_lines.append(line)
-        else:
-            rewritten_lines.append(_MARKDOWN_LINK_RE.sub(replace, line))
+    rewritten_lines = text.splitlines(keepends=True)
+    for i in prose_lines(rewritten_lines):
+        rewritten_lines[i] = _MARKDOWN_LINK_RE.sub(replace, rewritten_lines[i])
     return "".join(rewritten_lines)
 
 
