@@ -371,16 +371,23 @@ def test_step_titles_disclosures_and_original_declaration(browser, site):
 
 def test_prose_and_card_open_the_same_file(browser, site, tmp_path):
     page = open_page(browser, site['url'], '02-model')
-    link = page.locator('#active-node a.ref-file[data-ref-file="out/clean.csv"]')
+    link = page.locator('#active-node a.ref-file[data-ref-file="out/clean.csv"][data-state=stale]')
     assert link.locator('.ref-name').inner_text() == 'clean sample'
     assert link.get_attribute('data-peek') == 'out/clean.csv'
     page.evaluate('document.fonts.ready')
-    tint = link.evaluate('el => getComputedStyle(el).backgroundColor')
-    assert tint != page.locator('a.ref-file[data-ref-file="Data/vendor.csv"]').evaluate('el => getComputedStyle(el).backgroundColor')
+    # The initial status response animates the chip from neutral to stale.
+    def settled_tint(chip):
+        return chip.evaluate("""async el => {
+            await Promise.all(el.getAnimations().map(animation => animation.finished))
+            return getComputedStyle(el).backgroundColor
+        }""")
+
+    tint = settled_tint(link)
+    assert tint != settled_tint(page.locator('a.ref-file[data-ref-file="Data/vendor.csv"]'))
     link.hover()
     page.wait_for_selector('#file-peek tbody td', timeout=5000)
     assert page.locator('#file-peek .reader-state').inner_text().strip() == 'stale'
-    assert link.evaluate('el => getComputedStyle(el).backgroundColor') == tint
+    assert settled_tint(link) == tint
     page.keyboard.press('Escape')
     link.click()
     at_file(page, 'out/clean.csv')
