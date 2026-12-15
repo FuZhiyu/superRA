@@ -1469,6 +1469,7 @@ class _StatusRun:
     generation: int
     task: asyncio.Task | None = None
     waited_out: bool = False
+    graph: object | None = None
 
 
 @dataclass
@@ -1503,7 +1504,7 @@ async def _status_after_reading(state: WorktreeState, slot: _StatusSlot, run: _S
     newer = slot.run
     if newer is not None and newer is not run and newer.generation > run.generation and newer.task is not None:
         return await asyncio.shield(newer.task)
-    reading = slot.reading = asyncio.ensure_future(asyncio.to_thread(_repro_status_payload, state))
+    reading = slot.reading = asyncio.ensure_future(asyncio.to_thread(_repro_status_payload, state, run))
     try:
         return await asyncio.shield(reading)
     finally:
@@ -1634,7 +1635,7 @@ async def _run_repro_status(state: WorktreeState, slot: _StatusSlot, run: _Statu
             payload = {**_empty_status_payload(state), "unavailable": f"status could not be computed: {exc}"}
         if not failed and run.generation >= slot.payload_generation:  # an older run may end after a newer one
             slot.payload, slot.payload_generation = payload, run.generation
-            slot.graph = state.graph_cache[2] if state.graph_cache else None
+            slot.graph = run.graph
         if run.waited_out and run.generation >= slot.late_generation:
             slot.late, slot.late_generation = payload, run.generation
             slot.late_until = time.monotonic() + REPRO_STATUS_LATE_TTL
@@ -1680,7 +1681,7 @@ async def _repro_status_within_budget(state: WorktreeState) -> dict:
     return {**(slot.payload or _empty_status_payload(state)), "refreshing": True}
 
 
-def _repro_status_payload(state: WorktreeState) -> dict:
+def _repro_status_payload(state: WorktreeState, run: _StatusRun | None = None) -> dict:
     """Runner state for every declared step, each with its log tail.
 
     Degrades instead of failing when the lock cannot be read (Python < 3.11 has
@@ -1690,6 +1691,9 @@ def _repro_status_payload(state: WorktreeState) -> dict:
     """
     project_root = Path(state.project_root)
     graph = _repro_graph(state)
+    if run is not None:
+        # A concurrent graph refresh can replace the cache while status reads.
+        run.graph = graph
     paths = runner_paths(project_root, state.plan_root)
     try:
         report = compute_status(graph, paths, upstream=True, live_build=lock_holder(paths))

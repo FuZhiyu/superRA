@@ -6867,6 +6867,41 @@ class TestReproBuildRoutes:
             assert "refusal" not in estimate and estimate["run"] == 1
             assert result["counts"] == {"executed": 1, "blocked": 1}
 
+    def test_slow_status_keeps_its_own_graph_after_cache_refresh(self, plan, monkeypatch):
+        (plan / "02-panel/task.md").write_text(REPRO_PANEL.replace("${OUT}/crsp.csv", "build/crsp.csv"))
+        state = plan_dashboard._build_worktree_state("slow", plan)
+        original = plan_dashboard.compute_status
+        reading, release = threading.Event(), threading.Event()
+
+        def paused(graph, *args, **kwargs):
+            reading.set()
+            assert release.wait(5)
+            return original(graph, *args, **kwargs)
+
+        async def resolve(_request):
+            return state
+
+        async def scenario():
+            pending = asyncio.create_task(plan_dashboard._repro_status_within_budget(state))
+            try:
+                assert await asyncio.to_thread(reading.wait, 5)
+                (plan / "config.yaml").write_text(REPRO_CONFIG.replace("OUT: build", "OUT: new"))
+                refreshed = await asyncio.to_thread(plan_dashboard._repro_graph_payload, state)
+                assert all(edge["to"] != "merge-panel" for edge in refreshed["step_edges"])
+            finally:
+                release.set()
+            assert (await pending)["steps"]
+            plans = await plan_dashboard.repro_estimate(None, "02-panel")
+            assert plans[""]["run"] == 2
+            assert plans["only"]["run"] == 0
+
+        monkeypatch.setattr(plan_dashboard, "_repro_status_slots", {})
+        monkeypatch.setattr(plan_dashboard, "resolve_worktree", resolve)
+        monkeypatch.setattr(plan_dashboard, "compute_status", paused)
+        monkeypatch.setattr(plan_dashboard, "REPRO_GRAPH_TTL", 0)
+        monkeypatch.setattr(plan_dashboard, "REPRO_STATUS_BUDGET", 10)
+        asyncio.run(scenario())
+
     def test_estimates_reuse_the_completed_snapshot(self, plan, monkeypatch):
         with self._client(plan) as c:
             assert c.get("/api/repro/status").json()["steps"]
@@ -7115,7 +7150,7 @@ class TestReproStatusBudget:
         calls, release = [], threading.Event()
         release.set()
 
-        def compute(_state):
+        def compute(_state, _run):
             calls.append(len(calls) + 1)
             number = calls[-1]
             assert release.wait(5)
@@ -7199,11 +7234,11 @@ class TestReproStatusBudget:
         compute = plan_dashboard._repro_status_payload
         reading, most = [0], [0]
 
-        def counted(_state):
+        def counted(_state, _run):
             reading[0] += 1
             most[0] = max(most[0], reading[0])
             try:
-                return compute(_state)
+                return compute(_state, _run)
             finally:
                 reading[0] -= 1
 
@@ -7231,7 +7266,7 @@ class TestReproStatusBudget:
         state, queue, _calls, release = status
         failures = []
 
-        def boom(_state):
+        def boom(_state, _run):
             failures.append(1)
             assert release.wait(5)
             raise RuntimeError("lock unreadable")
@@ -7254,7 +7289,7 @@ class TestReproStatusBudget:
         state, queue, calls, release = status
         good = plan_dashboard._repro_status_payload
 
-        def boom(_state):
+        def boom(_state, _run):
             assert release.wait(5)
             raise RuntimeError("lock unreadable")
 
@@ -7296,7 +7331,7 @@ class TestReproStatusBudget:
     def test_a_failed_computation_fails_the_request_that_waited(self, status, monkeypatch):
         state, _queue, _calls, _release = status
 
-        def boom(_state):
+        def boom(_state, _run):
             raise RuntimeError("status failed")
 
         monkeypatch.setattr(plan_dashboard, "_repro_status_payload", boom)
