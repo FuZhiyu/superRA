@@ -20,13 +20,14 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _repro_state
+import _online_only
+from _repro_store import runner_paths
 import repro_run
 from conftest import REF_TEXT
 from test_dag_workspace_browser import UNLINKED_NAMES
 
 pytest.importorskip('playwright.sync_api')
-from playwright.sync_api import sync_playwright  # noqa: E402
+from playwright.sync_api import expect, sync_playwright  # noqa: E402
 import plan_dashboard as dashboard  # noqa: E402
 import uvicorn  # noqa: E402
 
@@ -131,7 +132,7 @@ def build_fixture(base: Path) -> Path:
     (base / 'Data/gone.csv').unlink()                          # gone-rows: a deleted external input
     (base / 'Data/codebook.csv').write_text('var,label\ny,the outcome\n')
     run('accept', '03-archive#summary', '--reason', ACCEPT_REASON)  # summary: accepted
-    _repro_state.runner_paths(base).cache_file.unlink(missing_ok=True)
+    runner_paths(base).cache_file.unlink(missing_ok=True)
     try:  # cache archive.csv's hash, so it stays checkable once online-only
         repro_run.main(['--plan-root', str(root), 'status', '05-cloud#archive-rows'])
     except SystemExit:
@@ -143,7 +144,7 @@ def simulate_dataless(base: Path, patch) -> None:
     """Make the DATALESS files read as `SF_DATALESS` in this process."""
     stats = [os.stat(base / p) for p in DATALESS]
     dataless = {(s.st_dev, s.st_ino) for s in stats}
-    patch.setattr(_repro_state, 'file_flags', lambda st: _repro_state.SF_DATALESS if (st.st_dev, st.st_ino) in dataless else 0)
+    patch.setattr(_online_only, 'file_flags', lambda st: _online_only.SF_DATALESS if (st.st_dev, st.st_ino) in dataless else 0)
 
 
 @pytest.fixture(scope='module')
@@ -375,7 +376,7 @@ def test_freshness_build_menu_and_explain_evidence(browser, site):
     menu = page.locator('#rp-build-menu')
     assert menu.is_visible()
     assert menu.locator('[data-mode=only] code').inner_text() == "superra repro build '01-clean#clean' --only"
-    assert '1 step would run' in menu.locator('[data-mode=""]').inner_text()
+    expect(menu.locator('[data-mode=""]')).to_contain_text('1 step would run')
     sent = []
     page.route('**/api/repro/build*', lambda route: (sent.append(json.loads(route.request.post_data)), route.fulfill(
         status=409, content_type='application/json', body=json.dumps({'detail': 'refused in test'})))

@@ -3,7 +3,7 @@
 uv run --script tests/run_tests.py \
   skills/task-tree/scripts/tests/test_repro_states_browser.py
 
-Online-only files are simulated by patching `_repro_state.file_flags` to report
+Online-only files are simulated by patching `_online_only.file_flags` to report
 `SF_DATALESS` for the fixture's cloud file, as `test_repro_online.py` does.
 """
 import os
@@ -16,7 +16,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import _repro_state
+import _online_only
+from _repro_store import runner_paths
 import repro_run
 from conftest import REF_TEXT
 
@@ -70,7 +71,7 @@ def build_state_fixture(base: Path) -> Path:
     except SystemExit:
         pass  # `robustness` fails by design
     (base / 'Data/survey.csv').write_text('id,y\n1,3\n')  # `clean` turns stale
-    _repro_state.runner_paths(base).cache_file.unlink(missing_ok=True)
+    runner_paths(base).cache_file.unlink(missing_ok=True)
     return root
 
 
@@ -78,11 +79,11 @@ def simulate_online_only(base: Path, patch=None) -> None:
     """Make `Data/vendor.csv` read as `SF_DATALESS` in this process."""
     info = os.stat(base / CLOUD_FILE)
     dataless = {(info.st_dev, info.st_ino)}
-    flags = lambda stat: _repro_state.SF_DATALESS if (stat.st_dev, stat.st_ino) in dataless else 0  # noqa: E731
+    flags = lambda stat: _online_only.SF_DATALESS if (stat.st_dev, stat.st_ino) in dataless else 0  # noqa: E731
     if patch is None:
-        _repro_state.file_flags = flags
+        _online_only.file_flags = flags
     else:
-        patch.setattr(_repro_state, 'file_flags', flags)
+        patch.setattr(_online_only, 'file_flags', flags)
 
 
 # ---------------------------------------------------------------------------
@@ -93,7 +94,7 @@ import json  # noqa: E402
 from urllib.parse import quote  # noqa: E402
 
 pytest.importorskip('playwright.sync_api')
-from playwright.sync_api import sync_playwright  # noqa: E402
+from playwright.sync_api import expect, sync_playwright  # noqa: E402
 import plan_dashboard as dashboard  # noqa: E402
 import uvicorn  # noqa: E402
 
@@ -265,9 +266,8 @@ def test_build_menu_sends_only_and_shows_a_gated_builds_files(browser, states):
     menu = page.locator('#rp-build-menu')
     assert menu.locator('[data-mode=only] code').inner_text() == 'superra repro build 02-panel-model --only'
     assert menu.locator('[data-mode=""] code').inner_text() == 'superra repro build 02-panel-model'
-    page.wait_for_function("""() => !document.querySelector('[data-mode=force] .rp-build-est').textContent.includes('Estimating')""")
-    assert menu.locator('[data-mode=force] .rp-build-est').inner_text().endswith(
-        ' · 1 blocked: 1 file not on this machine (2.3 MiB): Data/vendor.csv')
+    expect(menu.locator('[data-mode=force] .rp-build-est')).to_contain_text(
+        '1 blocked: 1 file not on this machine (2.3 MiB): Data/vendor.csv')
     menu.locator('[data-mode=only]').click()
     page.wait_for_function('() => _reproBuild.error')
     assert sent == [{'target': '02-panel-model', 'only': True, 'force': False}]

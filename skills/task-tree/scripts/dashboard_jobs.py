@@ -13,8 +13,9 @@ import time
 import uuid
 from pathlib import Path
 
-from _repro_acceptance import atomic_json, lock_holder
-from _repro_state import ReproStateError, runner_paths
+from _repro_store import (
+    ReproStateError, adopt_root_state, atomic_json, ensure_state_dir, lock_holder, runner_paths,
+)
 
 RESULT_FILENAME = "dashboard-result.json"
 REPRO_LOG_TAIL_BYTES = 64 * 1024
@@ -104,7 +105,6 @@ def _reap_build(proc: subprocess.Popen, paths, job: dict) -> None:
 
 def _start_build_sync(state, target: str, only: bool, force: bool) -> dict:
     """Spawn one `superra repro build` for the page's worktree; refuse a second."""
-    from _repro_state import adopt_root_state, ensure_state_dir
     project_root = Path(state.project_root)
     adopt_root_state(project_root, state.plan_root)
     paths = runner_paths(project_root, state.plan_root)
