@@ -1120,7 +1120,6 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
   background: var(--accent-soft);
   color: var(--accent);
 }
-.attachment-file-icon { color: var(--accent); }
 .attachment-file-name {
   min-width: 0;
   overflow: hidden;
@@ -1491,13 +1490,26 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
    One soft token per step, file or task a reader names: a hairline-bordered
    tint at the surrounding text's size, sitting on its baseline and no taller
    than the line. The marker says the kind: a state glyph (step), the graph's
-   type shape (file), a status bar (task); their inks clear 3:1 on the tint.
+   type icon (file), a status bar (task); their inks clear 3:1 on the tint.
    Inline content, not flex items, so a copied sentence keeps each chip on its
-   line; baseline-source keeps the clipped box on the text baseline. */
-.ref, .rendered-md a.ref { box-sizing:border-box;display:inline-block;max-width:100%;margin:0 1px;padding:0 6px 0 5px;overflow:hidden;text-overflow:ellipsis;baseline-source:first;border:0;border-radius:4px;background:var(--bg-alt);box-shadow:inset 0 0 0 1px var(--border);color:var(--text);font:400 1em/1.4 var(--font-mono);vertical-align:baseline;white-space:nowrap;word-spacing:-.3em;text-align:left;text-decoration:none;cursor:pointer;transition:background-color .12s ease,box-shadow .12s ease,color .12s ease; }
+   line. Set baseline-source after the vertical-align shorthand resets it. */
+.ref, .rendered-md a.ref { box-sizing:border-box;display:inline-block;max-width:100%;margin:0 1px;padding:0 6px 0 5px;overflow:hidden;text-overflow:ellipsis;border:0;border-radius:4px;background:var(--bg-alt);box-shadow:inset 0 0 0 1px var(--border);color:var(--text);font:400 1em/1.4 var(--font-mono);vertical-align:baseline;baseline-source:first;white-space:nowrap;word-spacing:-.3em;text-align:left;text-decoration:none;cursor:pointer;transition:background-color .12s ease,box-shadow .12s ease,color .12s ease; }
+@supports not (baseline-source:first) {
+  .rendered-md a.ref { overflow:clip; }
+}
+.ref-file[data-state=fresh] { --file-wash:var(--rp-fresh); }
+.ref-file[data-state=stale] { --file-wash:var(--rp-stale); }
+.ref-file[data-state=missing] { --file-wash:var(--rp-missing); }
+.ref-file[data-state=failed] { --file-wash:var(--rp-failed); }
+.ref-file[data-state=unverified] { --file-wash:var(--rp-unverified); }
+.rendered-md a.ref-file .ref-name code { padding:0;background:none;font:inherit; }
 .ref-task { font-family:var(--font-text);word-spacing:.1em; }
 .ref-name, .ref-tag { word-spacing:normal; }
 .ref:hover, .ref:focus-visible, .rendered-md a.ref:hover { background:var(--bg-card);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent),0 1px 3px rgba(0,0,0,.16);text-decoration:none; }
+.ref.ref-file, .rendered-md a.ref.ref-file { background:var(--file-wash,var(--bg-alt));color:var(--text); }
+.ref.ref-file:is(:hover,:focus-visible), .rendered-md a.ref-file:is(:hover,:focus-visible) {
+  box-shadow:inset 0 0 0 1px var(--text-mid),0 1px 3px rgba(0,0,0,.16);
+}
 .ref:focus-visible { outline:2px solid var(--accent);outline-offset:1px; }
 .ref .rp-ft { margin:0; }
 .ref small { color:var(--text-mute);font-size:var(--fs-micro); }
@@ -1546,7 +1558,7 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .repro-detail .repro-log { max-height:240px;overflow:auto; }
 .repro-params { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:8px;margin:0;overflow-wrap:anywhere; }
 .repro-params dd { margin:0; }
-.repro-steps tr.is-selected { background:var(--accent-soft);outline:1px solid var(--accent);outline-offset:-1px; }
+
 
 .repro-empty {
   padding: 28px 20px;
@@ -1558,50 +1570,6 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
   font-family: var(--font-mono);
   font-size: var(--fs-meta);
   color: var(--text-mid);
-}
-
-/* ── Task-page step table ──
-   Prepended to the `## Reproduction` section's rendered body, above the raw
-   YAML block. Injected after renderMarkdown has already wrapped the section's
-   commentable blocks, so it adds no block and the comment anchors of the YAML
-   fence are untouched. */
-.repro-steps { margin-bottom: 10px; }
-.repro-steps table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-meta);
-}
-.repro-steps th {
-  text-align: left;
-  font-family: var(--font-text);
-  font-size: var(--fs-micro);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-mute);
-  font-weight: 500;
-  border-bottom: 1px solid var(--border);
-  padding: 4px 8px 4px 0;
-}
-.repro-steps td {
-  padding: 5px 8px 5px 0;
-  border-bottom: 1px solid var(--border-lt);
-  vertical-align: top;
-  color: var(--text-mid);
-}
-.repro-steps .repro-step-state {
-  color: var(--text);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  border-left: 3px solid transparent;
-  white-space: nowrap;
-}
-.repro-steps .repro-outs {
-  font-family: var(--font-mono);
-  font-size: var(--fs-micro);
-  color: var(--text-mute);
 }
 
 /* ── Tree View ── */
@@ -2036,7 +2004,7 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 #dag-reader-controls .hc-btn:first-child:not(:only-child) { border-color:transparent;background:transparent;color:var(--text-mid); }
 #dag-reader-controls [hidden] { display:none; }
 .active-node-body .rendered-md :is(p,li) { overflow-wrap:anywhere; }
-.active-node-body :is(.repro-steps,.commentable-block:has(> table)) { max-width:100%;overflow-x:auto; }
+.active-node-body .commentable-block:has(> table) { max-width:100%;overflow-x:auto; }
 .active-node-head .active-node-title { flex:1 1 100%;overflow-wrap:anywhere; }
 .step-reading #dag-task-relations { display:none; }
 
@@ -2150,6 +2118,22 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .rp-explain-actions { display:flex;justify-content:flex-end;margin:6px 8px 2px; }
 .rp-explain-actions:empty { display:none; }
 .file-peek { position:fixed;right:auto;z-index:300;width:340px;max-height:min(460px,70vh);overflow:hidden;pointer-events:none; }
+.file-peek.is-online-only .repro-hint { color:var(--text-mid); }
+.file-peek > .reader-state { margin:4px 8px; }
+.preview-loading::before {
+  content:"";display:inline-block;width:.85em;height:.85em;margin-right:7px;vertical-align:-.12em;
+  border:2px solid var(--border);border-top-color:var(--accent);border-radius:50%;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .preview-loading::before { animation:preview-spin .75s linear infinite; }
+}
+@keyframes preview-spin { to { transform:rotate(1turn); } }
+.file-peek.table-peek { width:490px;max-height:calc(100vh - 16px); }
+.table-peek .data-preview-scroll { margin:6px 8px 8px;overflow:hidden;border-radius:4px; }
+.table-peek .data-preview-scroll table { table-layout:fixed;width:100%;font-size:var(--fs-micro); }
+.table-peek .data-preview-scroll :is(td,th) { padding:4px 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.table-peek .data-preview-scroll tbody tr:nth-child(odd) { background:var(--bg); }
+.table-peek .data-preview-scroll tbody tr:last-child td { border-bottom:0; }
 .file-peek-body img { display:block;max-width:100%;max-height:300px;margin:4px auto 0;background:#fff;border-radius:3px; }
 .file-peek-body img[hidden] { display:none; }
 .file-peek-text { max-height:240px;overflow:hidden;margin:4px 0 0;padding:8px;font-size:var(--fs-micro);line-height:1.5;white-space:pre; }
@@ -2391,15 +2375,16 @@ html[data-doc-mode] .task-row-more { display:none !important; }
 body.sb-drawer-mode #navigation-toggle[aria-controls=sidebar], #nav-hamburger[hidden] { display:none; }
 
 
-/* ── Files in the reproduction graph ──
-   A file type is a neutral shape, never a hue: hue belongs to step states. */
-.rp-ft { --ft-ink:var(--text-mute);flex:none;display:inline-block;box-sizing:border-box;width:8px;height:8px;margin-right:6px;vertical-align:baseline;background:var(--ft-ink); }
-.rp-ft-figure { width:9px;clip-path:polygon(50% 0,100% 100%,0 100%); }
-.rp-ft-text { background:repeating-linear-gradient(var(--ft-ink) 0 2px,transparent 2px 3px); }
-.rp-ft-code { width:7px;height:7px;transform:rotate(45deg); }
-.rp-ft-folder { background:transparent;border:1.5px solid var(--ft-ink); }
-.rp-ft-other { width:7px;height:7px;background:transparent;border:1.5px solid var(--ft-ink);transform:rotate(45deg); }
-/* A file's state colours its type shape: an output takes its writer's state. */
+/* The icon identifies the file type. Its ink carries freshness. */
+.rp-ft {
+  --ft-ink:var(--text-mute);flex:none;display:inline-block;width:14px;height:14px;
+  margin-right:6px;vertical-align:-.16em;overflow:hidden;color:var(--ft-ink);
+}
+.rp-ft svg { vertical-align:top;width:100%;height:100%; }
+.rp-ft[data-online-only] path:first-child { stroke-dasharray:3.2 1.7;stroke-linecap:butt; }
+.ref .rp-ft { width:1em;height:1em;min-width:12px;min-height:12px; }
+.file-target .rp-ft { width:17px;height:17px;align-self:flex-start;margin-top:1px; }
+:is(.attachment-directory-row,.attachment-file-row) .rp-ft { margin:0; }
 .rp-ft[data-state=fresh] { --ft-ink:var(--rp-fresh-t); } .rp-ft[data-state=stale] { --ft-ink:var(--rp-stale-t); }
 .rp-ft[data-state=missing] { --ft-ink:var(--rp-missing-t); } .rp-ft[data-state=failed] { --ft-ink:var(--rp-failed-t); }
 .rp-ft[data-state=unverified] { --ft-ink:var(--rp-unverified-t); }
@@ -2427,12 +2412,11 @@ body.sb-drawer-mode #navigation-toggle[aria-controls=sidebar], #nav-hamburger[hi
 .rp-port-fold:hover,.rp-port-fold:focus-visible { background:var(--bg-hover);color:var(--text); }
 .rp-port-members { margin:0 0 4px 9px;padding-left:6px;border-left:1px solid var(--border); }
 .repro-file-rows { margin:10px 0 0;font:var(--fs-meta) var(--font-mono); }
-.repro-file-rows .rp-port-row .rp-port-meta,.repro-file-rows .rp-port-row:hover .rp-port-meta,.repro-file-rows .rp-port-row:focus-within .rp-port-meta,.repro-file-rows .rp-port-row.is-pinned .rp-port-meta { display:flex;flex:none;align-items:baseline;gap:4px;max-width:60%;margin-left:8px;padding-right:6px;white-space:nowrap; }
 .repro-file-rows .rp-port-meta .repro-hint { margin:0; }
 .rp-port-more-steps { padding:1px 5px;border:0;border-radius:4px;background:transparent;color:var(--accent);font:inherit;cursor:pointer; }
 .rp-port-more-steps:hover,.rp-port-more-steps:focus-visible { background:var(--bg-hover); }
 .search-palette-foot { padding:6px 12px;border-top:1px solid var(--border-lt);color:var(--text-mute);font:var(--fs-micro) var(--font-mono); }
-.rp-port-note { padding:0 6px 6px 20px;color:var(--text-mute);font-size:var(--fs-micro);overflow-wrap:anywhere; }
+
 .rp-port { display:flex;align-items:baseline;width:100%;box-sizing:border-box;padding:4px 6px;border:0;border-radius:4px;background:transparent;color:var(--text);font:inherit;text-align:left;cursor:pointer; }
 .rp-port:hover,.rp-port:focus-visible { background:var(--bg-hover); }
 .rp-port-name { flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
@@ -2528,21 +2512,89 @@ html[data-doc-mode] .active-node-actions:not(:has(> :not(.open-btn,.share-btn)))
 .repro-freshness .repro-file-connections { margin:10px 0 0; }
 .repro-freshness .fn-in, .repro-freshness .fn-out { margin:12px 0 0; }
 .fn-row { display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px; }
-.fn-row .repro-step-state { padding:1px 7px;border-left:3px solid transparent;border-radius:4px;font-size:var(--fs-micro);color:var(--text); }
+
 .fn-row .repro-hint { margin:0; }
 .fn-row .fn-evidence { font-size:var(--fs-meta);color:var(--text-mid); }
 .reader-preview .repro-file-preview:focus { outline:none; }
 .reader-preview .repro-file-preview:focus-visible { outline:2px solid var(--accent);outline-offset:2px; }
 .fn-causes { flex-basis:100%;padding-left:18px; }
-/* The step table fits the reader: below 600 px each step stacks as a card,
-   names and paths truncating inside their chips, reasons wrapping between words. */
-.repro-steps { container-type:inline-size; }
-.repro-steps td, .repro-steps .rp-causes { overflow-wrap:break-word; }
-@container (max-width: 600px) {
-  .repro-steps :is(table,thead,tbody,tr,td) { display:block; }
-  .repro-steps thead { display:none; }
-  .repro-steps tr { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:8px 0;border-bottom:1px solid var(--border-lt); }
-  .repro-steps td { min-width:0;padding:0;border:0; }
-  .repro-steps td:nth-child(3), .repro-steps td.repro-outs { grid-column:1 / -1; }
-  .repro-steps td.repro-outs::before { content:attr(data-label) ' ';color:var(--text-mute);font:var(--fs-micro) var(--font-text);text-transform:uppercase;letter-spacing:.04em; }
+
+/* Reader cards. Geometry and interaction rules live in docs/dashboard-cards.md. */
+.record-card {
+  box-sizing:border-box;min-width:0;max-width:100%;border:1px solid var(--border);
+  border-radius:8px;background:var(--bg-card);color:var(--text);
+}
+button.record-card:hover, .record-card:has(> button:hover) { border-color:var(--accent); }
+:is(button.record-card,.record-card > button):focus-visible { outline:2px solid var(--accent);outline-offset:1px; }
+.rp-subtask.record-card { width:100%;padding:8px 10px;margin-top:6px;align-items:center; }
+.rp-subtask-title { flex:1; }
+.fn-row.record-card { padding:6px 8px; }
+.record-card .repro-step-state {
+  padding:1px 7px;border-left-width:3px;border-left-style:solid;border-radius:4px;
+  font:500 var(--fs-meta)/1.5 var(--font-text);color:var(--text);
+}
+.record-card .rp-unknown { border-left-color:var(--border); }
+.repro-node-name.has-title { font-family:var(--font-text);font-weight:600; }
+.step-card { margin:0 0 12px; }
+.step-card.is-check { border-style:dashed; }
+.step-card.is-selected { outline:2px solid var(--accent); }
+.repro-step-name {
+  display:flex;width:100%;flex-wrap:wrap;align-items:center;gap:5px 8px;
+  padding:10px 14px;border:0;border-radius:inherit;background:transparent;
+  color:var(--text);font:600 var(--fs-emph)/1.4 var(--font-mono);text-align:left;cursor:pointer;
+}
+.repro-step-name::after {
+  content:'';width:6px;height:6px;transform:rotate(-45deg);margin:0 2px;
+  border:solid var(--text-mute);border-width:0 1.5px 1.5px 0;
+}
+.repro-step-name .ref-name { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.repro-step-name:hover .ref-name, .file-target:hover .rp-port-name { color:var(--accent); }
+.step-kind, .step-files-label { font:600 var(--fs-meta)/1.4 var(--font-text);color:var(--text-mid); }
+.step-identity { flex:1 1 145px;min-width:0; }
+.step-title { display:block;font:600 var(--fs-emph)/1.4 var(--font-text);overflow-wrap:anywhere; }
+.step-meta { display:flex;align-items:baseline;gap:8px; }
+.step-title + .step-meta { margin-top:2px;font:var(--fs-meta)/1.5 var(--font-mono);color:var(--text-mid); }
+.step-kind { flex:none;font-weight:400; }
+.step-description, .step-card .step-description { margin:0 0 6px;overflow-wrap:anywhere; }
+.reader-head .step-description { margin:10px 0 0; }
+.step-card .step-description { font-size:var(--fs-emph); }
+.step-card-body { padding:0 14px 12px;font:var(--fs-body)/1.55 var(--font-text); }
+.step-card .rp-causes, .step-card .rp-causes li { margin:0; }
+.step-card .step-command {
+  margin:8px 0 0;padding:5px 9px;border:0;background:var(--bg-alt);
+  font:var(--fs-meta)/1.55 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere;
+}
+.step-command code { font:inherit; }
+.step-io { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,224px),1fr));gap:10px 16px;margin-top:10px; }
+.step-files { min-width:0; }
+.step-files-label { margin-bottom:4px; }
+.step-files .record-card + .record-card { margin-top:4px; }
+.repro-source { scroll-margin-top:70px; }
+.repro-source > summary { width:fit-content; }
+.repro-source > summary:hover { color:var(--accent); }
+
+/* File targets keep the path and evidence inside the click area. Linked
+   steps and folder toggles are siblings, with their own focus stops. */
+.file-target {
+  box-sizing:border-box;display:flex;align-items:baseline;gap:4px;width:100%;min-width:0;
+  min-height:40px;padding:6px 10px;font:var(--fs-body)/1.4 var(--font-mono);text-align:left;cursor:pointer;
+}
+.file-target.record-card { border-color:var(--border-lt);border-radius:5px; }
+.file-target.record-card:hover { background:var(--bg-hover); }
+.file-identity { min-width:0; }
+.file-identity .rp-port-name { display:block;font-weight:500; }
+.rp-port-note { display:block;color:var(--text-mute);font:var(--fs-meta)/1.45 var(--font-text);overflow-wrap:anywhere; }
+.repro-file-rows { display:grid;grid-template-columns:minmax(0,1fr);gap:6px; }
+.repro-file-rows .rp-port-row { flex-wrap:wrap; }
+.repro-file-rows .rp-port { flex:1 1 190px; }
+.repro-file-rows .rp-port-meta {
+  display:flex;align-items:baseline;align-content:center;flex-wrap:wrap;gap:4px;box-sizing:border-box;
+  max-width:100%;margin:0;padding:5px 10px;font:var(--fs-meta)/1.5 var(--font-text);white-space:normal;
+}
+.repro-file-rows .rp-port-fold { width:32px; }
+.repro-file-rows .rp-port-members { display:grid;gap:5px; }
+:is(.rp-dep-rest,.rp-edge-files) .rp-port-row { border:1px solid var(--border-lt);background:var(--bg-card);margin:4px 0; }
+:is(.rp-dep-rest,.rp-edge-files) .rp-port { align-items:center;min-height:32px; }
+@media (pointer:coarse) {
+  .repro-file-rows :is(.rp-port-fold,.rp-port-more-steps,.ref-step), :is(.rp-dep-rest,.rp-edge-files) .rp-port { min-height:40px; }
 }

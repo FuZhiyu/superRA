@@ -100,12 +100,15 @@ def test_reference_chips_read_in_every_reader(browser, site, theme, viewport):
     open_details(page)
     page.wait_for_selector('#task-preview .rp-dep-task .ref-task')
     rows = audit(page, names=False)  # the fixture's objective restates its own title
+    assert page.locator('#active-node a.ref-file .ref-name').all_inner_texts() == ['clean sample', 'vendor data', 'report']
+    assert page.locator('a.ref-file[data-ref-file="Data/vendor.csv"] .repro-cloud').count() == 1
     for name in SENTENCES:
         page.evaluate('n => revealReproStep(n)', name)
         at_step(page, name)
         open_details(page)
         rows += audit(page)
-    for path in ('Data/survey.csv', 'Data/vendor.csv', 'Data/gone.csv', 'out/clean.csv', 'out/tables.txt'):
+    for path in ('Data/survey.csv', 'Data/vendor.csv', 'Data/gone.csv', 'out/clean.csv',
+                 'out/merged.csv', 'out/joined.csv', 'out/tables.txt'):
         page.evaluate('p => inspectFile(p, true)', path)
         at_file(page, path)
         open_details(page)
@@ -262,7 +265,7 @@ def test_screenshots(browser, site, theme, viewport):
 
 
 # Stand-alone rows keep a 40 px touch target; chips inside sentences keep the line height.
-TOUCH_ROWS = '.rp-dep-task > .ref, .rp-dep-file, .fn-step, .fn-task, .repro-related > .ref, .rp-subtask'
+TOUCH_ROWS = '.file-target, .repro-step-name, .rp-dep-task > .ref, .rp-dep-file, .fn-step, .fn-task, .repro-related > .ref, .rp-subtask'
 
 
 def test_touch_rows_keep_a_40px_target(browser, site):
@@ -287,11 +290,23 @@ def test_touch_rows_keep_a_40px_target(browser, site):
     context.close()
 
 
-def test_file_shapes_differ_from_step_glyphs(browser, site):
-    page = open_page(browser, site['url'], '02-model')
+@pytest.mark.parametrize('theme', ['light', 'dark'])
+def test_six_file_icons_share_the_same_geometry_across_surfaces(browser, site, theme):
+    page = open_page(browser, site['url'], '02-model', theme)
     page.wait_for_selector('#active-node .repro-steps')
-    got = page.evaluate("""() => ['figure', 'other'].map(t => { const box = document.createElement('div'); box.innerHTML = reproFileTypeTag(t);
-      document.body.appendChild(box); const s = getComputedStyle(box.firstChild); const r = [s.clipPath, s.transform, s.borderRadius]; box.remove(); return r; })""")
-    assert got[0][0].startswith('polygon') and got[0][2] == '0px'      # figure: a filled triangle
-    assert got[1][1] != 'none' and got[1][2] == '0px'                  # other: a hollow diamond
+    icons = page.evaluate("""() => REPRO_FILE_TYPES.map(t => {
+      const box = document.createElement('div');
+      box.innerHTML = reproFileTypeTag(t.key);
+      document.body.appendChild(box);
+      const mark = box.firstChild, svg = mark.querySelector('svg');
+      const result = [mark.title, svg.querySelector('path').getAttribute('d'), svg.getBoundingClientRect().width];
+      box.remove();
+      return result;
+    })""")
+    assert [i[0] for i in icons] == ['Data', 'Figure', 'Text', 'Code', 'Folder', 'Other']
+    assert len({i[1] for i in icons}) == 6 and all(i[2] >= 14 for i in icons)
+    for selector in ('a.ref-file', '.step-card .file-target'):
+        mark = page.locator(f'{selector} .rp-ft-data').first
+        assert mark.locator('path').first.get_attribute('d') == icons[0][1]
+        assert mark.get_attribute('data-state') == 'stale'
     page.close()

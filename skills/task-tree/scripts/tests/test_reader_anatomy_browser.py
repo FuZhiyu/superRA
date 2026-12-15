@@ -44,10 +44,14 @@ def site(tmp_path_factory):
     root = build_fixture(base)
     write_png(base / 'Data/plot.png')
     (base / 'Data/guide.pdf').write_bytes(_tiny_pdf())
+    panel = Path(__file__).resolve().parents[4] / 'tests/fixtures/data-preview/panel.arrow'
+    (base / 'Data/panel.arrow').write_bytes(panel.read_bytes())
     (root / '06-figure').mkdir()
-    (root / '06-figure/task.md').write_text('---\ntitle: Draw the figure\nstatus: in-progress\n---\n\n## Objective\n\nDraw the figure.\n\n'
-                                            '## Reproduction\n\n```yaml\nsteps:\n  - name: plot\n    cmd: cp Data/plot.png out/plot.png\n'
-                                            '    deps: [Data/plot.png, Data/guide.pdf]\n    outs: [out/plot.png]\n```\n')
+    (root / '06-figure/task.md').write_text('---\ntitle: Draw the figure\nstatus: in-progress\n---\n\n## Objective\n\nDraw the [monthly returns](../../Data/panel.arrow) by month.\n\n'
+                                            '## Reproduction\n\n```yaml\nsteps:\n  - name: plot\n    title: "Plot A & B"\n    description: "Show <both> series."\n    cmd: cp Data/plot.png out/plot.png\n'
+                                            '    deps: [Data/plot.png, Data/guide.pdf]\n    outs: [out/plot.png]\n'
+                                            '  - name: verify-plot\n    kind: check\n    cmd: test -s out/plot.png\n'
+                                            '    deps: [out/plot.png, Data/guide.pdf, Data/plot.png, Data/panel.arrow]\n```\n')
     try:
         repro_run.main(['--plan-root', str(root), 'build', '--only', '06-figure#plot'])
     except SystemExit as exc:
@@ -303,11 +307,11 @@ def test_standalone_export_says_no_preview_offline(browser, site, tmp_path):
     page.close()
 
 
-# Every word of the step table's names, reasons and output paths sits on one line,
-# and nothing in the table overflows its reader.
-STEP_TABLE = r"""() => {
+# Every word of the step cards’ names, reasons and file paths sits on one line,
+# and nothing in the cards overflows its reader.
+STEP_CARDS = r"""() => {
   const host = document.querySelector('#active-node .repro-steps'), split = [];
-  host.querySelectorAll('tbody td').forEach(td => {
+  host.querySelectorAll('.step-card').forEach(td => {
     const walker = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       const node = walker.currentNode, re = /\S+/g; let m;
@@ -321,18 +325,195 @@ STEP_TABLE = r"""() => {
   });
   const chips = [...host.querySelectorAll('.ref')].map(c => [c.querySelector('.ref-name').textContent, c.scrollWidth <= c.clientWidth || getComputedStyle(c).textOverflow === 'ellipsis']);
   return { width: Math.round(host.getBoundingClientRect().width), overflow: host.scrollWidth - host.clientWidth, split, chips,
-           stacked: getComputedStyle(host.querySelector('tr')).display === 'grid' };
+           stacked: getComputedStyle(host.querySelector('.step-io')).gridTemplateColumns.split(' ').length === 1 };
 }"""
 
 
 @pytest.mark.parametrize('layout,viewport', [('graph', 'wide'), ('tree', 'narrow'), ('tree', 'wide')])
-def test_step_table_fits_the_reader(browser, site, layout, viewport):
+def test_step_cards_fit_the_reader(browser, site, layout, viewport):
     page = open_page(browser, site['url'], '02-model', viewport=viewport, layout=layout)
-    page.wait_for_selector('#active-node .repro-steps tbody tr')
-    got = page.evaluate(STEP_TABLE)
+    page.wait_for_selector('#active-node .repro-steps .step-card')
+    got = page.evaluate(STEP_CARDS)
     assert got['overflow'] <= 0 and got['split'] == [], got
-    assert all(fits for _, fits in got['chips']) and len(got['chips']) >= 9, got
-    assert got['stacked'] == (got['width'] <= 600), got
+    assert all(fits for _, fits in got['chips']) and len(got['chips']) >= 4, got
+    assert got['stacked'] == (got['width'] < 494), got
     if layout == 'graph':
         assert got['width'] <= 420 and page.evaluate("document.getElementById('task-preview').getBoundingClientRect().width") <= 420
+    page.close()
+
+
+def test_step_titles_disclosures_and_original_declaration(browser, site):
+    page = open_page(browser, site['url'], '06-figure', layout='graph')
+    card = page.locator('#step-plot')
+    assert card.locator('.step-title').inner_text() == 'Plot A & B'
+    assert card.locator('.step-description').inner_text() == 'Show <both> series.'
+    assert card.locator('.step-command').inner_text() == 'cp Data/plot.png out/plot.png'
+    assert page.locator('#repro-node-plot .repro-node-name').inner_text() == 'Plot A & B'
+    for query in ['plot a & b', 'both', 'plot']:
+        assert page.evaluate("q => runSearch(q).some(r => r.kind === 'Step' && r.step === 'plot')", query)
+    check = page.locator('#step-verify-plot.is-check')
+    assert check.locator('.step-files-label').all_inner_texts() == ['Inputs 4']
+    assert check.locator('.file-target:visible').count() == 3
+    check.locator('summary').click()
+    page.evaluate('refreshReproCards()')
+    assert check.locator('.file-target:visible').count() == 4
+    source = page.locator('.repro-source .commentable-block[data-block="0"] pre')
+    assert source.count() == 1 and not source.is_visible()
+    card.locator('.repro-step-name').press('Enter')
+    at_step(page, 'plot')
+    assert page.locator('#repro-detail .reader-title').inner_text() == 'Plot A & B'
+    assert page.locator('#repro-detail .step-description').inner_text() == 'Show <both> series.'
+    page.locator('#repro-detail [data-rp-action=declaration]').click()
+    source.wait_for()
+    assert 'name: plot' in source.inner_text()
+    page.close()
+
+
+def test_prose_and_card_open_the_same_file(browser, site, tmp_path):
+    page = open_page(browser, site['url'], '02-model')
+    link = page.locator('#active-node a.ref-file[data-ref-file="out/clean.csv"]')
+    assert link.locator('.ref-name').inner_text() == 'clean sample'
+    assert link.get_attribute('data-peek') == 'out/clean.csv'
+    page.evaluate('document.fonts.ready')
+    tint = link.evaluate('el => getComputedStyle(el).backgroundColor')
+    assert tint != page.locator('a.ref-file[data-ref-file="Data/vendor.csv"]').evaluate('el => getComputedStyle(el).backgroundColor')
+    link.hover()
+    page.wait_for_selector('#file-peek tbody td', timeout=5000)
+    assert page.locator('#file-peek .reader-state').inner_text().strip() == 'stale'
+    assert link.evaluate('el => getComputedStyle(el).backgroundColor') == tint
+    page.keyboard.press('Escape')
+    link.click()
+    at_file(page, 'out/clean.csv')
+    page.locator('#reader-back [data-rp-action=file-close]').click()
+    page.locator('#step-merge .file-target[data-value="out/clean.csv"]').click()
+    at_file(page, 'out/clean.csv')
+    page.close()
+    export = dashboard.generate_dashboard(site['root'], tmp_path / 'task.html', root='02-model')
+    page = browser.new_page()
+    page.goto(export.as_uri())
+    link = page.locator('#active-node a.ref-file[data-ref-file="out/clean.csv"]')
+    assert link.get_attribute('data-peek') is None
+    link.click()
+    at_file(page, 'out/clean.csv')
+    page.close()
+
+
+def test_arrow_link_aligns_and_caches_a_small_hover_sample(browser, site):
+    page = open_page(browser, site['url'], '06-figure')
+    link = page.locator('#active-node a.ref-file[data-ref-file="Data/panel.arrow"]')
+    link.wait_for()
+    page.evaluate('document.fonts.ready')
+    # Measure actual text, without inserting a probe that can change the line box.
+    delta = link.evaluate("""link => {
+        const top = node => {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return range.getBoundingClientRect().top;
+        };
+        return top(link.previousSibling) - top(link.querySelector('.ref-name'));
+    }""")
+    assert abs(delta) <= 1
+    requests = []
+    page.on('request', lambda req: requests.append(req.url) if '/api/data-preview' in req.url else None)
+    link.hover()
+    page.mouse.move(2, 2)
+    page.wait_for_timeout(400)
+    assert not requests and not page.locator('#file-peek').count()
+    link.hover()
+    sample = page.locator('#file-peek tbody tr')
+    sample.first.wait_for(timeout=10000)
+    assert sample.count() == 5 and len(requests) == 1
+    assert page.locator('#file-peek .reader-state').inner_text().strip() == 'external input'
+    assert 'Arrow ·' in page.locator('#file-peek').inner_text()
+    page.mouse.move(2, 2)
+    link.hover()
+    sample.first.wait_for()
+    assert len(requests) == 1
+    panel = site['root'].parent / 'Data/panel.arrow'
+    stat = panel.stat()
+    try:
+        page.mouse.move(2, 2)
+        os.utime(panel, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+        link.hover()
+        sample.first.wait_for()
+        assert len(requests) == 2
+    finally:
+        os.utime(panel, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    link.click()
+    at_file(page, 'Data/panel.arrow')
+    assert len(requests) == 2
+    load_preview(page)
+    table = page.locator('#repro-detail .data-preview-scroll')
+    table.wait_for(timeout=10000)
+    assert len(requests) == 3 and table.locator('tbody tr').count() == 50
+    assert table.locator('thead tr').first.inner_text().split() == ['id', 'label', 'items']
+    page.close()
+
+
+def test_graph_unavailable_keeps_the_yaml_visible(browser, site):
+    page = browser.new_page()
+    page.route('**/api/repro/graph*', lambda route: route.abort())
+    page.goto(site['url'] + '/#/02-model')
+    source = page.locator('#active-node [data-section="Reproduction"] pre')
+    assert 'name: merge' in source.inner_text()
+    assert source.is_visible() and page.locator('.repro-steps').count() == 0
+    page.close()
+
+
+def test_leaving_slow_hover_releases_reader_and_discards_result(browser, site, monkeypatch):
+    import threading
+    import _data_preview
+
+    started, released = threading.Event(), threading.Event()
+    original = _data_preview._read_until_limit
+
+    def slow(process, cancelled=None):
+        started.set()
+        if cancelled is not None and cancelled.wait(5):
+            released.set()
+        return original(process, cancelled)
+
+    monkeypatch.setattr(_data_preview, '_read_until_limit', slow)
+    page = open_page(browser, site['url'], '06-figure')
+    link = page.locator('#active-node a.ref-file')
+    link.hover()
+    page.locator('#file-peek .preview-loading:has-text("Loading rows")').wait_for()
+    assert started.wait(2)
+    page.mouse.move(2, 2)
+    page.wait_for_selector('#file-peek', state='detached')
+    assert released.wait(2)
+    assert _data_preview._reader_slot.acquire(timeout=2)
+    _data_preview._reader_slot.release()
+    assert page.evaluate('_peekTables.size') == 0
+    page.close()
+
+
+def test_online_only_file_uses_dashes_without_decoding(browser, site):
+    page = open_page(browser, site['url'], '02-model')
+    requests = []
+    page.on('request', lambda req: requests.append(req.url))
+    link = page.locator('a.ref-file[data-ref-file="Data/vendor.csv"]')
+    for el in [link, page.locator('#step-vendor-join .file-target[data-value="Data/vendor.csv"]')]:
+        icon = el.locator('.rp-ft[data-online-only] path:first-child')
+        assert icon.evaluate('e => getComputedStyle(e).strokeDasharray') != 'none'
+    assert not page.locator('a.ref-file[data-ref-file="out/clean.csv"] [data-online-only]').count()
+    link.hover()
+    page.locator('#file-peek .repro-hint:has-text("Online-only here")').wait_for()
+    assert not page.locator('#file-peek .preview-loading').count()
+    assert not any('/api/data-preview' in url or '/files/' in url for url in requests)
+    page.close()
+
+
+def test_hover_cache_evicts_by_recency_and_size(browser, site):
+    page = open_page(browser, site['url'], '02-model')
+    assert page.evaluate("""async () => {
+      const signal = new AbortController().signal;
+      const peek = {exists:true, size:10, mtime_ns:100};
+      for (let i=0; i<20; i++) rememberPeek(peekKey(i), readerPeekStamp(peek), {rows:[[i]]});
+      await peekTable(0, peek, signal);
+      rememberPeek(peekKey(20), readerPeekStamp(peek), {rows:[[20]]});
+      const result = [_peekTables.size, _peekTables.has(peekKey(0)), _peekTables.has(peekKey(1))];
+      for (let i=0; i<8; i++) rememberPeek(peekKey(i), '', {rows:[['a'.repeat(800000)]]});
+      return result.concat([_peekTables.size, _peekBytes <= 5*1024*1024]);
+    }""") == [20, True, False, 6, True]
     page.close()

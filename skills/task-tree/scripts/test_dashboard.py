@@ -484,6 +484,12 @@ class TestServerRoutes:
         assert data["rows"][0][:2] == ["<b>quoted, text</b>", "line one\nline two"]
         assert len(data["rows"][0][2]) == 160 and data["rows"][0][2].endswith("…")
 
+        path.write_text((",".join(columns) + "\n") * 10)
+        hover = client.post("/api/data-preview", json={"path": "table.csv", "hover": True}).json()
+        assert hover["column_count"] == len(columns)
+        assert hover["columns"] == columns[:5] and len(hover["types"]) == 5
+        assert hover["rows"] == [columns[:5]] * 5
+
         path.write_text('a,b\n1,"unclosed\n')
         assert client.post("/api/data-preview", json={"path": "table.csv"}).status_code == 422
 
@@ -4663,7 +4669,7 @@ class TestDocMode:
         blob base (not against the doc node dir), a sibling-export link stays a
         plain relative href, and with doc-mode off the link is task-relative."""
         defs = _extract_js_defs([
-            "encodeRepoPath",
+            "encodeRepoPath", "decodePathHref", "normalizeProjectPath",
             "repoFileHref",
             "isRelativeResource",
             "workspaceTaskIndex", "resolveInternalTaskPath",
@@ -4690,7 +4696,7 @@ function makeEl(tag) {
         (function (val) {
           var attrs = { href: val };
           self._as.push({
-            _attrs: attrs,
+            _attrs: attrs, dataset: {}, querySelector: function () { return null; },
             getAttribute: function (n) { return attrs[n] != null ? attrs[n] : null; },
             setAttribute: function (n, v) { attrs[n] = v; },
             removeAttribute: function (n) { delete attrs[n]; },

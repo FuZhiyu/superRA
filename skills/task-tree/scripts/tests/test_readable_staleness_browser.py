@@ -107,7 +107,9 @@ def build_fixture(base: Path) -> Path:
     (root / 'task.md').write_text('---\ntitle: Readable staleness\nstatus: in-progress\n---\n\n## Objective\n\nExplain every state.\n')
     for path, (title, steps) in TASKS.items():
         (root / path).mkdir()
-        (root / path / 'task.md').write_text(f'---\ntitle: {title}\nstatus: in-progress\n---\n\n## Objective\n\n{title}.\n\n'
+        reference = (' Compare the [clean sample](../../out/clean.csv) with the [vendor data](../../Data/vendor.csv)'
+                     ' and [report](../../out/report.txt).' if path == '02-model' else '')
+        (root / path / 'task.md').write_text(f'---\ntitle: {title}\nstatus: in-progress\n---\n\n## Objective\n\n{title}.{reference}\n\n'
                                              '## Reproduction\n\n```yaml\n' + yaml.safe_dump({'steps': steps}, sort_keys=False) + '```\n')
     (base / 'Data').mkdir()
     (base / 'out').mkdir()
@@ -239,18 +241,18 @@ def test_changed_files_are_marked_in_inputs_and_outputs(browser, site):
     at_step(page, 'tables')
     missing = page.locator('#repro-detail [data-port-side="out"].is-changed')
     assert missing.locator('.rp-port').get_attribute('data-value') == 'out/tables.txt'
-    assert missing.locator('xpath=following-sibling::div[1]').locator('.rp-change-tag').inner_text() == 'missing'
+    assert missing.locator('.rp-port .rp-change-tag').inner_text() == 'missing'
     page.evaluate("revealReproStep('merge')")
     at_step(page, 'merge')
     assert page.locator('#repro-detail .rp-change-tag').count() == 0
     page.close()
 
 
-def test_step_table_lists_every_cause(browser, site):
+def test_step_cards_list_every_cause(browser, site):
     page = open_page(browser, site['url'], '02-model')
     page.wait_for_selector('#active-node .repro-steps')
-    rows = page.locator('#active-node .repro-steps tbody tr')
-    got = {rows.nth(i).locator('.repro-step-name .ref-name').inner_text(): causes(rows.nth(i).locator('td').nth(2))
+    rows = page.locator('#active-node .repro-steps .step-card')
+    got = {rows.nth(i).locator('.repro-step-name .ref-name').inner_text(): causes(rows.nth(i).locator('.step-card-body'))
            for i in range(rows.count())}
     assert got == {name: SENTENCES[name] for name in ('merge', 'report', 'vendor-join')}
     rows.filter(has_text='vendor-join').locator('[data-rp-action=related][data-value=clean]').click()

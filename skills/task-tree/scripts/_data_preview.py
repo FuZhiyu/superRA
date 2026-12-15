@@ -115,7 +115,7 @@ def read_csv(source):
             "input_limited": truncated and len(rows) < ROWS}
 
 
-def read_binary(path, extension):
+def read_binary(path, extension, cancelled=None):
     uv = shutil.which("uv")
     if uv is None:
         raise PreviewError("Install uv to preview this file format.")
@@ -130,7 +130,7 @@ def read_binary(path, extension):
                               stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                               env=env, start_new_session=True) as process:
             try:
-                return _read_until_limit(process)
+                return _read_until_limit(process, cancelled)
             finally:
                 if process.poll() is None:
                     with suppress(ProcessLookupError):
@@ -139,11 +139,13 @@ def read_binary(path, extension):
         _reader_slot.release()
 
 
-def _read_until_limit(process):
+def _read_until_limit(process, cancelled=None):
     deadline = time.monotonic() + READER_SECONDS
     while time.monotonic() < deadline:
+        if cancelled is not None and cancelled.is_set():
+            raise PreviewError("Preview cancelled.")
         try:
-            output, _ = process.communicate(timeout=0.2)
+            output, _ = process.communicate(timeout=0.1 if cancelled is not None else 0.2)
         except subprocess.TimeoutExpired:
             if _group_rss_kib(process.pid) > READER_RSS_KIB:
                 raise PreviewError("This file exceeds the preview memory budget.")

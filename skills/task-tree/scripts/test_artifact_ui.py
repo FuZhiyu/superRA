@@ -1751,11 +1751,11 @@ class TestFileTracingBrowser:
             assert first.locator('.rp-port-meta [data-rp-action="related"] .ref-name').inner_text() == "use-a"
             assert first.locator(".rp-port-more-steps").inner_text() == "+1"
             assert "out/" in page.locator("#repro-detail .rp-port-note").first.inner_text()
-            # Live, the reader previews at the default delay; the graph's rows wait 1.5 s.
+            # Graph and reader share one hover delay.
             delays = page.evaluate("""() => { window.STANDALONE = false; const f = reproFiles()['out/a.parquet'];
                 const delay = html => { const d = document.createElement('div'); d.innerHTML = html; return d.querySelector('.rp-port').dataset.peekDelay || null; };
                 const both = [delay(reproPortHTML(f, 'out', false, {})), delay(reproPortHTML(f, 'out'))]; window.STANDALONE = true; return both; }""")
-            assert delays == [None, "1500"]
+            assert delays == [None, None] and page.evaluate("FILE_PEEK_DELAY_MS") == 300
 
             first.locator('.rp-port').click()
             page.wait_for_selector(".repro-file-detail")

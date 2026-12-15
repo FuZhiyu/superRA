@@ -1842,7 +1842,7 @@ async def file_peek(request: Request, path: str = ""):
     return await asyncio.to_thread(_file_peek, resolved, path)
 
 
-def _preview_data_file(path: Path, extension: str):
+def _preview_data_file(path: Path, extension: str, hover_cancelled=None):
     try:
         info = path.stat()
     except OSError:
@@ -1852,7 +1852,12 @@ def _preview_data_file(path: Path, extension: str):
     if extension not in _data_preview.EXTENSIONS or not path.is_file():
         raise HTTPException(status_code=415, detail="This file format has no table preview.")
     try:
-        data = _data_preview.read_csv(path) if extension == ".csv" else _data_preview.read_binary(path, extension)
+        data = (_data_preview.read_csv(path) if extension == ".csv"
+                else _data_preview.read_binary(path, extension, hover_cancelled))
+        if hover_cancelled is not None:
+            data["columns"] = data["columns"][:5]
+            data["types"] = data["types"][:5]
+            data["rows"] = [row[:5] for row in data["rows"][:5]]
         return Response(_data_preview.preview_json(data), media_type="application/json")
     except (_data_preview.PreviewError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
@@ -1868,7 +1873,24 @@ async def data_preview(request: Request):
         raise HTTPException(status_code=400, detail="Expected a file path.")
     state = await resolve_worktree(request)
     resolved = await asyncio.to_thread(_project_path, state, path)
-    return await asyncio.to_thread(_preview_data_file, resolved, Path(path).suffix.lower())
+    extension = Path(path).suffix.lower()
+    if body.get("hover") is not True:
+        return await asyncio.to_thread(_preview_data_file, resolved, extension)
+    # The JSON body is fully consumed. A disconnect releases the single binary
+    # reader slot even if the pointer leaves during a slow native decode.
+    cancelled = threading.Event()
+    async def watch_disconnect():
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+        cancelled.set()
+
+    watcher = asyncio.create_task(watch_disconnect())
+    try:
+        return await asyncio.to_thread(_preview_data_file, resolved, extension, cancelled)
+    finally:
+        cancelled.set()
+        watcher.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
 
 
 # --- Route: POST /api/open -------------------------------------------------

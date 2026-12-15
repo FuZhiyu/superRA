@@ -181,9 +181,8 @@ def test_reader_back_returns_to_the_previous_selection(browser, workspace):
 
 
 def reader_text(page):
-    """The reader's visible words once they stop changing, less the Graph-only controls and
-    the step table's column heads, which a narrow reader stacks away."""
-    script = """() => { const hide = [document.getElementById('dag-reader-controls'), ...document.querySelectorAll('#task-preview .repro-steps thead')];
+    """The reader's visible words once they stop changing, less the Graph-only controls."""
+    script = """() => { const hide = [document.getElementById('dag-reader-controls')];
       const d = hide.map(e => e.style.display); hide.forEach(e => e.style.display = 'none');
       const t = document.getElementById('task-preview').innerText; hide.forEach((e, i) => e.style.display = d[i]); return t; }"""
     text, previous = page.evaluate(script), None
@@ -274,7 +273,7 @@ def test_one_reader_tree_links_open_in_place_and_back_retraces(browser, workspac
     page.locator('#reader-back [data-rp-action=file-close]').click()
     page.wait_for_function("!document.querySelector('#repro-detail[data-file]')")
     at('analysis-1')
-    page.locator('.repro-outs [data-value="out/1-2.txt"]').click()
+    page.locator('#step-step-1-2 .file-target[data-value="out/1-2.txt"]').click()
     page.wait_for_selector('#repro-detail[data-file="out/1-2.txt"]')
     page.locator('#reader-back [data-rp-action=file-close]').click()
     page.wait_for_function("!document.querySelector('#repro-detail[data-file]')")
@@ -837,7 +836,7 @@ def test_file_hover_preview(browser, workspace):
       const a = document.createElement('a'); a.href = '#'; a.textContent = path; a.dataset.peek = path; a.style.display = 'block';
       document.querySelector('#repro-detail').prepend(a); })""")
     page.locator('[data-peek="figs/table.csv"]').hover()
-    page.wait_for_selector('#file-peek .file-peek-text:has-text("2001,0.10")')
+    page.wait_for_selector('#file-peek tbody td:text-is("0.10")')
     assert page.evaluate('_pdfjs') is None
     page.locator('[data-peek="figs/fig.pdf"]').hover()
     page.wait_for_selector('#file-peek img[src^="data:image/png"]')
@@ -895,7 +894,7 @@ def test_task_body_file_links_preview_on_hover(browser, workspace):
     link = page.locator('a:has-text("table")').first
     assert link.get_attribute('data-peek') == 'figs/table.csv'
     link.hover()
-    page.wait_for_selector('#file-peek .file-peek-text:has-text("2001,0.10")')
+    page.wait_for_selector('#file-peek tbody td:text-is("0.10")')
     page.close()
 
 
