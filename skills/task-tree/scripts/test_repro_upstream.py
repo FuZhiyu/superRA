@@ -540,3 +540,24 @@ def test_default_status_and_build_output_stays_within_the_cap(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "Also building 1 producer(s)" in out
     assert f"Execution scope: {length} step(s): {length} stale ({length - 1} via upstream): s01, " in out
+
+
+def test_report_lookups_reuse_one_index_and_keep_the_first_match(project):
+    from dataclasses import replace
+
+    class Counted(list):
+        scans = 0
+
+        def __iter__(self):
+            self.scans += 1
+            return super().__iter__()
+
+    report = compute_status(project.graph(), project.paths, targets=["02-b"], upstream=True)
+    first = report.entries[0]
+    assert report.entry(first.step.name) is first
+    entries = Counted([*report.entries, replace(first)])
+    other = replace(report, entries=entries)
+    for name in report.by_name:
+        assert other.entry(name) is report.entry(name)
+    assert other.entry("absent") is None
+    assert entries.scans == 1

@@ -81,14 +81,11 @@ def repro_command(verb: str, targets: Iterable[str], *flags: str) -> str:
 
 def unverified_boundary(report: StatusReport) -> list[str]:
     """The first `unverified` producer on each path back from the selection."""
-    by_name = {e.step.name: e for e in report.entries}
-    parents: dict[str, list[str]] = {name: [] for name in by_name}
-    for src, dst, _ in report.graph.step_edges:
-        if src in by_name and dst in parents and src not in parents[dst]:
-            parents[dst].append(src)
+    by_name = report.by_name
+    parents = report.graph.parents(by_name)
     selected = report.selected or set()
     seen: set[str] = set()
-    found: list[str] = []
+    found: set[str] = set()
     stack = [name for name in by_name if name in selected]
     while stack:
         for parent in parents[stack.pop()]:
@@ -96,11 +93,10 @@ def unverified_boundary(report: StatusReport) -> list[str]:
                 continue
             seen.add(parent)
             if parent not in selected and by_name[parent].status == "unverified":
-                found.append(parent)
+                found.add(parent)
             else:
                 stack.append(parent)
-    order = {e.step.name: i for i, e in enumerate(report.entries)}
-    return sorted(found, key=order.get)
+    return [name for name in by_name if name in found]
 
 
 def _status_line(entry: StepStatus, width: int, readers: bool = True) -> str:

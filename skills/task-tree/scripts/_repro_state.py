@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 from typing import Iterable
 
@@ -98,6 +99,14 @@ class StatusReport:
     upstream: bool = False
     boundary_inputs: list[dict] = field(default_factory=list)
 
+    @cached_property
+    def by_name(self) -> dict[str, StepStatus]:
+        """First match in report order. Entries are assembled before the report is constructed."""
+        index = {}
+        for entry in self.entries:
+            index.setdefault(entry.step.name, entry)
+        return index
+
     @property
     def reported(self) -> list[StepStatus]:
         if self.selected is not None:
@@ -107,11 +116,11 @@ class StatusReport:
     @property
     def external_inputs(self) -> list:
         """External inputs the assessed steps read, so the selection scopes both lists."""
-        names = {e.step.name for e in self.entries}
+        names = self.by_name.keys()
         return [
             e
             for e in self.graph.external_inputs
-            if names.intersection(e.consumers)
+            if not names.isdisjoint(e.consumers)
         ]
 
     @property
@@ -122,7 +131,7 @@ class StatusReport:
         return [e for e in self.entries if e.step.name not in self.selected]
 
     def _errors(self) -> bool:
-        return bool(step_errors(self.graph, {e.step.name for e in self.entries})[0])
+        return bool(step_errors(self.graph, self.by_name)[0])
 
     @property
     def ok(self) -> bool:
@@ -137,10 +146,7 @@ class StatusReport:
         return 3 if any(e.status in BLOCKING for e in self.producers) else 0
 
     def entry(self, name: str) -> StepStatus | None:
-        for candidate in self.entries:
-            if candidate.step.name == name:
-                return candidate
-        return None
+        return self.by_name.get(name)
 
     def to_dict(self) -> dict:
         reported, producers = self.reported, self.producers
@@ -201,17 +207,14 @@ def compute_status(
     # reopening every other step's record after the initial status pass.
     ledger = read_ledger(paths) if completed_locks is None else read_ledger(paths, only=needed)
     memo: dict = {}
-    report = StatusReport(
-        project_root=paths.project_root, graph=graph,
-        targets=targets, selected=selected, upstream=upstream,
-    )
+    entries = []
 
     steps = [graph.by_name[name] for name in names]
     cache.warm_paths(path for step in steps
                      for path in _compared_paths(step, lock.get(step.name), paths, outputs))
-    report.boundary_inputs = boundary_inputs(graph, needed | set(scope or ()), paths, cache, lock, consumers=steps)
+    boundary = boundary_inputs(graph, needed | set(scope or ()), paths, cache, lock, consumers=steps)
     by_consumer = {}
-    for row in report.boundary_inputs:
+    for row in boundary:
         for name in row['consumers']:
             by_consumer.setdefault(name, []).append(row)
     readers = _external_consumers(graph, needed)
@@ -224,7 +227,11 @@ def compute_status(
         entry.external_consumers = sorted(readers.get(step.name, ()))
         if peek is not None:
             entry.unavailable = _unavailable(graph, step, paths, peek)
-        report.entries.append(entry)
+        entries.append(entry)
+    report = StatusReport(
+        project_root=paths.project_root, graph=graph, entries=entries, boundary_inputs=boundary,
+        targets=targets, selected=selected, upstream=upstream,
+    )
     _cascade(report)
     cache.flush()
     paths.settled()  # again: one may have started while this hashed
@@ -258,7 +265,7 @@ def local_status(graph, step, paths, cache, lock_entry, record, boundary, *,
 
 def _cascade(report: StatusReport) -> None:
     """Propagate the furthest upstream blocking step along each selected path."""
-    by_name = {entry.step.name: entry for entry in report.entries}
+    by_name = report.by_name
     parents = report.graph.parents(by_name)
     origins = {}
     for name in dependency_order(parents):
