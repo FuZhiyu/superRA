@@ -9,7 +9,7 @@ Every retained result reruns from committed code through a graph of declared ste
 
 ## The Graph
 
-- **A step is one command that reads files (`deps`) and writes files (`outs`).** Each task declares its steps in its `## Reproduction` section ([schema and invalidation rules](../task-tree/references/task-file-contract.md#reproduction-section)).
+- **A step runs one command** with inputs (`deps`) and any outputs (`outs`). Place new [build and check declarations](../task-tree/references/task-file-contract.md#reproduction-section) beside the method in `## Details`.
   - **Producer** — a step whose `outs` include another step's `deps`.
   - **External input** — a dep no step produces: a licensed data extract, a frozen upstream artifact, a hand-curated file. The researcher agrees which inputs are external.
 - **A step is `fresh` when its deps, definition (command and `params`), and outs still match the hashes recorded at its last successful run** in the committed `superRA/.repro/lock.json`. A step accepted with `superra repro accept` is also `fresh`, without rerunning.
@@ -33,7 +33,7 @@ Every command acts on the steps its targets select:
 
 | Command | Does |
 |---|---|
-| `superra task check` | Validates every `## Reproduction` declaration, including cycles. |
+| `superra task check` | Validates step declarations and checks for cycles. |
 | `superra repro status <targets>` | Each selected step's state (`fresh`, `stale`, `missing`, `failed`, `unverified`), the producers behind them that are not `fresh`, and `outside readers`: how many steps in other tasks read its outs. |
 | `superra repro build <targets>` | Runs the `stale`, `missing`, and `failed` steps among the targets and their producers. `--dry-run` lists what would run and how long each step last took. |
 | `superra repro explain <target>` | For each changed hash, what changed and the command to run next. |
@@ -48,7 +48,7 @@ Other flags: `superra repro <command> --help`.
 
 1. **Produce the result through the graph:** `superra repro build <targets>`.
    - **Outputs regenerated outside `build`, such as by an interactive run:** clean them with `superra repro normalize <targets or paths>` before recording or committing them, then [accept](references/rerun-or-accept.md#accept) any step still not `fresh`.
-2. **In `## Results`, state what the evidence covers:** the targets, the external inputs they read, the outcome of each check step, and which steps ran versus which were accepted. A result checked with `--only`, or resting on `unverified` producers, says so and names where tracing stopped: the saved inputs, or the `unverified` boundary `status` prints.
+2. **In `## Results`, link to the [steps](../task-tree/references/task-file-contract.md#step-references) and [artifacts](../communicate/references/markdown.md#file-references) supporting each finding.** Name external inputs, give each check’s outcome and distinguish runs from acceptances. For `--only`, name the saved inputs. Report any `unverified` producer boundary printed by `status`.
 3. **Commit the changed records under `superRA/.repro/` with the work.**
 
 ## Where to Go Next

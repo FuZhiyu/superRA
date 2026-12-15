@@ -16,17 +16,17 @@ Files retained in a task directory are not task nodes — placement and the `att
 
 Every `task.md` — top-level, branch, or leaf — uses the same frontmatter and body sections. The tree is recursive: a task frames its own subtree; an umbrella task frames the whole project only because its subtree is everything.
 
-**Binding content goes in `## Objective`; everything else is information and goes in `## Details`.** Binding means a reviewer rejects work that violates it. A descendant inherits ancestor objectives and nothing else (§Context Inheritance), so the same test decides what a subtree sees. Each skill classifies its own artifacts against it.
+**Put binding requirements, including required validations, in `## Objective`.** A reviewer rejects work that violates them. Descendants inherit only ancestor objectives (§Context Inheritance).
 
 The frontmatter field set is **closed**: `title`, `status`, `depends_on`. Any other key is discarded the next time a CLI mutation rewrites the file (including ancestor-status rollups) — put custom metadata in a body section.
 
 - **`status`** — task-local validity marker. Values: `not-started`, `in-progress`, `implemented`, `revise`, `approved`, `archived`, `postponed`. Co-owned across the dispatch lifecycle: implementer owns transitions up to `implemented` (including `revise` → `implemented` on fix rounds); reviewer owns `implemented` → `revise`, `implemented` → `approved`, and `approved` → `revise` when integration review surfaces issues in a previously approved task. Independent review is triggered, not scheduled — when none runs, the orchestrating agent sets `implemented` → `approved` on its own verification. Replan transitions — flipping a widened `approved` task to `revise`, resetting downstream dependents — are planner judgment, owned by `superplan/references/task-tree-design.md` §Objective rewrites on scope expansion. `archived` and `postponed` are orchestrator/researcher scope decisions, not dispatch verdicts: `archived` removes the task and its subtree from the active dependency graph, with downstream warnings; `postponed` parks the task off the frontier and blocks its dependents until resumed (set back to `not-started`). Review-only trees (e.g. writing-workflow review lanes) skip the implementer states — tasks go from `not-started` straight to `revise` or `approved` as the reviewer sets them.
 - **`depends_on`** — sibling directory names, sibling-only; parent status rolls up from children automatically. Dependent siblings are ordered peers, not inherited context — read a dependency's `## Results` only when the downstream objective needs it.
 - **`## Objective`** — planner-owned: the task's goal plus any scoped `### Context` / `### Conventions` / `### Constraints` its subtree inherits. Implementers read it but do not rewrite it.
-- **`## Details`** — planner-owned, optional: planning findings, domain surveys, a suggested route. Implementers may deviate when another route satisfies `## Objective`; reviewers flag details only when they mislead, contradict the objective, or would fail to achieve it.
+- **`## Details`** — optional, shared, nonbinding. The planner supplies relevant context, surveys and a proposed method. The implementer keeps the actual method and its executable steps together (§Reproduction Section).
 - **`## Results`** — implementer-owned findings record. See §Results Shape.
 - **`## Revision Notes`** — temporary update delta: what changed, why, how significant (trivial/mechanical vs. substantive). Planner- or orchestrator-authored on an objective rewrite (`task-tree-design.md` §Objective rewrites on scope expansion); the implementer removes it once incorporated, in the same commit that sets `status: implemented` (`implement-task` §Execution) — whether or not review follows.
-- **`## Reproduction`** — implementer-owned build-graph declaration; presence registers the task in the reproduction graph. See §Reproduction Section. When to register or retire a step is discipline owned by the `reproducibility` skill.
+- **`## Reproduction`** — optional legacy step declarations (§Reproduction Section).
 - **`## Review Notes`** — reviewer-owned. Present while any item remains: open `[BLOCKING]` findings at `revise`, or the tier/focus header and any un-actioned `[ADVISORY]` items at `approved`. A task may sit at `revise` with deferred findings while the orchestrator advances dependent work.
 - **`## Sync Impact`** — temporary, integration-phase-only. Added by the sync author during `superintegrate` Sync to tasks whose post-sync diff needs task-specific context; removed at Integrate closeout. Format owned by `semantic-merge/references/workflow-sync-author.md`.
 
@@ -42,7 +42,7 @@ The mutation command surface — `task create`, `task rename`, `task dep add/rem
 
 Common stale content to replace in place (never strike through or append "Update:"):
 
-- Task objectives describing an approach abandoned after seeing the data.
+- Objectives or `## Details` still describing an abandoned method.
 - Results sections now incorporated into the current approach.
 - Review items confirmed fixed on re-review.
 - Sibling task objectives that assume an earlier approach which has since changed.
@@ -104,30 +104,37 @@ Commit figures to `attachments/` beside the task's `task.md` and embed relative 
 
 **Exclude archived tasks and their subtrees from the active graph.** Their declarations stay for downstream warnings. Their consumed artifacts become saved inputs: available files remain usable, and a missing one blocks the consumer's build, which names its archived producer. Archival creates no blocking dependency or cycle.
 
-**Reproduction errors block only the builds they touch, never planning.** `repro build` and `accept` refuse, and `status` exits non-zero, on an error in a selected step's owning task, a step cycle through a selected step, project-wide configuration, or a failed declaration of a step producing a file a selected step reads. A broken variable touches only the steps that use it. A section that fails to parse registers nothing; a build warns that an external input it reads may be that section's output. Frontier, read, and tree edits proceed with inputs unknown. A `depends_on` error or unparseable task makes `task frontier` fail and never blocks a build; mutation preflight refuses only an edit that adds one. Invalid declarations stay readable with their findings.
+**Reproduction errors block only the builds they touch, never planning.** `repro build` and `accept` refuse, and `status` exits non-zero, on an error in a selected step's owning task, a step cycle through a selected step, project-wide configuration, or a failed declaration of a step producing a file a selected step reads. A broken variable touches only the steps that use it. A malformed declaration registers nothing. A build warns when an external input might be its output. Frontier, read, and tree edits proceed with inputs unknown. A `depends_on` error or unparseable task makes `task frontier` fail and never blocks a build; mutation preflight refuses only an edit that adds one. Invalid declarations stay readable with their findings.
 
 ## Reproduction Section
 
-The build unit is a **step**; its file edges order builds. `depends_on` adds no file inputs and pulls no unrelated scripts into a build.
+**File edges order builds** independently of prose order and `depends_on`. For registration and retirement see [designing the graph](../../reproducibility/references/designing-the-graph.md).
 
-**The section body is exactly one fenced `yaml` block.** Use `description` for the step’s purpose and `## Details` or YAML comments for longer notes.
+**Each top-level fence labeled exactly `repro` in `## Details` registers one step.** Start the fence at the left margin and put one YAML mapping directly inside it. Wrap examples in longer outer fences.
 
-```yaml
-steps:
-  - name: build-panel
-    title: Build the monthly return panel
-    description: Match monthly stock returns to firm identifiers.
-    cmd: julia --project=. Code/build_panel.jl
-    deps:
-      - Code/build_panel.jl
-      - "${DATA}/crsp_monthly.parquet"
-    outs:
-      - "${OUT}/panel.parquet"
-  - name: check-panel
-    kind: check
-    cmd: julia --project=. test/check_panel.jl
-    deps: ["${OUT}/panel.parquet", test/check_panel.jl]
+````markdown
+## Details
+
+Match monthly returns to firm identifiers.
+
+```repro
+name: build-panel
+cmd: julia --project=. Code/build_panel.jl
+deps: [Code/build_panel.jl, data/crsp_monthly.parquet]
+outs: [results/panel.parquet]
 ```
+
+Verify that each firm appears at most once per month.
+
+```repro
+name: check-panel
+kind: check
+cmd: julia --project=. test/check_panel.jl
+deps: [results/panel.parquet, test/check_panel.jl]
+```
+````
+
+**Legacy `## Reproduction`** accepts exactly one fenced `yaml` block containing a `steps:` list of the same mappings. Both formats work alone or together. Moving a mapping between formats leaves its identity and build signature intact. Declare each step once.
 
 ### Step references
 
@@ -136,12 +143,6 @@ Cite a step with `[build-panel](../data/task.md#step-build-panel)`, relative to 
 Keep the step name stable when reordering or editing its command. Task moves rewrite relative links; a step rename also requires updating its citations. Citations do not create execution dependencies.
 
 A shared dashboard link uses `#/<task-path>?step=<name>` with its worktree selector intact.
-
-### Top-level keys
-
-| Key | Value |
-|---|---|
-| `steps` | List of step mappings. |
 
 ### Step keys
 
@@ -204,7 +205,7 @@ reproduction:
 
 ### The YAML subset
 
-Both the section block and `config.yaml` are read by a stdlib parser over a bounded subset.
+Both declaration formats and `config.yaml` use the same bounded YAML subset.
 
 - **Accepted:** block mappings, block lists, inline lists of scalars, plain and quoted scalars, `#` comments.
 - **Rejected:** anchors, aliases, tags, multi-line (literal or folded) scalars, inline mappings, duplicate keys, tab indentation.
@@ -218,7 +219,7 @@ Findings come back in the `Finding` shape shared with `task check`, under the `r
 
 **`[ERROR]`**
 
-- **Text:** prose outside the fence; YAML outside the subset, in a section or in `config.yaml`.
+- **Text** — prose outside the fence in `## Reproduction`, a `repro` fence without a single step mapping, or YAML outside the subset.
 - **Names and outs:** a missing or non-slug `name`; a duplicate active step name; two active steps declaring the same out; one step's out inside another step's directory out.
 - **Step shape:** a step that declares neither `cmd` nor `runner` + `script`; a `kind` other than `build` or `check`; a `check` step with outs; a `deps` or `outs` value that is not a list; an `outs` entry that is neither a path nor `path:` with an optional `sidecar:`; a `*` or `?` in `outs`, `sidecar`, or `script`; a `params` value that is not a flat mapping.
 - **Dependencies:** step cycles, unresolved logical prerequisites, or incomplete task parsing.
@@ -226,7 +227,7 @@ Findings come back in the `Finding` shape shared with `task check`, under the `r
 
 **`[WARNING]`** — a dep that neither exists on disk nor is produced by a step; a declared dep that is a folder on disk and lies in no step's out (name the files or a glob); a glob no step produces that matches no file; an archived or postponed prerequisite; a task-level cycle; an `include` that could not be resolved or lies outside the project root and every `${VAR}` directory; a retired key, which is ignored: `tier:` in a section or step, `env_probe` or `code_roots` under `reproduction:`.
 
-**Unregistered results artifact** — an advisory `[WARNING]` that never blocks, one per file, when a task's `## Results` links a file on disk that looks generated (a data or exhibit extension, or a `.tex` inside a directory some step writes into) and that no active step declares as an out and no step reads as a dep. Silent for a tree with no `## Reproduction` section and no `reproduction:` config, for prose and source links, and for scratch paths.
+**Unregistered results artifact** — an advisory `[WARNING]` that never blocks, one per file, when a task's `## Results` links a file on disk that looks generated (a data or exhibit extension, or a `.tex` inside a directory some step writes into) and that no active step declares as an out and no step reads as a dep. Silent for a tree with no step declarations or `reproduction:` config, for prose and source links, and for scratch paths.
 
 An out that has never been built is runner state, reported as `missing` by `repro status`, not a check finding — a fresh clone of a correctly declared tree checks clean.
 

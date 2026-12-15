@@ -51,6 +51,8 @@ Each action sets the altitude the affected task lands at in the durable owner �
 
 ### Action Details
 
+**Before changing task ownership**, resolve affected declarations per the [step lifecycle](../../reproducibility/references/designing-the-graph.md#step-lifecycle).
+
 **Merge:** two forms, both manual (there is no `task merge` command) so the human controls how the combined nuance integrates.
 
 - *Pairwise.* Rewrite the surviving objective to cover both scopes — self-sufficient, not patched — widening its scope-defining detail to describe the combined owner. Take the more conservative of the two statuses. Repoint every sibling `depends_on` that referenced the removed task. Delete the absorbed directory.
@@ -60,7 +62,7 @@ Each action sets the altitude the affected task lands at in the durable owner �
 
 **Link:** follow [Task Dependencies](build-and-review.md#task-dependencies); use `superra task dep add` / `superra task dep remove` for logical declarations. Objective rewrite only when the dependency changes the task's scope.
 
-**Prune:** delete the task directory once its `## Reproduction` steps are resolved per `reproducibility/references/designing-the-graph.md` §Step lifecycle. Update siblings whose `depends_on` referenced it. Had dependents: reassess whether their objectives still make sense.
+**Prune:** delete the task directory. Update siblings whose `depends_on` referenced it. Had dependents: reassess whether their objectives still make sense.
 
 **Split:** create subtask directories under the too-large task. Move child-owned objective content into the subtasks; preserve parent-owned steps per the [hierarchy contract](../../task-tree/references/task-file-contract.md#effective-dependencies). Parent status becomes the rollup of its new children.
 
@@ -111,7 +113,7 @@ Choices come from Protect during INTEGRATE (edits land before the combined revie
 
 1. **Apply changes** with the task-tree CLI (`superra task create` / `rename` / `dep add` / `dep remove`) plus direct edits for objective rewrites, in dependency order: links and restructures first, then merges and splits, then prunes last — so `depends_on` references are repointed before their targets disappear. Status cascading follows each action's rule in §Action Details.
 2. **Verify** with `superra task check`, `superra task tree`, and `superra task dag`: no invalid effective dependencies or orphans; structure matches the approved proposal.
-3. **Sweep for stale content** per `task-tree/references/task-file-contract.md` §Stale Content Checklist — consolidation strands references in objectives and results. Remove stale delta prose once the objective carries the current contract.
+3. **Sweep for stale content** per `task-tree/references/task-file-contract.md` §Stale Content Checklist.
 4. **Commit recoverably** — all changed task files in one commit titled `plan: consolidate task tree — <summary>` standalone, or the `integrate(mature): …` series owned by Mature & Consolidate.
 
 ## Standalone vs Integration Use
