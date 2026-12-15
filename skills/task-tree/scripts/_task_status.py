@@ -17,3 +17,19 @@ def has_blocking_notes(review_notes: str) -> bool:
 
 def approval_blocked(status: str, review_notes: str) -> bool:
     return status == "approved" and has_blocking_notes(review_notes)
+
+
+def branch_status(children: set[str]) -> str:
+    """Parked children count only when the entire branch is parked."""
+    active = children - {"archived", "postponed"}
+    if not active:
+        return "postponed" if "postponed" in children else "archived"
+    if active == {"approved"}:
+        return "approved"
+    if "revise" in active:
+        return "revise"
+    if active <= {"implemented", "approved"}:
+        return "implemented"
+    if active & {"in-progress", "implemented", "approved"}:
+        return "in-progress"
+    return "not-started"

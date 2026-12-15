@@ -3397,6 +3397,9 @@ def test_parked_prerequisites_and_the_frontier(tmp_path, status, expected):
     (["approved", "postponed"], "approved"),
     (["postponed", "postponed"], "postponed"),
     (["archived", "postponed"], "postponed"),
+    (["archived", "implemented", "approved"], "implemented"),
+    (["postponed", "implemented", "revise"], "revise"),
+    (["postponed", "implemented", "not-started"], "in-progress"),
 ])
 def test_rollup_with_parked_children(tmp_path, children, expected):
     root = tmp_path / "superRA"
