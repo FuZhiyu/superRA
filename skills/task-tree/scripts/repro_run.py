@@ -563,12 +563,11 @@ def run_build(
              for item in boundary]
     if saved:
         print("\n".join(capped(saved, "saved input(s)", build.command("status", "--json"), indent="")))
-    missing = [item for item in boundary if item['digest'] is None and not item.get('here')]
-    if missing:
-        raise ReproStateError('missing saved inputs: '
-                              + capped_join([f"{b['logical']} (producer {b['producer']})" for b in missing],
-                                            build.command("status", "--json"))
-                              + '; build without --only to include their producers')
+    missing = ((item["logical"], item["producer"]) for item in boundary
+               if item["digest"] is None and not item.get("here"))
+    refusal = build_plan.saved_input_error(missing, build.command("status", "--json"))
+    if refusal:
+        raise ReproStateError(refusal)
     build.forced.update(
         name for name in names
         if (record := read_run_record(paths, name)).get("outcome") in ("running", "pending")

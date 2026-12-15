@@ -3,12 +3,23 @@
 from graphlib import CycleError, TopologicalSorter
 
 from _repro_evidence import BLOCKING, select_steps, step_nodes
+from _repro_render import capped_join, repro_command
+from _repro_scope import boundary_sources
 
 
 def selection(graph, targets, only):
     requested, unknown = select_steps(graph, targets)
     names = requested if only else select_steps(graph, targets, include_ancestors=True)[0]
     return names, requested, unknown
+
+
+def saved_input_error(missing, command):
+    """A missing saved input stops the entire selection before any step runs."""
+    rows = [f"{logical} (producer {owner})" for logical, owner in dict.fromkeys(missing)]
+    if rows:
+        return ("missing saved inputs: " + capped_join(rows, command)
+                + "; build without --only to include their producers")
+    return None
 
 
 def will_run(names, forced, local_status):
@@ -47,7 +58,19 @@ def estimates(graph, steps, target):
     def unavailable(name):
         return [(row["node"], row["why"], row.get("size")) for row in entries[name]["unavailable"]]
 
-    def estimate(scope, forced):
+    def estimate(scope, forced, only=False):
+        if only:
+            absent = {name: {node for node, why, _ in unavailable(name) if why == "missing"}
+                      for name in scope}
+            # A direct alias uses its writer's portable node. A glob or a read
+            # inside a directory uses the declaration, not each member's state.
+            missing = [(dep.logical, producer.name)
+                       for step, dep, producer, _ in boundary_sources(graph, scope)
+                       if graph.outputs.nodes.get(dep.resolved, (dep.logical,))[0] in absent[step.name]]
+            refusal = saved_input_error(missing, repro_command("status", [target], "--only", "--json"))
+            if refusal:
+                files = sorted({logical for logical, _ in missing})
+                return dict(run=0, blocked=len(scope), files=files[:3], file_count=len(files), refusal=refusal)
         parents = graph.parents(scope)
         planned = set(will_run(scope, forced, local))
         files = gate_rows(graph, planned, unavailable)
@@ -83,4 +106,4 @@ def estimates(graph, steps, target):
                     maybe=maybe, needs=needs, online=online, blocked=len(blocked),
                     files=sorted(files)[:3], file_count=len(files), bytes=sum(sizes) if sizes else None)
 
-    return {"": estimate(names, set()), "only": estimate(requested, set()), "force": estimate(names, targets)}
+    return {"": estimate(names, set()), "only": estimate(requested, set(), only=True), "force": estimate(names, targets)}
