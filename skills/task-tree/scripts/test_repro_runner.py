@@ -724,6 +724,21 @@ def test_failed_forced_check_cannot_reuse_cached_success(project, monkeypatch, f
     assert project.status(*CHAIN).ok
 
 
+def test_step_display_text_leaves_built_results_fresh(project):
+    from _repro import graph_to_dict
+
+    assert project.run("build", *CHAIN) == 0
+    before = project.run_times()
+    project.write("superRA/01-a/task.md", TASK_A.replace(
+        "name: build-a", "name: build-a\n    title: Assemble the sample\n    description: Join both sources."
+    ))
+    row = next(s for s in graph_to_dict(project.graph())["steps"] if s["name"] == "build-a")
+    assert (row["title"], row["description"]) == ("Assemble the sample", "Join both sources.")
+    assert project.status(*CHAIN).entry("build-a").status == "fresh"
+    assert project.run("build", *CHAIN) == 0
+    assert project.run_times() == before
+
+
 def test_a_params_change_reruns_only_that_step(project):
     project.run("build", *CHAIN)
     before = project.run_times()

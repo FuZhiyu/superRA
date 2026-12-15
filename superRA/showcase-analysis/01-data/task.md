@@ -89,6 +89,8 @@ No divergences from published magnitudes or expected structure; nothing to flag.
 ```yaml
 steps:
   - name: build-panel
+    title: "Build the monthly portfolio panel"
+    description: "Align 25 portfolio returns with the Fama–French factors and compute excess returns."
     runner: uv
     script: superRA/showcase-analysis/analysis/01_build_panel.py
     deps:

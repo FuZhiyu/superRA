@@ -2949,6 +2949,23 @@ class TestTaskHook:
         )
         (task_dir / "task.md").write_text(text, encoding="utf-8")
 
+    @pytest.mark.parametrize("field, error", [
+        ("title: Build the sample", None),
+        ("title: []", "must be a nonempty string"),
+        ("titel: A typo", "unknown step key"),
+    ])
+    def test_hook_validates_step_display_text(self, tmp_path, field, error):
+        task = tmp_path / "superRA" / "sample"
+        self._write_repro_task(task, f"steps:\n  - name: sample\n    {field}\n"
+                              "    description: Assemble monthly observations.\n"
+                              "    cmd: echo sample\n    outs: [out.csv]\n")
+        result = self._run_hook_result(
+            {"tool_name": "Edit", "tool_input": {"file_path": str(task / "task.md")}}, cwd=tmp_path
+        )
+        context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+        assert "Markdown edited" in context
+        assert error in context if error else "Validation warning" not in context
+
     def test_reproduction_reminder_unregistered_companion_script(self, tmp_path):
         """A script under the task root that no step registers reminds with no
         owning step."""

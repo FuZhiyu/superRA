@@ -110,11 +110,13 @@ Commit figures to `attachments/` beside the task's `task.md` and embed relative 
 
 The build unit is a **step**; its file edges order builds. `depends_on` adds no file inputs and pulls no unrelated scripts into a build.
 
-**The section body is exactly one fenced `yaml` block.** Prose outside the fence is a contract violation — a note about a step goes in `## Details` or in a YAML comment inside the block.
+**The section body is exactly one fenced `yaml` block.** Use `description` for the step’s purpose and `## Details` or YAML comments for longer notes.
 
 ```yaml
 steps:
   - name: build-panel
+    title: Build the monthly return panel
+    description: Match monthly stock returns to firm identifiers.
     cmd: julia --project=. Code/build_panel.jl
     deps:
       - Code/build_panel.jl
@@ -146,6 +148,7 @@ A shared dashboard link uses `#/<task-path>?step=<name>` with its worktree selec
 | Key | Value |
 |---|---|
 | `name` | Slug, unique across the active graph. Archived name/output conflicts are diagnostic only and cannot replace an active producer. |
+| `title`, `description` | Optional nonempty strings. Give the step a short display title and describe its purpose in one sentence. Both are excluded from the build signature. |
 | `cmd` | Shell string, run from the project root. Mutually exclusive with `runner`. |
 | `runner` + `script` | Expands a runner template from config; the script is added to `deps` automatically. |
 | `deps` | Files, globs, or directories the step reads. With `cmd`, list the script here. A glob (`data/raw/*.csv`, `out/**/*.parquet`) reads the files it matches: `*` stays inside one folder, a whole `**` segment spans any depth, and no wildcard matches a leading dot; quote a glob that starts with `*` or `[`, and write a literal `[` as `[[]`. A glob that matches no file reads as missing. A directory dep hashes every file in it, `.DS_Store` and build leftovers included. A glob or directory dep reads every out that matches or lies inside it, so each producing step gets an edge. |

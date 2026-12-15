@@ -88,6 +88,8 @@ The agent writes each task's steps in its `## Reproduction` section; read it to 
 ```yaml
 steps:
   - name: build-panel
+    title: "Build the monthly portfolio panel"
+    description: "Align 25 portfolio returns with the Fama–French factors and compute excess returns."
     runner: uv
     script: superRA/showcase-analysis/analysis/01_build_panel.py
     deps:
@@ -97,6 +99,7 @@ steps:
       - superRA/showcase-analysis/data/ff_panel.parquet
 ```
 
+- Keep `name` stable for links and builds. The optional `title` and `description` explain the step on the dashboard. Editing either leaves the build signature unchanged.
 - `runner: uv` names a command template in `superRA/config.yaml`, here `uv run --script {script}`; the script counts as an input automatically.
 - `deps` are the other inputs, `outs` the outputs. A `kind: check` step has no outputs and reruns when its inputs change.
 

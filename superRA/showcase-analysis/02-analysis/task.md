@@ -50,11 +50,11 @@ Estimated CAPM and FF3 for all 25 size × book-to-market portfolios on the basel
 
 **Scripts (committed):**
 - [../analysis/02_analysis.py](../analysis/02_analysis.py) — PEP 723 / `uv run --script` (pandas, numpy, scipy, statsmodels, matplotlib, pyarrow), headless `Agg`. Jupytext percent format.
-- [../analysis/check_grs.py](../analysis/check_grs.py) — the stdlib headline check run by `check-grs-headline`.
+- [../analysis/check_grs.py](../analysis/check_grs.py) — the stdlib script used to [verify the model comparison](#step-check-grs-headline).
 
 **Outputs:**
 - [grs_results.csv](../data/grs_results.csv) — the two-model GRS table (committed; tiny, useful for the writeup).
-- `data/regression_estimates.parquet` — full per-portfolio estimate table, 50 portfolio-model rows (committed, so a clean checkout reads the step `fresh`).
+- [regression_estimates.parquet](../data/regression_estimates.parquet) — full per-portfolio estimate table, 50 portfolio-model rows (committed, so a clean checkout reads the step `fresh`).
 - Figures in [attachments/](attachments/).
 
 ### Headline result
@@ -173,6 +173,8 @@ Every benchmark in the root `### Context` is met, no divergences to flag:
 ```yaml
 steps:
   - name: estimate-test-plot
+    title: "Compare CAPM and FF3 across 25 portfolios"
+    description: "Estimate both models, test the intercepts jointly and plot the pricing errors and factor exposures."
     runner: uv
     script: superRA/showcase-analysis/analysis/02_analysis.py
     deps:
@@ -185,12 +187,16 @@ steps:
       - superRA/showcase-analysis/02-analysis/attachments/fig3_cumulative_factors.png
       - superRA/showcase-analysis/02-analysis/attachments/fig4_ff3_hml_loadings.png
   - name: check-grs-headline
+    title: "Verify the model comparison"
+    description: "Check that both models are rejected at 1% and that FF3 improves the GRS statistic and halves mean absolute alpha."
     kind: check
     runner: uv
     script: superRA/showcase-analysis/analysis/check_grs.py
     deps:
       - superRA/showcase-analysis/data/grs_results.csv
   - name: alpha-explorer
+    title: "Create the interactive alpha explorer"
+    description: "Map the portfolio estimates onto a size and book-to-market grid for each model."
     runner: uv
     script: superRA/showcase-analysis/analysis/alpha_explorer.py
     deps:
@@ -198,6 +204,8 @@ steps:
     outs:
       - superRA/showcase-analysis/02-analysis/attachments/alpha-explorer.html
   - name: check-alpha-explorer
+    title: "Verify the interactive exhibit"
+    description: "Compare the values embedded in the explorer with the regression estimates."
     kind: check
     runner: uv
     script: superRA/showcase-analysis/analysis/check_alpha_explorer.py

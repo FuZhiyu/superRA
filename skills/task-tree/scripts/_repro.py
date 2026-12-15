@@ -37,7 +37,7 @@ CATEGORY = "reproduction"
 STEP_KINDS = ("build", "check")
 
 SECTION_KEYS = ("steps",)
-STEP_KEYS = ("name", "cmd", "runner", "script", "deps", "outs", "kind", "params")
+STEP_KEYS = ("name", "title", "description", "cmd", "runner", "script", "deps", "outs", "kind", "params")
 RETIRED_KEYS = ("tier",)
 RETIRED_KEY_WARNING = "{key!r} is retired and ignored; remove the key and name task targets instead"
 CONFIG_KEYS = ("vars", "runners", "env_deps", "normalize")
@@ -261,6 +261,8 @@ class Step:
     params: dict = field(default_factory=dict)
     dependency_origins: dict[str, list[dict]] = field(default_factory=dict)
     cleaners: dict[str, object] = field(default_factory=dict)  # `_repro_normalize.step_cleaners`
+    title: str = ""
+    description: str = ""
     stamp: str = ""  # a check step's stamp file, project-relative; set when the graph is built
 
     def to_dict(self) -> dict:
@@ -346,6 +348,10 @@ class Graph:
 
 def graph_to_dict(graph: Graph) -> dict:
     """Serialize a graph to the JSON shape the dashboard consumes."""
+    def record(step: Step) -> dict:
+        # Keep display copy out of the execution receipts that use Step.to_dict().
+        return {**step.to_dict(), "title": step.title, "description": step.description}
+
     dependencies = graph.dependencies.to_dict() if graph.dependencies else None
     return {
         "config": graph.config.to_dict(),
@@ -356,7 +362,7 @@ def graph_to_dict(graph: Graph) -> dict:
             }
             for path in sorted(graph.section_tasks)
         ],
-        "steps": [s.to_dict() for s in graph.steps],
+        "steps": [record(s) for s in graph.steps],
         "step_edges": [
             {"from": src, "to": dst, "via": via} for src, dst, via in graph.step_edges
         ],
@@ -367,7 +373,7 @@ def graph_to_dict(graph: Graph) -> dict:
             "archived_tasks": dependencies["archived_tasks"],
             "logical": graph.dependencies.logical,
         },
-        "archived_steps": [s.to_dict() for s in graph.archived_steps],
+        "archived_steps": [record(s) for s in graph.archived_steps],
         "external_inputs": [e.to_dict() for e in graph.external_inputs],
         "findings": [f.to_dict() for f in graph.findings],
     }
@@ -734,7 +740,11 @@ def _build_step(
 
     variables = config.variables
     unknown_vars: list[str] = []
-    step = Step(name=name, task_path=task_path, kind=kind)
+    for key in ("title", "description"):
+        if key in raw and (not isinstance(raw[key], str) or not raw[key].strip()):
+            raise _StepError(f"step {name!r} '{key}' must be a nonempty string")
+    step = Step(name=name, task_path=task_path, kind=kind,
+                title=raw.get("title", "").strip(), description=raw.get("description", "").strip())
 
     has_cmd = raw.get("cmd") is not None
     has_runner = raw.get("runner") is not None

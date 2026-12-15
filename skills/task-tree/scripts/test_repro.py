@@ -757,6 +757,12 @@ class TestFindings:
         assert _messages(graph, "error") == []
         assert [s.name for s in graph.steps] == ["load"]
 
+    @pytest.mark.parametrize("key,value", [("title", "[]"), ("description", "'  '")])
+    def test_step_display_text_requires_a_string(self, tmp_path, key, value):
+        plan = _plan(tmp_path)
+        _write_repro_task(plan / "01-a", "A", f"steps:\n  - name: load\n    cmd: true\n    {key}: {value}\n")
+        assert _has(_graph(plan), "error", f"'{key}' must be a nonempty string")
+
     def test_unknown_step_key(self, tmp_path):
         plan = _plan(tmp_path)
         _write_repro_task(
