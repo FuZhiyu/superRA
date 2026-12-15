@@ -14,7 +14,7 @@ from urllib.parse import quote, unquote
 import pytest
 
 pytest.importorskip('playwright.sync_api')
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import plan_dashboard as dashboard
@@ -438,7 +438,7 @@ def test_build_menu_and_explain_card(browser, workspace):
     assert [menu.locator('[role=menuitem] .rp-build-label').nth(i).inner_text() for i in range(3)] == [
         'Build with producers', 'Build only this task', 'Force rebuild this task']
     assert 'superra repro build analysis-1 --only' in menu.inner_text()
-    assert '4 steps would run' in menu.locator('[data-mode=""]').inner_text()
+    expect(menu.locator('[data-mode=""]')).to_contain_text('4 steps would run')
     page.keyboard.press('Escape')
     assert page.locator('#rp-build-menu').count() == 0
     page.locator('#repro-node-step-1-0').hover()

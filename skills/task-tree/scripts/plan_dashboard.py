@@ -56,19 +56,12 @@ import dashboard_remote
 import build_plan
 import dashboard_jobs
 from dashboard_jobs import REPRO_LOG_TAIL_BYTES, _log_tail
-import _repro_state
+import _online_only
 from _repro import CONFIG_FILENAME, REPRO_SECTION, build_graph, covers, graph_to_dict
 from _repro_layout import LOCAL_DIRNAME, REPRO_DIRNAME, root_leftovers, state_dir as _repro_state_dir
-from _repro_state import (
-    SF_DATALESS,
-    STATUSES,
-    ReproStateError,
-    compute_status,
-    is_online_only,
-    runner_paths,
-    select_steps,
-)
-from _repro_acceptance import lock_holder
+from _repro_evidence import STATUSES, select_steps
+from _repro_state import compute_status
+from _repro_store import ReproStateError, lock_holder, runner_paths
 from _task_io import (
     TASK_ROOT_DIRNAME,
     Task,
@@ -1825,10 +1818,10 @@ def _file_peek(resolved: Path, path: str) -> dict:
         info = resolved.stat()
     except OSError:
         return {"exists": False}
-    if is_online_only(resolved, info):
+    if _online_only.is_online_only(resolved, info):
         return {"exists": True, "online_only": True, "kind": "directory" if resolved.is_dir() else "file",
                 # A legacy Dropbox placeholder reports size 0, so only SF_DATALESS knows its size.
-                "size": info.st_size if _repro_state.file_flags(info) & SF_DATALESS and not resolved.is_dir() else None,
+                "size": info.st_size if _online_only.file_flags(info) & _online_only.SF_DATALESS and not resolved.is_dir() else None,
                 "mtime_ns": info.st_mtime_ns}
     if resolved.is_dir():
         with os.scandir(resolved) as entries:
@@ -1870,7 +1863,7 @@ def _preview_data_file(path: Path, extension: str, hover_cancelled=None):
         info = path.stat()
     except OSError:
         raise HTTPException(status_code=404, detail="File unavailable.") from None
-    if is_online_only(path, info):
+    if _online_only.is_online_only(path, info):
         raise HTTPException(status_code=409, detail="This file is online-only.")
     if extension not in _data_preview.EXTENSIONS or not path.is_file():
         raise HTTPException(status_code=415, detail="This file format has no table preview.")

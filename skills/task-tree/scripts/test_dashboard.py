@@ -454,7 +454,7 @@ class TestServerRoutes:
         never opened or listed: the route returns `online_only` and the size the
         stat knows."""
         import builtins
-        import _repro_state
+        import _online_only
         root = plan_root.parent
         (root / "cloud").mkdir()
         (root / "cloud" / "vendor.csv").write_text("v\n" * 1000)
@@ -462,9 +462,9 @@ class TestServerRoutes:
         (root / "cloud" / "placeholder.csv").write_bytes(b"")
         dataless = {(i.st_dev, i.st_ino) for i in (os.stat(root / "cloud" / name) for name in ("vendor.csv", "folder"))}
         placeholder = os.path.realpath(root / "cloud" / "placeholder.csv")
-        monkeypatch.setattr(_repro_state, "file_flags",
-                            lambda info: _repro_state.SF_DATALESS if (info.st_dev, info.st_ino) in dataless else 0)
-        monkeypatch.setattr(_repro_state, "has_placeholder_xattr", lambda path: os.path.realpath(path) == placeholder)
+        monkeypatch.setattr(_online_only, "file_flags",
+                            lambda info: _online_only.SF_DATALESS if (info.st_dev, info.st_ino) in dataless else 0)
+        monkeypatch.setattr(_online_only, "has_placeholder_xattr", lambda path: os.path.realpath(path) == placeholder)
         real_open, real_scandir = builtins.open, os.scandir
 
         def refuse(path):
@@ -6771,8 +6771,7 @@ class TestReproBuildRoutes:
     def test_a_build_outside_the_dashboard_refuses_the_page(self, plan):
         """A CLI build holds the lock: the page cannot start or stop one, and a
         step a crashed build left in flight still reads interrupted."""
-        from _repro_acceptance import mutation_lock
-        from _repro_state import ensure_state_dir, runner_paths, write_run_record
+        from _repro_store import ensure_state_dir, mutation_lock, runner_paths, write_run_record
         paths = runner_paths(plan.parent)
         ensure_state_dir(paths)
         write_run_record(paths, "fetch-crsp", {"outcome": "running", "started_at": 1.0, "pid": 999999})
@@ -6787,7 +6786,7 @@ class TestReproBuildRoutes:
     def test_stop_refuses_a_job_whose_pid_is_not_the_build(self, plan):
         """A job left without an exit code, whose pid now names another process,
         is not stopped."""
-        from _repro_state import ensure_state_dir, runner_paths
+        from _repro_store import ensure_state_dir, runner_paths
         paths = runner_paths(plan.parent)
         ensure_state_dir(paths)
         plan_dashboard.dashboard_jobs._write_job(paths, {"pid": os.getpid(), "target": "01-ingest", "started_at": 1.0})
