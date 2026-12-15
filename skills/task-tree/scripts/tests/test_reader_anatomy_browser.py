@@ -20,6 +20,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import repro_run  # noqa: E402
+from test_dag_workspace_browser import _tiny_pdf  # noqa: E402
 from test_readable_staleness_browser import (  # noqa: E402,F401
     TASKS, at_file, at_step, browser, build_fixture, dashboard, serve)
 
@@ -42,10 +43,11 @@ def site(tmp_path_factory):
     base = tmp_path_factory.mktemp('reader-anatomy')
     root = build_fixture(base)
     write_png(base / 'Data/plot.png')
+    (base / 'Data/guide.pdf').write_bytes(_tiny_pdf())
     (root / '06-figure').mkdir()
     (root / '06-figure/task.md').write_text('---\ntitle: Draw the figure\nstatus: in-progress\n---\n\n## Objective\n\nDraw the figure.\n\n'
                                             '## Reproduction\n\n```yaml\nsteps:\n  - name: plot\n    cmd: cp Data/plot.png out/plot.png\n'
-                                            '    deps: [Data/plot.png]\n    outs: [out/plot.png]\n```\n')
+                                            '    deps: [Data/plot.png, Data/guide.pdf]\n    outs: [out/plot.png]\n```\n')
     try:
         repro_run.main(['--plan-root', str(root), 'build', '--only', '06-figure#plot'])
     except SystemExit as exc:
@@ -249,6 +251,23 @@ def test_preview_loads_on_click_into_a_fixed_slot(browser, site, viewport):
     assert 'Online-only here (2.3 MiB)' in slot.inner_text() and slot.get_by_role('button').count() == 0
     page.close()
     assert not [u for u in requests if any(p in u for p in PREVIEW_REQUESTS)]
+
+
+def test_closing_a_hover_does_not_cancel_the_reader_pdf(browser, site):
+    page = open_page(browser, site['url'], '06-figure')
+    page.wait_for_selector('#active-node .repro-steps')
+    page.evaluate("inspectFile('Data/guide.pdf', true)")
+    at_file(page, 'Data/guide.pdf')
+    # Dismiss the tooltip while the reader is still importing PDF.js.
+    def dismiss_hover(route):
+        page.keyboard.press('Escape')
+        route.continue_()
+
+    page.route('**/static/pdf.min.mjs', dismiss_hover)
+    slot = page.locator('#repro-detail .repro-file-preview')
+    slot.get_by_role('button').click()
+    slot.locator('img[src^="data:image/png"]').wait_for(timeout=5000)
+    page.close()
 
 
 def test_live_refresh_keeps_a_preview_until_the_file_changes(browser, site):

@@ -3889,7 +3889,7 @@ console.log(JSON.stringify([
         for modifier/middle clicks — so no surface offers a browser-only open the
         task file itself does not."""
         fn = re.search(
-            r"function buildArtifactPreviewHead\(taskPath, entry\)\s*\{.*?\n\}",
+            r"function buildArtifactActions\(taskPath, entry\)\s*\{.*?\n\}",
             BASE_HTML,
             re.S,
         )
