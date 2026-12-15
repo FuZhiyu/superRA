@@ -21,7 +21,7 @@ The agent lists the affected steps with their last run times, rebuilds what is c
 
 ## A result is current when its files match its last run
 
-A **step** is one command that reads files (its inputs) and writes files (its outputs). Its state:
+A **step** runs one command. A build can write output files. A check tests its inputs and reports whether it passed, with no declared outputs. Both show their current state on the dashboard.
 
 | State | Meaning |
 |---|---|
