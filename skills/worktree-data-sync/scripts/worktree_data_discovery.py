@@ -5,7 +5,11 @@ from __future__ import annotations
 
 import fnmatch
 import subprocess
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "task-tree" / "scripts"))
+from _online_only import is_online_only, path_online_only
 
 # Well-known non-data names. A discovered gitignored entry whose basename
 # matches one of these (exact name or glob) is excluded from managed
@@ -232,6 +236,20 @@ def _contains(ancestor: Path, target: Path) -> bool:
         return False
 
 
+def online_parent(path: Path, checked: set[Path]) -> Path | None:
+    """Check explicit paths from the outside in, sharing local ancestors across a pass."""
+    pending = []
+    for parent in path.parents:
+        if parent in checked:
+            break
+        pending.append(parent)
+    for parent in reversed(pending):
+        if path_online_only(parent):
+            return parent
+        checked.add(parent)
+    return None
+
+
 def discover_managed_entries(source_worktree: Path, dest_worktree: Path | None = None) -> list[dict]:
     """Discover managed non-git entries from source worktree state.
 
@@ -245,6 +263,18 @@ def discover_managed_entries(source_worktree: Path, dest_worktree: Path | None =
     by_path: dict[str, dict] = {}
     priority: dict[str, int] = {}
     dest_resolved = dest_worktree.resolve() if dest_worktree is not None else None
+
+    checked = set()
+
+    def blocked(rel_path: str) -> bool:
+        source = source_worktree / rel_path
+        if online_parent(source, checked) is None:
+            return False
+        by_path[rel_path] = {
+            "path": rel_path, "source": str(source), "entry_kind": "blocked",
+            "symlink_only": _is_symlink_only(rel_path, shared_roots),
+        }
+        return True
 
     def add_entry(path: str, source: Path, origin_priority: int) -> None:
         if not path:
@@ -273,6 +303,10 @@ def discover_managed_entries(source_worktree: Path, dest_worktree: Path | None =
     tracked_symlinks = set(_tracked_symlink_paths(source_worktree))
 
     for rel_path, is_dir_hint in ignored_candidates:
+        if any(_is_under(root, str(rel_path)) for root in ignored_dir_roots):
+            continue
+        if blocked(str(rel_path)):
+            continue
         promoted_path, promoted_dir_hint = promote_ignored_path_to_symlink_dir_root(source_worktree, rel_path)
         rel_str = str(promoted_path)
         is_dir_hint = is_dir_hint or promoted_dir_hint
@@ -301,6 +335,8 @@ def discover_managed_entries(source_worktree: Path, dest_worktree: Path | None =
             ignored_dir_roots.append(rel_str)
 
     for rel_path in tracked_symlinks:
+        if blocked(rel_path):
+            continue
         src_item = source_worktree / rel_path
         if not src_item.is_symlink():
             continue
@@ -326,6 +362,8 @@ def discover_managed_entries(source_worktree: Path, dest_worktree: Path | None =
             add_entry(item.name, resolved, origin_priority=10)
 
     for root in sorted(shared_roots):
+        if blocked(root):
+            continue
         src_item = source_worktree / root
         if not (src_item.exists() or src_item.is_symlink()):
             continue

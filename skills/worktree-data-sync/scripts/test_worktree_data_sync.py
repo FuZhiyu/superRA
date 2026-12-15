@@ -483,8 +483,8 @@ class TestSeedFastPath:
 
         monkeypatch.setattr(
             sync_worktree_data,
-            "is_dataless",
-            lambda path: Path(path).name == "placeholder.bin",
+            "is_online_only",
+            lambda path, info: Path(path).name == "placeholder.bin",
         )
 
         entries = worktree_data_discovery.discover_managed_entries(main)
@@ -518,8 +518,8 @@ class TestSeedFastPath:
 
         monkeypatch.setattr(
             sync_worktree_data,
-            "is_dataless",
-            lambda path: Path(path).name.startswith("dl_"),
+            "is_online_only",
+            lambda path, info: Path(path).name.startswith("dl_"),
         )
 
         entries = worktree_data_discovery.discover_managed_entries(main)
@@ -549,8 +549,8 @@ class TestSeedFastPath:
 
         monkeypatch.setattr(
             sync_worktree_data,
-            "is_dataless",
-            lambda path: Path(path).name.startswith("dl_"),
+            "is_online_only",
+            lambda path, info: Path(path).name.startswith("dl_"),
         )
 
         entries = worktree_data_discovery.discover_managed_entries(main)
@@ -921,3 +921,191 @@ class TestNestedWorktreeSelfReference:
         paths = {e["path"] for e in entries}
 
         assert "nested-worktrees" in paths
+
+
+@pytest.fixture
+def cloud(tmp_path, monkeypatch):
+    """Fail at any attempted hash, copy or enumeration of placeholder contents."""
+    import builtins
+    import _online_only
+
+    source = tmp_path / "main" / "output"
+    target = tmp_path / "branch" / "output"
+    source.mkdir(parents=True)
+    target.parent.mkdir()
+    (source / "legacy").touch()
+    (source / "empty").touch()
+    (source / "file").write_bytes(b"remote")
+    (source / "folder").mkdir()
+    (source / "folder" / "unseen").touch()
+    entries = [{"source": str(source), "path": "output", "entry_kind": "directory"}]
+    dataless = {source / "file", source / "folder"}
+    legacy = {source / "legacy"}
+    flags = {path.stat().st_ino for path in dataless}
+    monkeypatch.setattr(_online_only, "file_flags",
+                        lambda info: _online_only.SF_DATALESS if info.st_ino in flags else 0)
+    monkeypatch.setattr(_online_only, "has_placeholder_xattr", lambda path: path in legacy)
+
+    def check(path):
+        if isinstance(path, int):
+            return
+        path = Path(path)
+        assert all(path != p and p not in path.parents for p in dataless | legacy), path
+
+    for owner, attr in ((builtins, "open"), (Path, "open"), (os, "scandir"),
+                        (os, "listdir"), (sync_worktree_data.shutil, "copy2")):
+        original = getattr(owner, attr)
+
+        def guarded(path, *args, original=original, **kwargs):
+            check(path)
+            return original(path, *args, **kwargs)
+
+        monkeypatch.setattr(owner, attr, guarded)
+
+    real_run = subprocess.run
+
+    def spy(cmd, *args, **kwargs):
+        if cmd[0] == "cp":
+            for arg in cmd[1:-1]:
+                if not arg.startswith("-"):
+                    check(arg)
+                    if "-R" in cmd:
+                        assert not any(Path(arg) in p.parents for p in dataless | legacy)
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    return source, target, entries, flags, legacy
+
+
+@pytest.mark.parametrize("existing", [True, False])
+def test_cloud_seed_links_files_and_folders_without_reading(cloud, existing):
+    source, target, entries, _, _ = cloud
+    if existing:
+        target.mkdir()
+        (target / "legacy").write_text("keep")
+    dry = sync_worktree_data.run_seed(entries, target.parent, dry_run=True)
+    assert not (target / "empty").exists()
+    seeded = sync_worktree_data.run_seed(entries, target.parent)
+    assert seeded == dry
+    assert seeded.errors == 0 and seeded.copied == 1
+    assert (target / "empty").read_bytes() == b"" and not (target / "empty").is_symlink()
+    if existing:
+        assert (target / "legacy").read_text() == "keep"
+    else:
+        assert (target / "legacy").readlink() == source / "legacy"
+    assert (target / "file").readlink() == source / "file"
+    assert (target / "folder").readlink() == source / "folder"
+
+
+def test_online_root_and_individual_placeholder_seed_without_scanning(cloud):
+    source, target, entries, flags, _ = cloud
+    flags.add(source.stat().st_ino)
+    seeded = sync_worktree_data.run_seed(entries, target.parent, seed_sync_mode="force-cow")
+    assert seeded.symlinked == 1 and target.readlink() == source
+    flags.remove(source.stat().st_ino)
+    entry = {"source": str(source / "legacy"), "path": "single", "entry_kind": "file"}
+    seeded = sync_worktree_data.run_seed([entry], target.parent)
+    assert seeded.symlinked == 1 and (target.parent / "single").readlink() == source / "legacy"
+
+
+def test_hash_diff_and_json_apply_block_both_sides_and_keep_real_empty_files(cloud, tmp_path, capsys):
+    source, target, entries, _, legacy = cloud
+    target.mkdir()
+    for name in ("empty", "legacy", "destination"):
+        (target / name).touch()
+    (target / "file").write_bytes(b"local!")
+    (source / "destination").touch()
+    legacy.add(target / "destination")
+    changes = sync_worktree_data.collect_changes(entries, target.parent, include_unmodified=True, use_hash=True)
+    assert {row.relative_path: row.status for row in changes} == {
+        "file": "blocked", "folder": "blocked", "legacy": "blocked", "destination": "blocked", "empty": "unchanged",
+    }
+    sync_worktree_data.print_diff_report(source.parent, target.parent, changes)
+    assert "Blocked 4" in capsys.readouterr().err
+    report = tmp_path / "diff.json"
+    report.write_text(json.dumps({"changes": [asdict(row) for row in changes]}))
+    assert sync_worktree_data.process_from_json(report, "overwrite", "_copy", entries=entries) == (1, 4)
+    assert (target / "file").read_bytes() == b"local!"
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_explicit_apply_prunes_online_directories_and_rechecks_old_selections(cloud, dry_run):
+    source, target, entries, _, legacy = cloud
+    target.mkdir()
+    (target / "legacy").write_text("keep")
+    args = (entries, target.parent, ["output"], "overwrite", "_copy")
+    assert sync_worktree_data.process_files(*args, dry_run=dry_run) == (1, 3)
+    assert (target / "empty").exists() != dry_run
+    assert (target / "legacy").read_text() == "keep"
+    assert sync_worktree_data.process_files(entries, target.parent, ["output/folder/unseen"],
+                                           "overwrite", "", dry_run=dry_run) == (0, 1)
+    legacy.add(source / "empty")
+    stale = [{"status": "new", "source_path": str(source / "empty"), "target_path": str(target / "copy")}]
+    assert sync_worktree_data.process_changes(stale, "rename", "_new", dry_run=dry_run) == (0, 1)
+    assert not (target / "copy_new").exists()
+
+
+@pytest.mark.parametrize("side", ["source", "destination"])
+def test_nested_root_under_online_parent_is_never_inspected(tmp_path, monkeypatch, side):
+    import _online_only
+
+    source, target = tmp_path / "main", tmp_path / "branch"
+    for folder in (source, target):
+        (folder / "data" / "subdir").mkdir(parents=True)
+    (source / ".gitignore").write_text("data/subdir/  # data-sync:symlink\n")
+    online = (source if side == "source" else target) / "data"
+    inode = online.stat().st_ino
+    monkeypatch.setattr(_online_only, "file_flags",
+                        lambda info: _online_only.SF_DATALESS if info.st_ino == inode else 0)
+    stat = os.stat
+
+    def guard(path, *args, **kwargs):
+        if not isinstance(path, int):
+            assert online not in Path(path).parents
+        return stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", guard)
+    entries = worktree_data_discovery.discover_managed_entries(source, target)
+    assert len(entries) == 1 and entries[0]["symlink_only"]
+    assert sync_worktree_data.run_seed(entries, target).errors == 1
+    assert not sync_worktree_data.collect_changes(entries, target)
+    entries[0]["symlink_only"] = False
+    [row] = sync_worktree_data.collect_changes(entries, target)
+    assert row.status == "blocked" and str(online) in row.reason
+    assert sync_worktree_data.process_files(entries, target, ["data/subdir"], "overwrite", "") == (0, 1)
+
+
+def test_local_directory_cannot_replace_a_destination_file(tmp_path):
+    source, target = tmp_path / "main", tmp_path / "branch"
+    source.mkdir()
+    target.mkdir()
+    (source / "file").touch()
+    (target / "dir").write_text("keep")
+    entries = [{"path": "dir", "source": str(source)}]
+    [row] = sync_worktree_data.collect_changes(entries, target)
+    assert row.status == "blocked" and "conflict" in row.reason
+    assert sync_worktree_data.process_files(entries, target, ["dir"], "overwrite", "") == (0, 1)
+    assert (target / "dir").read_text() == "keep"
+
+
+def test_cli_diff_json_explains_blocked_paths_and_dry_apply_fails_visibly(cloud, monkeypatch, capsys):
+    source, target, entries, _, _ = cloud
+    monkeypatch.setattr(sync_worktree_data, "resolve_endpoints", lambda *_: (source.parent, target.parent))
+    monkeypatch.setattr(sync_worktree_data, "discover_managed_entries", lambda *_a, **_kw: entries)
+    argv = ["sync_worktree_data.py", "--to", str(target.parent), "--quiet", "--mode"]
+    monkeypatch.setattr(sys, "argv", argv + ["diff", "--json", "--use-hash"])
+    sync_worktree_data.main()
+    report = json.loads(capsys.readouterr().out)
+    assert report["summary"] == {"new": 1, "blocked": 3, "modified": 0, "unchanged": 0}
+    for change in report["changes"]:
+        if change["status"] == "blocked":
+            assert change["reason"] == "online-only source"
+        else:
+            assert change["relative_path"] == "empty" and "reason" not in change
+    monkeypatch.setattr(sys, "argv", argv + ["apply", "--action", "overwrite", "--dry-run"])
+    with pytest.raises(SystemExit) as exit_code:
+        sync_worktree_data.main()
+    assert exit_code.value.code == 1
+    output = capsys.readouterr()
+    assert "1 success, 3 failed" in output.out and "Blocked 3" in output.err
+    assert not target.exists()

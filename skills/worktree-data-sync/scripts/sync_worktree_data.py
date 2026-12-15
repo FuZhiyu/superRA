@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
@@ -15,14 +16,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from worktree_data_discovery import discover_managed_entries, resolve_endpoints
+from worktree_data_discovery import (
+    discover_managed_entries, is_online_only, online_parent, path_online_only, resolve_endpoints,
+)
 
 Action = Literal["overwrite", "rename"]
-Status = Literal["new", "modified", "unchanged"]
+Status = Literal["new", "modified", "unchanged", "blocked"]
 SeedSyncMode = Literal["auto", "force-symlink", "force-cow"]
-
-# SF_DATALESS flag indicating cloud-only file (Dropbox, iCloud, etc.)
-SF_DATALESS = 0x40000000
 
 
 @dataclass
@@ -35,10 +35,17 @@ class FileChange:
     target_path: str
     relative_path: str
     directory: str
-    size_source: int
+    size_source: int | None
     size_destination: int | None
-    mtime_source: float
+    mtime_source: float | None
     mtime_destination: float | None
+    reason: str | None = None
+
+    def to_dict(self) -> dict:
+        row = asdict(self)
+        if self.reason is None:
+            del row["reason"]
+        return row
 
 
 @dataclass
@@ -55,13 +62,23 @@ class SeedSummary:
         self.errors += 1
 
 
-def is_dataless(path: Path) -> bool:
-    """Check whether file is a cloud placeholder file."""
+def _metadata(path: Path) -> os.stat_result | None:
     try:
-        flags = os.stat(path).st_flags
-        return bool(flags & SF_DATALESS)
-    except (OSError, AttributeError):
-        return False
+        return path.lstat()
+    except FileNotFoundError:
+        return None
+
+
+def _kind(path: Path, info: os.stat_result | None) -> str:
+    if info is None:
+        return "missing"
+    if stat.S_ISLNK(info.st_mode):
+        return "symlink"
+    if is_online_only(path, info):
+        return "online"
+    if stat.S_ISDIR(info.st_mode):
+        return "directory"
+    return "file" if stat.S_ISREG(info.st_mode) else "other"
 
 
 def file_hash(path: Path, chunk_size: int = 65536) -> str:
@@ -74,20 +91,9 @@ def file_hash(path: Path, chunk_size: int = 65536) -> str:
 
 
 def compare_files(source_file: Path, destination_file: Path, use_hash: bool = False) -> bool:
-    """Return True when source and destination files are equivalent."""
-    if source_file.is_symlink() or destination_file.is_symlink():
-        return False
-
-    source_stat = source_file.stat()
-    destination_stat = destination_file.stat()
-
-    if source_stat.st_size != destination_stat.st_size:
-        return False
-
-    if not use_hash:
-        return abs(source_stat.st_mtime - destination_stat.st_mtime) <= 1
-
-    return file_hash(source_file) == file_hash(destination_file)
+    """Only two local files can be verified as equivalent."""
+    row = diff_file(source_file, destination_file, "", "", include_unmodified=True, use_hash=use_hash)
+    return bool(row and row.status == "unchanged")
 
 
 def cow_copy_file(source_file: Path, destination_file: Path, dry_run: bool = False) -> bool:
@@ -118,114 +124,62 @@ def _progress(message: str) -> None:
 
 @dataclass
 class RootPreflight:
-    """Stat-only snapshot of a copy-managed source root."""
+    """Keep the metadata decisions so mixed roots need no second scan."""
 
-    file_count: int
-    total_size: int
-    dataless_files: set[Path]
-    contaminated_dirs: set[Path]
-    subtree_file_count: dict[Path, int]
-    subtree_symlink_count: dict[Path, int]
-
-
-def _bump_ancestor_counts(counts: dict[Path, int], leaf_dir: Path, root: Path) -> None:
-    """Increment the count for leaf_dir and every ancestor up to (and including) root."""
-    current = leaf_dir
-    while True:
-        counts[current] = counts.get(current, 0) + 1
-        if current == root:
-            break
-        current = current.parent
+    file_count: int = 0
+    total_size: int = 0
+    online_files: int = 0
+    children: dict[Path, dict[str, str]] = field(default_factory=dict)
+    contaminated_dirs: set[Path] = field(default_factory=set)
+    subtree_file_count: dict[Path, int] = field(default_factory=dict)
+    subtree_symlink_count: dict[Path, int] = field(default_factory=dict)
 
 
 def preflight_root(source_dir: Path) -> RootPreflight:
-    """Walk source_dir once (stat only) to collect counts and the dataless/contaminated sets."""
-    file_count = 0
-    total_size = 0
-    dataless: set[Path] = set()
-    contaminated: set[Path] = set()
-    subtree_file_count: dict[Path, int] = {}
-    subtree_symlink_count: dict[Path, int] = {}
+    """Inspect local directories once, then roll counts and clone exclusions up the tree."""
+    plan = RootPreflight()
+    pending = [source_dir]
+    while pending:
+        folder = pending.pop()
+        children = plan.children[folder] = {}
+        plan.subtree_file_count[folder] = plan.subtree_symlink_count[folder] = 0
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.name == ".git":
+                    plan.contaminated_dirs.add(folder)
+                    continue
+                path = folder / entry.name
+                info = entry.stat(follow_symlinks=False)
+                kind = children[entry.name] = _kind(path, info)
+                if kind == "directory":
+                    pending.append(path)
+                elif kind == "symlink":
+                    plan.subtree_symlink_count[folder] += 1
+                elif kind in ("online", "other"):
+                    plan.contaminated_dirs.add(folder)
+                if stat.S_ISREG(info.st_mode):
+                    plan.subtree_file_count[folder] += 1
+                    plan.total_size += info.st_size
+                    plan.online_files += kind == "online"
 
-    for root, dirs, files in os.walk(source_dir, followlinks=False):
-        root_path = Path(root)
-
-        for dir_name in dirs:
-            if dir_name == ".git":
-                continue
-            if (root_path / dir_name).is_symlink():
-                _bump_ancestor_counts(subtree_symlink_count, root_path, source_dir)
-        dirs[:] = [d for d in dirs if d != ".git" and not (root_path / d).is_symlink()]
-
-        for filename in files:
-            if filename == ".git":
-                continue
-            file_path = root_path / filename
-            if file_path.is_symlink():
-                _bump_ancestor_counts(subtree_symlink_count, root_path, source_dir)
-                continue
-            try:
-                stat_result = os.stat(file_path)
-            except OSError:
-                continue
-            file_count += 1
-            total_size += stat_result.st_size
-            _bump_ancestor_counts(subtree_file_count, root_path, source_dir)
-            if is_dataless(file_path):
-                dataless.add(file_path)
-                marker = root_path
-                while True:
-                    contaminated.add(marker)
-                    if marker == source_dir:
-                        break
-                    marker = marker.parent
-
-    return RootPreflight(
-        file_count=file_count,
-        total_size=total_size,
-        dataless_files=dataless,
-        contaminated_dirs=contaminated,
-        subtree_file_count=subtree_file_count,
-        subtree_symlink_count=subtree_symlink_count,
-    )
+    for folder in reversed(plan.children):
+        if folder != source_dir:
+            plan.subtree_file_count[folder.parent] += plan.subtree_file_count[folder]
+            plan.subtree_symlink_count[folder.parent] += plan.subtree_symlink_count[folder]
+            if folder in plan.contaminated_dirs:
+                plan.contaminated_dirs.add(folder.parent)
+    plan.file_count = plan.subtree_file_count[source_dir]
+    return plan
 
 
-def _recreate_symlink(
-    source_item: Path,
-    destination_item: Path,
-    summary: SeedSummary,
-    dry_run: bool = False,
-) -> None:
-    """Recreate a symlink at the destination with its target copied verbatim."""
-    if destination_item.exists() or destination_item.is_symlink():
-        summary.skipped_existing += 1
-        return
+def _link(source: Path, destination: Path, summary: SeedSummary, dry_run: bool, *, verbatim=False):
+    """Preserve an existing link verbatim or link to a resolved managed source."""
     if not dry_run:
         try:
-            destination_item.parent.mkdir(parents=True, exist_ok=True)
-            destination_item.symlink_to(os.readlink(source_item))
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.symlink_to(os.readlink(source) if verbatim else source.resolve())
         except OSError as error:
-            summary.record_failure(source_item, f"symlink failed: {error}")
-            return
-    summary.symlinked += 1
-
-
-def _symlink_dataless(
-    source_item: Path,
-    destination_item: Path,
-    summary: SeedSummary,
-    dry_run: bool = False,
-) -> None:
-    """Materialize a cloud-placeholder file as a symlink to its resolved source (no content read)."""
-    if destination_item.exists() or destination_item.is_symlink():
-        summary.skipped_existing += 1
-        return
-    if not dry_run:
-        try:
-            destination_item.parent.mkdir(parents=True, exist_ok=True)
-            destination_item.symlink_to(source_item.resolve())
-        except OSError as error:
-            summary.record_failure(source_item, f"symlink failed: {error}")
+            summary.record_failure(source, f"symlink failed: {error}")
             return
     summary.symlinked += 1
 
@@ -295,193 +249,43 @@ def _clone_tree(
     summary.symlinked += symlinked
 
 
-def _seed_contaminated(
-    source_dir: Path,
-    destination_dir: Path,
-    preflight: RootPreflight,
-    summary: SeedSummary,
-    dry_run: bool = False,
-) -> None:
-    """Materialize a directory that holds dataless files: recurse contaminated, clone clean."""
-    if not dry_run:
-        destination_dir.mkdir(parents=True, exist_ok=True)
-
-    pending: list[Path] = []
-    for item in sorted(source_dir.iterdir()):
-        if item.name == ".git":
-            continue
-        destination_item = destination_dir / item.name
-
-        if item.is_symlink():
-            _recreate_symlink(item, destination_item, summary, dry_run=dry_run)
-            continue
-
-        if item.is_dir():
-            if item in preflight.contaminated_dirs:
-                _seed_contaminated(item, destination_item, preflight, summary, dry_run=dry_run)
-            else:
-                _clone_tree(item, destination_item, preflight, summary, dry_run=dry_run)
-            continue
-
-        if not item.is_file():
-            continue
-
-        if item in preflight.dataless_files:
-            _symlink_dataless(item, destination_item, summary, dry_run=dry_run)
-            continue
-
-        pending.append(item)
-
-    _batch_copy(pending, destination_dir, summary, dry_run=dry_run)
-
-
-def _seed_per_file(
-    source_dir: Path,
-    destination_dir: Path,
-    dataless_files: set[Path],
-    summary: SeedSummary,
-    dry_run: bool = False,
-) -> None:
-    """Seed a whole subtree per file: symlink dataless placeholders, batch-copy the rest."""
-    for root, dirs, files in os.walk(source_dir, followlinks=False):
-        root_path = Path(root)
-        destination_root = destination_dir / root_path.relative_to(source_dir)
-        if not dry_run:
-            destination_root.mkdir(parents=True, exist_ok=True)
-
-        for dir_name in dirs:
-            if dir_name != ".git" and (root_path / dir_name).is_symlink():
-                _recreate_symlink(root_path / dir_name, destination_root / dir_name, summary, dry_run=dry_run)
-        dirs[:] = [d for d in dirs if d != ".git" and not (root_path / d).is_symlink()]
-
-        pending: list[Path] = []
-        for filename in files:
-            if filename == ".git":
-                continue
-            source_file = root_path / filename
-            destination_file = destination_root / filename
-
-            if source_file.is_symlink():
-                _recreate_symlink(source_file, destination_file, summary, dry_run=dry_run)
-                continue
-            if destination_file.exists() or destination_file.is_symlink():
-                summary.skipped_existing += 1
-                continue
-            if source_file in dataless_files:
-                _symlink_dataless(source_file, destination_file, summary, dry_run=dry_run)
-                continue
-            pending.append(source_file)
-
-        _batch_copy(pending, destination_root, summary, dry_run=dry_run)
-
-
 def seed_copy_root(
-    source_dir: Path,
-    destination_dir: Path,
-    label: str,
-    summary: SeedSummary,
-    dry_run: bool = False,
-    verbose: bool = True,
+    source_dir: Path, destination_dir: Path, label: str, summary: SeedSummary,
+    dry_run: bool, verbose: bool, exists: bool,
 ) -> None:
-    """Route one copy-managed root through a stat-only preflight to the cheapest seed path."""
-    if not source_dir.exists():
-        return
-
-    preflight = preflight_root(source_dir)
+    """Clone clean subtrees and merge other directories without replacing existing entries."""
+    plan = preflight_root(source_dir)
+    mostly_online = 2 * plan.online_files > plan.file_count
     if verbose:
-        _progress(f"    ({preflight.file_count} files, {format_size(preflight.total_size)})")
-
-    if destination_dir.exists():
-        copy_missing_tree(source_dir, destination_dir, summary, dry_run=dry_run)
-        return
-
-    if not preflight.dataless_files:
-        _clone_tree(source_dir, destination_dir, preflight, summary, dry_run=dry_run)
-        return
-
-    if preflight.file_count > 0 and 2 * len(preflight.dataless_files) > preflight.file_count:
-        if verbose:
+        _progress(f"    ({plan.file_count} files, {format_size(plan.total_size)})")
+        if mostly_online:
             _progress(
                 f"    Note: '{label}' is mostly cloud-only "
-                f"({len(preflight.dataless_files)}/{preflight.file_count} files); consider annotating "
+                f"({plan.online_files}/{plan.file_count} files); consider annotating "
                 f"'{label}/  # data-sync:symlink' in .gitignore"
             )
-        _seed_per_file(source_dir, destination_dir, preflight.dataless_files, summary, dry_run=dry_run)
-        return
 
-    _seed_contaminated(source_dir, destination_dir, preflight, summary, dry_run=dry_run)
-
-
-def copy_missing_tree(
-    source_dir: Path,
-    destination_dir: Path,
-    summary: SeedSummary,
-    dry_run: bool = False,
-) -> None:
-    """Merge into an existing destination: copy only missing content, never overwriting."""
-    if not source_dir.exists():
-        return
-
-    if not destination_dir.exists() and not dry_run:
-        destination_dir.mkdir(parents=True, exist_ok=True)
-
-    pending: list[Path] = []
-    for item in source_dir.iterdir():
-        destination_item = destination_dir / item.name
-
-        if item.is_symlink():
-            _recreate_symlink(item, destination_item, summary, dry_run=dry_run)
+    folders = [(source_dir, destination_dir, exists)]
+    while folders:
+        folder, dest, exists = folders.pop()
+        if not exists and not mostly_online and folder not in plan.contaminated_dirs:
+            _clone_tree(folder, dest, plan, summary, dry_run=dry_run)
             continue
-
-        if item.is_dir():
-            if destination_item.exists() and (destination_item.is_file() or destination_item.is_symlink()):
+        if not dry_run:
+            dest.mkdir(parents=True, exist_ok=True)
+        pending = []
+        for name, kind in plan.children[folder].items():
+            source, target = folder / name, dest / name
+            existing = _metadata(target) if exists else None
+            if kind == "directory" and _kind(target, existing) in ("missing", "directory"):
+                folders.append((source, target, existing is not None))
+            elif existing is not None:
                 summary.skipped_existing += 1
-                continue
-            if not destination_item.exists() and not dry_run:
-                destination_item.mkdir(parents=True, exist_ok=True)
-            copy_missing_tree(item, destination_item, summary, dry_run=dry_run)
-            continue
-
-        if not item.is_file():
-            continue
-
-        if destination_item.exists() or destination_item.is_symlink():
-            summary.skipped_existing += 1
-            continue
-
-        if is_dataless(item):
-            _symlink_dataless(item, destination_item, summary, dry_run=dry_run)
-            continue
-
-        pending.append(item)
-
-    _batch_copy(pending, destination_dir, summary, dry_run=dry_run)
-
-
-def symlink_missing_entry(
-    source_path: Path,
-    destination_path: Path,
-    summary: SeedSummary,
-    dry_run: bool = False,
-) -> None:
-    """Create one symlink for a managed entry without replacing existing content."""
-    if destination_path.exists() or destination_path.is_symlink():
-        summary.skipped_existing += 1
-        return
-
-    if not source_path.exists():
-        summary.record_failure(source_path, "source missing")
-        return
-
-    if not dry_run:
-        try:
-            destination_path.parent.mkdir(parents=True, exist_ok=True)
-            destination_path.symlink_to(source_path.resolve())
-        except OSError as error:
-            summary.record_failure(source_path, f"symlink failed: {error}")
-            return
-
-    summary.symlinked += 1
+            elif kind in ("symlink", "online"):
+                _link(source, target, summary, dry_run, verbatim=kind == "symlink")
+            elif kind == "file":
+                pending.append(source)
+        _batch_copy(pending, dest, summary, dry_run=dry_run)
 
 
 def run_seed(
@@ -494,171 +298,113 @@ def run_seed(
     """Materialize missing managed files into destination worktree."""
     summary = SeedSummary()
     total = len(entries)
+    checked = set()
 
     for idx, entry in enumerate(entries, 1):
         source_path = Path(entry["source"])
         destination_path = destination_root / entry["path"]
-        entry_kind = entry.get("entry_kind", "directory")
-
         if verbose:
             _progress(f"  Seeding [{idx}/{total}] {entry['path']} ...")
 
-        if seed_sync_mode == "auto" and entry.get("symlink_only", False):
-            symlink_missing_entry(source_path, destination_path, summary, dry_run=dry_run)
-            continue
-
-        if seed_sync_mode == "force-symlink":
-            symlink_missing_entry(source_path, destination_path, summary, dry_run=dry_run)
-            continue
-
-        if entry_kind == "directory":
-            seed_copy_root(
-                source_path,
-                destination_path,
-                entry["path"],
-                summary,
-                dry_run=dry_run,
-                verbose=verbose,
-            )
-            continue
-
-        if destination_path.exists() or destination_path.is_symlink():
-            summary.skipped_existing += 1
-            continue
-
-        if not source_path.exists():
-            summary.record_failure(source_path, "source missing")
-            continue
-
-        if is_dataless(source_path):
-            _symlink_dataless(source_path, destination_path, summary, dry_run=dry_run)
-            continue
-
-        if cow_copy_file(source_path, destination_path, dry_run=dry_run):
-            summary.copied += 1
-        else:
-            summary.record_failure(source_path, "copy failed")
+        link = seed_sync_mode == "force-symlink" or (
+            seed_sync_mode == "auto" and entry.get("symlink_only", False))
+        try:
+            parent = online_parent(source_path, checked) or online_parent(destination_path, checked)
+            if parent:
+                summary.record_failure(parent, "online-only parent folder")
+                continue
+            source_kind = _kind(source_path, _metadata(source_path))
+            destination_kind = _kind(destination_path, _metadata(destination_path))
+            if destination_kind != "missing" and (link or source_kind != "directory" or destination_kind != "directory"):
+                summary.skipped_existing += 1
+            elif source_kind == "missing":
+                summary.record_failure(source_path, "source missing")
+            elif link or source_kind in ("online", "symlink"):
+                _link(source_path, destination_path, summary, dry_run)
+            elif source_kind == "directory":
+                seed_copy_root(source_path, destination_path, entry["path"], summary, dry_run, verbose,
+                               exists=destination_kind == "directory")
+            elif source_kind == "file" and cow_copy_file(source_path, destination_path, dry_run=dry_run):
+                summary.copied += 1
+            else:
+                summary.record_failure(source_path, "copy failed")
+        except OSError as error:
+            summary.record_failure(error.filename or source_path, str(error))
 
     return summary
 
 
+def _pairs(source: Path, destination: Path, *, recurse: bool, checked: set[Path], explicit=False):
+    """Stop at the first unavailable folder on either side, before inspecting its children."""
+    parent = online_parent(source, checked) or online_parent(destination, checked)
+    if parent:
+        yield source, destination, None, None, f"online-only parent folder {parent}"
+        return
+    pending = [(source, destination)]
+    while pending:
+        src, dst = pending.pop()
+        try:
+            left, right = _metadata(src), _metadata(dst)
+            source_kind, target_kind = _kind(src, left), _kind(dst, right)
+            if source_kind == "symlink" and src != source:
+                continue
+            if target_kind == "symlink" and not explicit:
+                continue
+            if source_kind == "online" or target_kind == "online":
+                reason = "online-only source" if source_kind == "online" else "online-only destination"
+            elif source_kind == "directory" and recurse and target_kind in ("directory", "missing"):
+                pending.extend((child, dst / child.name) for child in src.iterdir() if child.name != ".git")
+                continue
+            elif source_kind not in ("file", "directory"):
+                reason = "missing or unsupported source"
+            elif source_kind == "directory" or target_kind not in ("file", "missing", "symlink"):
+                reason = "file and directory conflict"
+            else:
+                reason = None
+            yield src, dst, left, right, reason
+        except OSError as error:
+            yield src, dst, None, None, str(error)
+
+
+def _diff(source, destination, directory, include_unmodified, use_hash, *, recurse, checked=None):
+    checked = set() if checked is None else checked
+    for src, dst, left, right, reason in _pairs(source, destination, recurse=recurse, checked=checked):
+        if reason:
+            status = "blocked"
+        elif right is None:
+            status = "new"
+        elif left.st_size != right.st_size:
+            status = "modified"
+        else:
+            same = (file_hash(src) == file_hash(dst) if use_hash
+                    else abs(left.st_mtime - right.st_mtime) <= 1)
+            if same and not include_unmodified:
+                continue
+            status = "unchanged" if same else "modified"
+        yield FileChange(
+            status=status, source_path=str(src), destination_path=str(dst), target_path=str(dst),
+            relative_path=str(src.relative_to(source)) if src != source else "", directory=directory,
+            size_source=left.st_size if left else None, size_destination=right.st_size if right else None,
+            mtime_source=left.st_mtime if left else None, mtime_destination=right.st_mtime if right else None,
+            reason=reason,
+        )
+
+
 def diff_file(
-    source_file: Path,
-    destination_file: Path,
-    rel_path: str,
-    dir_name: str,
-    include_unmodified: bool = False,
-    use_hash: bool = False,
+    source_file: Path, destination_file: Path, rel_path: str, dir_name: str,
+    include_unmodified: bool = False, use_hash: bool = False,
 ) -> FileChange | None:
-    """Compare one source file against destination counterpart."""
-    if not source_file.exists() or source_file.is_symlink():
-        return None
-
-    source_stat = source_file.stat()
-
-    if destination_file.is_symlink():
-        return None
-
-    if not destination_file.exists():
-        return FileChange(
-            status="new",
-            source_path=str(source_file),
-            destination_path=str(destination_file),
-            target_path=str(destination_file),
-            relative_path=rel_path,
-            directory=dir_name,
-            size_source=source_stat.st_size,
-            size_destination=None,
-            mtime_source=source_stat.st_mtime,
-            mtime_destination=None,
-        )
-
-    if not destination_file.is_file():
-        return FileChange(
-            status="modified",
-            source_path=str(source_file),
-            destination_path=str(destination_file),
-            target_path=str(destination_file),
-            relative_path=rel_path,
-            directory=dir_name,
-            size_source=source_stat.st_size,
-            size_destination=None,
-            mtime_source=source_stat.st_mtime,
-            mtime_destination=None,
-        )
-
-    destination_stat = destination_file.stat()
-
-    if not compare_files(source_file, destination_file, use_hash=use_hash):
-        return FileChange(
-            status="modified",
-            source_path=str(source_file),
-            destination_path=str(destination_file),
-            target_path=str(destination_file),
-            relative_path=rel_path,
-            directory=dir_name,
-            size_source=source_stat.st_size,
-            size_destination=destination_stat.st_size,
-            mtime_source=source_stat.st_mtime,
-            mtime_destination=destination_stat.st_mtime,
-        )
-
-    if include_unmodified:
-        return FileChange(
-            status="unchanged",
-            source_path=str(source_file),
-            destination_path=str(destination_file),
-            target_path=str(destination_file),
-            relative_path=rel_path,
-            directory=dir_name,
-            size_source=source_stat.st_size,
-            size_destination=destination_stat.st_size,
-            mtime_source=source_stat.st_mtime,
-            mtime_destination=destination_stat.st_mtime,
-        )
-
-    return None
+    row = next(_diff(source_file, destination_file, dir_name, include_unmodified, use_hash, recurse=False), None)
+    if row:
+        row.relative_path = rel_path
+    return row
 
 
 def diff_directory(
-    source_dir: Path,
-    destination_dir: Path,
-    dir_name: str,
-    include_unmodified: bool = False,
-    use_hash: bool = False,
+    source_dir: Path, destination_dir: Path, dir_name: str,
+    include_unmodified: bool = False, use_hash: bool = False,
 ) -> list[FileChange]:
-    """Diff source directory against destination directory by walking source files."""
-    changes: list[FileChange] = []
-
-    for root, dirs, files in os.walk(source_dir, followlinks=False):
-        dirs[:] = [d for d in dirs if d != ".git"]
-        root_path = Path(root)
-        rel_root = root_path.relative_to(source_dir)
-        destination_root = destination_dir / rel_root
-
-        for filename in files:
-            if filename == ".git":
-                continue
-
-            source_file = root_path / filename
-            if source_file.is_symlink():
-                continue
-
-            destination_file = destination_root / filename
-            rel_path = str(rel_root / filename)
-
-            change = diff_file(
-                source_file,
-                destination_file,
-                rel_path,
-                dir_name,
-                include_unmodified=include_unmodified,
-                use_hash=use_hash,
-            )
-            if change:
-                changes.append(change)
-
-    return changes
+    return list(_diff(source_dir, destination_dir, dir_name, include_unmodified, use_hash, recurse=True))
 
 
 def collect_changes(
@@ -671,6 +417,7 @@ def collect_changes(
     """Collect source->destination change records for managed entries."""
     all_changes: list[FileChange] = []
     diffable = [e for e in entries if not e.get("symlink_only", False)]
+    checked = set()
     total = len(diffable)
 
     for idx, entry in enumerate(diffable, 1):
@@ -680,43 +427,18 @@ def collect_changes(
             _progress(f"  Scanning [{idx}/{total}] {entry_path} ...")
         source_path = Path(entry["source"])
         destination_item = destination_root / entry_path
-        entry_kind = entry.get("entry_kind", "directory")
-
-        if entry_kind == "directory":
-            if source_path.exists() and source_path.is_dir():
-                all_changes.extend(
-                    diff_directory(
-                        source_path,
-                        destination_item,
-                        entry_path,
-                        include_unmodified=include_unmodified,
-                        use_hash=use_hash,
-                    )
-                )
-            continue
-
-        if entry_kind == "file":
-            change = diff_file(
-                source_path,
-                destination_item,
-                "",
-                entry_path,
-                include_unmodified=include_unmodified,
-                use_hash=use_hash,
-            )
-            if change:
-                all_changes.append(change)
+        all_changes.extend(_diff(source_path, destination_item, entry_path, include_unmodified, use_hash,
+                                 recurse=entry.get("entry_kind", "directory") == "directory", checked=checked))
 
     return sorted(all_changes, key=lambda c: (c.directory, c.relative_path, c.source_path))
 
 
 def summarize_changes(changes: list[FileChange]) -> dict[str, int]:
     """Return summary counts by status."""
-    return {
-        "new": len([change for change in changes if change.status == "new"]),
-        "modified": len([change for change in changes if change.status == "modified"]),
-        "unchanged": len([change for change in changes if change.status == "unchanged"]),
-    }
+    counts = {"new": 0, "modified": 0, "unchanged": 0}
+    for row in changes:
+        counts[row.status] = counts.get(row.status, 0) + 1
+    return counts
 
 
 def format_size(size: int | None) -> str:
@@ -768,12 +490,12 @@ def _allowed_source_roots(entries: list[dict]) -> list[Path]:
     for entry in entries:
         if entry.get("symlink_only", False):
             continue
-        roots.append(Path(entry["source"]).resolve(strict=False))
+        roots.append(Path(entry["source"]))  # already resolved by discovery
     return roots
 
 
 def _validate_source_path(source_path: Path, allowed_roots: list[Path] | None) -> None:
-    if not allowed_roots:
+    if allowed_roots is None:
         return
 
     resolved_source = source_path.resolve(strict=False)
@@ -805,26 +527,41 @@ def rename_path(path: Path, suffix: str) -> Path:
     return path.with_name(f"{path.stem}{suffix}{path.suffix}")
 
 
-def process_file(
-    source_file: Path,
-    target_file: Path,
-    action: Action,
-    suffix: str,
-    dry_run: bool = False,
-    verbose: bool = True,
-) -> bool:
-    """Apply selected sync action to a single file."""
-    if source_file.is_symlink() or not source_file.exists() or not source_file.is_file():
+def _apply(source, target, action, suffix, dry_run, verbose, checked, *, recurse=False):
+    """Check both paths again when applying saved selections, including a rename destination."""
+    for src, dst, _, _, reason in _pairs(source, target, recurse=recurse, checked=checked, explicit=True):
+        if not reason and action == "rename":
+            dst = rename_path(dst, suffix)
+            if path_online_only(dst):
+                reason = "online-only rename destination"
+        if reason:
+            yield f"{src}: {reason}"
+            continue
         if verbose:
-            print(f"  SKIP: not a regular source file: {source_file}")
-        return False
+            print(f"  {action.upper()}: {src} -> {dst}")
+        try:
+            yield None if cow_copy_file(src, dst, dry_run=dry_run) else f"{src}: copy failed"
+        except OSError as error:
+            yield f"{src}: {error}"
 
-    destination = target_file if action == "overwrite" else rename_path(target_file, suffix)
 
-    if verbose:
-        print(f"  {action.upper()}: {source_file} -> {destination}")
+def process_file(
+    source_file: Path, target_file: Path, action: Action, suffix: str,
+    dry_run: bool = False, verbose: bool = True,
+) -> bool:
+    failures = [err for err in _apply(source_file, target_file, action, suffix, dry_run, verbose, set()) if err]
+    _report_blocked(failures)
+    return not failures
 
-    return cow_copy_file(source_file, destination, dry_run=dry_run)
+
+def _report_blocked(paths: list[str]) -> None:
+    if not paths:
+        return
+    print(f"Blocked {len(paths)} path(s). Resolve these before syncing.", file=sys.stderr)
+    for path in paths[:10]:
+        print(f"  {path}", file=sys.stderr)
+    if len(paths) > 10:
+        print(f"  ... and {len(paths) - 10} more. Use --mode diff --json for the list.", file=sys.stderr)
 
 
 def process_changes(
@@ -841,6 +578,8 @@ def process_changes(
     success = 0
     failure = 0
 
+    checked = set()
+    blocked = []
     filtered = changes
     if status_filter:
         filtered = [change for change in filtered if change.get("status") in status_filter]
@@ -851,6 +590,11 @@ def process_changes(
         if not source_path_value:
             raise ValueError("Each change record must include source_path")
 
+        if change.get("status") == "blocked":
+            blocked.append(f"{source_path_value}: {change.get('reason', 'blocked by diff')}")
+            failure += 1
+            continue
+
         if verbose and total > 1:
             display = change.get("directory", "")
             rel = change.get("relative_path")
@@ -858,15 +602,22 @@ def process_changes(
                 display = f"{display}/{rel}"
             _progress(f"  Applying [{idx}/{total}] {display} ...")
 
-        source_path = Path(source_path_value).resolve(strict=False)
+        source_path = Path(source_path_value)
+        parent = online_parent(source_path, checked)
+        if parent:
+            blocked.append(f"{source_path}: online-only parent folder {parent}")
+            failure += 1
+            continue
         _validate_source_path(source_path, allowed_source_roots)
         target_path = _build_target_path_from_change(change, destination_root)
+        for error in _apply(source_path, target_path, action, suffix, dry_run, verbose, checked):
+            if error:
+                blocked.append(error)
+                failure += 1
+            else:
+                success += 1
 
-        if process_file(source_path, target_path, action, suffix, dry_run=dry_run, verbose=verbose):
-            success += 1
-        else:
-            failure += 1
-
+    _report_blocked(blocked)
     return success, failure
 
 
@@ -939,6 +690,8 @@ def process_files(
     success = 0
     failure = 0
 
+    checked = set()
+    blocked = []
     for file_arg in files:
         try:
             rel_path = _normalize_user_relative_path(file_arg)
@@ -956,7 +709,7 @@ def process_files(
             continue
 
         entry_rel = Path(entry["path"])
-        source_base = Path(entry["source"]).resolve(strict=False)
+        source_base = Path(entry["source"])
         try:
             rel_inside_entry = rel_path.relative_to(entry_rel) if rel_path != entry_rel else Path(".")
         except ValueError:
@@ -974,33 +727,14 @@ def process_files(
             failure += 1
             continue
 
-        if source_target.is_dir():
-            for root, _, file_names in os.walk(source_target, followlinks=False):
-                root_path = Path(root)
-                rel_from_requested = root_path.relative_to(source_target)
-                for file_name in file_names:
-                    source_file = root_path / file_name
-                    if source_file.is_symlink():
-                        continue
-                    rel_to_repo = rel_path / rel_from_requested / file_name
-                    try:
-                        target_file = _safe_join_under(destination_root, rel_to_repo)
-                    except ValueError as error:
-                        if verbose:
-                            print(f"  SKIP: {error}", file=sys.stderr)
-                        failure += 1
-                        continue
-                    if process_file(source_file, target_file, action, suffix, dry_run=dry_run, verbose=verbose):
-                        success += 1
-                    else:
-                        failure += 1
-            continue
+        for error in _apply(source_target, target_file, action, suffix, dry_run, verbose, checked, recurse=True):
+            if error:
+                blocked.append(error)
+                failure += 1
+            else:
+                success += 1
 
-        if process_file(source_target, target_file, action, suffix, dry_run=dry_run, verbose=verbose):
-            success += 1
-        else:
-            failure += 1
-
+    _report_blocked(blocked)
     return success, failure
 
 
@@ -1030,6 +764,8 @@ def interactive_mode(
                 f"JSON to_worktree does not match --to endpoint: {json_destination} != {destination_root}"
             )
 
+    _report_blocked([f"{row['source_path']}: {row['reason']}" for row in data.get("changes", [])
+                     if row.get("status") == "blocked"])
     changes = [change for change in data.get("changes", []) if change.get("status") in ("new", "modified")]
     if not changes:
         print("No new or modified files to process.")
@@ -1085,16 +821,9 @@ def interactive_mode(
         if action == "skip":
             continue
 
-        source_path_value = change.get("source_path")
-        if not source_path_value:
-            raise ValueError("Each change record must include source_path")
-
-        source_path = Path(source_path_value).resolve(strict=False)
-        allowed_roots = _allowed_source_roots(entries) if entries else None
-        _validate_source_path(source_path, allowed_roots)
-        target_path = _build_target_path_from_change(change, destination_root)
-
-        process_file(source_path, target_path, action, suffix, dry_run=dry_run, verbose=True)
+        process_changes([change], action, suffix, destination_root=destination_root,
+                        allowed_source_roots=_allowed_source_roots(entries) if entries else None,
+                        dry_run=dry_run, verbose=True)
 
     print("\nDone.")
 
@@ -1123,7 +852,8 @@ def print_diff_report(source_root: Path, destination_root: Path, changes: list[F
             print(f"  M {display} ({size_info})")
         print()
 
-    if not new_files and not modified_files:
+    _report_blocked([f"{row.source_path}: {row.reason}" for row in changes if row.status == "blocked"])
+    if not new_files and not modified_files and "blocked" not in summary:
         print("No new or modified files found.")
 
     print(
@@ -1262,7 +992,7 @@ def main() -> None:
                         "from_worktree": str(source_root),
                         "to_worktree": str(destination_root),
                         "discovered_entries": entries,
-                        "changes": [asdict(change) for change in changes],
+                        "changes": [change.to_dict() for change in changes],
                         "summary": summarize_changes(changes),
                     },
                     indent=2,
@@ -1313,7 +1043,7 @@ def main() -> None:
         )
     else:
         changes = [
-            asdict(change)
+            change.to_dict()
             for change in collect_changes(
                 entries,
                 destination_root,
@@ -1328,12 +1058,14 @@ def main() -> None:
             suffix,
             destination_root=destination_root,
             allowed_source_roots=allowed_roots,
-            status_filter=status_filter or {"new", "modified"},
+            status_filter=status_filter or {"new", "modified", "blocked"},
             dry_run=args.dry_run,
             verbose=verbose,
         )
 
     print(f"\nProcessed: {success} success, {failure} failed")
+    if failure:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
