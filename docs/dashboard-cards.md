@@ -1,0 +1,80 @@
+# Dashboard card design
+
+A task describes the research question. A step describes work that produces or checks a result. A file connects the two. **Keep the identity and destination of each record stable as its presentation changes.** Tree and Graph share the same reader.
+
+## Choose the form by what the reader is doing
+
+| Context | Form | Visible information | Primary action |
+| --- | --- | --- | --- |
+| Reading a sentence or a cause | Inline chip | Marker, author’s label or short name, relevant change or cloud | Open the record |
+| Scanning Subtasks, Freshness, Inputs or Outputs | Compact card | Marker, name, state or folder, relevant relationship | Open the record. Related steps and folder toggles have separate targets. |
+| Reading a task’s Reproduction section | Step card | Title, ID, kind, state, purpose, evidence, command and file groups | Open the step from its header or a file from its own card |
+| Following a path on the graph | Node or file row | Title or ID, state and the first code input on step nodes. File rows carry the leaf and connection summary. | Select and highlight the record |
+| Inspecting a selection | Full reader | Kind, title, ID or path, state, actions, then evidence or preview | Inspect, trace or run an explicit command |
+
+A hover preview supplements the corresponding control. A tap reaches the full reader directly. Keep Build and other commands separate from navigation.
+
+![A titled build step with two inputs, six outputs and a disclosure for the last three](assets/dashboard-step-card.png)
+
+## Keep the same identity across forms
+
+| Record | Marker | Primary label | Secondary information |
+| --- | --- | --- | --- |
+| Task | Workflow status bar | Task title | Task path and workflow badge |
+| Step | Freshness glyph | Authored title when available | Stable monospace `name`, Build step or Check step, state in words |
+| File | File type icon in state color | Monospace filename | Folder, change or online-only tag, connected steps where relevant |
+
+Use the [existing state model](../skills/task-tree/references/internals.md#dashboard-plan_dashboardpy) for every form. The state label and glyph report what a build would do. A tint, plain surface or hatch distinguishes local evidence, upstream influence and online-only files. Reserve dashed card edges for checks. Keep selection and keyboard focus distinct from freshness.
+
+- **Step cards** follow declaration order. A description states the purpose. The separate cause explains the current state. Show the logical command, with the full resolved command and parameters in the step reader. Keep check cards free of empty output groups.
+- **File groups** show the first three records on each side, with a counted disclosure for the rest. Two 224 px columns fit side by side with a 16 px gap. Stack them when the reader is narrower. A single group takes the full width. Use the folder to distinguish identical filenames.
+- **Compact cards** use the shared `.record-card` surface, 1 px border and 8 px radius. Nested file targets use a lighter border and 5 px radius. Use the dashboard’s theme and type tokens. Wrap titles, paths and commands. Keep a long filename on one line with an ellipsis and expose the full path to assistive technology.
+- **Touch and keyboard** use native buttons, links and disclosures. Keep standalone touch targets at least 40 px tall and inline chips within the line height. Never put a button inside another button.
+
+## File icons
+
+Use the same six icons from `REPRO_FILE_TYPES` in cards, prose, filters, attachments and the graph. A table grid identifies data, a landscape identifies figures, lines identify text and angle brackets identify code. Reserve the tabbed folder for directories and the folded page for other files. Check that the icons remain distinct in monochrome at inline size.
+
+File chips use the same freshness colors for the icon and a light background tint. Green means fresh, amber means stale, red means failed and purple means unverified. Gray with a missing tag marks an absent file. An external input with no recorded change stays neutral. Spell out the state on hover or focus. Align the label with the surrounding text baseline within 1 px.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-file-icons-dark.png">
+  <img width="640" src="assets/dashboard-file-icons.png" alt="Six file types side by side in compact cards and inline links">
+</picture>
+
+Online-only files have a dashed icon outline and a cloud. Keep the interior strokes of outlined icons solid. Availability is independent of freshness. The graph hatches a step whose local check needs online-only files. Its border and glyph still show the reported state.
+
+<img width="365" src="assets/dashboard-cloud-file.png" alt="Online-only data file with a dashed table outline, cloud, size and directory">
+
+The graph’s status key uses gray for missing and purple for unverified. A question mark on a neutral surface means the dashboard has no status data.
+
+<img width="290" src="assets/dashboard-graph-key.png" alt="Graph status key showing the five states, fill patterns and connection types">
+
+## Author once in Markdown
+
+The [step contract](../skills/task-tree/references/task-file-contract.md#reproduction-section) defines the YAML source. Keep `name` stable for links and builds. Give a step a short verb-led `title` and use `description` for what the reader learns from it. Existing steps without either field keep their ID. The original fence and its comments live under **YAML declaration**. Errors or missing graph data leave the source readable.
+
+| Intent | Markdown in a task | Dashboard |
+| --- | --- | --- |
+| Cite a step | `[Check the estimates](#step-check-estimates)` | Step chip with the author’s words |
+| Cite a declared file | `[monthly estimates](../../out/estimates.csv)` | File chip with the author’s words |
+| Show a figure in the text | `![Monthly estimates](attachments/estimates.png)` | Inline image |
+| Cite a specific line | `[estimator](../../Code/model.jl#L42)` | Original file link with its location |
+
+Resolve relative file links from the document’s directory. Match a declared path or an unambiguous resolved path. Leave code spans, external URLs, query strings, fragments, HTML attachments and unmatched links to their existing handlers. A modified click keeps the underlying link destination.
+
+## Preview on hover and keyboard focus
+
+After 300 ms on a file, show its path and a loading indicator with a status message. Keep the message visible with reduced motion. Online-only files show availability and size without reading content. The offline export keeps navigation and skips live previews.
+
+For CSV, Arrow, Feather, Parquet and Stata, show column names, types and up to five rows by five columns. The file reader’s **Preview** shows up to 50 rows and 24 columns. If the decoder reaches its budget, keep the available schema and explain the limit.
+
+<img width="630" src="assets/dashboard-arrow-hover.png" alt="Fresh monthly returns link with an Arrow preview showing five rows and three typed columns">
+
+Leaving the link, moving focus or pressing Escape cancels the hover. Reuse recent samples without the initial delay after checking the current file. See [preview limits](../skills/task-tree/references/internals.md#dashboard-plan_dashboardpy).
+
+## Maintain the design
+
+Change [the renderer](../skills/task-tree/scripts/templates/dashboard.js) and [styles](../skills/task-tree/scripts/templates/dashboard.css) alongside this spec. Reuse `reproRef` for inline controls, `readerFileButton` for file cards, `stepCardHTML` for task steps and `readerHeadHTML` for detail headers. The [showcase analysis](../superRA/showcase-analysis/02-analysis/task.md#reproduction) exercises builds, checks and long output lists.
+
+Run the [reader](../skills/task-tree/scripts/tests/test_reader_anatomy_browser.py), [chip](../skills/task-tree/scripts/tests/test_reference_chips_browser.py) and [navigation](../skills/task-tree/scripts/tests/test_dag_workspace_browser.py) checks with `uv run --script tests/run_tests.py`. Inspect Tree, a narrow Graph reader and a 390 px phone in both themes. Check Back, keyboard focus, source comments, unavailable data and standalone export.

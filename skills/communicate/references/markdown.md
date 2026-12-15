@@ -1,14 +1,16 @@
 # Markdown Mechanics
 
-## Cite files as links with line anchors, never as backticked paths
+## File references
 
-| Use case | Form |
+**Cite files with Markdown links.** Resolve the path from the citing document’s directory. Use a descriptive label in prose and the filename in a file list. A bare or backticked path stays plain text.
+
+| Reader’s goal | Markdown |
 |---|---|
-| Single line | [file.py:42](file.py#L42) |
-| Line range | [file.py:40-50](file.py#L40-L50) |
-| Whole file | [file.py](file.py) |
+| Inspect a file (default) | `[monthly returns](../data/returns.csv)` |
+| Cite specific lines | `[model.jl:42](../code/model.jl#L42)` or `[model.jl:40–50](../code/model.jl#L40-L50)` |
+| Show a figure inline | `![Monthly returns](attachments/returns.png)` |
 
-Resolve paths relative to the markdown file's directory (use `../` as needed).
+Whole-file links to declared inputs and outputs become clickable dashboard chips with your label. Hover or focus for a live preview. Line anchors keep their source location. HTML attachments use [their own link and embed forms](html.md).
 
 ## Math renders through KaTeX
 

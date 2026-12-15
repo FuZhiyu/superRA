@@ -4,6 +4,9 @@
 
 ### Added
 
+- **Reproduction cards** show each step’s command, state, inputs and outputs. Select a file card or a Markdown link to a declared file to inspect its connections. The [card design spec](docs/dashboard-cards.md) covers each display.
+- **Steps accept optional `title` and `description` fields.** Keep `name` as the stable ID. Upgrade all coauthors before adding the fields because older parsers reject unknown keys.
+
 - **A normal dashboard launch automatically tries Tailscale Serve.** The local URL stays available. With verified HTTPS, the host owner's Tailscale account can [pair a browser](docs/site/03-utility-skills/01-task-tree/task.md#open-the-dashboard-from-another-device) using a private, single-use link valid for five minutes. That browser can read files, comment and run builds across enabled worktrees for seven days. Use `dashboard --local` to keep the server local or `dashboard revoke all` to cancel access.
 - **Set dashboard and reproduction defaults across projects** in `~/.config/superra/config.yaml`. [Project settings](docs/site/03-utility-skills/01-task-tree/task.md#set-user-defaults-and-project-overrides) take precedence, so a project can enable automatic serving even when your default is `off`.
 

@@ -118,6 +118,8 @@ Ask the agent to "open the dashboard"; it starts a local server and refreshes as
 
 - **The sidebar is the task hierarchy** with status pills: green `approved`, yellow `implemented`, red `revise`, blue `in-progress`, grey `not-started`. Each row counts its reproduction steps by state.
 - **The reading pane renders the task file** — math, tables, embedded figures — and its attachments.
+- **Reproduction** shows one card per step. Select the header for details or a file card to follow an input or output. Expand **YAML declaration** to read or comment on the source.
+- **Link a declared file** with ordinary Markdown such as `[monthly estimates](../../out/estimates.csv)` relative to the task file. Hover or focus the chip to preview up to five rows and five columns of a table. A dashed file icon and cloud mark an online-only file. The preview leaves it online. Click or tap to inspect its producers and readers.
 - **Search and filters** narrow the tree by text, task, or status. The address bar tracks the open task, so a link opens that task.
 
 ### Graph view: see what produces what
@@ -132,8 +134,8 @@ Ask the agent to "open the dashboard"; it starts a local server and refreshes as
 ### Steer and act from the live page
 
 - **Pin a comment.** The `+` beside any block of a task opens a comment — a correction, question, or constraint. The next agent on that task sees it inline when it reads the task; resolve it once addressed.
-- **Open files.** On your own machine, file links and **Open** buttons hand a file to its default application, and **VS Code** opens the task's `task.md` (set `SUPERRA_EDITOR`, for example to `cursor`, for a VS Code fork). From any machine, hover a file link for its size and a preview.
-- **Build.** Each task and step card has a **Build** button that reruns what is out of date, showing the command and a time estimate from past runs first.
+- **Open files.** On your own machine, **Open** and ordinary file links launch the default application. File chips open the dashboard reader. **VS Code** opens the task’s `task.md` (set `SUPERRA_EDITOR`, for example to `cursor`, for a VS Code fork).
+- **Build.** The task and step readers have a **Build** button that reruns what is out of date, showing the command and a time estimate from past runs first.
 
 ### Open the dashboard from another device
 
