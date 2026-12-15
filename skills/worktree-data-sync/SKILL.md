@@ -28,13 +28,11 @@ python3 <skill-dir>/scripts/sync_worktree_data.py --to <worktree-path> --mode <s
 
 ### `--mode seed`
 
-Materialize missing managed files in destination from source. Never overwrites existing destination files.
+**Seed only missing entries.** Existing files and links stay intact.
 
-Per managed directory root, a stat-only preflight walk picks the cheapest path:
-- **fresh, clean destination:** one `cp -c -R -p` clones the whole root (COW where the filesystem supports it, falling back to `shutil.copytree`)
-- **fresh destination with cloud-placeholder (dataless) files:** only the directories holding a placeholder are recreated — placeholders become symlinks to their resolved source, siblings clone whole, loose files batch-copy
-- **more than half the root's files are dataless:** seeds per-file (symlink placeholders, batch-copy the rest) and prints a suggestion to annotate the root `# data-sync:symlink`, since it never switches modes automatically
-- **destination root already exists:** falls back to the per-file merge walk, copying only what's missing
+**Expect links for online-only files and folders, even under `force-cow`.** A metadata walk distinguishes cloud placeholders from local empty files without downloading contents. Clean subtrees can clone in one operation.
+
+Above 50% online-only files, seed suggests a symlink annotation and keeps the selected mode.
 
 Every failed path is recorded with its reason; seed prints the listing to stderr (capped, plus a total count) and exits nonzero when any path failed.
 
@@ -42,7 +40,7 @@ Optional: `--seed-sync-mode <auto|force-symlink|force-cow>` (default: `auto`)
 
 - `auto`: preserve current per-path behavior (symlink-only roots get symlinks, others get copies)
 - `force-symlink`: create top-level symlinks for all managed roots when the destination path does not already exist; conflicting paths are skipped
-- `force-cow`: copy/COW all managed roots, including symlink-only annotated paths
+- `force-cow`: copy local data even under symlink-only annotations
 
 `--seed-sync-mode` is valid only with `--mode seed`; the CLI rejects it elsewhere.
 
@@ -54,6 +52,7 @@ Statuses:
 - `new`: exists in source but missing in destination
 - `modified`: exists in both but differs
 - `unchanged`: identical (only shown with `--include-unmodified`)
+- `blocked` — comparison stopped, including at an online-only file or folder on either side. Check the reason in `--json` before retrying.
 
 Output options:
 - human-readable report (default)
@@ -71,6 +70,8 @@ Selection options:
 - `--from-json <file>` from prior diff output
 - `--files <path...>` for explicit relative paths
 - omit both to auto-process current diff (`new` + `modified`)
+
+**Rerun diff after resolving blocked paths.** Apply skips blocked rows and rechecks saved selections. Noninteractive apply counts selected blocked paths as failures and exits 1 on failure, even with `--dry-run`.
 
 No delete/discard action is provided.
 
