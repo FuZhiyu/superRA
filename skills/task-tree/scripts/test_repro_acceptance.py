@@ -371,6 +371,32 @@ def test_accept_reads_each_file_once_and_a_repeat_reads_nothing(project, reads):
     assert reads == []
 
 
+def test_reviewed_chain_reads_each_record_once_per_pass(project, monkeypatch):
+    from collections import Counter
+    from pathlib import Path
+
+    _edit_sources(project)
+    accept(project.graph(), project.paths, CHAIN, 'reviewed', {})
+    files = {project.paths.lock_file, *project.paths.acceptance_dir.glob('*.json')}
+    assert len(files) == 3  # successful lock and the two edited steps
+    counts = Counter()
+    read_text = Path.read_text
+
+    def counted(path, *args, **kwargs):
+        if path in files:
+            counts[path] += 1
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'read_text', counted)
+    graph = project.graph()
+    assert compute_status(graph, project.paths, targets=CHAIN).ok
+    assert counts == dict.fromkeys(files, 1)
+    counts.clear()
+    result = accept(graph, project.paths, CHAIN, 'reviewed', {})
+    assert all(row['record'] is None for row in result['steps'])
+    assert counts == dict.fromkeys(files, 2)  # independent recheck before writing
+
+
 def test_a_cached_acceptance_records_what_a_fresh_read_records(project):
     _edit_sources(project)
     graph = project.graph()

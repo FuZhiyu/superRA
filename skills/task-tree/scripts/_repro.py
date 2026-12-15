@@ -396,6 +396,18 @@ class Graph:
             grouped.setdefault(step.task_path, []).append(step)
         return grouped
 
+    @cached_property
+    def external_paths(self) -> set[str]:
+        return {e.path.logical for e in self.external_inputs}
+
+    def parents(self, names) -> dict[str, list[str]]:
+        """Distinct producers in the selection, in edge order."""
+        parents = {name: {} for name in names}
+        for src, dst, _ in self.step_edges:
+            if src in parents and dst in parents:
+                parents[dst][src] = None
+        return {name: list(links) for name, links in parents.items()}
+
     def step(self, name: str) -> Step | None:
         return self.by_name.get(name)
 

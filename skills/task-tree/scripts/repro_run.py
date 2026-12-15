@@ -130,15 +130,6 @@ class Build:
     def command(self, verb: str, *flags: str) -> str:
         return repro_command(verb, self.targets, *(["--only"] if self.only else []), *flags)
 
-    def parents(self) -> dict[str, list[str]]:
-        """Each selected step's producers inside the selection (directory outs included)."""
-        selected = set(self.names)
-        parents: dict[str, list[str]] = {name: [] for name in self.names}
-        for src, dst, _ in self.graph.step_edges:
-            if src in selected and dst in selected and src not in parents[dst]:
-                parents[dst].append(src)
-        return parents
-
 
 def _decide(build: Build, step: Step):
     """This step's status under the rule `status` applies, over the whole build selection."""
@@ -215,7 +206,7 @@ def _run_step(build: Build, step: Step, entry) -> str:
             for out in step.outs
             if out.sidecar is not None
         }
-        before = current_state(graph, step, paths, build.cache, recorded=False)
+        before = current_state(graph, step, paths, build.cache, entry=None)
         before["boundary_inputs"] = boundary_inputs(graph, build.names, paths, build.cache, consumers={step.name})
 
         started = time.time()
@@ -359,7 +350,7 @@ def _stop(build: Build) -> None:
 
 def _schedule(build: Build, n_workers: int) -> None:
     """Run the selection in dependency order; a failure skips its descendants only."""
-    parents = build.parents()
+    parents = build.graph.parents(build.names)
     order = {name: index for index, name in enumerate(build.names)}
     pending = list(build.names)
     futures: dict = {}

@@ -521,7 +521,7 @@ class Resolver:
         record = self.ledger.get(step.name)
         if record and entry.acceptance_invalid:
             from _repro_acceptance import current_state, state_differences
-            state = current_state(self.graph, step, self.paths, self.cache)
+            state = current_state(self.graph, step, self.paths, self.cache, entry=self.lock.get(step.name))
             resolved = self._resolved_paths(step)
             return [(step, d['node'].removesuffix('::product'), d['kind'], d['before'], d['after'],
                      resolved.get(d['node'].removesuffix('::product')), True)

@@ -833,7 +833,7 @@ def unreadable_inputs(graph: Graph, step: Step, paths: "RunnerPaths",
     """
     root = paths.project_root
     deps, _ = state_nodes(graph, step)
-    externals = {e.path.logical for e in graph.external_inputs}
+    externals = graph.external_paths
     rows = []
     for node in deps:
         path = absolute(root, node[2] or node[1])
@@ -1412,7 +1412,6 @@ def compute_status(
     *,
     targets: Iterable[str] = (),
     cache: HashCache | None = None,
-    acceptance_ledger: dict | None = None,
     completed_locks: dict[str, LockEntry] | None = None,
     upstream: bool = False,
     scope: Iterable[str] | None = None,
@@ -1438,57 +1437,82 @@ def compute_status(
     lock = read_lock(paths.lock_file)
     lock.update(completed_locks or {})
     outputs = graph.outputs.nodes
-    externals = {e.path.logical for e in graph.external_inputs}
+    from _repro_acceptance import read_ledger
+    from _repro_scope import boundary_inputs
+    ledger = read_ledger(paths)
     memo: dict = {}
     report = StatusReport(
         project_root=paths.project_root, graph=graph,
         targets=targets, selected=selected, upstream=upstream,
     )
 
-    cache.warm_paths(path for step in graph.steps if step.name in needed
+    steps = [graph.by_name[name] for name in names]
+    cache.warm_paths(path for step in steps
                      for path in _compared_paths(step, lock.get(step.name), paths, outputs))
+    report.boundary_inputs = boundary_inputs(graph, needed | set(scope or ()), paths, cache, lock, consumers=needed)
+    by_consumer = {}
+    for row in report.boundary_inputs:
+        for name in row['consumers']:
+            by_consumer.setdefault(name, []).append(row)
+    readers = _external_consumers(graph, needed)
     # A build decides one step at a time and makes this check itself as each starts; a status payload
     # carries it for every step, from one peeker so that steps sharing an input share its scan.
     peek = cache.peeker() if completed_locks is None else None
-    for step in graph.steps:
-        if step.name not in needed:
-            continue
-        entry = _classify(
-            step, lock.get(step.name), paths, cache, outputs, externals, memo, live_build
-        )
-        entry.external_consumers = external_consumers(graph, step)
+    for step in steps:
+        entry = local_status(graph, step, paths, cache, lock.get(step.name), ledger,
+                             by_consumer.get(step.name, []), memo=memo, live_build=live_build)
+        entry.external_consumers = sorted(readers.get(step.name, ()))
         if peek is not None:
             entry.unavailable = _unavailable(graph, step, paths, peek)
         report.entries.append(entry)
-    from _repro_acceptance import apply_to_status, read_ledger
-    from _repro_scope import boundary_inputs, check_boundary_receipt
-    ledger = read_ledger(paths) if acceptance_ledger is None else acceptance_ledger
-    report.boundary_inputs = boundary_inputs(graph, needed | set(scope or ()), paths, cache, lock, consumers=needed)
-    for entry in report.entries:
-        current_boundary = [b for b in report.boundary_inputs if entry.step.name in b['consumers']]
-        check_boundary_receipt(entry, graph, paths, cache, lock.get(entry.step.name), current_boundary, ledger)
-        entry.boundary_inputs = current_boundary or entry.boundary_inputs
-    apply_to_status(report, paths, cache, ledger, lock)
+    _cascade(report)
     cache.flush()
     paths.settled()  # again: one may have started while this hashed
     return report
 
 
-def external_consumers(graph: Graph, step: Step) -> list[str]:
-    """Steps in other tasks that read *step*'s outs.
-
-    One input to a significance judgment, never the verdict: a selected check,
-    a maintained-path producer, and an out a document cites are all significant
-    with an empty list here.
-    """
-    refs = set()
+def _external_consumers(graph: Graph, names: set[str]) -> dict[str, set[str]]:
+    """For each selected step, the steps in other tasks that read its outs."""
+    readers = {}
     for src, dst, _ in graph.step_edges:
-        if src != step.name:
-            continue
-        consumer = graph.step(dst)
-        if consumer is not None and consumer.task_path != step.task_path:
-            refs.add(f"{consumer.task_path or '.'}#{consumer.name}")
-    return sorted(refs)
+        if src in names:
+            consumer = graph.by_name[dst]
+            if consumer.task_path != graph.by_name[src].task_path:
+                readers.setdefault(src, set()).add(f"{consumer.task_path or '.'}#{dst}")
+    return readers
+
+
+def local_status(graph, step, paths, cache, lock_entry, ledger, boundary, *,
+                 state=None, memo=None, live_build=None) -> StepStatus:
+    """One step against its saved inputs and reviewed evidence, before the upstream cascade."""
+    from _repro_acceptance import apply_acceptance
+    from _repro_scope import check_boundary_receipt
+
+    entry = _classify(step, lock_entry, paths, cache, graph.outputs.nodes, graph.external_paths,
+                      {} if memo is None else memo, live_build)
+    check_boundary_receipt(entry, graph, paths, cache, lock_entry, boundary, ledger)
+    entry.boundary_inputs = boundary or entry.boundary_inputs
+    record = ledger['steps'].get(step.name)
+    if record:
+        apply_acceptance(entry, graph, paths, cache, lock_entry, record, state)
+    entry.local_status, entry.local_reason = entry.status, entry.reason
+    return entry
+
+
+def _cascade(report: StatusReport) -> None:
+    """Propagate the furthest upstream blocking step along each selected path."""
+    by_name = {entry.step.name: entry for entry in report.entries}
+    parents = report.graph.parents(by_name)
+    origins = {}
+    for name in _topological(by_name, parents):
+        entry = by_name[name]
+        blocked = next((p for p in parents[name] if by_name[p].status in BLOCKING), None)
+        if blocked and entry.status in ('fresh', 'unverified'):
+            entry.origin = origins.get(blocked, blocked)
+            origin = by_name[entry.origin]
+            entry.status, entry.reason = 'stale', f'upstream step {entry.origin!r} is {origin.local_status}'
+        if entry.status in BLOCKING:
+            origins[name] = origins.get(blocked, blocked) if blocked else name
 
 
 def _classify(
@@ -1648,11 +1672,11 @@ def _changed_nodes(
     outcomes = {} if outcomes is None else outcomes
     spec_id = spec_node_id(step.name)
     recorded_spec = entry.depends_on.get(spec_id)
-    declared, resolved = spec_hashes(step)
     current_spec = spec_hash(step)
     if recorded_spec != current_spec:
         # Same declared half, different resolved half: a `${VAR}` moved, not the
         # section. A lock written before the split has no declared half to match.
+        declared, resolved, *_ = current_spec.split(":")
         recorded_halves = (recorded_spec or "").split(":")
         changes.append(
             Change(
@@ -2068,7 +2092,7 @@ __all__ = [
     "compute_status",
     "state_nodes",
     "ensure_state_dir",
-    "external_consumers",
+    "local_status",
     "capped",
     "capped_join",
     "format_size",
