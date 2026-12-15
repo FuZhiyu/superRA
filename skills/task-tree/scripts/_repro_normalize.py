@@ -31,7 +31,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from _repro_state import absolute, path_online_only
+from _online_only import path_online_only
+from _repro_layout import absolute
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 BUILTINS = {"builtin:pdf": SCRIPTS_DIR / "normalize_pdf.py"}

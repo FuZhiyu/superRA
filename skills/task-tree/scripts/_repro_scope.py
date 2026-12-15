@@ -4,10 +4,11 @@ from __future__ import annotations
 import threading
 
 from _repro import build_graph, is_glob
-from _repro_state import (
-    Change, HashCache, ReproStateError, absolute, is_online_only,
-    read_lock, read_run_record, spec_hash, state_nodes, unread, unread_phrase,
-)
+from _online_only import is_online_only
+from _repro_evidence import Change, HashCache, spec_hash, state_nodes, unread, unread_phrase
+from _repro_layout import absolute
+from _repro_records import baseline, identity, lock_digest, matching_receipt, receipt_path, source_signature
+from _repro_store import ReproStateError, atomic_json, read_lock, read_run_record
 
 
 def boundary_inputs(graph, names, paths, cache=None, lock=None, consumers=None):
@@ -15,7 +16,6 @@ def boundary_inputs(graph, names, paths, cache=None, lock=None, consumers=None):
 
     A file this machine cannot hash has digest None and says why under `here`.
     """
-    from _repro_acceptance import baseline
     cache = cache if cache is not None else HashCache(paths.cache_file)
     names = set(names)
     rows = {}
@@ -43,12 +43,12 @@ def boundary_inputs(graph, names, paths, cache=None, lock=None, consumers=None):
                 if key not in rows:
                     if lock is None:
                         lock = read_lock(paths.lock_file)
-                    rows[key] = _boundary_row(dep, producer, outs, paths, cache, lock, baselines, baseline)
+                    rows[key] = _boundary_row(dep, producer, outs, paths, cache, lock, baselines)
                 rows[key]['consumers'].append(step.name)
     return list(rows.values())
 
 
-def _boundary_row(dep, producer, outs, paths, cache, lock, baselines, baseline):
+def _boundary_row(dep, producer, outs, paths, cache, lock, baselines):
     """A saved input read from *producer*: its bytes here against that producer's successful build."""
     digest = cache.path_state(absolute(paths.project_root, dep.resolved), glob=dep.glob)
     if producer.name not in baselines:
@@ -100,7 +100,6 @@ def _bytes_verified(graph, paths, item):
 
 def check_boundary_receipt(entry, graph, paths, cache, lock, boundary, accepted):
     """Compare saved input bytes even when ordinary graph tracking uses a sidecar."""
-    from _repro_acceptance import lock_digest, matching_receipt
     recorded = matching_receipt(paths, entry.step.name, lock).get('boundary_inputs', [])
     if accepted and accepted['lock'] == lock_digest(lock):
         recorded = [{'provenance': 'recorded by the acceptance', **item} for item in accepted['boundary_inputs']]
@@ -143,7 +142,6 @@ def check_boundary_receipt(entry, graph, paths, cache, lock, boundary, accepted)
 
 def record_verified_inputs(paths, name, lock, items):
     """Add saved-input digests a skipped step's check verified to its successful receipt."""
-    from _repro_acceptance import atomic_json, identity, matching_receipt, receipt_path
     receipt = matching_receipt(paths, name, lock)
     if not receipt:
         return
@@ -179,7 +177,6 @@ def _execution_contract(graph, names):
 
 class BuildGuard:
     def __init__(self, graph, root, names, signature=None):
-        from _repro_acceptance import source_signature
         self.root, self.names = root, frozenset(names)
         self.signature = source_signature(root) if signature is None else signature
         self.contract = _execution_contract(graph, self.names)
@@ -187,7 +184,6 @@ class BuildGuard:
         self.lock = threading.RLock()
 
     def check(self):
-        from _repro_acceptance import source_signature
         with self.lock:
             signature = source_signature(self.root, self.cache)
             if signature == self.signature:

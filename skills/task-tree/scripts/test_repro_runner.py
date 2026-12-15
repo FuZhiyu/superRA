@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+import _online_only
+import _repro_evidence
 import _repro_state
 import cli
 import repro_run
@@ -286,7 +288,7 @@ def test_a_batch_too_small_to_gain_is_hashed_on_the_calling_thread(tmp_path, rea
     directory, files = _parts(tmp_path, count=1 if case == "one uncached file" else 6)
     monkeypatch.setenv("SUPERRA_HASH_THREADS", "4")
     if case == "one uncached file":
-        monkeypatch.setattr(_repro_state, "PARALLEL_BYTES", 0)
+        monkeypatch.setattr(_repro_evidence, "PARALLEL_BYTES", 0)
     HashCache().path_state(directory)
     assert len(reads) == len(files) and reads.workers == []
 
@@ -1030,7 +1032,7 @@ def test_a_filesystem_without_locks_saves_at_once(tmp_path, monkeypatch):
     started = time.monotonic()
     cache.flush()
 
-    assert time.monotonic() - started < _repro_state.SAVE_LOCK_WAIT / 2
+    assert time.monotonic() - started < _repro_evidence.SAVE_LOCK_WAIT / 2
     assert _saved_keys(cache_file) == {str(root / "a.txt")}
 
 
@@ -1039,7 +1041,7 @@ def test_a_flush_saves_when_another_holder_keeps_the_lock(tmp_path, monkeypatch)
 
     root, cache_file = _cache_project(tmp_path)
     (root / "a.txt").write_text("a")
-    monkeypatch.setattr(_repro_state, "SAVE_LOCK_WAIT", 0.2)
+    monkeypatch.setattr(_repro_evidence, "SAVE_LOCK_WAIT", 0.2)
     cache = HashCache(cache_file)
     cache.file_hash(root / "a.txt")
     with open(cache_file.with_name("hashes.json.lock"), "a") as holder:
@@ -1201,7 +1203,7 @@ def test_online_only_files_the_glob_does_not_match_are_ignored(tmp_path, monkeyp
     (tmp_path / "Data" / "archive").mkdir(parents=True)
     (tmp_path / "Data" / "a.csv").write_text("a")
     (tmp_path / "Data" / "archive" / "big.parquet").write_text("evicted")
-    monkeypatch.setattr(_repro_state, "is_online_only", lambda path, info: Path(path).suffix == ".parquet")
+    monkeypatch.setattr(_online_only, "is_online_only", lambda path, info: Path(path).suffix == ".parquet")
     assert HashCache().probe(tmp_path / "Data" / "*.csv", walk=True) == (False, None)
     assert HashCache().probe(tmp_path / "Data" / "**" / "*.parquet", walk=True) == (True, None)
 
@@ -1342,4 +1344,3 @@ def test_a_failing_step_reports_its_message_without_python_frames(project, capsy
     assert project.paths.log_ref("build-b") in out
     assert "_run_step" not in out
     assert "repro_run.py" not in out
-

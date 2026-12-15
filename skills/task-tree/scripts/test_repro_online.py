@@ -1,6 +1,6 @@
 """File checks never download: online-only and unreadable files read unknown, never missing or changed.
 
-Online-only state is simulated by monkeypatching `_repro_state.file_flags`
+Online-only state is simulated by monkeypatching `_online_only.file_flags`
 (`SF_DATALESS`, by inode) and `has_placeholder_xattr` (legacy Dropbox); every
 open of a simulated online-only path fails the test.
 """
@@ -14,7 +14,8 @@ from pathlib import Path
 
 import pytest
 
-import _repro_state
+import _online_only
+import _repro_evidence
 from _repro_acceptance import accept, current_state, inspect_baseline
 from _repro_scope import _bytes_verified
 from _repro_state import DOWNLOAD_NOTES, SF_DATALESS, HashCache, ReproStateError, Unread, read_lock
@@ -54,8 +55,8 @@ class Offline:
         self.dataless: set[tuple[int, int]] = set()
         self.placeholders: set[str] = set()
         self.listed: list[str] = []
-        monkeypatch.setattr(_repro_state, "file_flags", self._flags)
-        monkeypatch.setattr(_repro_state, "has_placeholder_xattr",
+        monkeypatch.setattr(_online_only, "file_flags", self._flags)
+        monkeypatch.setattr(_online_only, "has_placeholder_xattr",
                             lambda path: os.path.realpath(path) in self.placeholders)
         real_path_open, real_open, real_scandir = Path.open, builtins.open, os.scandir
 
@@ -513,8 +514,8 @@ def test_steps_that_share_a_glob_scan_it_once_per_status(tmp_path, monkeypatch):
         proj.write(f"superRA/0{i}-agg/task.md", GLOB_TASK.replace("name: agg", f"name: agg{i}").replace("agg.csv", f"agg{i}.csv"))
     proj.write("Data/y2020/a.csv", "1\n")
     walks = []
-    real = _repro_state._tree_files
-    monkeypatch.setattr(_repro_state, "_tree_files", lambda path, *a, **k: (walks.append(str(path)), real(path, *a, **k))[1])
+    real = _repro_evidence._tree_files
+    monkeypatch.setattr(_repro_evidence, "_tree_files", lambda path, *a, **k: (walks.append(str(path)), real(path, *a, **k))[1])
     report = proj.status(".")
     assert [e.unavailable for e in report.entries] == [[], [], []]
     assert len(walks) == 1

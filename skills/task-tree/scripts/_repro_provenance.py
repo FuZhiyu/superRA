@@ -19,11 +19,18 @@ import shlex
 import subprocess
 from pathlib import Path
 
-from _repro import is_glob
-from _repro_state import (
-    LEGACY_BUILDS_FILENAME, LEGACY_LOCK_FILENAME, LOCK_FILENAME, ReproStateError,
-    absolute, convert_legacy, dependency_state, node_state, state_nodes,
-    parse_lock, path_online_only, spec_hash, stamp_ref, step_nodes, tomllib, unread, unread_phrase, _stamp,
+from _online_only import path_online_only
+from _repro import is_glob, step_errors
+from _repro_evidence import (
+    _changed_nodes, bare_step, dependency_state, node_state, select_steps, spec_hash,
+    state_nodes, step_nodes, unread, unread_phrase,
+)
+from _repro_layout import absolute
+from _repro_records import current_state, read_ledger, read_receipt, state_differences
+from _repro_render import _stamp
+from _repro_store import (
+    LEGACY_BUILDS_FILENAME, LEGACY_LOCK_FILENAME, LOCK_FILENAME, ReproStateError, atomic_json,
+    convert_legacy, lock_entry, parse_lock, read_lock_document, stamp_ref, tomllib,
 )
 
 LOCK_REV_CAP = 200
@@ -145,7 +152,6 @@ def lock_commit(paths, memo) -> str | None:
             clean = git.ok and git.raw('diff', '--quiet', 'HEAD', '--', spec) is not None
             commit = (git.text('log', '-1', '--format=%h', '--', spec) or None) if clean else None
             if commit and paths.state_dir.is_dir():  # committed bytes keep their commit
-                from _repro_acceptance import atomic_json
                 try:
                     atomic_json(cache_file, {**known, digest: commit})
                 except OSError:
@@ -326,7 +332,6 @@ class History:
 
     def save(self):
         if self.dirty and self.git.ok and self.paths.state_dir.is_dir():
-            from _repro_acceptance import atomic_json
             try:
                 atomic_json(self.file, self.data)
             except OSError:
@@ -385,7 +390,6 @@ class LockHistory:
         for sha, parsed in self._read(missing).items():
             entries[sha] = parsed or {}
             if parsed is not None and self.paths.state_dir.is_dir():  # a revision never changes, so neither does its entry
-                from _repro_acceptance import atomic_json
                 try:
                     atomic_json(cache_dir / f'{sha}.json', {'version': LOCK_INDEX_VERSION, 'lock': parsed})
                 except OSError:
@@ -415,8 +419,6 @@ class LockHistory:
 
 class Resolver:
     def __init__(self, report, paths, cache, *, full_diff=False, plan_name='superRA'):
-        from _repro_acceptance import read_ledger
-        from _repro_state import lock_entry, read_lock_document
         self.report, self.graph, self.paths, self.cache = report, report.graph, paths, cache
         self.full_diff, self.plan_name = full_diff, plan_name
         self.git = Git(paths.project_root)
@@ -442,7 +444,6 @@ class Resolver:
 
     def receipt(self, name) -> dict:
         if name not in self._receipts:
-            from _repro_acceptance import read_receipt
             self._receipts[name] = read_receipt(self.paths, name)
         return self._receipts[name]
 
@@ -518,7 +519,6 @@ class Resolver:
             return []
         record = self.ledger.get(step.name)
         if record and entry.acceptance_invalid:
-            from _repro_acceptance import current_state, state_differences
             state = current_state(self.graph, step, self.paths, self.cache, entry=self.lock.get(step.name))
             resolved = self._resolved_paths(step)
             return [(step, d['node'].removesuffix('::product'), d['kind'], d['before'], d['after'],
@@ -541,7 +541,6 @@ class Resolver:
         changes = entry.changes
         if step.kind == 'check' and lock and any(c.node == stamp_ref(step.name) for c in changes):
             # A missing stamp hides the inputs that moved since the lock's run.
-            from _repro_state import _changed_nodes
             declared, _ = step_nodes(step, self.graph.outputs.nodes)
             changes = _changed_nodes(step, lock, self.paths, self.cache, declared, [])
         rows = []
@@ -835,7 +834,6 @@ def render_searched(searched) -> str:
 
 def resolve_target(graph, target, project_root):
     """('step', name) | ('task', (task_path, names)) | ('path', path_target dict)."""
-    from _repro_state import bare_step, select_steps
     if '#' in target:
         names, unknown = select_steps(graph, [target])
         if unknown:
@@ -882,7 +880,6 @@ def path_target(graph, target, project_root):
 
 
 def explain(report, paths, cache, kind, value, *, full_diff=False, plan_name='superRA') -> dict:
-    from _repro import step_errors
     resolver = Resolver(report, paths, cache, full_diff=full_diff, plan_name=plan_name)
     if kind == 'path':
         result = _explain_path(resolver, value)

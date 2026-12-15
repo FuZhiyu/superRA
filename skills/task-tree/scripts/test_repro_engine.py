@@ -162,8 +162,8 @@ def test_a_check_both_branches_rebuilt_never_reads_fresh_after_a_merge(project, 
 
 
 def test_acceptance_records_of_one_step_never_line_merge_into_a_trusted_record(project, monkeypatch):
-    import _repro_acceptance
-    monkeypatch.setattr(_repro_acceptance, "_WARNED", set())  # leave later tests their first warning
+    import _repro_records
+    monkeypatch.setattr(_repro_records, "_WARNED", set())  # leave later tests their first warning
     _merge_repo(project)
     script = project.read("Code/a.sh")
     for branch, edited in (("left", "# left\n" + script), ("right", script + "# right\n")):  # merges cleanly
@@ -417,3 +417,43 @@ def test_a_check_that_failed_here_outweighs_its_pass_elsewhere(project, monkeypa
     check = project.status(*CHAIN).entry("check-b")
     assert check.status == "failed" and check.reason.startswith("forced rerun required; last run failed")
     assert project.run("status", *CHAIN) == 1
+
+
+def test_runtime_imports_are_acyclic_including_function_local_imports():
+    import ast
+    from graphlib import TopologicalSorter
+
+    modules = {p.stem: p for p in SCRIPTS.glob("_repro*.py")}
+    modules["_online_only"] = SCRIPTS / "_online_only.py"
+    ordering = TopologicalSorter()
+
+    class Imports(ast.NodeVisitor):
+        def visit_If(self, node):
+            if not isinstance(node.test, ast.Name) or node.test.id != "TYPE_CHECKING":
+                self.generic_visit(node)
+
+        def visit_ImportFrom(self, node):
+            if node.module in modules:
+                ordering.add(name, node.module)
+
+        def visit_Import(self, node):
+            for alias in node.names:
+                if alias.name in modules:
+                    ordering.add(name, alias.name)
+
+    for name, path in modules.items():
+        Imports().visit(ast.parse(path.read_text()))
+    ordering.prepare()
+
+
+def test_placeholder_probe_and_cli_import_without_site_packages():
+    source = """
+import sys
+import _online_only
+assert not any(name.startswith(('_repro', '_task')) for name in sys.modules)
+import _repro_normalize
+assert '_repro_state' not in sys.modules
+import cli, repro_run, _repro_migrate
+assert 'plan_dashboard' not in sys.modules
+"""
+    subprocess.run([sys.executable, "-S", "-c", source], cwd=SCRIPTS, check=True)

@@ -51,7 +51,7 @@ def reads(monkeypatch):
     """Every file whose content any `HashCache` reads."""
     import threading
 
-    from _repro_state import HashCache
+    from _repro_evidence import HashCache
 
     seen, digest, caller = _Reads(), HashCache._digest, threading.current_thread()
 
@@ -68,10 +68,10 @@ def reads(monkeypatch):
 @pytest.fixture
 def threaded(monkeypatch):
     """Hash every batch of two or more uncached files on threads, whatever its size."""
-    import _repro_state
+    import _repro_evidence
 
-    monkeypatch.setattr(_repro_state, 'PARALLEL_BYTES', 0)
-    monkeypatch.setenv(_repro_state.HASH_THREADS_ENV, '4')
+    monkeypatch.setattr(_repro_evidence, 'PARALLEL_BYTES', 0)
+    monkeypatch.setenv(_repro_evidence.HASH_THREADS_ENV, '4')
 
 
 # ---------------------------------------------------------------------------

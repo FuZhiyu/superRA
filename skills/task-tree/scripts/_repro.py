@@ -29,6 +29,8 @@ from _config import CONFIG_FILENAME, YamlSubsetError, parse_yaml_subset, read_se
 from _task_io import VALID_STATUSES, Task, parse_body_sections, walk_plan
 from _task_dependencies import Dependencies, archived_paths, compose, cycle_path, cyclic_components, within
 from _task_validate import Finding
+from _online_only import is_online_only, path_online_only
+from _repro_normalize import config_errors, step_cleaners
 from _repro_layout import project_ref, repro_home, root_leftovers, stamps_ref
 
 
@@ -133,6 +135,37 @@ def glob_could_hold(pattern: str, directory: str) -> bool:
         if i == len(tail) - 1 or not glob_match(tail[i], segment):
             return False
     return True
+
+
+def glob_split(path: Path) -> tuple[Path, str] | None:
+    """(base directory, pattern relative to it) when *path* is a glob, else None.
+
+    Only the part below the nearest existing directory is read as a pattern,
+    so a `[` in the project root or a `${VAR}` value stays literal.
+    """
+    text = str(path)
+    if not is_glob(text) or os.path.lexists(text):
+        return None
+    ancestor = path.parent
+    while not ancestor.exists() and ancestor != ancestor.parent:
+        ancestor = ancestor.parent
+    tail = os.path.relpath(text, ancestor).replace(os.sep, "/")
+    if not is_glob(tail):
+        return None
+    base = glob_base(tail)
+    return (ancestor / base, tail[len(base) + 1:]) if base else (ancestor, tail)
+
+
+def glob_filters(root: str, glob: str):
+    """(enter, keep) for an `os.walk` from *root*: whether a match could lie in a
+    subdirectory, and whether a file matches *glob*, a pattern relative to *root*."""
+    match = glob_regex(glob).match
+
+    def rel(parent: str, name: str) -> str:
+        return os.path.relpath(os.path.join(parent, name), root).replace(os.sep, "/")
+
+    return (lambda parent, name: glob_could_hold(glob, rel(parent, name)),
+            lambda parent, name: match(rel(parent, name)) is not None)
 
 
 def covers(dep: str, path: str, glob: bool | None = None) -> bool:
@@ -584,7 +617,6 @@ def include_closure(
     found: list[str] = []
     warnings_out: list[str] = []
     seen: set[Path] = set()
-    from _repro_state import is_online_only  # deferred: _repro_state imports this module
     roots = _portable_roots(project_root, variables or {})
 
     def label(path: Path) -> str:
@@ -1029,7 +1061,6 @@ def build_graph(
     if not isinstance(runners, dict):
         _finding("", "error", section.error("runners", "'runners' must be a mapping"))
         runners = {}
-    from _repro_normalize import config_errors, step_cleaners  # deferred: it imports _repro_state, which imports this module
     normalize = {}
     raw_rules = raw_config.get("normalize")
     if raw_rules is not None and not isinstance(raw_rules, dict):
@@ -1352,7 +1383,6 @@ def check_external_globs(graph: Graph, project_root: Path) -> list[Finding]:
 
 def _glob_has_match(path: Path) -> bool:
     """Whether a glob matches a file; True when an online-only folder would have to be listed to tell."""
-    from _repro_state import glob_filters, glob_split, path_online_only
     split = glob_split(path)
     if split is None or not split[0].is_dir():
         return path.exists()

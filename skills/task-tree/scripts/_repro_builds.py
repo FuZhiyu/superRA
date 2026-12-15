@@ -29,7 +29,7 @@ def builder_record(graph, entry) -> dict | None:
 
 def env_here(graph, paths, cache, record) -> dict:
     """This machine's values for the fields *record* carries."""
-    from _repro_state import absolute
+    from _repro_layout import absolute
     here = {'platform': platform_name(), 'env': {'deps': {}}}
     for node in record.get('env', {}).get('deps', {}):
         dep = next((d for s in graph.steps for d in s.deps if d.logical == node), None)

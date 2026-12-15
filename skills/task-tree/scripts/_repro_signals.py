@@ -57,7 +57,7 @@ def downstream_steps(graph, owners: list[str]) -> list[str]:
 def step_durations(project_root: Path, names: list[str]) -> dict[str, float | None]:
     """Each step's last recorded run duration, or None when it never ran."""
     try:
-        from _repro_state import read_run_record, runner_paths
+        from _repro_store import read_run_record, runner_paths
     except Exception:
         return {name: None for name in names}
     paths = runner_paths(Path(project_root))

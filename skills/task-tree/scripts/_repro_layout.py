@@ -34,6 +34,11 @@ ROOT_LEGACY_FILENAMES = ("repro-acceptance.json", "pytask.lock", "repro-builds.j
 ROOT_RECORDS = (ROOT_LOCK_FILENAME, ROOT_ACCEPTANCE_DIRNAME, *ROOT_LEGACY_FILENAMES)
 
 
+def absolute(project_root: Path, resolved: str) -> Path:
+    path = Path(resolved)
+    return path if path.is_absolute() else project_root / path
+
+
 def _holds_tasks(directory: Path) -> bool:
     """Whether a directory is a task root as `_task_io` finds one: an umbrella `task.md` or a child task."""
     try:
