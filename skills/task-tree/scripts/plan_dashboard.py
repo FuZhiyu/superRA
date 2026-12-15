@@ -1263,6 +1263,12 @@ async def index(request: Request):
 
 # --- Route: GET /static/{name} (dashboard CSS/JS + vendored render libs) ---
 
+def _asset_bytes(directory, name: str) -> bytes:
+    """One client for static responses, version hashes and offline exports."""
+    sources = ("dashboard-build.js", "dashboard.js") if name == "dashboard.js" else (name,)
+    return b"\n".join((directory / source).read_bytes() for source in sources)
+
+
 def _asset_version() -> str:
     """Short content hash of the dashboard assets, appended as ``?v=``
     to their ``<link>``/``<script>`` URLs so a page reload always fetches the
@@ -1273,7 +1279,7 @@ def _asset_version() -> str:
     h = hashlib.sha256()
     for name in ("dashboard.css", "dashboard.js", "dashboard-stream.js"):
         try:
-            h.update((_TEMPLATES_DIR / name).read_bytes())
+            h.update(_asset_bytes(_TEMPLATES_DIR, name))
         except OSError:
             pass
     return h.hexdigest()[:12]
@@ -1339,7 +1345,7 @@ async def static_asset(name: str, request: Request):
     if content_type is None:
         raise HTTPException(status_code=404, detail="Unknown static asset")
     try:
-        data = (source_dir / name).read_bytes()
+        data = _asset_bytes(source_dir, name)
     except OSError:
         raise HTTPException(status_code=404, detail="Unknown static asset")
     etag = f'"{hashlib.sha256(data).hexdigest()[:16]}"'
@@ -3010,7 +3016,7 @@ def _build_standalone_assets() -> dict[str, str]:
     def _read_js(directory: Path, name: str) -> str:
         # Guard against a future re-pin/edit whose body contains a literal
         # </script> that would prematurely close the inline block (none do today).
-        text = (directory / name).read_text(encoding="utf-8")
+        text = _asset_bytes(directory, name).decode("utf-8")
         return re.sub(r"</(script)", r"<\\/\1", text, flags=re.IGNORECASE)
 
     fonts_dir = _VENDOR_DIR / "fonts"

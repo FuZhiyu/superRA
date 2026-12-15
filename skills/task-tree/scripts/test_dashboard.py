@@ -347,6 +347,23 @@ class TestServerRoutes:
         assert "var STANDALONE_IMAGES =" not in html
         assert "window.STANDALONE = false" in html
 
+    def test_build_client_served_and_inlined_from_the_same_sources(self, client, tmp_path, monkeypatch):
+        before = plan_dashboard._asset_version()
+        response = client.get("/static/dashboard.js")
+        assert response.status_code == 200 and response.text.count("function reproLoadEstimates(") == 1
+        assert client.get("/static/dashboard-build.js").status_code == 404
+        assert client.get("/static/dashboard.js", headers={"If-None-Match": response.headers["etag"]}).status_code == 304
+        shutil.copytree(SCRIPTS_DIR / "templates", tmp_path / "templates")
+        monkeypatch.setattr(plan_dashboard, "_TEMPLATES_DIR", tmp_path / "templates")
+        with (tmp_path / "templates/dashboard-build.js").open("a") as handle:
+            handle.write("/* changed </script> */")
+        after = client.get("/static/dashboard.js", headers={"If-None-Match": response.headers["etag"]})
+        assert after.status_code == 200 and after.headers["etag"] != response.headers["etag"]
+        assert plan_dashboard._asset_version() != before
+        assert "changed </script>" in after.text
+        embedded = plan_dashboard._build_standalone_assets()["dashboard_js"]
+        assert r"changed <\/script>" in embedded and embedded.count("function reproLoadEstimates(") == 1
+
     def test_static_route_serves_vendored_render_libraries(self, client):
         """GET /static/{name} serves every vendored render-library asset the live
         page references — including nested-path assets (highlight.js's julia
@@ -2073,7 +2090,7 @@ class TestTemplateRendering:
 BASE_HTML = (
     (SCRIPTS_DIR / "templates" / "dashboard.css").read_text(encoding="utf-8")
     + (SCRIPTS_DIR / "templates" / "base.html").read_text(encoding="utf-8")
-    + (SCRIPTS_DIR / "templates" / "dashboard.js").read_text(encoding="utf-8")
+    + plan_dashboard._asset_bytes(SCRIPTS_DIR / "templates", "dashboard.js").decode()
 )
 
 
