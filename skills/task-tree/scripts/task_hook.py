@@ -1178,7 +1178,7 @@ def _repro_watch(plan_root: Path) -> tuple[list[str], list[list]]:
     scripts of a configured runner's language), skipping the task root.
     """
     import _edit_detect
-    from _repro_state import glob_split
+    from _repro import glob_split
     project_root = plan_root.parent
     graph = _hook_graph(plan_root)
     suffixes = _edit_detect.runner_suffixes(graph.config.runners)

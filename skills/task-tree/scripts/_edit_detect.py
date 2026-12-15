@@ -23,6 +23,7 @@ from typing import Callable, Iterable
 
 from _checkout_scope import is_foreign
 from _config import config_paths, user_config_path
+from _online_only import is_online_only, path_online_only
 from _repro_layout import self_ignore as _self_ignore, state_dir as _state_dir
 from _task_io import SKIP_DIRS
 
@@ -163,7 +164,7 @@ def _scan_dir(root: str, suffixes: list[str] | None, recursive: bool = True,
     scratch folders and never listing an online-only directory; empty when the
     directory holds more than MAX_DIR_FILES. `glob`, relative to `root`, keeps
     only its matches."""
-    from _repro_state import glob_filters, path_online_only
+    from _repro import glob_filters
     enter, keep = glob_filters(root, glob) if glob else (None, None)
     found: list[str] = []
     if path_online_only(root):
@@ -284,7 +285,6 @@ def detect(
             files[path] = previous
             return
         nonlocal hashed_bytes
-        from _repro_state import is_online_only
         try:
             if hashed_bytes + info.st_size > HASH_BUDGET_BYTES or is_online_only(Path(path), info):
                 digest = None  # compared by stat alone; an online-only file is never opened
