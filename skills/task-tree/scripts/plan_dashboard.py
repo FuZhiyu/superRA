@@ -52,6 +52,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import _artifacts as artifacts
 import _data_preview
+import _config
+import dashboard_remote
 import _repro_state
 from _repro import CONFIG_FILENAME, REPRO_SECTION, build_graph, graph_to_dict
 from _repro_layout import LOCAL_DIRNAME, REPRO_DIRNAME, root_leftovers, state_dir as _repro_state_dir
@@ -122,6 +124,7 @@ DEFAULT_EDITOR = "code"
 # the same hash.  Set from the launcher-supplied ``--repo-id`` (falling back to a
 # fresh derivation) before serving; empty until then.
 REPO_ID: str = ""
+_remote = None
 
 # Default idle timeout: exit after this many continuous seconds with zero open
 # SSE connections.  Tests inject a sub-second value either by passing ``timeout``
@@ -444,7 +447,7 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
 
         # The project's reproduction config (variables, runners, env deps)
         # shapes every step, so an edit moves the whole graph.
-        if name == CONFIG_FILENAME and fp.parent == state.plan_root:
+        if name == CONFIG_FILENAME and fp in _config.config_paths(state.plan_root):
             repro_graph_changed = True
             continue
 
@@ -607,9 +610,8 @@ async def _watch_worktree(wt: str, stop_event: asyncio.Event) -> None:
     # file itself — cheap and non-recursive — but it does not exist until the
     # project's first build, and a watch set is fixed for the life of an
     # ``awatch``. So while the lock is absent, ask ``awatch`` to yield on its
-    # timeout as well: that tick is what notices the first build, announces it,
-    # and re-enters with the lock in the set. Once the lock is watched the tick
-    # is off and the loop is event-driven again. A build replaces the lock by
+    # timeout as well. The tick also detects edits to the user config without
+    # watching unrelated home files. A build replaces the lock by
     # rename, so a change to it also re-enters: a watch on the old file would
     # not see the next build on an inode-based backend. Closing that watch drops
     # a write that lands before the next one opens, so the reopened watch ticks
@@ -625,40 +627,41 @@ async def _watch_worktree(wt: str, stop_event: asyncio.Event) -> None:
         """Drop this machine's reproduction state, which a status check itself rewrites."""
         return local_state not in path + os.sep and default_filter(change, path)
 
-    def _lock_signature():
+    def _signature(path):
         try:
-            stat = lock_file.stat()
+            stat = path.stat()
         except OSError:
             return None
         return (stat.st_ino, stat.st_mtime_ns, stat.st_size)
 
+    user_config = _config.user_config_path()
+    user_signature = _signature(user_config)
     refreshed = None  # the lock's signature when a lock change last re-armed the watch
     while not stop_event.is_set():
         lock_file = _lock_file()  # `repro migrate` moves it
         watching_lock = lock_file.is_file()
         watch_paths = [state.plan_root] + ([lock_file] if watching_lock else [])
         rearm = False
-        first_only = watching_lock and refreshed is not None  # the timeout yield serves only the first check
         watcher = watchfiles.awatch(
             *watch_paths, stop_event=stop_event, watch_filter=_watch_filter,
-            yield_on_timeout=not watching_lock or refreshed is not None,
+            yield_on_timeout=True,
         )
         try:
             async for changes in watcher:
                 if refreshed is not None:
-                    if _lock_signature() != refreshed:
+                    if _signature(lock_file) != refreshed:
                         changes = set(changes) | {(watchfiles.Change.modified, str(lock_file))}
                     refreshed = None
-                if first_only and not changes:
-                    rearm = True  # re-arm without the timeout yield
-                    break
-                first_only = False
+                current = _signature(user_config)
+                if current != user_signature:
+                    user_signature = current
+                    changes = set(changes) | {(watchfiles.Change.modified, str(user_config))}
                 if changes:
                     # watchfiles already debounces (default 1600ms); the sleep
                     # adds a short extra window so rapid back-to-back writes
                     # coalesce.
                     await asyncio.sleep(0.2)
-                    lock_read = _lock_signature()
+                    lock_read = _signature(lock_file)
                     await _rebuild_and_broadcast(state, changes)
                     if watching_lock and any(_is_lock(Path(path), lock_file) for _, path in changes):
                         refreshed = lock_read
@@ -909,7 +912,7 @@ def _should_idle_exit(open_count: int, idle_seconds: float, timeout: float) -> b
     Keeps the shutdown decision separable from wall-clock so tests can drive
     it with a synthetic elapsed value.
     """
-    return open_count == 0 and idle_seconds >= timeout
+    return timeout > 0 and open_count == 0 and idle_seconds >= timeout
 
 
 async def _idle_monitor(timeout: float = IDLE_TIMEOUT, poll: float = 1.0) -> None:
@@ -1099,11 +1102,23 @@ async def lifespan(app: FastAPI):
     # (asyncio.to_thread) and would otherwise race a concurrent route handler
     # on the same check-then-set of the module-global cache.
     _get_jinja_env()
+    async def supervise():
+        # A launch losing the bind race must never create a Serve route.
+        while not _server.started:
+            await asyncio.sleep(.02)
+        await _remote.run()
+
+    remote_task = asyncio.create_task(supervise()) if _remote is not None else None
     monitor_task = asyncio.create_task(_idle_monitor(timeout=IDLE_TIMEOUT))
     try:
         yield
     finally:
         monitor_task.cancel()
+        if remote_task:
+            _remote.stop.set()
+            if not _server.started:
+                remote_task.cancel()
+            await asyncio.gather(remote_task, return_exceptions=True)
         try:
             await monitor_task
         except asyncio.CancelledError:
@@ -1113,6 +1128,18 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+
+
+async def _local_app(scope, receive, send):
+    # A Serve mapping to a reused local port must not expose the local UI.
+    if scope["type"] == "http" and SERVE_HOST == "127.0.0.1":
+        headers = dict(scope["headers"])
+        if (any(k.startswith((b"tailscale-", b"x-forwarded-")) or k == b"forwarded"
+                for k in headers)
+                or not _is_loopback_host(_authority_host(headers.get(b"host", b"").decode("latin1")))):
+            return await Response(status_code=403)(scope, receive, send)
+    await app(scope, receive, send)
+
 
 
 @app.get("/healthz")
@@ -1182,6 +1209,14 @@ def _discovered_worktree_map(worktrees: list | None = None) -> dict[str, Path]:
 
 
 async def resolve_worktree(request: Request) -> WorktreeState:
+    state = await _resolve_worktree(request)
+    if request.scope.get("superra.remote"):
+        if not await asyncio.to_thread(_remote.permits, state.plan_root):
+            raise HTTPException(status_code=403, detail="Remote dashboard disabled")
+    return state
+
+
+async def _resolve_worktree(request: Request) -> WorktreeState:
     """Resolve the WorktreeState a request targets via its ``?wt=<name>`` param.
 
     Falls back to the launch worktree when ``?wt=`` is absent (preserving today's
@@ -1243,6 +1278,7 @@ async def index(request: Request):
         wt_id=wt_id,
         doc_mode=DOC_MODE,
         local_open=_is_local_viewer(request),
+        remote=request.scope.get("superra.remote", False),
         repro_actions=_repro_actions_enabled(),
         search_index=_build_search_index(state.root_task, all_tasks),
     )
@@ -1364,7 +1400,9 @@ async def sse_events(request: Request):
     disconnect the queue is removed and, if it was the worktree's last client,
     its watcher is stopped.
     """
-    wt = (await resolve_worktree(request)).wt_id
+    state = await resolve_worktree(request)
+    wt = state.wt_id
+    remote = request.scope.get("superra.remote")
 
     async def event_generator() -> AsyncGenerator[str, None]:
         queue: asyncio.Queue[str] = asyncio.Queue(maxsize=256)
@@ -1383,7 +1421,7 @@ async def sse_events(request: Request):
                     # ``finally`` and removes the queue, keeping the count
                     # accurate for the idle monitor.
                     message = await asyncio.wait_for(
-                        queue.get(), timeout=HEARTBEAT_INTERVAL
+                        queue.get(), timeout=1 if remote else HEARTBEAT_INTERVAL
                     )
                     if message is _QUEUE_CLOSE:
                         # This client's queue overflowed (slow/stalled
@@ -1392,9 +1430,11 @@ async def sse_events(request: Request):
                         # below removes it promptly and the idle monitor's
                         # open-connection count stays truthful.
                         return
-                    yield message
                 except asyncio.TimeoutError:
-                    yield ": heartbeat\n\n"
+                    message = ": heartbeat\n\n"
+                if remote and not await asyncio.to_thread(_remote.permits, state.plan_root):
+                    return
+                yield message
         finally:
             clients = _worktree_clients.get(wt)
             if clients is not None:
@@ -1543,7 +1583,7 @@ def _repro_tree_signature(state: WorktreeState) -> tuple:
         str(_repro_state_dir(Path(state.project_root), state.plan_root)),
         # Root-level records beside task-root ones are a graph finding; a merge can bring one in.
         tuple(root_leftovers(Path(state.project_root), state.plan_root)),
-        _mtime(state.plan_root / "config.yaml"),
+        *(_mtime(p) for p in _config.config_paths(state.plan_root)),
         tuple((t.path, _mtime(t.dir_path / "task.md")) for t in tasks),
     )
 
@@ -1569,7 +1609,10 @@ def _repro_graph(state: WorktreeState):
 
 
 def _repro_graph_payload(state: WorktreeState) -> dict:
-    return graph_to_dict(_repro_graph(state))
+    payload = graph_to_dict(_repro_graph(state))
+    # Inherited defaults can include private values from unrelated projects.
+    payload.pop("config", None)
+    return payload
 
 
 def _empty_status_payload(state: WorktreeState) -> dict:
@@ -1890,7 +1933,7 @@ def _same_origin_headers(request: Request, trusted_authority) -> None:
     (sandboxed) page.  Enough alone for a method a browser preflights
     cross-origin, such as PATCH or DELETE.
     """
-    if not trusted_authority(request.headers.get("host", "")):
+    if not request.scope.get("superra.remote") and not trusted_authority(request.headers.get("host", "")):
         raise HTTPException(status_code=403, detail="Untrusted Host header")
     fetch_site = request.headers.get("sec-fetch-site")
     if fetch_site is not None and fetch_site not in ("same-origin", "none"):
@@ -1930,7 +1973,7 @@ def _is_local_viewer(request: Request) -> bool:
     where the page is a published documentation site.  Also the render-time flag
     the page reads to choose between the open route and its in-page file view.
     """
-    if DOC_MODE or request.client is None:
+    if DOC_MODE or request.scope.get("superra.remote") or request.client is None:
         return False
     return (_names_this_machine(request, request.client.host)
             and _names_this_machine(request, _authority_host(request.headers.get("host", ""))))
@@ -2731,7 +2774,7 @@ def _list_worktrees_sync() -> dict:
 
 
 @app.get("/api/worktrees")
-async def list_worktrees():
+async def list_worktrees(request: Request):
     """Return discovered worktrees with plan info, ordered by last activity.
 
     Each entry carries the ``wt_id`` selector token (the worktree's ``?wt=`` name,
@@ -2742,7 +2785,13 @@ async def list_worktrees():
     back to ``launch_wt_id`` when the URL names none.  There is no server-global
     "current worktree": under per-request resolution it would only drift.
     """
-    return await asyncio.to_thread(_list_worktrees_sync)
+    result = await asyncio.to_thread(_list_worktrees_sync)
+    if request.scope.get("superra.remote"):
+        def visible(entry):
+            root = entry.get("plan_root") or Path(entry["path"]) / TASK_ROOT_DIRNAME
+            return _remote.permits(Path(root))
+        result["worktrees"] = await asyncio.to_thread(lambda: list(filter(visible, result["worktrees"])))
+    return result
 
 
 # The former ``POST /api/worktree/switch`` is retired.  "Switching" is now a
@@ -3392,13 +3441,14 @@ def _candidate_ports(base: int, count: int = 50):
 def serve(port: int, host: str = "127.0.0.1") -> None:
     """Run the dashboard server on *port*, blocking until it exits.
 
-    Binds *host*, defaulting to loopback (``127.0.0.1``).  The server is
+    Binds *host*, defaulting to loopback (``127.0.0.1``). The separate Serve
+    backend authenticates browsers. This local listener is
     unauthenticated and exposes the project's files (``/files/{path}``), the
     full task tree (``/export``), disk-writing comment routes, and the build
     route that runs the tree's declared commands; with
     background-by-default serving this is a long-lived ambient surface, so it
     must not be reachable off-host unless the operator deliberately opts in via
-    ``--host`` (e.g. ``--host 0.0.0.0`` for trusted-LAN serving).  Records the
+    ``--host`` (e.g. ``--host 0.0.0.0`` for trusted-LAN serving).
     ``/api/open`` stays limited to a browser on this machine (``_is_local_viewer``).
 
     Uses ``uvicorn.Server`` so the idle monitor can request shutdown via
@@ -3412,7 +3462,7 @@ def serve(port: int, host: str = "127.0.0.1") -> None:
 
     global _server, SERVE_HOST
     SERVE_HOST = host
-    config = uvicorn.Config(app, host=host, port=port, log_level="info")
+    config = uvicorn.Config(_local_app, host=host, port=port, log_level="info", proxy_headers=False)
     _server = uvicorn.Server(config)
     try:
         _server.run()
@@ -3657,6 +3707,7 @@ def serve_background(
     bind_timeout: float = 10.0,
     idle_timeout: float | None = None,
     doc_mode: bool = False,
+    local: bool = False,
 ) -> int:
     """Launch (or reuse) a detached background dashboard server for this repo.
 
@@ -3687,8 +3738,19 @@ def serve_background(
     repo_id = _repo_id(git_common_dir, plan_root)
     probe_host = _probe_host(host)
 
+    def _remote_status(pid, url, bound_host, *, new=False):
+        if doc_mode or bound_host != "127.0.0.1":
+            return 0
+        return dashboard_remote.announce(repo_id, pid, url, local=local, keep_alive=idle_timeout == 0,
+                                         enabled=dashboard_remote.allowed(plan_root), new=new)
+
     def _announce_reuse(reuse_pid: int, reuse_port: int, reuse_host: str) -> int:
         reuse_url = _dashboard_url(reuse_port, plan_root, reuse_host)
+        if host == "127.0.0.1" and reuse_host != host:
+            print("Error: a non-local dashboard is running. Stop it before relaunching.", file=sys.stderr)
+            return 1
+        if _remote_status(reuse_pid, reuse_url, reuse_host):
+            return 1
         print(f"Dashboard already running at {reuse_url} (PID {reuse_pid})")
         if open_browser:
             webbrowser.open(reuse_url)
@@ -3726,6 +3788,8 @@ def serve_background(
             repo_id,
             "--no-open",
         ]
+        if local:
+            cmd.append("--local")
         if doc_mode:
             cmd.append("--doc-mode")
         if idle_timeout is not None:
@@ -3776,6 +3840,8 @@ def serve_background(
             _write_pid_port(pid_path, proc.pid, target_port, host)
             print(f"Dashboard running at {url} (PID {proc.pid})")
             print(f"Logs: {log_path}")
+            if _remote_status(proc.pid, url, host, new=True):
+                return 1
             if open_browser:
                 webbrowser.open(url)
             return 0
@@ -4004,6 +4070,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=argparse.SUPPRESS,
     )
 
+    serve_p.add_argument("--local", action="store_true", help="Disable Tailscale Serve for this run")
+    serve_p.add_argument("--keep-alive", action="store_true", help="Disable idle shutdown")
+    for action in ("pair", "browsers", "revoke"):
+        control = subparsers.add_parser(action)
+        control.add_argument("--root", default=f"{TASK_ROOT_DIRNAME}/")
+        if action == "pair":
+            control.add_argument("--port", type=int)
+        if action == "revoke":
+            control.add_argument("browser_id")
+        if action == "browsers":
+            control.add_argument("--all", action="store_true")
+
     # --- stop ---
     stop_p = subparsers.add_parser(
         "stop", help="Stop the background dashboard server for this repo"
@@ -4080,7 +4158,11 @@ def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
 
     if args.command == "serve":
-        global PLAN_ROOT, DOC_MODE, REPO_ID
+        global PLAN_ROOT, DOC_MODE, REPO_ID, _remote
+        if args.keep_alive:
+            args.idle_timeout = 0
+        if args.local and args.host != "127.0.0.1":
+            sys.exit("--local requires the default loopback host")
         PLAN_ROOT = Path(args.root).resolve()
         DOC_MODE = args.doc_mode
 
@@ -4100,6 +4182,12 @@ def main(argv: list[str] | None = None) -> None:
             if args.idle_timeout is not None:
                 global IDLE_TIMEOUT
                 IDLE_TIMEOUT = args.idle_timeout
+            if (not DOC_MODE and args.host == "127.0.0.1" and os.name == "posix"
+                    and os.environ.get("SUPERRA_DASHBOARD_LOCAL") != "1"):
+                try:
+                    _remote = dashboard_remote.Remote(app, PLAN_ROOT, REPO_ID, args.local, IDLE_TIMEOUT == 0, url, git_common_dir)
+                except (ValueError, OSError, subprocess.SubprocessError):
+                    print("Local only: check dashboard state permissions", file=sys.stderr)
             if args.port is None:
                 source = git_common_dir if git_common_dir else str(PLAN_ROOT)
                 print(f"Starting dashboard at {url} (port derived from {source})")
@@ -4119,8 +4207,28 @@ def main(argv: list[str] | None = None) -> None:
                 open_browser=not args.no_open,
                 idle_timeout=args.idle_timeout,
                 doc_mode=args.doc_mode,
+                local=args.local,
             )
             sys.exit(rc)
+
+    elif args.command in ("pair", "browsers", "revoke"):
+        root, common = Path(args.root).resolve(), get_git_common_dir()
+        repo_id = _repo_id(common, root)
+        pid = 0
+        if args.command == "pair":
+            pid, port, _ = _read_pid_port(_pid_file(root, common))
+            if args.port is not None:
+                pid, port = None, args.port
+            port = port or _default_port(root, common)
+            probe = _probe_dashboard(port)
+            if not probe or probe[1] or probe[2] != repo_id or (pid and pid != probe[0]):
+                sys.exit("No matching local dashboard. Run superra dashboard first.")
+            pid = probe[0]
+        try:
+            dashboard_remote.manage(repo_id, pid, args.command, getattr(args, "browser_id", None),
+                                    getattr(args, "all", False))
+        except (ValueError, OSError, KeyError) as exc:
+            sys.exit("No matching Tailscale dashboard." if isinstance(exc, OSError) else str(exc))
 
     elif args.command == "stop":
         plan_root = Path(args.root).resolve()

@@ -5095,7 +5095,7 @@ function shareSubtree(path) {
   var url = wtUrl('/export' + (path ? '?root=' + encodeURIComponent(path) : ''));
   var a = document.createElement('a');
   a.href = url;
-  a.download = '';   /* let Content-Disposition pick the filename */
+  if (!window.REMOTE_DASHBOARD) a.download = '';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -5497,7 +5497,22 @@ function renderActiveArtifactBody(taskPath, entry, body, token) {
     frame.className = 'artifact-pdf-preview';
     frame.setAttribute('sandbox', '');
     frame.title = 'PDF preview: ' + entry.name;
-    frame.src = entry.url || artifactResourceUrl(taskPath, entry.path);
+    var pdfUrl = entry.url || artifactResourceUrl(taskPath, entry.path);
+    if (window.REMOTE_DASHBOARD) {
+      // Sandboxed frame navigations bypass the service worker. Authenticate
+      // the fetch in the parent and retain the frame's opaque origin.
+      fetch(pdfUrl).then(function(response) {
+        if (!response.ok || response.headers.get('content-type') !== 'application/pdf') throw new Error();
+        return response.blob();
+      }).then(function(blob) {
+        if (!frame.isConnected) return;
+        var src = URL.createObjectURL(blob);
+        frame.addEventListener('load', function() { URL.revokeObjectURL(src); }, {once: true});
+        frame.src = src;
+      }).catch(function() { frame.replaceWith(artifactStateNote('PDF preview unavailable.')); });
+    } else {
+      frame.src = pdfUrl;
+    }
     body.appendChild(frame);
     return;
   }
@@ -5534,10 +5549,29 @@ function renderActiveArtifactBody(taskPath, entry, body, token) {
 /* An HTML attachment runs only inside a frame with HTML_FRAME's sandbox: live
    from /api/artifact-frame (which adds the CSP), in an export from srcdoc with
    the CSP injected as a <meta>. */
+function loadHtmlFrame(frame, taskPath, path, version) {
+  if (!window.REMOTE_DASHBOARD) {
+    frame.src = artifactFrameUrl(taskPath, path, version);
+    return;
+  }
+  var url = artifactFrameUrl(taskPath, path, version);
+  frame.dataset.source = url;
+  fetch(url).then(function(response) {
+    if (!response.ok) throw new Error();
+    return response.text();
+  }).then(function(text) {
+    if (frame.dataset.source === url) {
+      frame.srcdoc = '<meta http-equiv="Content-Security-Policy" content="' + escapeAttr(HTML_FRAME.csp) + '">' + text;
+    }
+  }).catch(function() {
+    if (frame.dataset.source === url) frame.replaceWith(artifactStateNote('HTML preview unavailable.'));
+  });
+}
+
 function renderHtmlArtifact(taskPath, entry, body, token) {
   var frame = createHtmlFrame(taskPath, entry, 'HTML attachment: ' + entry.name);
   if (!window.STANDALONE) {
-    frame.src = artifactFrameUrl(taskPath, entry.path, entry.mtime_ns);
+    loadHtmlFrame(frame, taskPath, entry.path, entry.mtime_ns);
     body.appendChild(frame);
     return;
   }
@@ -5630,7 +5664,7 @@ function hydrateHtmlEmbed(slot) {
     var frame = createHtmlFrame(owner, entry, 'Interactive page: ' + slot.dataset.label);
     frame.classList.add('artifact-embed-frame');
     if (!window.STANDALONE) {
-      frame.src = artifactFrameUrl(owner, path, entry.mtime_ns);
+      loadHtmlFrame(frame, owner, path, entry.mtime_ns);
       return frame;
     }
     return standaloneArtifactText(owner, entry).then(function(text) {
@@ -5726,7 +5760,7 @@ function refreshHtmlEmbeds(taskPath) {
     var frame = slot.querySelector('iframe.artifact-embed-frame');
     if (frame.dataset.mtime === String(entry.mtime_ns)) return;
     frame.dataset.mtime = String(entry.mtime_ns);
-    frame.src = artifactFrameUrl(taskPath, entry.path, entry.mtime_ns);
+    loadHtmlFrame(frame, taskPath, entry.path, entry.mtime_ns);
   });
 }
 
@@ -5848,7 +5882,7 @@ function loadActiveArtifact(taskPath, artifactPath) {
     if (inPlace && entry.kind === 'html' && entry.previewable) {
       if (frame.dataset.mtime !== String(entry.mtime_ns)) {
         frame.dataset.mtime = String(entry.mtime_ns);
-        frame.src = artifactFrameUrl(taskPath, entry.path, entry.mtime_ns);
+        loadHtmlFrame(frame, taskPath, entry.path, entry.mtime_ns);
       }
       var liveMeta = region.querySelector('.attachment-active-meta');
       if (liveMeta) liveMeta.textContent = artifactMetaText(entry);

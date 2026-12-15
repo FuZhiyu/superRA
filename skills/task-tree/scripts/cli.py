@@ -173,6 +173,14 @@ def _run_dashboard(args: argparse.Namespace) -> None:
     elif args.dashboard_command == "artifact":
         _run_dashboard_artifact(args)
         return
+    elif args.dashboard_command in ("pair", "browsers", "revoke"):
+        argv = [args.dashboard_command, "--root", root]
+        if args.dashboard_command == "pair" and args.port is not None:
+            argv.extend(["--port", str(args.port)])
+        elif args.dashboard_command == "revoke":
+            argv.append(args.browser_id)
+        elif getattr(args, "all", False):
+            argv.append("--all")
     elif args.dashboard_command == "stop":
         argv = ["stop", "--root", root]
     else:
@@ -183,6 +191,10 @@ def _run_dashboard(args: argparse.Namespace) -> None:
         # opt-in) so the unauthenticated server stays off-host by default.
         if getattr(args, "host", "127.0.0.1") != "127.0.0.1":
             argv.extend(["--host", args.host])
+        if args.local:
+            argv.append("--local")
+        if args.keep_alive:
+            argv.append("--keep-alive")
         if args.no_open:
             argv.append("--no-open")
         if args.foreground:
@@ -436,6 +448,8 @@ def build_parser() -> argparse.ArgumentParser:
             "deliberately expose it on a trusted LAN."
         ),
     )
+    dashboard.add_argument("--local", action="store_true", help="Use only the local dashboard, without Tailscale Serve")
+    dashboard.add_argument("--keep-alive", action="store_true", help="Disable the five-minute idle shutdown")
     dashboard.add_argument("--no-open", action="store_true", help="Skip auto-opening the browser")
     dashboard.add_argument(
         "--foreground",
@@ -448,6 +462,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Render as a documentation site (suppress task-workflow chrome)",
     )
     dash_sub = dashboard.add_subparsers(dest="dashboard_command")
+    for action, help_text in (("pair", "Issue a one-time browser token in this terminal"),
+                              ("browsers", "List paired browsers"), ("revoke", "Revoke a browser ID or all")):
+        subcommand = dash_sub.add_parser(action, help=help_text)
+        subcommand.add_argument("--root", default=argparse.SUPPRESS)
+        if action == "pair":
+            subcommand.add_argument("--port", type=int, default=argparse.SUPPRESS, help="Local port of a foreground dashboard")
+        if action == "revoke":
+            subcommand.add_argument("browser_id", metavar="ID|all")
+        elif action == "browsers":
+            subcommand.add_argument("--all", action="store_true")
     export = dash_sub.add_parser("export", help="Export a static dashboard HTML file")
     export.add_argument(
         "--root",

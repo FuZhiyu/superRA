@@ -135,6 +135,36 @@ Ask the agent to "open the dashboard"; it starts a local server and refreshes as
 - **Open files.** On your own machine, file links and **Open** buttons hand a file to its default application, and **VS Code** opens the task's `task.md` (set `SUPERRA_EDITOR`, for example to `cursor`, for a VS Code fork). From any machine, hover a file link for its size and a preview.
 - **Build.** Each task and step card has a **Build** button that reruns what is out of date, showing the command and a time estimate from past runs first.
 
+### Open the dashboard from another device
+
+**A normal launch can make the dashboard available on Tailscale.** The local URL still works. When the host is connected to Tailscale and [Serve](https://tailscale.com/docs/features/tailscale-serve) can verify its HTTPS route, superRA also prints a private HTTPS URL. Only the host owner's Tailscale account can pair a browser. Tagged devices without a user identity cannot pair.
+
+1. On the host, run `./superRA/superra dashboard` from the project in a private terminal. Add `--keep-alive` to keep serving after five minutes without an open tab. The host must stay awake.
+2. Connect your other device to Tailscale with the same account and open the printed HTTPS link within five minutes. The browser pairs automatically and removes the token from the address bar. Bookmark the resulting dashboard URL. Safari needs site storage and service workers. Pairing worked in the iOS simulator. A physical iPhone remains untested.
+
+**Keep the link private.** It works once and can remain in terminal scrollback or clipboard history. Each interactive launch issues a fresh link and cancels the previous unused token, even when the server is already running. Redirected output carries only the dashboard URL. For manual pairing, run `./superRA/superra dashboard pair` in a private terminal and enter the token on the pairing page. For a foreground server on a custom local port, use `dashboard pair --port PORT`.
+
+**Pairing lasts seven days** across normal dashboard restarts. Replacing the checkout requires a new pairing. Opening another link in the same browser consumes it without extending access. Use **Sign out**, or run `./superRA/superra dashboard browsers` and then `./superRA/superra dashboard revoke ID`. Use `revoke all` to cancel every pairing and pending token for that dashboard.
+
+**Pair only browsers you trust.** A paired browser can read files, including linked directories and declared external inputs, download exports, post comments and run builds with your host privileges across enabled worktrees. Desktop Open and VS Code stay local. Keep that HTTPS hostname and port dedicated to this dashboard, even while stopped. Other services on the exact same origin can read browser storage. Restrict access to the port with [tailnet grants](https://tailscale.com/docs/features/access-control/grants) as an additional precaution.
+
+**To keep a dashboard local**, run `./superRA/superra dashboard --local`. This also withdraws the remote route on a running server for the rest of its lifetime. Stop the background server with `./superRA/superra dashboard stop` and launch normally to re-enable automatic serving. An explicit non-loopback `--host` serves the unauthenticated dashboard directly. Avoid it for remote access.
+
+If the link is missing, check Tailscale login, MagicDNS, HTTPS certificates and `tailscale serve status`. An occupied or reserved port, unavailable CLI or ambiguous identity keeps the dashboard local. The launcher leaves existing routes alone. It never enables Funnel. Worktrees share one server. If the original worktree disabled Serve, stop the server and relaunch from the enabled worktree. Stop an older server before changing its lifetime or upgrading to this version.
+
+### Set user defaults and project overrides
+
+Both `~/.config/superra/config.yaml` and `superRA/config.yaml` use the same YAML format. To disable automatic serving by default, put this in the user file.
+
+```yaml
+dashboard:
+  tailscale: "off"
+```
+
+**Project values override user values.** Setting `dashboard.tailscale` to `auto` in a project enables automatic serving there even with `off` in the user file. An omitted value inherits the user setting. Without either setting the default is `auto`. An explicit `--local` takes precedence over both files.
+
+The same rules apply to `reproduction`. Nested mappings merge by key. A project list replaces the user list, and a project variable replaces its inherited source (environment or shell). The first matching output cleaner wins, with project patterns checked first. Keep secrets out of both files. Commands and resolved paths can appear in results and exports.
+
 ### Share a snapshot as one HTML file
 
 Say "export the dashboard to a file I can send". The export holds the tree, task bodies, math, images, and graph, and opens in any browser with no superRA install, server, or repo; it has no Build, Open, or comment controls.
