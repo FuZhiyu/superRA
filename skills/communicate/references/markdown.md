@@ -4,7 +4,7 @@
 
 **Cite files with Markdown links.** Resolve the path from the citing document’s directory. Use a descriptive label in prose and the filename in a file list. A bare or backticked path stays plain text.
 
-The edit hook suggests links for unambiguous backticked paths in task prose once per task per session. Keep commands and literal examples as code. Use `"embed"` only when readers need the table inline.
+The edit hook suggests links for unambiguous backticked paths in task prose once per task per session. Keep commands and literal examples as code.
 
 | Reader’s goal | Markdown |
 |---|---|

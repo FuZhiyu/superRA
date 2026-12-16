@@ -121,7 +121,9 @@ def _is_markdown_under_task_root(file_path: Path) -> bool:
     )
 
 
-def _markdown_integrity_feedback(file_path: Path, plan_root: Path | None, session: str) -> list[str]:
+def _markdown_integrity_feedback(
+    file_path: Path, plan_root: Path | None, session: str, citations: dict[str, tuple[Path, str]]
+) -> list[str]:
     """Run the render-integrity checker on a `.md` under a task root.
 
     The detection logic lives in the sibling communicate skill; this only
@@ -146,15 +148,16 @@ def _markdown_integrity_feedback(file_path: Path, plan_root: Path | None, sessio
         key = f"file-citation:{file_path}"
         suggest = plan_root is not None and not _mentioned(plan_root.parent, session, key)
         issues = md_integrity.check(text, source=file_path if suggest else None)
-        if plan_root is not None and any(it.rule == "file-citation" for it in issues):
-            _record_mention(plan_root.parent, session, key)
     except Exception:
         return []
-    return [
-        f"Markdown render-integrity issue in {file_path}:{it.line} "
-        f"[{it.rule}] {it.message}"
-        for it in issues
-    ]
+    feedback = []
+    for it in issues:
+        message = f"Markdown render-integrity issue in {file_path}:{it.line} [{it.rule}] {it.message}"
+        if it.rule == "file-citation" and plan_root is not None:
+            citations[message] = (plan_root.parent, key)
+        else:
+            feedback.append(message)
+    return feedback
 
 
 def _integrity_feedback(issues: list[str]) -> list[str]:
@@ -1267,6 +1270,8 @@ def _process_paths(data: dict, file_paths: list[Path]) -> list[str]:
     """
     feedback: list[str] = list(_communicate_reminder(file_paths))
     integrity: list[str] = []
+    citations: dict[str, tuple[Path, str]] = {}
+    session = _repro_session_key(data)
     implemented: list[str] = []
     task_edits: dict[Path, tuple[Path, list[str]]] = {}
 
@@ -1274,7 +1279,7 @@ def _process_paths(data: dict, file_paths: list[Path]) -> list[str]:
         for file_path in file_paths:
             match = _task_path_from_file_path(file_path)
             integrity.extend(_markdown_integrity_feedback(
-                file_path, match[0] if match else None, _repro_session_key(data)
+                file_path, match[0] if match else None, session, citations
             ))
             if match is None:
                 continue
@@ -1293,7 +1298,7 @@ def _process_paths(data: dict, file_paths: list[Path]) -> list[str]:
                 task_path=task_paths[0] if len(task_paths) == 1 else None,
                 scope=task_paths,
                 propagate=not frozen,
-                session_key=_repro_session_key(data),
+                session_key=session,
             )
         )
         for task_path in task_paths:
@@ -1308,8 +1313,10 @@ def _process_paths(data: dict, file_paths: list[Path]) -> list[str]:
         "{n} more task(s) reached implemented with uncovered results; run "
         "`superra task check --category reproduction --all` to see them.",
     ))
-    integrity.sort(key=lambda message: "[file-citation]" in message)
-    feedback.extend(_integrity_feedback(integrity))
+    shown = _integrity_feedback(integrity + list(citations))
+    for project, key in {citations[line] for line in shown if line in citations}:
+        _record_mention(project, session, key)
+    feedback.extend(shown)
     if not _over_budget("reproduction reminders"):
         with _phase("repro"):
             feedback.extend(_reproduction_reminder(data, file_paths))

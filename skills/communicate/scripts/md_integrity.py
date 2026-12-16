@@ -159,9 +159,12 @@ def _file_citations(source: Path, lines: list[str], in_code: list[bool]) -> list
         return []
     issues = []
     seen = set()
-    prose = example = comment = False
+    prose = example = example_block = comment = False
+    brackets = 0
     for idx, line in enumerate(lines):
-        if in_code[idx]:
+        if in_code[idx] or not line.strip():
+            brackets = 0
+            example_block = False
             continue
         if comment or "<!--" in line:
             comment = line.rfind("<!--") > line.rfind("-->") or "-->" not in line
@@ -172,20 +175,29 @@ def _file_citations(source: Path, lines: list[str], in_code: list[bool]) -> list
         if idx and lines[idx - 1].strip() and re.fullmatch(r" {0,3}-+\s*", line):
             prose = False
         if line.startswith("#"):
+            brackets = 0
+            example_block = False
             example = bool(re.search(r"\bexamples?\b", line, re.I))
             continue
-        if (not prose or example or "`" not in line or "``" in line
-                or line.startswith(("    ", "\t", ">"))
-                or re.search(r"\bexamples?\b|\be\.g\.", line, re.I)):
+        if re.search(r"\bexamples?\b|\be\.g\.", line, re.I):
+            example_block = line.rstrip().endswith(":")
             continue
-        # Consume whole code spans so a command or a pair of unrelated
-        # backticks cannot supply just the path portion of a suggestion.
-        for span in re.finditer(r"(?<!\\)`[^`]*`", line):
-            m = _FILE_SPAN.fullmatch(span[0])
-            if not m:
+        if (not prose or example or example_block or "``" in line
+                or line.startswith(("    ", "\t", ">"))):
+            continue
+        # Link labels may cross lines. Consume whole code spans so brackets
+        # inside code cannot start a label.
+        for span in re.finditer(r"(?<!\\)(?:`[^`]*`|\[|\])", line):
+            if span[0] == "[":
+                brackets += 1
                 continue
-            before, after = line[:span.start()], line[span.end():]
-            if before.rfind("[") > before.rfind("]") or re.match(r"[^\[]*\]", after):
+            if span[0] == "]":
+                brackets = max(0, brackets - 1)
+                continue
+            m = _FILE_SPAN.fullmatch(span[0])
+            if brackets or not m:
+                continue
+            if re.search(r"\b(?:run|execute|invoke|launch|command)\s*:?\s*$", line[:span.start()], re.I):
                 continue
             path, start, end = m.groups()
             href = _citation_target(path, source, root)

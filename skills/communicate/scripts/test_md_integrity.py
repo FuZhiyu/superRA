@@ -55,6 +55,9 @@ def test_file_citation_ambiguous_or_outside(citation_task, tmp_path):
 @pytest.mark.parametrize("body", [
     "## Results\n[see `data/panel.csv`](../../data/panel.csv)",
     "## Results\n[`data/panel.csv`][panel]",
+    "## Details\nSee [the file\n`data/panel.csv`\nfor details](../../data/panel.csv).",
+    "## Details\nRun `data/panel.csv`.",
+    "## Details\nExample:\n- `data/panel.csv`",
     "## Details\n```repro\n`data/panel.csv`\n```",
     "## Details\n    `data/panel.csv`",
     "## Objective\n`cat data/panel.csv` or `data/*.csv` or `panel.csv`",

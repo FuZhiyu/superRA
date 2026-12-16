@@ -2926,6 +2926,13 @@ class TestTaskHook:
         self._md_task_with_body(target, "## Objective\n\nUse `data/panel.csv`.\n")
         original = target.read_bytes()
         payload = {"tool_name": "Edit", "tool_input": {"file_path": str(target)}}
+        # Higher-priority math findings fill the cap. A hidden suggestion
+        # should still appear when the author fixes those findings.
+        from _task_validate import OUTPUT_CAP
+        target.write_bytes(original + b"\\diag\n" * OUTPUT_CAP)
+        capped = self._run_hook_result(dict(payload, session_id="one"), cwd=plan_root.parent)
+        assert "more render-integrity" in capped.stdout and "[file-citation]" not in capped.stdout
+        target.write_bytes(original)
         for session, expected in [("one", True), ("one", False), ("two", True)]:
             result = self._run_hook_result(dict(payload, session_id=session), cwd=plan_root.parent)
             assert result.returncode == 0 and result.stderr == ""
