@@ -2552,6 +2552,7 @@ html[data-doc-mode] .active-node-actions:not(:has(> :not(.open-btn,.share-btn)))
 .repro-file-preview .is-idle .repro-hint { max-width:44ch;margin:0; }
 .repro-file-preview .file-peek-body img { flex:1;min-height:0;width:100%;max-height:none;margin:0;object-fit:contain;background:none;border:0; }
 .repro-file-preview .file-peek-text { flex:1;min-height:0;max-height:none;margin:0;overflow:auto; }
+.file-peek-body .artifact-embed[data-table-source] { min-height:0;margin:0; }
 .repro-file-preview .data-preview-scroll { flex:1;min-height:0;max-height:none;background:var(--bg); }
 .repro-freshness .repro-file-connections { margin:10px 0 0; }
 .repro-freshness .fn-in, .repro-freshness .fn-out { margin:12px 0 0; }
