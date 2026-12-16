@@ -68,6 +68,7 @@ from _task_io import (
     Task,
     _SECTION_ALIASES,
     body_sections,
+    prose_lines,
     _walk_children,
     collect_all_tasks,
     has_symlink_task_component,
@@ -3003,7 +3004,29 @@ def _inline_katex_css(css: str, fonts_dir: Path) -> str:
     return _FONTFACE_RE.sub(_replace_block, css)
 
 
-_TABLE_LINK = re.compile(r"""\]\(\s*(?:<([^>]+)>|([^\s()]+))\s+["']embed["']\s*\)""")
+_TABLE_TARGET = r"""(?:<([^>\n]+)>|([^\s]+))\s+(?:"embed"|'embed'|\(embed\))"""
+_TABLE_LINK = re.compile(r"(?<!!)\[[^\]\n]*\]\(\s*" + _TABLE_TARGET + r"\s*\)")
+_TABLE_DEFINITION = re.compile(r"^ {0,3}\[([^\]]+)\]:\s*" + _TABLE_TARGET + r"\s*$")
+
+
+def _table_destinations(body: str):
+    """Find direct and reference-style embeds outside documented examples."""
+    lines = body.splitlines()
+    definitions = {}
+    labels = set()
+    for i in prose_lines(lines):
+        line = re.sub(r"(`+).*?\1", "", lines[i])
+        definition = _TABLE_DEFINITION.match(line)
+        if definition:
+            definitions.setdefault(definition[1].casefold(), definition[2] or definition[3])
+            continue
+        for match in _TABLE_LINK.finditer(line):
+            yield match[1] or match[2]
+        for match in re.finditer(r"(?<!!)\[([^\]]+)\](?:\[([^\]]*)\]|(?!\())", line):
+            labels.add((match[2] or match[1]).casefold())
+    for label, target in definitions.items():
+        if label in labels:
+            yield target
 
 
 def _add_standalone_tables(root: Task, contents: dict) -> None:
@@ -3023,8 +3046,8 @@ def _add_standalone_tables(root: Task, contents: dict) -> None:
             if key.lower().endswith((".md", ".markdown")):
                 sources[key] = base64.b64decode(payload["data"]).decode("utf-8", errors="replace")
         for source, body in sources.items():
-            for match in _TABLE_LINK.finditer(body):
-                href = unquote(match[1] or match[2])
+            for target in _table_destinations(body):
+                href = unquote(target)
                 key = posixpath.normpath(posixpath.join(posixpath.dirname(source), href))
                 payload = files.get(key)
                 suffix = Path(key).suffix.lower()

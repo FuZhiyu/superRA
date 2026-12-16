@@ -924,7 +924,8 @@ class TestAttachmentSurfaceBrowser:
                 '[Line](attachments/models.tex#L2 "embed") and [web](https://example.org/x.tex "embed").\n'
             ),
         )
-        source = r"""\begin{table}
+        source = r"""{
+\begin{table}
 \caption{Monthly returns}
 \begin{tabular}{l*{2}{c}}
 \toprule
@@ -933,14 +934,16 @@ class TestAttachmentSurfaceBrowser:
  & (1) & (2) \\
 \midrule
 \multicolumn{3}{l}{\textbf{Panel A}} \\
-$\beta$ & 0.45\sym{***} & $0.29\sym{**}$ \\
+$\widehat{\beta}$ & 0.45\sym{***} & $0.29\sym{**}$ \\
+\multicolumn{3}{l}{$\sqrt{x}$} \\
  & (0.11) & (0.12) \\
 \bottomrule
 \end{tabular}
 \begin{tablenotes}
 \item Robust standard errors. <script>window.tableEvil=1</script>
 \end{tablenotes}
-\end{table}"""
+\end{table}
+}"""
         table = task / "attachments" / "models.tex"
         table.write_text(source)
         (task / "attachments" / "unsupported.tex").write_text(r"\input{private.tex}")
@@ -972,12 +975,16 @@ $\beta$ & 0.45\sym{***} & $0.29\sym{**}$ \\
                 baseline = slots.first
                 assert baseline.get_attribute("data-embed-state") == "shown", slots.all_inner_texts()
                 assert baseline.locator("th[colspan='2']").inner_text() == "Excess return"
-                assert baseline.locator("td[colspan='3']").inner_text() == "Panel A"
+                assert baseline.locator("td[colspan='3']").first.inner_text() == "Panel A"
                 assert baseline.locator(".cline").count() == 2
                 assert baseline.locator("sup").inner_text() == "***"
-                assert baseline.locator(".katex").count() == 2
+                assert baseline.locator(".katex").count() == 3
+                for symbol in (".sqrt", ".accent"):
+                    svg = baseline.locator(f".katex {symbol} svg")
+                    assert svg.get_attribute("viewBox") and svg.locator("path").get_attribute("d")
+                    assert svg.evaluate("e => e.getBoundingClientRect().height > 0")
                 assert baseline.locator(".artifact-state").count() == 0
-                assert "∗∗" in baseline.locator(".katex").last.inner_text()
+                assert "∗∗" in baseline.locator(".katex").nth(1).inner_text()
                 assert baseline.locator("figcaption").inner_text().strip() == "Monthly returns"
                 assert "Robust standard errors" in baseline.inner_text() and "(0.11)" in baseline.inner_text()
                 assert baseline.locator("script,iframe,img,a,[onclick]").count() == 0
@@ -1013,14 +1020,16 @@ $\beta$ & 0.45\sym{***} & $0.29\sym{**}$ \\
             task / "task.md", "Data reader", "in-progress",
             objective="Check the estimates.",
             results=(
-                'See [Monthly returns](attachments/monthly%20returns.csv "embed").\n\n'
-                '[Panel](attachments/panel.arrow "embed")\n\n'
+                'See [Monthly returns](attachments/monthly%20returns(1).csv "embed").\n\n'
+                '[Panel][data]\n\n[data]: attachments/panel.arrow "embed"\n\n'
+                '`[Example](attachments/plain.csv "embed")`\n\n'
+                '```markdown\n[Example](attachments/plain.csv "embed")\n```\n\n'
                 '[Project data](../out.csv "embed")\n\n'
                 '[Source](attachments/plain.csv) and [line](attachments/plain.csv#L3 "embed").\n'
             ),
         )
         files = task / "attachments"
-        monthly = files / "monthly returns.csv"
+        monthly = files / "monthly returns(1).csv"
         monthly.write_text("Code,Return,Label\n0040,0.3140,\"<b>literal</b>\"\n0042,-0.1700,\"a,b\"\n")
         (files / "plain.csv").write_text("column\n1\n")
         fixture = SCRIPTS_DIR.parents[2] / "tests/fixtures/data-preview/panel.arrow"

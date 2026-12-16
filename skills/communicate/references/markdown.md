@@ -9,6 +9,7 @@
 | Inspect a file (default) | `[monthly returns](../data/returns.csv)` |
 | Cite specific lines | `[model.jl:42](../code/model.jl#L42)` or `[model.jl:40–50](../code/model.jl#L40-L50)` |
 | Show a figure inline | `![Monthly returns](attachments/returns.png)` |
+| [Embed a LaTeX or data table](#inline-small-tables-link-large-ones) | `[Monthly returns](../data/returns.csv "embed")` |
 
 Whole-file links to declared inputs and outputs become clickable dashboard chips with your label. Hover or focus for a live preview. Line anchors keep their source location. HTML attachments use [their own link and embed forms](html.md).
 
@@ -45,7 +46,7 @@ where `<skill-dir>` is the directory holding this `SKILL.md`. Stdlib-only, so `p
 **Add the link title `"embed"` when readers need the table inline.** For offline dashboards, link a file under the task’s `attachments/`.
 
 - **LaTeX** — `[Baseline regressions](../tables/baseline.tex "embed")` renders a self-contained `tabular` fragment or `table` float.
-- **Data** — `[Monthly returns](../data/returns.csv "embed")` samples the first 50 rows and 24 columns at most. CSV, Arrow, Feather, Parquet and Stata share this form.
+- **Data** — CSV, Arrow, Feather, Parquet and Stata show up to the first 50 rows and 24 columns.
 
 Keep short Markdown tables inline (about 15 rows or fewer). Omit the title for a citation alone.
 

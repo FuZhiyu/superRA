@@ -13,7 +13,9 @@ function parseTableMessage(event) {
       if (n * cols.length > 128) throw new Error();
       return cols.repeat(n);
     });
-    var issues = HaTeX.lint(lintSource);
+    /* HaTeX 1.11.2 mistakes an opening brace at offset zero for an empty
+       stack. Stata's esttab commonly wraps the whole fragment in braces. */
+    var issues = HaTeX.lint(' ' + lintSource);
     if (issues.some(function(issue) { return issue.severity === 'error'; })) throw new Error();
     /* A significance marker can appear in text or inside a math cell. */
     var math = self.katex, mathError = false;
@@ -67,12 +69,17 @@ function cleanTable(result, label) {
   var content = DOMPurify.sanitize(result.html, {
     RETURN_DOM_FRAGMENT: true, ALLOW_DATA_ATTR: false,
     ALLOWED_TAGS: ['figure','figcaption','div','table','thead','tbody','tfoot','tr','th','td',
-      'span','sup','sub','em','strong','i','b','small','br','p','code','ul','li'],
-    ALLOWED_ATTR: ['colspan','rowspan','class','style','role']
+      'span','sup','sub','em','strong','i','b','small','br','p','code','ul','li','svg','path'],
+    ALLOWED_ATTR: ['colspan','rowspan','class','style','role','viewBox','preserveAspectRatio','width','height','d']
   });
-  /* Only KaTeX's numeric layout declarations survive. */
+  /* KaTeX draws radicals and wide accents as paths. Keep only that
+     geometry and numeric layout, including accent widths such as calc(100% - 0.1667em). */
+  content.querySelectorAll('svg').forEach(function(el) {
+    if (!el.closest('.katex')) el.remove();
+  });
   content.querySelectorAll('[style]').forEach(function(el) {
-    if (!el.closest('.katex') || !/^(?:[a-z-]+:\s*-?[\d.]+(?:em|ex|px|%)?;\s*)+$/.test(el.getAttribute('style'))) {
+    var css = el.getAttribute('style').replace(/calc\(100% [-+] [\d.]+em\)/g, '100%');
+    if (!el.closest('.katex') || !/^(?:[a-z-]+:\s*-?[\d.]+(?:em|ex|px|%)?;\s*)+$/.test(css)) {
       el.removeAttribute('style');
     }
   });
