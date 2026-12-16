@@ -65,14 +65,14 @@ Drop observations before 2000 and require non-missing returns.
 - Retained 3.8 M of 4.7 M rows after applying filters.
 ```
 
-Frontmatter has three fields — `title`, `status`, `depends_on` — and the tooling drops any other key. Each body section has one owner:
+Frontmatter has three fields — `title`, `status`, `depends_on` — and the tooling drops any other key.
 
 | Section | Written by | Holds |
 |---|---|---|
-| `## Objective` | Planner; you review and edit | The goal. Binding: a reviewer rejects work that violates it, so mark exploratory work as open-ended ("explore", "propose options"). |
-| `## Details` | Planner, optional | Leads worth passing on: candidate files, data quirks, a suggested route. Never binding, never inherited. |
-| `## Reproduction` | Implementer | The commands that produce the task's results, as steps of the reproduction graph below. |
-| `## Results` | Implementer | Findings and their evidence. Redoing the task replaces them; [INTEGRATE](#/04-workflows/03-integrate) later distills them. |
+| `## Objective` | Planner, with you | The binding goal, constraints and required validations. Mark exploratory work as open-ended. |
+| `## Details` | Planner and implementer, optional | The planner can suggest a method in prose. The implementer replaces it with the method used, including unexpected steps and executable checks. |
+| `## Reproduction` | Implementer, optional | Legacy step list. It can coexist with `repro` fences in `## Details`. |
+| `## Results` | Implementer | Findings, links to evidence and reasons for material departures from the proposed method. [INTEGRATE](#/04-workflows/03-integrate) later distills them. |
 | `## Review Notes` | Reviewer | Open findings while the task is at `revise`; the review's depth and any open advisories once `approved`. |
 
 - **Subtasks inherit every ancestor's full `## Objective`.** Put a shared rule — a sample definition, a naming convention — on the lowest task it governs. When the rule already lives in `CLAUDE.md` or a data README, write one line pointing there instead of copying it.
@@ -84,7 +84,7 @@ Every field and section rule is in the [task-file contract](skills/task-tree/ref
 
 A **companion file** is a file one task needs to produce, check, or explain its own results, and nothing else reads: the exploratory script behind a finding, a notebook, a figure, a one-off validation. It lives in the task's `attachments/` folder and travels with the task, so the evidence for a result sits beside the result without cluttering your project.
 
-- **Every companion is recorded.** It is committed and linked from the task's `## Results` with the command that made it, so the result can be reproduced. Output that exists only in a live session, with no saved script, is not kept.
+- **Every companion is recorded.** The task’s `## Results` links to the committed file and any step that made it. Output that exists only in a live session, with no saved script, is not kept.
 - **A companion becomes a project file once something else uses it.** When another task or the pipeline needs it, the agent moves it to the project's usual path and updates the links.
 - **At integration, each companion is kept, moved with the task that absorbs its results, or dropped** once superseded; a file supporting a protected result is never dropped.
 
@@ -118,7 +118,8 @@ Ask the agent to "open the dashboard"; it starts a local server and refreshes as
 
 - **The sidebar is the task hierarchy** with status pills: green `approved`, yellow `implemented`, red `revise`, blue `in-progress`, grey `not-started`. Each row counts its reproduction steps by state.
 - **The reading pane renders the task file** — math, tables, embedded figures — and its attachments.
-- **Reproduction** shows one card per step. Select the header for details or a file card to follow an input or output. Expand **YAML declaration** to read or comment on the source.
+- **Details** shows step cards beside the methods they implement. Expand **YAML declaration** to inspect the source.
+- **Reproduction** maps the task’s part of the project graph. Expand it to explore the same task at a larger size. Use **Show in graph** and **Show step card** to move between a step and its place in the method.
 - **Link a declared file** with ordinary Markdown such as `[monthly estimates](../../out/estimates.csv)` relative to the task file. Hover or focus the chip to preview up to five rows and five columns of a table. A dashed file icon and cloud mark an online-only file. The preview leaves it online. Click or tap to inspect its producers and readers.
 - **Search and filters** narrow the tree by text, task, or status. The address bar tracks the open task, so a link opens that task.
 
@@ -176,7 +177,7 @@ Say "export the dashboard to a file I can send". The export holds the tree, task
 
 ## The reproduction graph shows which results are still current
 
-Each task that produces results declares, in its `## Reproduction` section, the commands that produce them. Each command is a **step** that reads input files and writes output files. superRA records what each step read and wrote at its last successful run, and links steps wherever one reads a file another writes. Together the steps form the reproduction graph the Graph view draws.
+Each **step** runs a command to build an output or check a result. superRA records what each step read and wrote at its last successful run. The Graph view connects steps wherever one reads a file another writes.
 
 - **A step is `fresh` while its files and command match its last run.** Any change — your edit, a coauthor's pull, a hand rerun — makes it `stale`, and everything downstream with it. Other states mark a step never built (`missing`), a failed last run (`failed`), or a file this machine cannot check, such as an online-only Dropbox file (`unverified`).
 - **The state is separate from workflow status,** so an `approved` task can hold a stale step.

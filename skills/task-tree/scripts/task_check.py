@@ -10,7 +10,7 @@ Checks:
    from children.
 4. Sync-impact leak — advisory warning for any task still carrying a
    temporary ## Sync Impact section past Integrate closeout.
-5. Reproduction — the ## Reproduction section and config.yaml build-graph
+5. Reproduction — task declarations and config.yaml build-graph
    contract (schema errors, duplicate outs, unknown ${VAR} refs); see
    _repro.build_graph and _repro.check_external_globs. Never-built steps are runner state, not a
    finding, so a fresh clone still checks clean. Plus an advisory warning per

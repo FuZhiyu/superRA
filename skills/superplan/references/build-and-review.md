@@ -10,7 +10,7 @@ Artifacts planned inside a task directory follow `skills/using-superra/reference
 
 **Walk the project guidance docs, then point to or distill each relevant convention into scoped objective context** per `task-tree-design.md` §Context Distillation.
 
-**Name each mapped artifact and its planned script in the producing task's `## Details`;** its implementer registers the `## Reproduction` step. Draw the script boundaries with the graph in mind, so expensive computation and the exhibits it feeds start in separate scripts: `reproducibility/references/designing-the-graph.md`.
+**Name each mapped artifact and any known script in the producing task’s `## Details`.** Choose script boundaries per [designing the graph](../../reproducibility/references/designing-the-graph.md#the-step-unit-follows-the-script).
 
 ## Task Structure
 

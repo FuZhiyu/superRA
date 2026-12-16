@@ -95,6 +95,13 @@ expect 'Edit adding a step that closes a loop is denied' deny "$out" 'task cycle
 expect 'The denial marks the edge the edit adds' deny "$out" 'b -> a by b1.txt (new edge)'
 expect 'The denial says how to restructure' deny "$out" 'make this boundary one-way'
 
+details=$(printf '%s\n' '## Details' '' '```repro' 'name: a2' 'cmd: echo a2' 'deps: [b1.txt]' '```')
+out=$(run_hook Edit "$(edit_input "$task" 'Test.' "$details")")
+expect 'A Details fence closing a legacy file flow is denied' deny "$out" 'task-level cycle'
+example=$(printf '%s\n' '````markdown' "$details" '````')
+out=$(run_hook Edit "$(edit_input "$task" 'Test.' "$example")")
+expect 'An example containing that fence passes' allow "$out"
+
 reset_one_way
 out=$(run_hook Edit "$(edit_input "$task" 'depends_on: []' 'depends_on: [b]')")
 expect 'Edit adding a depends_on against the file flow is denied' deny "$out" 'task-level cycle'

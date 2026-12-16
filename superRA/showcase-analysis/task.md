@@ -45,7 +45,7 @@ This is a documentation artifact built from fully public data — no vendor or p
 
 ## Results
 
-The study ran end-to-end through the workflow and reproduces from the committed 202608 Ken French CSVs through three registered steps: [build-panel](01-data/task.md#step-build-panel) → [estimate-test-plot](02-analysis/task.md#step-estimate-test-plot) → [check-grs-headline](02-analysis/task.md#step-check-grs-headline). `superra repro status showcase-analysis` shows all three `fresh` against [repro-lock.json](../../repro-lock.json), including on a clean checkout.
+We [build the monthly panel](01-data/task.md#step-build-panel) from the August 2026 Ken French release and [estimate both models](02-analysis/task.md#step-estimate-test-plot). The computation then branches. One [check](02-analysis/task.md#step-check-grs-headline) guards the model comparison. The other branch [builds the interactive grid](02-analysis/task.md#step-alpha-explorer) and [checks its values](02-analysis/task.md#step-check-alpha-explorer) against the estimates.
 
 **Headline:** adding SMB and HML to the market factor halves the average pricing error on the 25 size × book-to-market portfolios (mean $|\alpha|$ 0.197 → 0.087 %/month), yet both models are still rejected by the GRS joint test over 1963-07 → 2026-08 — CAPM $F(25,732)=4.20$ and FF3 $F(25,730)=3.64$ — the canonical textbook result. FF3 prices most of the cross-section but fails on the precisely-estimated small-growth corner (`SMALL LoBM` $\alpha=-0.46$, $t=-5.1$).
 

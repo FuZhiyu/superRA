@@ -8,7 +8,7 @@ A task describes the research question. A step describes work that produces or c
 | --- | --- | --- | --- |
 | Reading a sentence or a cause | Inline chip | Marker, author’s label or short name, relevant change or cloud | Open the record |
 | Scanning Subtasks, Freshness, Inputs or Outputs | Compact card | Marker, name, state or folder, relevant relationship | Open the record. Related steps and folder toggles have separate targets. |
-| Reading a task’s Reproduction section | Step card | Title, ID, kind, state, purpose, evidence, command and file groups | Open the step from its header or a file from its own card |
+| Reading a declaration in Details or Step declarations | Step card | Title, ID, kind, state, purpose, evidence, command and file groups | Open the step from its header or a file from its own card |
 | Following a path on the graph | Node or file row | Title or ID, state and the first code input on step nodes. File rows carry the leaf and connection summary. | Select and highlight the record |
 | Inspecting a selection | Full reader | Kind, title, ID or path, state, actions, then evidence or preview | Inspect, trace or run an explicit command |
 
@@ -31,6 +31,20 @@ Use the [existing state model](../skills/task-tree/references/internals.md#dashb
 - **Compact cards** use the shared `.record-card` surface, 1 px border and 8 px radius. Nested file targets use a lighter border and 5 px radius. Use the dashboard’s theme and type tokens. Wrap titles, paths and commands. Keep a long filename on one line with an ellipsis and expose the full path to assistive technology.
 - **Touch and keyboard** use native buttons, links and disclosures. Keep standalone touch targets at least 40 px tall and inline chips within the line height. Never put a button inside another button.
 
+## Trace a task’s steps
+
+**Reproduction** sits after Objective and counts all steps in the task’s subtree. With two to six steps, the graph opens by default. The reader remembers the disclosure for each task and worktree. The graph loads when the open section comes into view.
+
+- **Subtasks** appear only if they or their descendants have steps. Each folded node summarizes freshness for that subtree. Select its chevron to expand it. File edges retain their evidence in either view.
+- **Show in graph** on a step card focuses its node. Select a node for its files and **Show step card** to return to the method. Select an edge to inspect the files it carries. With no selection, Inputs lists files the subtree reads from outside, including scripts. Outputs lists files consumed outside the subtree or left as final products.
+- **Enlarge** keeps the same steps, folds and selection. Escape returns to the reader. A narrow pane lays out the same dependencies from top to bottom.
+- **Drag** to pan, pinch or Ctrl-scroll to zoom. Ordinary scrolling moves the page. On the focused canvas use arrow keys to pan, plus and minus to zoom, and zero to fit. Tab reaches steps and edges. Enter selects them.
+
+<picture>
+  <source media="(max-width: 560px)" srcset="assets/dashboard-task-graph-phone.png">
+  <img width="784" src="assets/dashboard-task-graph.png" alt="The model comparison feeds the GRS check and the interactive grid. A second check reads both the grid and the original estimates.">
+</picture>
+
 ## File icons
 
 Use the same six icons from `REPRO_FILE_TYPES` in cards, prose, filters, attachments and the graph. A table grid identifies data, a landscape identifies figures, lines identify text and angle brackets identify code. Reserve the tabbed folder for directories and the folded page for other files. Check that the icons remain distinct in monochrome at inline size.
@@ -52,7 +66,7 @@ The graph’s status key uses gray for missing and purple for unverified. A ques
 
 ## Author once in Markdown
 
-The [step contract](../skills/task-tree/references/task-file-contract.md#reproduction-section) defines the YAML source. Keep `name` stable for links and builds. Give a step a short verb-led `title` and use `description` for what the reader learns from it. Existing steps without either field keep their ID. The original fence and its comments live under **YAML declaration**. Errors or missing graph data leave the source readable.
+The [step contract](../skills/task-tree/references/task-file-contract.md#reproduction-section) defines the YAML source. Keep `name` stable for links and builds. Give a step a short verb-led `title` and use `description` for what the reader learns from it. Existing steps without either field keep their ID. A Details card sits where its `repro` fence appeared. **Step declarations** groups cards from a legacy Reproduction section. Each original fence and its comments stay under **YAML declaration**. Errors or missing graph data leave the source readable.
 
 | Intent | Markdown in a task | Dashboard |
 | --- | --- | --- |
@@ -75,6 +89,6 @@ Leaving the link, moving focus or pressing Escape cancels the hover. Reuse recen
 
 ## Maintain the design
 
-Change [the renderer](../skills/task-tree/scripts/templates/dashboard.js) and [styles](../skills/task-tree/scripts/templates/dashboard.css) alongside this spec. Reuse `reproRef` for inline controls, `readerFileButton` for file cards, `stepCardHTML` for task steps and `readerHeadHTML` for detail headers. The [showcase analysis](../superRA/showcase-analysis/02-analysis/task.md#reproduction) exercises builds, checks and long output lists.
+Change [the renderer](../skills/task-tree/scripts/templates/dashboard.js) and [styles](../skills/task-tree/scripts/templates/dashboard.css) alongside this spec. Reuse `reproRef` for inline controls, `readerFileButton` for file cards, `stepCardHTML` for task steps and `readerHeadHTML` for detail headers. The [showcase analysis](../superRA/showcase-analysis/02-analysis/task.md#details) exercises builds, checks and long output lists.
 
-Run the [reader](../skills/task-tree/scripts/tests/test_reader_anatomy_browser.py), [chip](../skills/task-tree/scripts/tests/test_reference_chips_browser.py) and [navigation](../skills/task-tree/scripts/tests/test_dag_workspace_browser.py) checks with `uv run --script tests/run_tests.py`. Inspect Tree, a narrow Graph reader and a 390 px phone in both themes. Check Back, keyboard focus, source comments, unavailable data and standalone export.
+Run the [task graph](../skills/task-tree/scripts/tests/test_task_graph_browser.py), [reader](../skills/task-tree/scripts/tests/test_reader_anatomy_browser.py), [chip](../skills/task-tree/scripts/tests/test_reference_chips_browser.py) and [navigation](../skills/task-tree/scripts/tests/test_dag_workspace_browser.py) checks with `uv run --script tests/run_tests.py`. Inspect Tree, a narrow Graph reader and a 390 px phone in both themes. Check Back, keyboard focus, source comments, unavailable data and standalone export.

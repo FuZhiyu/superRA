@@ -49,6 +49,43 @@ def read(root, path):
     return json.loads(result.stdout)
 
 
+def test_details_read_links_and_producer_failure_isolation(tmp_path):
+    root = tmp_path / "superRA"
+    task(root, "source")
+    path = root / "source/task.md"
+    path.write_text(path.read_text() + """
+## Details
+
+```repro
+name: z-source
+cmd: echo ok > a.txt
+outs: [a.txt]
+```
+
+```repro
+name: a-check
+kind: check
+cmd: test -s a.txt
+deps: [a.txt]
+```
+
+## Results
+
+[Verify](#step-a-check).
+""")
+    task(root, "reader", steps=[("reader", ["a.txt"], ["b.txt"])])
+    task(root, "independent", steps=[("other", [], ["c.txt"])])
+    view = read(root, "source")["task"]["reproduction"]
+    assert [s["name"] for s in view["steps"]] == ["z-source", "a-check"]
+    assert view["feeds"] == ["reader"]
+    assert run(root, "task", "check", "--category", "links").returncode == 0
+    path.write_text(path.read_text().replace("cmd: echo ok", "typo: echo ok").replace(
+        "## Details", "## Details\n\n```repro\nname: [broken\n```"))
+    assert run(root, "task", "check", "--category", "reproduction").returncode == 1
+    assert run(root, "repro", "build", "reader", "--dry-run").returncode == 1
+    assert run(root, "repro", "build", "independent", "--dry-run").returncode == 0
+
+
 def test_file_edge_informs_but_never_gates_readiness(tmp_path):
     root = tmp_path / "superRA"
     task(root, "z-source", steps=[("source", [], ["data.txt"])])

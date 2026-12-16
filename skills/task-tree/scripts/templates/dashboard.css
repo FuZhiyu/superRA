@@ -2536,6 +2536,40 @@ button.record-card:hover, .record-card:has(> button:hover) { border-color:var(--
 .record-card .rp-unknown { border-left-color:var(--border); }
 .repro-node-name.has-title { font-family:var(--font-text);font-weight:600; }
 .step-card { margin:0 0 12px; }
+.step-card [data-rp-action="locate-step"] { margin-top:10px !important; }
+.task-graph { margin:8px 0 16px;container-type:inline-size; }
+@container (min-width:495px) {
+  .task-graph[open] > summary { width:fit-content; }
+  task-graph-view > .task-scene > .task-graph-controls { margin-top:-36px;width:fit-content;align-self:flex-end; }
+}
+.task-graph .repro-node.is-check .repro-node-name::before { content:'✓ ';font-weight:700; }
+.task-graph .is-vertical .repro-node { gap:4px;padding:8px; }
+.task-graph .is-vertical .repro-node-name { font-size:14px;line-height:1.3; }
+.task-graph .is-vertical .repro-node-state { font-size:12px; }
+.task-graph .is-vertical .rp-task-head { gap:2px;padding:6px; }
+.task-graph > summary { padding:8px 2px; }
+task-graph-view { display:block;min-height:216px; }
+.task-graph dialog {
+  box-sizing:border-box;max-width:96vw;max-height:96dvh;width:1280px;height:900px;
+  padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--bg-card);color:var(--text);
+}
+.task-graph dialog::backdrop { background:rgb(0 0 0 / .45); }
+.task-scene { display:flex;flex-direction:column;gap:8px; }
+.task-graph dialog .task-scene { height:100%; }
+.task-graph .repro-stage { flex:0 0 clamp(160px,var(--scene-height,260px),65vh); }
+.task-graph dialog .repro-stage { flex:1;min-height:160px; }
+.task-graph .repro-canvas { touch-action:pan-y;overscroll-behavior:auto;overflow:clip; }
+.task-graph .repro-canvas:focus-visible { outline:2px solid var(--accent); }
+.task-graph .rp-wire:is(.is-edge-active,.is-cycle) { marker-end:url(#local-rp-arrow-active); }
+.task-graph #local-rp-arrow-active path { fill:var(--accent); }
+.task-graph-controls,.task-evidence { display:flex;flex-wrap:wrap;align-items:center;gap:5px; }
+.task-graph-controls { justify-content:flex-end; }
+.task-zoom { min-width:4ch;text-align:center;font:var(--fs-meta) var(--font-mono);color:var(--text-mid); }
+.task-evidence { gap:4px 12px;font:var(--fs-meta)/1.4 var(--font-text);overflow-wrap:anywhere; }
+.task-evidence:empty { display:none; }
+.task-evidence details[open],.task-evidence .rp-edge-files { width:100%; }
+.task-evidence .file-target + .file-target { margin-top:4px; }
+.task-graph dialog .task-evidence { overflow:auto;max-height:34vh; }
 .step-card.is-check { border-style:dashed; }
 .step-card.is-selected { outline:2px solid var(--accent); }
 .repro-step-name {

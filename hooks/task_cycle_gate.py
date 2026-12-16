@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """PreToolUse gate: a `task.md` edit cannot add a task-level cycle.
 
-`## Reproduction` has no CLI, so direct edits are the main way a cycle is
-created. An edit that leaves the graph's inputs alone costs no graph build.
+An edit that leaves the graph's inputs alone costs no graph build.
 Anything the gate cannot reconstruct or parse passes; what lands that way
 surfaces as the `task check` warning.
 """
@@ -37,13 +36,14 @@ def _proposed(tool_name: str, tool_input: dict, cwd: Path) -> dict[Path, str]:
 def _graph_inputs(text: str) -> tuple:
     """What a task contributes to the graph: archival, `depends_on`, its steps."""
     ensure_scripts_on_path()
-    from _task_io import parse_body_sections, parse_frontmatter
+    from _task_io import parse_frontmatter
+    from _repro import reproduction_sources
 
     fm, body = parse_frontmatter(text)
     return (
         fm.get("status") == "archived",
         fm.get("depends_on") or None,
-        parse_body_sections(body).get("Reproduction"),
+        reproduction_sources(body),
     )
 
 

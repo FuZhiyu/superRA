@@ -57,6 +57,8 @@ For Codex setup and a local-clone install (to track or modify superRA itself), s
 
 ### Upgrading
 
+**Before using [steps in Details](skills/task-tree/references/task-file-contract.md#reproduction-section)**, upgrade all coauthors. Earlier versions skip those builds and checks. Until everyone upgrades, keep using `## Reproduction`.
+
 **0.5.0:** upgrade every coauthor on a shared project together. An older superRA has no `superra repro`, so a coauthor still on it cannot build, check, or accept the reproduction steps others register. On Codex, you may need to trust the superRA bundle again through `/hooks`. If you ran the reproduction pre-release, also follow its [migration steps](RELEASE-NOTES.md#upgrading-from-the-reproduction-pre-release).
 
 **Older projects:**

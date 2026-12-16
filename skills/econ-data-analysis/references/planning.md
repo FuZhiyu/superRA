@@ -74,4 +74,4 @@ Every data-analysis plan includes sensitivity analysis tasks.
 
 ## Reproducibility
 
-Name the script behind each retained output on the task that produces it; its implementer registers the `## Reproduction` step (`superRA:reproducibility`).
+Link retained outputs to their producers per `superRA:reproducibility`.

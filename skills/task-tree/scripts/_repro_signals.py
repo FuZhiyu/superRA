@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from _task_io import _MARKDOWN_LINK_RE, Task
+from _task_io import _MARKDOWN_LINK_RE, Task, prose_lines
 from _task_validate import Finding
 
 CATEGORY = "reproduction"
@@ -31,7 +31,6 @@ OUTPUT_ROOT_SUFFIXES = {".tex"}
 # Path segments that mark throwaway work, wherever they appear.
 SCRATCH_SEGMENTS = {"cache", "node_modules", "sandbox", "scratch", "temp", "tmp"}
 
-_FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 _INLINE_CODE_RE = re.compile(r"(`+).*?\1")
 
 
@@ -143,19 +142,9 @@ def _is_scratch(rel: str) -> bool:
 
 def iter_links(text: str):
     """Link targets in Markdown `text`, skipping fenced and inline code."""
-    fence = None
-    for line in text.splitlines():
-        marker = _FENCE_RE.match(line)
-        if marker:
-            value = marker.group(1)
-            if fence is None:
-                fence = value
-            elif value[0] == fence[0] and len(value) >= len(fence):
-                fence = None
-            continue
-        if fence:
-            continue
-        for match in _MARKDOWN_LINK_RE.finditer(_INLINE_CODE_RE.sub("", line)):
+    lines = text.splitlines()
+    for i in prose_lines(lines):
+        for match in _MARKDOWN_LINK_RE.finditer(_INLINE_CODE_RE.sub("", lines[i])):
             yield match.group(2).strip("<>")
 
 

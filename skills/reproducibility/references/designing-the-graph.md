@@ -54,11 +54,11 @@ Validate before building: `superra task check`. Fix a reported cycle through the
 ## Step lifecycle
 
 - **Retire a step only when its result or check is no longer retained and no retained consumer reads its outs.**
-- **Moving or merging tasks:** move surviving steps with their names unchanged, so their evidence carries over.
+- **Replanning, moving or consolidating tasks** — preserve surviving methods, builds and checks in either format. Keep step names and repoint citations to the new owner.
 - **Deleting or archiving an owner:** first move the needed producers to a surviving task, or agree with the researcher to freeze their outputs as external inputs.
 
 ## Presenting a graph for review
 
 Present a new or restructured graph to the researcher to decide which inputs are external.
 
-A comment anchored to a step is a graph-design finding: fix the section and rerun `superra repro status <task>`. A comment that changes what a task produces or which inputs are external is a scope change: carry it back to the task tree rather than quietly changing the declarations.
+A comment anchored to a step is a graph-design finding: fix the declaration and rerun `superra repro status <task>`. A comment that changes what a task produces or which inputs are external is a scope change: carry it back to the task tree rather than quietly changing the declarations.

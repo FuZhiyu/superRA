@@ -697,7 +697,7 @@ def format_accept(result: dict) -> str:
 # ---------------------------------------------------------------------------
 
 MODEL = """\
-Steps belong to tasks: a task's `## Reproduction` section registers its steps.
+Register steps in `## Details` repro fences or a `## Reproduction` section.
 `build` runs them in dependency order, one subprocess per step.
 A step is fresh when the content hashes of its deps, definition, and outs match
 its last successful build or its reviewed acceptance. A step whose files this

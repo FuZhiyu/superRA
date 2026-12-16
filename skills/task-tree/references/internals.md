@@ -100,7 +100,7 @@ The reproduction YAML subset ([contract](task-file-contract.md#the-yaml-subset))
 
 **Approval gate.** `guard-task-approval` denies edits that leave `status: approved` with `[BLOCKING]` in Review Notes, including patches that move the file. An unreconstructable patch or recognized Bash mutation that sets approval also fails when the existing notes carry a blocker.
 
-**Cycle gate.** `guard-task-cycles` denies an `Edit`, `Write`, or Codex `apply_patch` on a `task.md` whose result adds a [task-level cycle](task-file-contract.md#effective-dependencies), by overlaying the reconstructed text on the tree (`edit_adds_cycles`) and comparing before with after. An edit that leaves `## Reproduction`, `depends_on`, and archival alone builds no graph. The gate stays off during a merge, rebase, cherry-pick, or revert, and fails open on anything it cannot reconstruct or parse, including an edit to a task whose declarations do not parse; Bash edits land too. Whatever lands surfaces as the warning, which the PostToolUse hook gives once per session to a task inside the loop or owning a step in it.
+**Cycle gate.** `guard-task-cycles` denies an `Edit`, `Write`, or Codex `apply_patch` on a `task.md` whose result adds a [task-level cycle](task-file-contract.md#effective-dependencies), by overlaying the reconstructed text on the tree (`edit_adds_cycles`) and comparing before with after. An edit that leaves step declarations, `depends_on`, and archival alone builds no graph. The gate stays off during a merge, rebase, cherry-pick, or revert, and fails open on anything it cannot reconstruct or parse, including an edit to a task whose declarations do not parse; Bash edits land too. Whatever lands surfaces as the warning, which the PostToolUse hook gives once per session to a task inside the loop or owning a step in it.
 
 **Edit detection.** Every `Edit`, `Write`, `apply_patch`, and `Bash` call runs one consumer sequence (`_process_paths`) over the union of the paths the tool call supplies and the files `_edit_detect.detect` finds changed on disk, so an edit made through a Bash heredoc, `sed -i`, or `git checkout` is handled like an Edit. The command text is never parsed for what changed.
 - **Watched set** — every `.md`, common script (`_edit_detect.SCRIPT_SUFFIXES`), and `config.yaml` under the task root, plus the file deps, scripts, and Julia include closures of registered steps, minus step outs (`_repro_watch`). Two kinds of directory are scanned on every call, skipping hidden, scratch, and environment (`venv`, `site-packages`; `_task_io.SKIP_DIRS`) folders and empty past `MAX_DIR_FILES`: each declared directory or glob dep, where any changed or new file it covers counts, and the directory of each registered script outside the task root, where only a new file with a configured runner's suffix (`runner_suffixes`) counts.
@@ -118,7 +118,7 @@ The reproduction YAML subset ([contract](task-file-contract.md#the-yaml-subset))
 
 **Reproduction reminder.** `_reproduction_reminder` locates the task tree from the edited file. The detector and reminder share `_HookInputs`, which groups dependencies by resolved path and glob base. A task rewrite clears the per-call graph and its indexes. Matching resolves literal and environment variables, skips shell resolvers, and excludes task files and generated outputs. A script under the task root can trigger a reminder without an owner. A new script beside registered scripts gets a softer reminder. A tree without reproduction settings or declarations stays silent.
 
-- **Frequency.** Markers under `superRA/.repro/local/hook-markers/<session-or-hour-key>/<path-digest>` suppress repeats per file and session. Without a session ID the key changes hourly. Editing a reproduction section clears markers for its steps’ dependencies.
+- **Frequency.** Markers under `superRA/.repro/local/hook-markers/<session-or-hour-key>/<path-digest>` suppress repeats per file and session. Without a session ID the key changes hourly. Editing a task with step declarations clears markers for its steps’ dependencies.
 - **Cost.** Above `REPRO_REMINDER_CAP` files the hook reports a count and skips run histories. Each detailed reminder shows up to `OUTPUT_CAP` owners and affected steps, reads durations only for displayed steps and points to `superra repro impact` for the rest.
 
 **Reproduction reminder at `implemented`.** When a `task.md` edit leaves a leaf at `status: implemented`, `_implemented_coverage_reminder` reports the generated-looking files its `## Results` links that no step produces or reads (`references/task-file-contract.md` §Validation, same rule as the `task check` warning), pointing at `superRA:reproducibility`. Its marker key is the task rather than the session, cleared whenever the task is not `implemented`, so the reminder follows the transition rather than the session. Cheap gates — status, leaf, a link in `## Results` — run before any graph build, and that build uses `_hook_graph` like the edit reminder. An out or dep still carrying an unresolved `${VAR}` is matched on its literal tail, found as a run of whole path segments, so a variable-rooted directory (`${OUT}/estimates`) covers the files under it and a declaration that is only a variable covers everything.
@@ -463,7 +463,7 @@ A successful step's receipt is captured only after its declared outs are verifie
 | `_repro_acceptance.py` | Exact-state acceptance, successful receipts, impact, and mutation coordination |
 | `_repro_scope.py` | Saved-input provenance, byte-level boundary evidence, and selected execution-contract guards |
 | `_task_snapshot.py` | Mutation preflight and parent-step freshness adapters |
-| `_repro.py` | Reproduction graph model — bounded YAML subset parser, `## Reproduction` section and `config.yaml` loading, variable resolution, Julia include closures, edge inference, validation findings |
+| `_repro.py` | Reproduction graph model — bounded YAML subset parser, step and `config.yaml` loading, variable resolution, Julia include closures, edge inference, validation findings |
 | `_online_only.py` | Metadata-only checks for File Provider flags and legacy Dropbox placeholders, also used by worktree sync |
 | `_repro_store.py` | Runner paths, process locks, atomic lock and run records |
 | `_repro_evidence.py` | Hash cache, file availability, state nodes and step selection |
@@ -491,7 +491,7 @@ A successful step's receipt is captured only after its declared outs are verifie
 | `task_query.py` | Query the tree: `--tree`, `--frontier`, `--dag`, `--json` |
 | `task_link.py` | Add or remove sibling dependencies |
 | `task_rename.py` | Move or rename a task directory; rewrites relative links and root-relative task paths, tracked sources included, and cascades/drops sibling `depends_on` (mechanics in `references/commands.md §Move / rename a task`) |
-| `task_check.py` | Read-only diagnostic — validates status, dependencies, cycles, and (category `reproduction`) the `## Reproduction` build-graph contract; use `task status fix` to repair branch status fields |
+| `task_check.py` | Read-only diagnostic — validates status, dependencies, cycles, and (category `reproduction`) the build-graph contract; use `task status fix` to repair branch status fields |
 | `repro_run.py` | `superra repro` — the build loop and the status/explain/impact/accept/revoke/dag commands |
 | `plan_migrate.py` | Migrate from legacy PLAN.md/RESULTS.md or upgrade v1 -> v2 |
 | `plan_dashboard.py` | Live dashboard server and static export (`generate`, deprecated; use `dashboard export`) |
@@ -513,7 +513,7 @@ A successful step's receipt is captured only after its declared outs are verifie
 | `tests/test_comments.py` | Comment surfacing on the agent read path (`_comments`, `task_read`, `task_comment`) |
 | `test_task_dependencies.py` | Public command journeys for unified dependencies, archival, hierarchy, preflight and resolution |
 | `test_task_cycles.py` | Task-level cycle detection, refusal in the CLI and edit gate, and rollup scope |
-| `test_task_move_paths.py` | Task move path rewrites — root-relative task paths, `## Reproduction` declarations, TeX arguments, URLs, other trees |
+| `test_task_move_paths.py` | Task move path rewrites — root-relative task paths, step declarations, TeX arguments, URLs, other trees |
 | `test_repro.py` | Reproduction graph model — YAML subset, section extraction, variables, include closures, edges, findings |
 | `test_repro_acceptance.py` | Actual engine acceptance, baseline, concurrency, fan-out, and cascade scenarios |
 | `test_repro_runner.py` | Runner — hash cache, status classification, target selection, build, rerun, and lock behavior |

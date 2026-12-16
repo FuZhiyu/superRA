@@ -25,7 +25,11 @@ CLOUD = chr(0x2601) + chr(0xFE0E)
 
 # Contrast, height and baseline of every visible chip; each probe is an empty
 # inline-block, whose bottom edge sits on its line's baseline.
-CHIP_AUDIT = r"""() => {
+CHIP_AUDIT = r"""async () => {
+  // The initial status response animates the neutral chip to its freshness tint.
+  const selector = '#task-preview .ref, #rp-explain-card .ref';
+  await Promise.allSettled([...document.querySelectorAll(selector)].flatMap(
+    chip => chip.getAnimations().map(animation => animation.finished)));
   const hex = h => 'rgb(' + [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).join(',') + ')';
   const lum = c => { const v = c.match(/[\d.]+/g).slice(0, 3).map(Number).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; });
     return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
@@ -34,7 +38,7 @@ CHIP_AUDIT = r"""() => {
     return m.classList.contains('rp-ft') ? (ft.startsWith('#') ? hex(ft) : ft) : m.classList.contains('ref-status') ? s.backgroundColor : s.color; };
   const probe = () => { const p = document.createElement('span'); p.style.cssText = 'display:inline-block;width:0;height:0'; return p; };
   const out = [];
-  document.querySelectorAll('#task-preview .ref, #rp-explain-card .ref').forEach(chip => {
+  document.querySelectorAll(selector).forEach(chip => {
     if (!chip.getClientRects().length) return;
     const s = getComputedStyle(chip), mark = chip.querySelector('.ref-mark'), tag = chip.querySelector('.ref-tag');
     const row = { name: chip.querySelector('.ref-name').textContent, kind: chip.className, text: ratio(s.color, s.backgroundColor),

@@ -6997,6 +6997,42 @@ class TestReproExportSnapshot:
         assert match, "standalone export carries no fragment map"
         return json.loads(match.group(1))
 
+    def test_repeated_details_share_source_indices_across_live_and_export(self, repro_plan):
+        path = repro_plan / "02-panel/task.md"
+        path.write_text(REPRO_PANEL + """
+## Planner Guidance
+
+````markdown
+```repro
+## Not a heading
+```
+````
+
+```repro
+name: first
+cmd: echo first
+```
+
+## Details
+
+```repro
+name: second
+cmd: echo second
+```
+""")
+        with _repro_client(repro_plan) as c:
+            node = c.get("/node/02-panel").text
+            graph = c.get("/api/repro/graph").json()
+        export = self._fragments(plan_dashboard.render_standalone_html(repro_plan))
+        assert export["/node/02-panel"] == node
+        assert 'data-section="Not a heading"' not in node
+        assert 'data-section="Planner Guidance" data-repro-section="Details" data-repro-start="0"' in node
+        assert 'data-section="Details" data-repro-section="Details" data-repro-start="1"' in node
+        assert export["/api/repro/graph"] == graph
+        assert [(s["name"], s["details_index"]) for s in graph["steps"] if "details_index" in s] == [
+            ("first", 0), ("second", 1)
+        ]
+
     def test_export_embeds_the_graph_and_status_snapshot(self, repro_plan):
         fragments = self._fragments(
             plan_dashboard.render_standalone_html(repro_plan)
@@ -7022,6 +7058,30 @@ class TestReproLockWatch:
         plan_dashboard._worktree_clients.clear()
         plan_dashboard._worktree_watchers.clear()
         plan_dashboard._worktree_locks.clear()
+
+    def test_watcher_signals_details_add_change_remove_and_skips_prose(self, repro_plan, monkeypatch):
+        import watchfiles
+
+        state = plan_dashboard._build_worktree_state("methods", repro_plan)
+        queue = asyncio.Queue()
+        monkeypatch.setitem(plan_dashboard._worktree_clients, "methods", {queue})
+        path = repro_plan / "task.md"
+        original = path.read_text()
+        details = original + "\n## Details\n\nMethod.\n\n```repro\nname: extra\ncmd: echo hi\n```\n"
+
+        def edit(text):
+            path.write_text(text)
+            asyncio.run(plan_dashboard._rebuild_and_broadcast(state, {(watchfiles.Change.modified, str(path))}))
+            events = [queue.get_nowait() for _ in range(queue.qsize())]
+            return any("event: repro-updated" in event for event in events)
+
+        assert edit(details)
+        assert plan_dashboard._repro_graph(state).step("extra").details_index == 0
+        assert not edit(details.replace("Method.", "New prose."))
+        assert edit(details.replace("echo hi", "echo again"))
+        assert plan_dashboard._repro_graph(state).step("extra").cmd == "echo again"
+        assert edit(original)
+        assert plan_dashboard._repro_graph(state).step("extra") is None
 
     def test_the_graph_cache_follows_the_state_directory(self, tmp_path):
         """A check step's stamp path is fixed when the graph is built; a moved state directory must rebuild it."""
