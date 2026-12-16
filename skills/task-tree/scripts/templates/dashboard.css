@@ -1495,7 +1495,9 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
    line. Set baseline-source after the vertical-align shorthand resets it. */
 .ref, .rendered-md a.ref { box-sizing:border-box;display:inline-block;max-width:100%;margin:0 1px;padding:0 6px 0 5px;overflow:hidden;text-overflow:ellipsis;border:0;border-radius:4px;background:var(--bg-alt);box-shadow:inset 0 0 0 1px var(--border);color:var(--text);font:400 1em/1.4 var(--font-mono);vertical-align:baseline;baseline-source:first;white-space:nowrap;word-spacing:-.3em;text-align:left;text-decoration:none;cursor:pointer;transition:background-color .12s ease,box-shadow .12s ease,color .12s ease; }
 @supports not (baseline-source:first) {
-  .rendered-md a.ref { overflow:clip; }
+  /* WebKit uses the bottom edge as the baseline even with overflow:clip.
+     Clip long labels at paint time so the text still sets the baseline. */
+  .rendered-md a.ref { overflow:visible;contain:paint;max-width:calc(100% - 2px); }
 }
 .ref-file[data-state=fresh] { --file-wash:var(--rp-fresh); }
 .ref-file[data-state=stale] { --file-wash:var(--rp-stale); }
@@ -1885,6 +1887,33 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
   text-align: left;
 }
 .rendered-md th { background: var(--bg-alt); font-weight: 600; }
+/* LaTeX tables keep booktabs rules and alignment in both reader themes. */
+.artifact-embed[data-table-source] {
+  overflow: auto;
+  max-height: 70vh;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 16px;
+}
+.artifact-embed[data-table-source] figure { margin: 0; }
+.artifact-embed[data-table-source] figcaption { margin-bottom: 8px; font-weight: 600; }
+.artifact-embed[data-table-source] p { margin: 6px 0; font-size: var(--fs-body); color: var(--text-mid); }
+.artifact-embed .latex-table {
+  width: 100%;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+.artifact-embed .latex-table :is(td,th) { border: 0; background: none; white-space: nowrap; }
+.artifact-embed .latex-table .a-center { text-align: center; }
+.artifact-embed .latex-table .a-right { text-align: right; }
+.artifact-embed .latex-table .vl { border-left: 1px solid var(--border); }
+.artifact-embed .latex-table .vr { border-right: 1px solid var(--border); }
+.artifact-embed .latex-table :is(.rule-top,.cline) { border-top: 1px solid var(--text-mid); }
+.artifact-embed .latex-table .rule-bottom { border-bottom: 1px solid var(--text-mid); }
+.artifact-embed .latex-table .rule-heavy { border-width: 2px; }
+.artifact-embed .latex-table .katex { font-size: 1em; }
 /* Scale oversized figures down to the content width; never overflow the panel. */
 .rendered-md img {
   max-width: 100%;
@@ -2408,6 +2437,21 @@ body.sb-drawer-mode #navigation-toggle[aria-controls=sidebar], #nav-hamburger[hi
 .data-preview-scroll th,.data-preview-scroll td { padding:6px 9px;text-align:left;white-space:pre;border-bottom:1px solid var(--border); }
 .data-preview-scroll thead { position:sticky;top:0;background:var(--bg-card); }
 .data-preview-scroll thead tr + tr { color:var(--text-mute); }
+.data-preview-scroll .data-number { text-align:right;font-variant-numeric:tabular-nums; }
+.artifact-embed[data-table-source]:has(> data-table-preview) { padding:0;overflow:hidden;max-height:none; }
+data-table-preview { display:block; }
+data-table-preview .data-preview-scroll { border:0;max-height:min(310px, 54vh); }
+data-table-preview .data-preview-scroll:focus-visible { outline:2px solid var(--accent);outline-offset:-2px; }
+data-table-preview .data-preview-scroll table { margin:0;line-height:1.45; }
+data-table-preview .data-preview-scroll :is(th,td) { border:0;padding:6px 12px; }
+data-table-preview .data-preview-scroll th { background:var(--bg-alt);padding-bottom:0; }
+data-table-preview .data-preview-scroll thead tr + tr th { font:400 var(--fs-meta) var(--font-text);padding:1px 12px 7px;border-bottom:1px solid var(--border); }
+data-table-preview .data-preview-scroll tbody tr + tr td { border-top:1px solid var(--border-lt); }
+data-table-preview .data-preview-scroll tbody tr:hover { background:var(--bg-hover); }
+data-table-preview .data-null { font-style:italic;color:var(--text-mute); }
+.artifact-embed[data-table-source] data-table-preview p { margin:0;padding:8px 12px;max-width:none;font:var(--fs-meta)/1.4 var(--font-text); }
+data-table-preview .data-preview-scroll + p { border-top:1px solid var(--border); }
+data-table-preview button { margin:6px 12px; }
 .rp-port-fold { flex:none;width:22px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--text-mute);font:inherit;cursor:pointer; }
 .rp-port-fold:hover,.rp-port-fold:focus-visible { background:var(--bg-hover);color:var(--text); }
 .rp-port-members { margin:0 0 4px 9px;padding-left:6px;border-left:1px solid var(--border); }

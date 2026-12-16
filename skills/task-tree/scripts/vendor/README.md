@@ -9,6 +9,7 @@ The pinned versions match the CDN tags formerly in `templates/base.html`, now mi
 | File | Package | Version | Source URL |
 | --- | --- | --- | --- |
 | `markdown-it.min.js` | markdown-it | 14.2.0 | `https://cdn.jsdelivr.net/npm/markdown-it@14.2.0/dist/markdown-it.min.js` |
+| `hatex.js` | HaTeX | 1.11.2 | `https://raw.githubusercontent.com/mejistus/hatex/d457fa6f11b0418b748aad91380328a9dbb71aca/dist/hatex.js` |
 | `katex.min.js` | katex | 0.16.47 | `https://cdn.jsdelivr.net/npm/katex@0.16.47/dist/katex.min.js` |
 | `katex.min.css` | katex | 0.16.47 | `https://cdn.jsdelivr.net/npm/katex@0.16.47/dist/katex.min.css` |
 | `texmath.min.js` | markdown-it-texmath | 1.0.0 | `https://cdn.jsdelivr.net/npm/markdown-it-texmath@1.0.0/texmath.min.js` |
@@ -24,6 +25,8 @@ The pinned versions match the CDN tags formerly in `templates/base.html`, now mi
 
 The 20 `fonts/KaTeX_*.woff2` files are every font `katex.min.css` references via `url(fonts/KaTeX_*.woff2)`. Only the **woff2** sources are vendored; the build helper rewrites each `@font-face` to a single base64 `data:` woff2 URI (the woff/ttf fallback sources are dropped — modern browsers all accept woff2).
 
+`hatex.js` runs only in the LaTeX table worker. Upstream SHA-256 is `c418f399ce113c21cefb1a8e6d264cfa58afbd20d270d0f6e0cde2e647828589`. When updating, prepend the MIT notice from `LICENSE` at the same revision. Preserve the two local safeguards. Set `window.hatexUnknownCommand` in the inline command fallback so unsupported commands produce a visible warning. Bound repeated column expansion in both the linter and parser. Run `test_latex_table_embeds` in `test_artifact_ui.py` against both live and exported pages.
+
 `purify.min.js` is DOMPurify. markdown-it runs with `html:true`, so every `md.render(...)` result is sanitized through `DOMPurify.sanitize(..., { ADD_ATTR: ['style', 'class'] })` before DOM insertion (`renderMarkdown` in `base.html`). The default allowlist strips scripts/iframes/event handlers/`javascript:` URLs; `ADD_ATTR` keeps `style`/`class` so agent-authored HTML can use inline styles and dashboard CSS tokens. Because exports are published to GitHub Pages, sanitization is a hard gate on untrusted task content, not optional.
 
 `highlight.min.js` is the highlight.js "common" bundle (36 languages, covering bash/shell, python, yaml, markdown, json among the doc/task content). It does **not** include Julia, so `languages/julia.min.js` is vendored alongside it; loaded after the bundle, that module registers Julia onto the global `hljs`. Highlight colors are theme-driven CSS (`--hl-*` tokens in `base.html`), so no highlight.js theme stylesheet is vendored. To extend language coverage, vendor more `languages/<lang>.min.js` modules from the same CDN path and load each after the bundle.
@@ -36,6 +39,7 @@ The 20 `fonts/KaTeX_*.woff2` files are every font `katex.min.css` references via
 
 ```
 b4c12c3d2258bbeb272ff688fea9cbf991925288d19c03ce5cacb486dc0112e4  markdown-it.min.js
+8be6f0a1ae93e7fa45404d4e83fdb77e79e481ea7003bd592040428522858017  hatex.js
 a29d2961d3146de5949d78ac7c1a9d93ae54955bad22a6db4fbe836e88e8bf48  katex.min.js
 0289a02cf451a44dd73add683a09644252363871ac11713a647b732cee8b1ee3  katex.min.css
 b01b706e6d23e8270a55228fdba35b557127b6f2af5b4c23ca22b15bdbd1c09d  texmath.min.js

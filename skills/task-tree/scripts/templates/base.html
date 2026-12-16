@@ -21,7 +21,10 @@
 <script>{{ standalone_assets.sse_js | safe }}</script>
 <style>{{ standalone_assets.katex_css | safe }}</style>
 <script>{{ standalone_assets.markdown_it_js | safe }}</script>
-<script>{{ standalone_assets.katex_js | safe }}</script>
+<script id="table-katex">{{ standalone_assets.katex_js | safe }}</script>
+{% if standalone_assets.hatex_js %}
+<script type="text/plain" id="table-renderer">{{ standalone_assets.hatex_js | safe }}</script>
+{% endif %}
 <script>{{ standalone_assets.texmath_js | safe }}</script>
 <script>{{ standalone_assets.hljs_js | safe }}</script>
 <script>{{ standalone_assets.hljs_julia_js | safe }}</script>

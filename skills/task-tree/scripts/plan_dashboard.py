@@ -29,6 +29,7 @@ import ipaddress
 import json
 import mimetypes
 import os
+import posixpath
 import re
 import shutil
 import signal
@@ -42,7 +43,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import AsyncGenerator
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 # ---------------------------------------------------------------------------
 # Ensure sibling modules are importable
@@ -67,6 +68,7 @@ from _task_io import (
     Task,
     _SECTION_ALIASES,
     body_sections,
+    prose_lines,
     _walk_children,
     collect_all_tasks,
     has_symlink_task_component,
@@ -1270,7 +1272,7 @@ async def index(request: Request):
 
 def _asset_bytes(directory, name: str) -> bytes:
     """One client for static responses, version hashes and offline exports."""
-    sources = ("dashboard-build.js", "dashboard.js") if name == "dashboard.js" else (name,)
+    sources = ("dashboard-build.js", "dashboard-tables.js", "dashboard.js") if name == "dashboard.js" else (name,)
     return b"\n".join((directory / source).read_bytes() for source in sources)
 
 
@@ -1318,6 +1320,7 @@ _VENDOR_ASSET_TYPES = {
     "htmx.min.js": "text/javascript; charset=utf-8",
     "sse.js": "text/javascript; charset=utf-8",
     "markdown-it.min.js": "text/javascript; charset=utf-8",
+    "hatex.js": "text/javascript; charset=utf-8",
     "katex.min.js": "text/javascript; charset=utf-8",
     "katex.min.css": "text/css; charset=utf-8",
     "texmath.min.js": "text/javascript; charset=utf-8",
@@ -1867,7 +1870,7 @@ async def file_peek(request: Request, path: str = ""):
     return await asyncio.to_thread(_file_peek, resolved, path)
 
 
-def _preview_data_file(path: Path, extension: str, hover_cancelled=None):
+def _preview_data_file(path: Path, extension: str, cancelled=None, *, hover=False):
     try:
         info = path.stat()
     except OSError:
@@ -1878,8 +1881,8 @@ def _preview_data_file(path: Path, extension: str, hover_cancelled=None):
         raise HTTPException(status_code=415, detail="This file format has no table preview.")
     try:
         data = (_data_preview.read_csv(path) if extension == ".csv"
-                else _data_preview.read_binary(path, extension, hover_cancelled))
-        if hover_cancelled is not None:
+                else _data_preview.read_binary(path, extension, cancelled))
+        if hover:
             data["columns"] = data["columns"][:5]
             data["types"] = data["types"][:5]
             data["rows"] = [row[:5] for row in data["rows"][:5]]
@@ -1899,10 +1902,8 @@ async def data_preview(request: Request):
     state = await resolve_worktree(request)
     resolved = await asyncio.to_thread(_project_path, state, path)
     extension = Path(path).suffix.lower()
-    if body.get("hover") is not True:
-        return await asyncio.to_thread(_preview_data_file, resolved, extension)
     # The JSON body is fully consumed. A disconnect releases the single binary
-    # reader slot even if the pointer leaves during a slow native decode.
+    # reader slot when a hover ends or an embedded table leaves the reader.
     cancelled = threading.Event()
     async def watch_disconnect():
         while (await request.receive())["type"] != "http.disconnect":
@@ -1911,7 +1912,8 @@ async def data_preview(request: Request):
 
     watcher = asyncio.create_task(watch_disconnect())
     try:
-        return await asyncio.to_thread(_preview_data_file, resolved, extension, cancelled)
+        return await asyncio.to_thread(_preview_data_file, resolved, extension, cancelled,
+                                       hover=body.get("hover") is True)
     finally:
         cancelled.set()
         watcher.cancel()
@@ -3002,13 +3004,80 @@ def _inline_katex_css(css: str, fonts_dir: Path) -> str:
     return _FONTFACE_RE.sub(_replace_block, css)
 
 
-def _build_standalone_assets() -> dict[str, str]:
+_TABLE_TARGET = r"""(?:<([^>\n]+)>|([^\s]+))\s+(?:"embed"|'embed'|\(embed\))"""
+_TABLE_LINK = re.compile(r"(?<!!)\[[^\]\n]*\]\(\s*" + _TABLE_TARGET + r"\s*\)")
+_TABLE_DEFINITION = re.compile(r"^ {0,3}\[([^\]]+)\]:\s*" + _TABLE_TARGET + r"\s*$")
+
+
+def _table_destinations(body: str):
+    """Find direct and reference-style embeds outside documented examples."""
+    lines = body.splitlines()
+    definitions = {}
+    labels = set()
+    for i in prose_lines(lines):
+        line = re.sub(r"(`+).*?\1", "", lines[i])
+        definition = _TABLE_DEFINITION.match(line)
+        if definition:
+            definitions.setdefault(definition[1].casefold(), definition[2] or definition[3])
+            continue
+        for match in _TABLE_LINK.finditer(line):
+            yield match[1] or match[2]
+        for match in re.finditer(r"(?<!!)\[([^\]]+)\](?:\[([^\]]*)\]|(?!\())", line):
+            labels.add((match[2] or match[1]).casefold())
+    for label, target in definitions.items():
+        if label in labels:
+            yield target
+
+
+def _add_standalone_tables(root: Task, contents: dict) -> None:
+    """Sample only explicitly embedded, already packed attachment bytes.
+
+    A Markdown destination is only a lookup key, never a filesystem path.
+    Keep data samples separate from the raw attachment budget.
+    """
+    remaining = 2 << 20
+    attempts = 20
+    for task in [root, *collect_all_tasks(root)]:
+        files = contents.get(task.path, {})
+        if not any(Path(key).suffix.lower() in _data_preview.EXTENSIONS for key in files):
+            continue
+        sources = {"": task.body or ""}
+        for key, payload in files.items():
+            if key.lower().endswith((".md", ".markdown")):
+                sources[key] = base64.b64decode(payload["data"]).decode("utf-8", errors="replace")
+        for source, body in sources.items():
+            for target in _table_destinations(body):
+                href = unquote(target)
+                key = posixpath.normpath(posixpath.join(posixpath.dirname(source), href))
+                payload = files.get(key)
+                suffix = Path(key).suffix.lower()
+                if not payload or suffix not in _data_preview.EXTENSIONS or "table" in payload or "tableError" in payload:
+                    continue
+                if not attempts or not remaining:
+                    payload["tableError"] = "This export reached its table preview limit."
+                    continue
+                attempts -= 1
+                try:
+                    sample = _data_preview.packed_preview(base64.b64decode(payload["data"]), suffix)
+                    size = len(_data_preview.preview_json(sample))
+                    if size > remaining:
+                        payload["tableError"] = "This export reached its table preview limit."
+                        continue
+                    payload["table"] = sample
+                    remaining -= size
+                except _data_preview.PreviewError as exc:
+                    payload["tableError"] = str(exc)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    payload["tableError"] = "Table preview unavailable in this export."
+
+
+def _build_standalone_assets(*, include_tables: bool = False) -> dict[str, str]:
     """Read the vendored render libraries + the dashboard's own CSS/JS and return
     the inlined strings the standalone template emits in place of the live
     ``/static/{name}`` routes (both read the same vendored files; live mode
     serves them, standalone inlines them).
 
-    Returns ``htmx_js`` / ``sse_js`` / ``markdown_it_js`` / ``katex_js`` /
+    Returns ``htmx_js`` / ``sse_js`` / ``markdown_it_js`` / ``katex_js`` / ``hatex_js`` /
     ``texmath_js`` / ``hljs_js`` / ``hljs_julia_js`` / ``notebook_js`` /
     ``purify_js`` / ``dashboard_js`` (raw JS, emitted as inline ``<script>`` bodies) and
     ``katex_css`` / ``dashboard_css`` (raw CSS, emitted as inline ``<style>``
@@ -3031,6 +3100,7 @@ def _build_standalone_assets() -> dict[str, str]:
         "htmx_js": _read_js(_VENDOR_DIR, "htmx.min.js"),
         "sse_js": _read_js(_VENDOR_DIR, "sse.js"),
         "markdown_it_js": _read_js(_VENDOR_DIR, "markdown-it.min.js"),
+        "hatex_js": _read_js(_VENDOR_DIR, "hatex.js") if include_tables else "",
         "katex_js": _read_js(_VENDOR_DIR, "katex.min.js"),
         "texmath_js": _read_js(_VENDOR_DIR, "texmath.min.js"),
         "hljs_js": _read_js(_VENDOR_DIR, "highlight.min.js"),
@@ -3177,9 +3247,13 @@ def render_standalone_html(
     )
     for task_path, manifest in standalone_artifacts["manifests"].items():
         fragments[f"/api/artifacts?task={task_path}"] = manifest
+    _add_standalone_tables(scoped_root, standalone_artifacts["contents"])
     # Render libraries: inlined JS/CSS read from the vendored files (font-inlined
     # KaTeX CSS), emitted in standalone mode instead of the CDN tags.
-    standalone_assets = _build_standalone_assets()
+    standalone_assets = _build_standalone_assets(include_tables=any(
+        path.lower().endswith(".tex")
+        for files in standalone_artifacts["contents"].values() for path in files
+    ))
 
     env = _get_jinja_env()
     template = env.get_template("base.html")

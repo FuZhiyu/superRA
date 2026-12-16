@@ -905,6 +905,221 @@ class TestAttachmentSurfaceBrowser:
             assert page.locator("#active-node iframe").count() == 0
             browser.close()
 
+    @pytest.mark.parametrize("offline", [False, True])
+    def test_latex_table_embeds(self, tmp_path, offline, monkeypatch):
+        from playwright.sync_api import sync_playwright
+
+        root = _attachment_tree(tmp_path)
+        task = root / "01-reader"
+        _write_task_md(
+            task / "task.md", "Table reader", "in-progress",
+            objective="Read estimates alongside the analysis.",
+            results=(
+                'See [Baseline](attachments/models.tex "embed") and [source](attachments/models.tex).\n\n'
+                '[External](../tables/monthly%20returns.tex "embed")\n\n'
+                '[Missing](attachments/missing.tex "embed")\n\n'
+                '[Unsupported](attachments/unsupported.tex "embed")\n\n'
+                '[Oversized](attachments/large.tex "embed")\n\n'
+                '[Cloud](../tables/cloud.tex "embed")\n\n'
+                '[Line](attachments/models.tex#L2 "embed") and [web](https://example.org/x.tex "embed").\n'
+            ),
+        )
+        source = r"""{
+\begin{table}
+\caption{Monthly returns}
+\begin{tabular}{l*{2}{c}}
+\toprule
+ & \multicolumn{2}{c}{Excess return} \\
+\cmidrule(lr){2-3}
+ & (1) & (2) \\
+\midrule
+\multicolumn{3}{l}{\textbf{Panel A}} \\
+$\widehat{\beta}$ & 0.45\sym{***} & $0.29\sym{**}$ \\
+\multicolumn{3}{l}{$\sqrt{x}$} \\
+ & (0.11) & (0.12) \\
+\bottomrule
+\end{tabular}
+\begin{tablenotes}
+\item Robust standard errors. <script>window.tableEvil=1</script>
+\end{tablenotes}
+\end{table}
+}"""
+        table = task / "attachments" / "models.tex"
+        table.write_text(source)
+        (task / "attachments" / "unsupported.tex").write_text(r"\input{private.tex}")
+        (task / "attachments" / "large.tex").write_text("x" * 131073)
+        (root / "tables").mkdir()
+        (root / "tables" / "monthly returns.tex").write_text("% padded\n" * 500 + source)
+        (root / "tables" / "cloud.tex").write_text(source)
+        monkeypatch.setattr(plan_dashboard._online_only, "is_online_only",
+                            lambda path, *args: path.name == "cloud.tex")
+
+        if offline:
+            export = tmp_path / "dashboard.html"
+            export.write_text(plan_dashboard.render_standalone_html(root), encoding="utf-8")
+            url = export.as_uri()
+        else:
+            port, server, loop, thread = _start_server(root)
+            url = f"http://127.0.0.1:{port}/"
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch()
+                page = browser.new_page(offline=offline, viewport={"width": 390, "height": 800})
+                requests = []
+                page.on("request", lambda req: requests.append(req.url))
+                page.goto(url + "#/01-reader", wait_until="domcontentloaded")
+                slots = page.locator("#active-node .artifact-embed[data-table-source]")
+                page.wait_for_function("""() => document.querySelectorAll(
+                    '#active-node .artifact-embed[data-table-source]:is([data-embed-state=shown],[data-embed-state=failed])'
+                    ).length === 6""", timeout=10000)
+                baseline = slots.first
+                assert baseline.get_attribute("data-embed-state") == "shown", slots.all_inner_texts()
+                assert baseline.locator("th[colspan='2']").inner_text() == "Excess return"
+                assert baseline.locator("td[colspan='3']").first.inner_text() == "Panel A"
+                assert baseline.locator(".cline").count() == 2
+                assert baseline.locator("sup").inner_text() == "***"
+                assert baseline.locator(".katex").count() == 3
+                for symbol in (".sqrt", ".accent"):
+                    svg = baseline.locator(f".katex {symbol} svg")
+                    assert svg.get_attribute("viewBox") and svg.locator("path").get_attribute("d")
+                    assert svg.evaluate("e => e.getBoundingClientRect().height > 0")
+                assert baseline.locator(".artifact-state").count() == 0
+                assert "∗∗" in baseline.locator(".katex").nth(1).inner_text()
+                assert baseline.locator("figcaption").inner_text().strip() == "Monthly returns"
+                assert "Robust standard errors" in baseline.inner_text() and "(0.11)" in baseline.inner_text()
+                assert baseline.locator("script,iframe,img,a,[onclick]").count() == 0
+                assert page.evaluate("typeof window.tableEvil === 'undefined' && typeof HaTeX === 'undefined'")
+                assert baseline.evaluate("e => e.getBoundingClientRect().right <= innerWidth")
+                assert page.locator('#active-node a', has_text="Baseline").first.get_attribute("href").endswith(
+                    "?attachment=attachments%2Fmodels.tex")
+                assert "unavailable" in slots.nth(2).inner_text()
+                assert "Cannot render" in slots.nth(3).inner_text()
+                assert "128 KiB" in slots.nth(4).inner_text()
+                assert not any("/files/superRA/tables/cloud.tex" in r for r in requests)
+                if offline:
+                    assert "outside the export" in slots.nth(1).inner_text()
+                else:
+                    assert "0.45" in slots.nth(1).inner_text()
+                    assert "Online-only" in slots.nth(5).inner_text()
+                    table.write_text(source.replace("0.45", r"0.52\customMacro{a}"))
+                    _broadcast_manifest(loop, "01-reader")
+                    baseline.get_by_text("0.52", exact=False).first.wait_for(timeout=6000)
+                    assert "incomplete" in baseline.inner_text()
+                browser.close()
+        finally:
+            if not offline:
+                _stop_server(server, thread)
+
+    @pytest.mark.parametrize("offline", [False, True])
+    def test_data_preview_inline_embeds(self, tmp_path, offline):
+        from playwright.sync_api import sync_playwright
+
+        root = _attachment_tree(tmp_path)
+        task = root / "01-reader"
+        _write_task_md(
+            task / "task.md", "Data reader", "in-progress",
+            objective="Check the estimates.",
+            results=(
+                'See [Monthly returns](attachments/monthly%20returns(1).csv "embed").\n\n'
+                '[Panel][data]\n\n[data]: attachments/panel.arrow "embed"\n\n'
+                '`[Example](attachments/plain.csv "embed")`\n\n'
+                '```markdown\n[Example](attachments/plain.csv "embed")\n```\n\n'
+                '[Project data](../out.csv "embed")\n\n'
+                '[Source](attachments/plain.csv) and [line](attachments/plain.csv#L3 "embed").\n'
+            ),
+        )
+        files = task / "attachments"
+        monthly = files / "monthly returns(1).csv"
+        monthly.write_text("Code,Return,Label\n0040,0.3140,\"<b>literal</b>\"\n0042,-0.1700,\"a,b\"\n")
+        (files / "plain.csv").write_text("column\n1\n")
+        fixture = SCRIPTS_DIR.parents[2] / "tests/fixtures/data-preview/panel.arrow"
+        (files / "panel.arrow").write_bytes(fixture.read_bytes())
+        (root / "out.csv").write_text("n\n" + "012\n" * 100)
+        if offline:
+            export = tmp_path / "dashboard.html"
+            export.write_text(plan_dashboard.render_standalone_html(root))
+            url = export.as_uri()
+        else:
+            port, server, loop, thread = _start_server(root)
+            url = f"http://127.0.0.1:{port}/"
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch()
+                page = browser.new_page(offline=offline, viewport={"width": 390, "height": 840})
+                page.goto(url + "#/01-reader", wait_until="domcontentloaded")
+                slots = page.locator("#active-node data-table-preview")
+                slots.first.locator("table").wait_for(timeout=7000)
+                assert slots.count() == 3
+                csv = slots.first
+                assert csv.get_by_role("region", name="Monthly returns").is_visible()
+                assert csv.locator("thead tr").last.inner_text() == "text\tnumber\ttext"
+                assert csv.locator("tbody tr").first.locator("td").all_text_contents() == [
+                    "0040", "0.3140", "<b>literal</b>"]
+                assert csv.locator("td b").count() == 0
+                assert csv.locator("td").nth(1).evaluate("e => getComputedStyle(e).textAlign") == "right"
+                assert "CSV · First 2 rows · 3 columns · Inferred types" in csv.inner_text()
+                arrow = slots.nth(1)
+                arrow.scroll_into_view_if_needed()
+                arrow.locator("table").wait_for(timeout=12000)
+                assert arrow.locator("tbody tr").count() == 50
+                assert arrow.locator("td.data-null").first.inner_text() == "null"
+                assert "Inferred" not in arrow.inner_text()
+                assert arrow.locator(".data-preview-scroll").evaluate(
+                    "e => e.scrollHeight > e.clientHeight && e.getBoundingClientRect().right <= innerWidth")
+                project = slots.last
+                project.scroll_into_view_if_needed()
+                if offline:
+                    project.get_by_text("outside the export", exact=False).wait_for()
+                    assert page.evaluate("""() => !STANDALONE_ARTIFACTS.contents['01-reader']['attachments/plain.csv'].table""")
+                else:
+                    project.locator("table").wait_for()
+                    assert project.locator("tbody tr").count() == 50
+                    monthly.write_text("Code,Return\n0040,0.1212\n")
+                    _broadcast_manifest(loop, "01-reader")
+                    csv.scroll_into_view_if_needed()
+                    csv.get_by_text("0.1212").wait_for(timeout=7000)
+                browser.close()
+        finally:
+            if not offline:
+                _stop_server(server, thread)
+
+    def test_data_preview_deferred_and_cancelled_on_navigation(self, tmp_path, monkeypatch):
+        from playwright.sync_api import sync_playwright
+
+        root = _attachment_tree(tmp_path)
+        _write_task_md(
+            root / "01-reader" / "task.md", "Panel", "in-progress",
+            objective="Read the data.",
+            results=('Paragraph.\n\n' * 60 + '[Panel](../panel.arrow "embed")'),
+        )
+        (root / "panel.arrow").write_bytes(b"fixture")
+        started, released = threading.Event(), threading.Event()
+
+        def slow_read(path, extension, cancelled):
+            started.set()
+            if cancelled.wait(6):
+                released.set()
+            raise plan_dashboard._data_preview.PreviewError("Cancelled")
+
+        monkeypatch.setattr(plan_dashboard._data_preview, "read_binary", slow_read)
+        port, server, _, thread = _start_server(root)
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch()
+                page = browser.new_page(viewport={"width": 960, "height": 600})
+                page.goto(f"http://127.0.0.1:{port}/#/01-reader")
+                slot = page.locator("#active-node data-table-preview")
+                slot.wait_for(state="attached")
+                assert not started.wait(0.2)
+                slot.scroll_into_view_if_needed()
+                assert started.wait(3)
+                assert slot.locator(".preview-loading").is_visible()
+                page.evaluate("location.hash = '#/'")
+                assert released.wait(4)
+                browser.close()
+        finally:
+            _stop_server(server, thread)
+
     def test_html_embeds_render_inline_size_to_their_page_and_hot_reload(self, tmp_path):
         from playwright.sync_api import sync_playwright
 

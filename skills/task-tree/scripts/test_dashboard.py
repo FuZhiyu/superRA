@@ -374,6 +374,7 @@ class TestServerRoutes:
             ("sse.js", "text/javascript"),
             ("markdown-it.min.js", "text/javascript"),
             ("katex.min.js", "text/javascript"),
+            ("hatex.js", "text/javascript"),
             ("katex.min.css", "text/css"),
             ("texmath.min.js", "text/javascript"),
             ("highlight.min.js", "text/javascript"),
@@ -4305,6 +4306,7 @@ class TestStandaloneSelfContained:
                     "hljs_js", "hljs_julia_js", "purify_js", "notebook_js", "dashboard_js"):
             assert assets[key] and assets[key] in html, key
         assert "DOMPurify" in assets["purify_js"]
+        assert 'id="table-renderer"' not in html
         assert "data:font/woff2;base64," in html
         assert not re.search(r'(?:src|href)="https://cdn\.jsdelivr\.net', html)
         # Google Fonts is the one CDN tag left (allowed by scope).

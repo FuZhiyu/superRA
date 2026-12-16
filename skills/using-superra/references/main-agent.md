@@ -9,7 +9,7 @@ Before your first substantive response:
 - Check whether the CLI wrapper `./superRA/superra` exists; bootstrap it per `superRA:task-tree` §CLI Setup if not.
 - Run `./superRA/superra task tree` for the full status summary.
 - Run `./superRA/superra repro status .` and report the steps that are not `fresh`; "selects no steps" means the tree registers none, so there is nothing to report.
-- Bring up the live dashboard without opening a browser: `./superRA/superra dashboard --no-open` (idempotent — reuses a running background server or starts one detached). Retain its emitted scoped URL.
+- Start or reuse the [live dashboard](../../task-tree/SKILL.md#dashboard). Retain the worktree URL per §Surfacing the Live Dashboard.
 - **Branch check.** `git branch --show-current`; on `main`/`master`, recommend a topic branch before the first commit — the researcher declining is consent to proceed on the default branch.
 
 ## Workflow Map
@@ -36,9 +36,11 @@ Material tree change — a task added, removed, or restructured, or an objective
 
 ## Surfacing the Live Dashboard
 
-After any action that changes what the tree shows the researcher — a structural or material edit (add / remove / move / replan / update a task), a status transition that completes a stage, maturation / consolidation — give the user the affected task's live URL.
+**Prefer Tailscale HTTPS** unless the researcher requests local access. In private chat, make the first dashboard link a fresh [pairing link](../../task-tree/SKILL.md#dashboard). Link **Open dashboard (one use, 5 minutes)** to the complete emitted `/auth/link` URL, including `#pair=`. Issue another when the researcher needs to pair again. Keep pairing links out of shared channels, task files and logs.
 
-Append `#/<task-path>` to the scoped URL retained in §Session Start Actions; do not reconstruct its selector. `<task-path>` is the `superra task read` locator (no `superRA/` prefix, empty for the tree root).
+**Link the affected task separately** after structural or material tree edits, stage completion, maturation or consolidation. Append `#/<task-path>` to the stable worktree URL, preserving the encoded `?wt=` selector. Use the `task read` locator (empty for the root).
+
+**Local fallback.** Label local links as host-only. If a requested remote link is missing, report any launcher diagnostic and follow [dashboard troubleshooting](../../task-tree/SKILL.md#dashboard).
 
 ## Execution Modes
 

@@ -11,6 +11,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from contextlib import contextmanager, suppress
@@ -89,7 +90,10 @@ def _csv_type(values):
 
 def read_csv(source):
     with open(source, "rb") as stream:
-        head = stream.read(CSV_BYTES + 1)
+        return _csv_preview(stream.read(CSV_BYTES + 1))
+
+
+def _csv_preview(head):
     truncated = len(head) > CSV_BYTES
     if truncated:
         end = max(head.rfind(b"\n", 0, CSV_BYTES), head.rfind(b"\r", 0, CSV_BYTES)) + 1
@@ -113,6 +117,17 @@ def read_csv(source):
     types = [_csv_type(r[i] for r in rows if i < len(r)) for i in range(min(COLUMNS, len(names)))]
     return {**preview(names, types, rows), "inferred_types": True,
             "input_limited": truncated and len(rows) < ROWS}
+
+
+def packed_preview(raw, extension):
+    """Preview the exact bytes in an export without reopening the project file."""
+    if extension == ".csv":
+        return _csv_preview(raw[:CSV_BYTES + 1])
+    # Native decoders run in a separate process and require a path.
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / ("sample" + extension)
+        path.write_bytes(raw)
+        return read_binary(path, extension)
 
 
 def read_binary(path, extension, cancelled=None):

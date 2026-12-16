@@ -8,7 +8,8 @@
 Run on one or more markdown files before committing. It reports the patterns
 that silently fail to render in the dashboard (adjacent display $$ blocks,
 unbalanced $$, KaTeX-undefined operator macros, inline $…$ spans split across a
-line break). Stdlib-only, so it runs under `uv run --script` and a bare
+line break) and suggests links for backticked task file citations.
+Stdlib-only, so it runs under `uv run --script` and a bare
 `python3` fallback.
 
     uv run --script <skill-dir>/scripts/check_markdown.py path/to/file.md ...
@@ -40,7 +41,7 @@ def main(argv: list[str]) -> int:
         except OSError as e:
             print(f"{p}: cannot read ({e})", file=sys.stderr)
             continue
-        issues = check(text)
+        issues = check(text, source=path)
         if not issues:
             print(f"{p}: clean")
             continue

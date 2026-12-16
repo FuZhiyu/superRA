@@ -30,6 +30,6 @@ Position every task by the recursive descent in `superplan/references/task-tree-
 
 The confirm-intent gate preceding a tree change (`superplan/references/changing-the-tree.md`) **collapses when the human is the editor**: the researcher's co-editing message *is* the authorization — apply and commit without a confirmation round. The gate remains for scope changes you initiate yourself.
 
-## Dashboard pairing
+## Watching live edits
 
 Recommend the dashboard in live-serve as a read-only canvas view alongside the loop, so the researcher watches the tree update as you co-edit. Editing from the dashboard is out of scope.
