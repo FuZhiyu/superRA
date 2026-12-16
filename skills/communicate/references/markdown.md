@@ -42,7 +42,12 @@ where `<skill-dir>` is the directory holding this `SKILL.md`. Stdlib-only, so `p
 
 ## Inline small tables, link large ones
 
-Under ~15 rows goes inline. Larger or code-generated tables become a link:
+**Add the link title `"embed"` when readers need the table inline.** For offline dashboards, link a file under the task’s `attachments/`.
+
+- **LaTeX** — `[Baseline regressions](../tables/baseline.tex "embed")` renders a self-contained `tabular` fragment or `table` float.
+- **Data** — `[Monthly returns](../data/returns.csv "embed")` samples the first 50 rows and 24 columns at most. CSV, Arrow, Feather, Parquet and Stata share this form.
+
+Keep short Markdown tables inline (about 15 rows or fewer). Omit the title for a citation alone.
 
 ```markdown
 See [output/summary_stats.csv](../output/summary_stats.csv).

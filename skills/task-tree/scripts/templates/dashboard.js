@@ -299,7 +299,7 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
   var html = DOMPurify.sanitize(md.render(text), { ADD_ATTR: ['style', 'class'] });
   var container = document.createElement('div');
   container.innerHTML = html;
-  /* Embed slots come only from placeHtmlEmbed below, never from authored markup. */
+  /* Embed slots come only from placeEmbed below, never from authored markup. */
   container.querySelectorAll('.artifact-embed, [data-embed-state]').forEach(function(el) {
     el.classList.remove('artifact-embed');
     el.removeAttribute('data-embed-state');
@@ -355,12 +355,12 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
         /* Genuine file link. GitHub artifact exports keep GitHub-style anchors;
            local/editor links translate those anchors to VS Code's path:line[:col]
            form because vscode://file ignores a #L... fragment. */
-        var htmlTarget = projectDir == null
+        var attachment = projectDir == null
           ? resolveArtifactRelativePath(artifactPath || '', href) : '';
-        if (isHtmlArtifactPath(htmlTarget)) {
-          a.setAttribute('href', attachmentHash(taskPath, htmlTarget));
+        if (isHtmlArtifactPath(attachment)) {
+          a.setAttribute('href', attachmentHash(taskPath, attachment));
           a.removeAttribute('target');
-          if (a.getAttribute('title') === 'embed') placeHtmlEmbed(a, taskPath, htmlTarget, container);
+          if (a.getAttribute('title') === 'embed') placeEmbed(a, taskPath, attachment, container);
           return;
         }
         /* Preserve the original destination for modified clicks. Scoped
@@ -369,6 +369,16 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
           var graphRoot = window.STANDALONE && RESOLVED_ROOT.startsWith(PROJECT_ROOT + '/')
             ? RESOLVED_ROOT.slice(PROJECT_ROOT.length + 1) + '/' : rootRel;
           a.dataset.refPath = normalizeProjectPath(graphRoot + contentDirRel + decodePathHref(href));
+          if (a.title === 'embed' && (/\.tex$/i.test(a.dataset.refPath) || readerTableType(a.dataset.refPath))) {
+            var slot = placeEmbed(a, taskPath, attachment, container);
+            slot.dataset.tableSource = a.dataset.refPath;
+            if (attachment) {
+              a.href = attachmentHash(taskPath, attachment);
+              a.removeAttribute('target');
+              if (_reproData) setProseFileState(a);
+              return;
+            }
+          }
           if (_reproData) setProseFileState(a);
         }
         if (artifactPath) {
@@ -4019,7 +4029,7 @@ async function peekTable(path, peek, signal) {
     return JSON.parse(new TextDecoder().decode(hit.bytes));
   }
   forgetPeek(key);
-  var sample = await fetchDataPreview(path, signal);
+  var sample = await fetchDataPreview(path, signal, true);
   if (!signal.aborted) rememberPeek(key, stamp, sample);
   return sample;
 }
@@ -4208,34 +4218,40 @@ function addDataPreview(body, path, peek, loadNow, hover) {
   return true;
 }
 
-async function fetchDataPreview(path, signal) {
+async function fetchDataPreview(path, signal, hover = false) {
   var response = await fetch(wtUrl('/api/data-preview'), {
     method: 'POST', signal: signal, headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({path: path, hover: !!signal})
+    body: JSON.stringify({path: path, hover: hover})
   });
   var data = await response.json();
   if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Preview unavailable.');
   return data;
 }
 
-function renderDataPreview(body, status, data, hover) {
-  status.textContent = data.rows.length ? 'Showing the first ' + data.rows.length +
+function renderDataPreview(body, status, data, hover, format) {
+  status.textContent = data.rows.length ? (format ? 'First ' : 'Showing the first ') + data.rows.length +
     (data.rows.length === 1 ? ' row' : ' rows') :
     (data.limit_reason ? 'Showing column schema' : 'No data rows in the preview');
+  if (format) status.textContent = format + ' · ' + status.textContent;
   if (data.columns.length < data.column_count) {
     status.textContent += ' · First ' + data.columns.length + ' of ' + data.column_count + ' columns';
+  } else if (format) {
+    status.textContent += ' · ' + data.columns.length + (data.columns.length === 1 ? ' column' : ' columns');
   }
   if (data.input_limited) status.textContent += ' · Sample stopped at the 256 KiB CSV read limit';
   if (data.limit_reason) status.textContent += ' · ' + data.limit_reason;
-  if (data.inferred_types) status.textContent += hover ? ' · Inferred types' : ' · Types inferred from preview rows';
+  if (data.inferred_types) status.textContent += hover || format ? ' · Inferred types' : ' · Types inferred from preview rows';
   if (!data.columns.length) return;
   var scroll = document.createElement('div');
   scroll.className = 'data-preview-scroll';
   if (!hover) scroll.tabIndex = 0;
   scroll.setAttribute('role', 'region');
-  scroll.setAttribute('aria-label', 'Data preview');
+  scroll.setAttribute('aria-label', format ? body.parentElement.dataset.label : 'Data preview');
   var table = document.createElement('table');
   var head = table.createTHead(), heading = head.insertRow(), types = head.insertRow();
+  var numeric = data.types.map(function(type) {
+    return /^(?:integer|number|u?int\d*|float\d*|double|half_float|decimal\w*)\b/i.test(type);
+  });
   data.columns.forEach(function(name, i) {
     var header = document.createElement('th');
     header.scope = 'col';
@@ -4244,12 +4260,21 @@ function renderDataPreview(body, status, data, hover) {
     var type = document.createElement('th');
     type.scope = 'col';
     type.textContent = data.types[i];
+    if (numeric[i]) header.className = type.className = 'data-number';
     types.appendChild(type);
   });
   var rows = table.createTBody();
   data.rows.forEach(function(values) {
     var row = rows.insertRow();
-    data.columns.forEach(function(_, i) { row.insertCell().textContent = values[i] ?? ''; });
+    data.columns.forEach(function(_, i) {
+      var cell = row.insertCell();
+      if (numeric[i]) cell.className = 'data-number';
+      cell.textContent = values[i] ?? '';
+      if (format && values[i] == null) {
+        cell.classList.add('data-null');
+        cell.textContent = 'null';
+      }
+    });
   });
   scroll.appendChild(table);
   body.appendChild(scroll);
@@ -5826,7 +5851,7 @@ function renderActiveArtifactBody(taskPath, entry, body, token) {
     } else {
       body.appendChild(renderArtifactCode(text, languages[entry.kind] || ''));
     }
-    hydrateHtmlEmbeds(body);
+    hydrateEmbeds(body);
   }).catch(function(error) {
     if (token !== _artifactPreviewToken) return;
     body.innerHTML = '<p class="artifact-state artifact-state-unavailable"></p>';
@@ -5899,11 +5924,11 @@ function artifactStateNote(text) {
   return state;
 }
 
-/* An `embed`-titled link to an HTML attachment leaves a slot for
-   hydrateHtmlEmbeds, which needs the slot in the document. A poster link (one
+/* An `embed`-titled link leaves a slot for
+   hydrateEmbeds, which needs the slot in the document. A poster link (one
    holding an image) moves inside its slot and stays the fallback; a text link
    stays put, with its slot after the paragraph or list item that holds it. */
-function placeHtmlEmbed(a, taskPath, artifactPath, container) {
+function placeEmbed(a, taskPath, artifactPath, container) {
   a.removeAttribute('title');
   var poster = a.querySelector('img');
   var slot = document.createElement(poster ? 'span' : 'div');
@@ -5929,16 +5954,20 @@ function placeHtmlEmbed(a, taskPath, artifactPath, container) {
     before = before.nextSibling;
   }
   parent.insertBefore(slot, before);
+  return slot;
 }
 
-/* Each new embed slot under *root* becomes a frame under HTML_FRAME's policy
+function hydrateEmbeds(root) {
+  root.querySelectorAll('.artifact-embed:not([data-embed-state])').forEach(function(slot) {
+    if (slot.dataset.tableSource) queueTableEmbed(slot);
+    else hydrateHtmlEmbed(slot);
+  });
+}
+
+/* Each HTML embed becomes a frame under HTML_FRAME's policy
    once the owner's manifest names a previewable page: live from
    /api/artifact-frame, in an export from srcdoc. Otherwise a poster stays, and
    a text link's slot names the reason. */
-function hydrateHtmlEmbeds(root) {
-  root.querySelectorAll('.artifact-embed:not([data-embed-state])').forEach(hydrateHtmlEmbed);
-}
-
 function hydrateHtmlEmbed(slot) {
   slot.dataset.embedState = 'pending';
   var owner = slot.dataset.artifactOwner || '';
@@ -6030,11 +6059,16 @@ window.addEventListener('resize', function() {
 
 /* After the owner's manifest changes: a changed page reloads in place, as the
    pane frame does; a slot that failed tries again; a removed page leaves a note. */
-function refreshHtmlEmbeds(taskPath) {
+function refreshEmbeds(taskPath) {
   document.querySelectorAll('.artifact-embed[data-embed-state]').forEach(function(slot) {
     if (slot.dataset.artifactOwner !== taskPath) return;
     var entry = artifactManifestEntry(taskPath, slot.dataset.artifactPath);
     var state = slot.dataset.embedState;
+    if (slot.dataset.tableSource) {
+      if (slot.dataset.artifactPath && (state === 'failed' || !entry ||
+          String(entry.mtime_ns) !== slot.dataset.mtime)) queueTableEmbed(slot);
+      return;
+    }
     if (state === 'failed') {
       if (entry) hydrateHtmlEmbed(slot);
       return;
@@ -6181,7 +6215,7 @@ function loadActiveArtifact(taskPath, artifactPath) {
 function refreshAttachmentManifest(taskPath, manifest) {
   _artifactManifests[taskPath] = manifest;
   renderAttachmentBranch(taskPath, manifest);
-  refreshHtmlEmbeds(taskPath);
+  refreshEmbeds(taskPath);
   if (taskPath === activePath && activeArtifactPath) {
     loadActiveArtifact(taskPath, activeArtifactPath);
   }
@@ -6491,7 +6525,7 @@ function revealCardSection(wrapper, taskPath) {
     if (tmpl) {
       renderedMd.innerHTML = renderMarkdown(tmpl.textContent, sectionName, taskPath);
       renderedMd.dataset.rendered = 'true';
-      hydrateHtmlEmbeds(renderedMd);
+      hydrateEmbeds(renderedMd);
     }
     if (sectionName === REPRO_SECTION || wrapper.hasAttribute('data-repro-start')) renderReproCards(renderedMd, taskPath);
   }

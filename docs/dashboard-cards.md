@@ -73,9 +73,27 @@ The [step contract](../skills/task-tree/references/task-file-contract.md#reprodu
 | Cite a step | `[Check the estimates](#step-check-estimates)` | Step chip with the author’s words |
 | Cite a declared file | `[monthly estimates](../../out/estimates.csv)` | File chip with the author’s words |
 | Show a figure in the text | `![Monthly estimates](attachments/estimates.png)` | Inline image |
+| Show a LaTeX table | `[Joint test](attachments/models.tex "embed")` | Source link followed by the rendered table |
+| Inspect data inline | `[Monthly returns](../data/returns.csv "embed")` | Source link followed by a scrollable sample |
 | Cite a specific line | `[estimator](../../Code/model.jl#L42)` | Original file link with its location |
 
 Resolve relative file links from the document’s directory. Match a declared path or an unambiguous resolved path. Leave code spans, external URLs, query strings, fragments, HTML attachments and unmatched links to their existing handlers. A modified click keeps the underlying link destination.
+
+## Inline LaTeX tables
+
+Use the [Markdown embed convention](../skills/communicate/references/markdown.md#inline-small-tables-link-large-ones) for a table the reader needs to interpret the result. A relative project path works in the live dashboard. Standalone exports carry tables in the task’s `attachments/` directory.
+
+<img width="660" src="assets/dashboard-tex-table.png" alt="CAPM and FF3 estimates with F and p-value grouped under GRS joint test, and mean absolute alpha in a separate column">
+
+Keep the source link in its sentence, including any file chip and freshness state. Place the table after the paragraph or list item. Use the card surface, tabular numerals and the author’s column alignment. Preserve grouped headers, partial rules, math, significance stars and notes. Scroll wide tables inside the card. Keep the source available when conversion fails and flag incomplete previews.
+
+## Inline data tables
+
+Show the sample below its citation when readers need the rows to interpret the text. Use the same card as a LaTeX table. Keep column names and types visible while scrolling. Align numbers to the right and preserve precision and leading zeros. Use muted `null` for missing values and keep empty strings blank.
+
+<img width="660" src="assets/dashboard-data-table.png" alt="Sample CSV with five monthly returns, right-aligned numeric columns and inferred types under each column name">
+
+Load as the card approaches the viewport. Use the file reader’s limits and show the format, sample size, inferred types and any truncation in the footer. The source link stays available on failure. Offline previews use only the attachments already packed in the export.
 
 ## Preview on hover and keyboard focus
 
