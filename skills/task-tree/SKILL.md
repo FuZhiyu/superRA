@@ -37,9 +37,9 @@ Run the committed `./superRA/superra` wrapper created above — contributors ins
 
 ## Dashboard
 
-**Launch noninteractively** with `./superRA/superra dashboard --no-open </dev/null` to get [clickable worktree links](../using-superra/references/main-agent.md#surfacing-the-live-dashboard) without issuing a pairing token. Respect project restrictions on Tailscale Serve. Keep the listener on loopback.
+**Start or reuse** the dashboard with `./superRA/superra dashboard --no-open </dev/null` for the stable worktree URL. Keep the listener on loopback and respect project restrictions on Tailscale Serve.
 
-**Pair privately.** If the browser asks to pair, have the researcher run `./superRA/superra dashboard` in a private host terminal and open the five-minute, single-use link on the target device. For manual entry, use `./superRA/superra dashboard pair` in that terminal. Each new token cancels the previous unused one. Keep tokens and `/auth/link` URLs out of chat, logs and task files.
+**Issue a [pairing link](../using-superra/references/main-agent.md#surfacing-the-live-dashboard) just before sending it.** Run `./superRA/superra dashboard --no-open` with interactive stdin and stdout (TTY). Each new link cancels the previous unused one. If the harness lacks a TTY, have the researcher run that command in a private host terminal.
 
 **Missing Tailscale URL?** Check `./superRA/superra dashboard --help` for `pair`. A project plugin can override the user version. Check `dashboard.tailscale` and whether the server started with `--local`.
 

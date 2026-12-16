@@ -36,9 +36,11 @@ Material tree change — a task added, removed, or restructured, or an objective
 
 ## Surfacing the Live Dashboard
 
-**Prefer the emitted Tailscale HTTPS URL** unless the researcher requests local access. Label local links as host-only. If a requested remote link is missing, report any launcher diagnostic and follow [dashboard troubleshooting](../../task-tree/SKILL.md#dashboard).
+**Prefer Tailscale HTTPS** unless the researcher requests local access. In private chat, make the first dashboard link a fresh [pairing link](../../task-tree/SKILL.md#dashboard). Link **Open dashboard (one use, 5 minutes)** to the complete emitted `/auth/link` URL, including `#pair=`. Issue another when the researcher needs to pair again. Keep pairing links out of shared channels, task files and logs.
 
-**Give a clickable link to the affected task** after structural or material tree edits, stage completion, maturation or consolidation. Preserve the launcher's encoded `?wt=` selector and append `#/<task-path>` using the `task read` locator (empty for the root).
+**Link the affected task separately** after structural or material tree edits, stage completion, maturation or consolidation. Append `#/<task-path>` to the stable worktree URL, preserving the encoded `?wt=` selector. Use the `task read` locator (empty for the root).
+
+**Local fallback.** Label local links as host-only. If a requested remote link is missing, report any launcher diagnostic and follow [dashboard troubleshooting](../../task-tree/SKILL.md#dashboard).
 
 ## Execution Modes
 
