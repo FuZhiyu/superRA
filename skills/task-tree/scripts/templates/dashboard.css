@@ -1495,7 +1495,9 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
    line. Set baseline-source after the vertical-align shorthand resets it. */
 .ref, .rendered-md a.ref { box-sizing:border-box;display:inline-block;max-width:100%;margin:0 1px;padding:0 6px 0 5px;overflow:hidden;text-overflow:ellipsis;border:0;border-radius:4px;background:var(--bg-alt);box-shadow:inset 0 0 0 1px var(--border);color:var(--text);font:400 1em/1.4 var(--font-mono);vertical-align:baseline;baseline-source:first;white-space:nowrap;word-spacing:-.3em;text-align:left;text-decoration:none;cursor:pointer;transition:background-color .12s ease,box-shadow .12s ease,color .12s ease; }
 @supports not (baseline-source:first) {
-  .rendered-md a.ref { overflow:clip; }
+  /* WebKit uses the bottom edge as the baseline even with overflow:clip.
+     Clip long labels at paint time so the text still sets the baseline. */
+  .rendered-md a.ref { overflow:visible;contain:paint;max-width:calc(100% - 2px); }
 }
 .ref-file[data-state=fresh] { --file-wash:var(--rp-fresh); }
 .ref-file[data-state=stale] { --file-wash:var(--rp-stale); }
