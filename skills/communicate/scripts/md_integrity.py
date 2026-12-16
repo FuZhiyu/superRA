@@ -25,8 +25,11 @@ markdown, so it is fast on the hook's hot path and carries no dependencies.
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 import re
 from typing import NamedTuple
+from urllib.parse import quote
 
 
 class Issue(NamedTuple):
@@ -116,11 +119,92 @@ def _inline_dollar_odd(scan: str) -> bool:
     return count % 2 == 1
 
 
-def check(text: str) -> list[Issue]:
+_FILE_SPAN = re.compile(
+    r"`((?:(?:\.{1,2}/)+|[\w@+-][\w.@+-]*/)(?:[\w@+-][\w.@+-]*/)*"
+    r"[\w@+-][\w.@+-]*\.[a-zA-Z0-9]{1,10})"
+    r"(?:(?:#L|:)([1-9]\d*)(?:-L?([1-9]\d*))?)?`"
+)
+
+
+def _citation_target(path: str, source: Path, root: Path) -> str | None:
+    """Resolve one unambiguous project file by metadata alone."""
+    bases = (source.parent,) if path.startswith(("./", "../")) else (source.parent, root, root.parent)
+    matches = set()
+    for base in bases:
+        candidate = Path(os.path.normpath(base / path))
+        if not candidate.is_relative_to(root.parent):
+            continue
+        try:
+            # Stop at symlinks before inspecting anything outside the project.
+            current = root.parent
+            for part in candidate.relative_to(root.parent).parts:
+                current = current / part
+                if current.is_symlink():
+                    return None
+            if candidate.is_file():
+                matches.add(candidate)
+        except (OSError, RuntimeError):
+            continue
+    if len(matches) != 1 or source in matches:
+        return None
+    return quote(os.path.relpath(matches.pop(), source.parent).replace(os.sep, "/"))
+
+
+def _file_citations(source: Path, lines: list[str], in_code: list[bool]) -> list[Issue]:
+    if source.name != "task.md":
+        return []
+    source = Path(os.path.abspath(source))
+    root = next((p for p in source.parents if p.name in ("superRA", ".plan")), None)
+    if root is None or "attachments" in source.relative_to(root).parts:
+        return []
+    issues = []
+    seen = set()
+    prose = example = comment = False
+    for idx, line in enumerate(lines):
+        if in_code[idx]:
+            continue
+        if comment or "<!--" in line:
+            comment = line.rfind("<!--") > line.rfind("-->") or "-->" not in line
+            continue
+        if line.startswith("## "):
+            prose = line[3:].strip() in {"Objective", "Details", "Guidance", "Results"}
+        # Dashes directly under text can start another level-two section.
+        if idx and lines[idx - 1].strip() and re.fullmatch(r" {0,3}-+\s*", line):
+            prose = False
+        if line.startswith("#"):
+            example = bool(re.search(r"\bexamples?\b", line, re.I))
+            continue
+        if (not prose or example or "`" not in line or "``" in line
+                or line.startswith(("    ", "\t", ">"))
+                or re.search(r"\bexamples?\b|\be\.g\.", line, re.I)):
+            continue
+        # Consume whole code spans so a command or a pair of unrelated
+        # backticks cannot supply just the path portion of a suggestion.
+        for span in re.finditer(r"(?<!\\)`[^`]*`", line):
+            m = _FILE_SPAN.fullmatch(span[0])
+            if not m:
+                continue
+            before, after = line[:span.start()], line[span.end():]
+            if before.rfind("[") > before.rfind("]") or re.match(r"[^\[]*\]", after):
+                continue
+            path, start, end = m.groups()
+            href = _citation_target(path, source, root)
+            if not href:
+                continue
+            if start:
+                href += f"#L{start}" + (f"-L{end}" if end else "")
+            if href not in seen:
+                issues.append(Issue(idx + 1, "file-citation",
+                                    f"For a clickable file citation use [{span[0]}]({href})."))
+                seen.add(href)
+    return issues
+
+
+def check(text: str, *, source: Path | None = None) -> list[Issue]:
     """Return render-integrity issues for `text` (a whole markdown document).
 
-    Fence-aware: content inside fenced code blocks and inline code spans is
-    skipped, so documentation examples are not flagged.
+    Math checks ignore code. With a task source, also suggest clickable file
+    references for standalone inline paths in prose.
     """
     issues: list[Issue] = []
     lines = text.split("\n")
@@ -230,4 +314,6 @@ def check(text: str) -> list[Issue]:
         )
 
     issues.sort(key=lambda it: (it.line, it.rule))
+    if source is not None:
+        issues.extend(_file_citations(source, lines, in_code))
     return issues

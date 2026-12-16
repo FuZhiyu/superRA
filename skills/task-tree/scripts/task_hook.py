@@ -121,7 +121,7 @@ def _is_markdown_under_task_root(file_path: Path) -> bool:
     )
 
 
-def _markdown_integrity_feedback(file_path: Path) -> list[str]:
+def _markdown_integrity_feedback(file_path: Path, plan_root: Path | None, session: str) -> list[str]:
     """Run the render-integrity checker on a `.md` under a task root.
 
     The detection logic lives in the sibling communicate skill; this only
@@ -143,7 +143,11 @@ def _markdown_integrity_feedback(file_path: Path) -> list[str]:
         if str(md_scripts) not in sys.path:
             sys.path.insert(0, str(md_scripts))
         import md_integrity
-        issues = md_integrity.check(text)
+        key = f"file-citation:{file_path}"
+        suggest = plan_root is not None and not _mentioned(plan_root.parent, session, key)
+        issues = md_integrity.check(text, source=file_path if suggest else None)
+        if plan_root is not None and any(it.rule == "file-citation" for it in issues):
+            _record_mention(plan_root.parent, session, key)
     except Exception:
         return []
     return [
@@ -1268,8 +1272,10 @@ def _process_paths(data: dict, file_paths: list[Path]) -> list[str]:
 
     with _phase("markdown"):
         for file_path in file_paths:
-            integrity.extend(_markdown_integrity_feedback(file_path))
             match = _task_path_from_file_path(file_path)
+            integrity.extend(_markdown_integrity_feedback(
+                file_path, match[0] if match else None, _repro_session_key(data)
+            ))
             if match is None:
                 continue
             plan_root, task_path = match
@@ -1302,6 +1308,7 @@ def _process_paths(data: dict, file_paths: list[Path]) -> list[str]:
         "{n} more task(s) reached implemented with uncovered results; run "
         "`superra task check --category reproduction --all` to see them.",
     ))
+    integrity.sort(key=lambda message: "[file-citation]" in message)
     feedback.extend(_integrity_feedback(integrity))
     if not _over_budget("reproduction reminders"):
         with _phase("repro"):

@@ -22,6 +22,55 @@ def rules(text):
     return [i.rule for i in check(text)]
 
 
+@pytest.fixture
+def citation_task(tmp_path):
+    source = tmp_path / "superRA" / "analysis" / "task.md"
+    source.parent.mkdir(parents=True)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data/panel.csv").touch()
+    return source
+
+
+def test_file_citation_cli(citation_task, capsys):
+    from check_markdown import main
+
+    citation_task.write_text("## Results\n\nSee `data/panel.csv:3-7` and `../../data/panel.csv#L3-L7`.\n")
+    assert main(["check_markdown.py", str(citation_task)]) == 0
+    output = capsys.readouterr().out
+    assert output.count("[file-citation]") == 1
+    assert "task.md:3" in output
+    assert "[`data/panel.csv:3-7`](../../data/panel.csv#L3-L7)" in output
+
+
+def test_file_citation_ambiguous_or_outside(citation_task, tmp_path):
+    local = citation_task.parent / "data"
+    local.mkdir()
+    (local / "panel.csv").touch()
+    (local / "alias.csv").symlink_to(tmp_path / "data/panel.csv")
+    prose = "## Details\n`data/panel.csv` or `data/alias.csv` or `../../../external.csv`"
+    assert check(prose, source=citation_task) == []
+    assert "(data/panel.csv)" in check("## Guidance\n`./data/panel.csv`", source=citation_task)[0].message
+
+
+@pytest.mark.parametrize("body", [
+    "## Results\n[see `data/panel.csv`](../../data/panel.csv)",
+    "## Results\n[`data/panel.csv`][panel]",
+    "## Details\n```repro\n`data/panel.csv`\n```",
+    "## Details\n    `data/panel.csv`",
+    "## Objective\n`cat data/panel.csv` or `data/*.csv` or `panel.csv`",
+    "## Objective\n`data/absent.csv` or `https://data/panel.csv`",
+    "## Results\nExample: `data/panel.csv`",
+    "## Results\n### Examples\n`data/panel.csv`",
+    "## Details\n``write `data/panel.csv` here``",
+    "## Results\n<!--\n`data/panel.csv`\n-->",
+    "## Review Notes\n`data/panel.csv`",
+    "## Results\n\nReview Notes\n---\n`data/panel.csv`",
+])
+def test_file_citation_exclusions(citation_task, body):
+    assert check(body, source=citation_task) == []
+    assert check("## Results\n`data/panel.csv`", source=citation_task.with_name("notes.md")) == []
+
+
 def test_clean_file_no_issues():
     text = (
         "# Title\n\nSome prose with inline math $r_t$.\n\n"

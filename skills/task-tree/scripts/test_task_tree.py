@@ -2912,12 +2912,27 @@ class TestTaskHook:
             "## Objective\n\nThe estimator is\n\n$$\n\\hat\\beta = 1\n$$\n\nDone.\n",
         )
         payload = {"tool_name": "Edit", "tool_input": {"file_path": str(target)}}
-        result = self._run_hook_result(payload)
+        result = self._run_hook_result(payload, cwd=plan_root.parent)
         assert result.returncode == 0
         assert result.stderr == ""
         context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
         assert "Markdown edited" in context
         assert "Markdown render-integrity issue" not in context
+
+    def test_file_citation_warns_once_without_blocking_or_rewriting(self, plan_root):
+        target = plan_root / "01-first" / "task.md"
+        (plan_root.parent / "data").mkdir()
+        (plan_root.parent / "data/panel.csv").touch()
+        self._md_task_with_body(target, "## Objective\n\nUse `data/panel.csv`.\n")
+        original = target.read_bytes()
+        payload = {"tool_name": "Edit", "tool_input": {"file_path": str(target)}}
+        for session, expected in [("one", True), ("one", False), ("two", True)]:
+            result = self._run_hook_result(dict(payload, session_id=session), cwd=plan_root.parent)
+            assert result.returncode == 0 and result.stderr == ""
+            context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+            assert ("[`data/panel.csv`](../../data/panel.csv)" in context) == expected
+            assert "embed" not in context
+            assert target.read_bytes() == original
 
     def test_edit_non_md_file_is_silent(self, plan_root):
         """A non-.md edit under a task root produces no markdown feedback and
