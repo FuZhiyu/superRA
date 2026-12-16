@@ -33,10 +33,17 @@ Run the committed `./superRA/superra` wrapper created above — contributors ins
 ./superRA/superra task frontier        # ready tasks, each with its inputs whose producer is stale, missing, or failed
 ./superRA/superra task dag 01-data     # dependency DAG for a subtree (Mermaid)
 ./superRA/superra task tree --json     # JSON output
-./superRA/superra dashboard --no-open  # idempotent; starts or reuses a server and prints this worktree's scoped URL
 ```
 
-**Deep-link a dashboard task:** append `#/<task-path>` to the scoped URL from `dashboard --no-open`. `<task-path>` is the `task read` locator (no `superRA/` prefix, empty for the tree root). Use the emitted URL as-is — its URL-encoded `?wt=` selector handles worktree-name collisions.
+## Dashboard
+
+**Launch noninteractively** with `./superRA/superra dashboard --no-open </dev/null` to get [clickable worktree links](../using-superra/references/main-agent.md#surfacing-the-live-dashboard) without issuing a pairing token. Respect project restrictions on Tailscale Serve. Keep the listener on loopback.
+
+**Pair privately.** If the browser asks to pair, have the researcher run `./superRA/superra dashboard` in a private host terminal and open the five-minute, single-use link on the target device. For manual entry, use `./superRA/superra dashboard pair` in that terminal. Each new token cancels the previous unused one. Keep tokens and `/auth/link` URLs out of chat, logs and task files.
+
+**Missing Tailscale URL?** Check `./superRA/superra dashboard --help` for `pair`. A project plugin can override the user version. Check `dashboard.tailscale` and whether the server started with `--local`.
+
+**Server predates an upgrade?** Old processes can serve mismatched graph scripts. Coordinate `./superRA/superra dashboard stop` and relaunch from the intended worktree. All worktrees in the repository share the server.
 
 ## Task File Format
 

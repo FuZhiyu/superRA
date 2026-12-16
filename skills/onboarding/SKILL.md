@@ -24,7 +24,7 @@ Legacy `PLAN.md` without `superRA/`: [references/legacy-plan-migration.md](refer
 
 Create the wrapper per `superRA:task-tree` §CLI Setup, then build the tree per `superplan/references/task-tree-design.md` §Retroactive Task-Tree Creation. Existing work superRA has not verified stays `implemented`.
 
-Serve the dashboard (`./superRA/superra dashboard --no-open`), give the researcher its link, and walk them through it: the tree, one task's objective and results, and what `implemented` means here — done, not yet verified.
+Launch and share the [dashboard](../task-tree/SKILL.md#dashboard). Walk the researcher through the tree, one task’s objective and results, and what `implemented` means here — done, awaiting verification.
 
 **Stop:** the researcher approves the tree, editing, commenting on the dashboard, or deleting tasks as they like.
 
