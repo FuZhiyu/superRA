@@ -89,7 +89,7 @@ Keep the source link in its sentence, including any file chip and freshness stat
 
 ## Inline data tables
 
-Show the sample below its citation when readers need the rows to interpret the text. Use the same card as a LaTeX table. Keep column names and types visible while scrolling. Align numbers to the right and preserve precision and leading zeros. Use muted `null` for missing values and keep empty strings blank.
+Show the sample below its citation when readers need the rows to interpret the text. Use the same card as a LaTeX table. Keep column names and types visible while scrolling. Right-align numeric columns in embedded tables, hover previews and the file reader. Preserve precision and leading zeros. Use muted `null` for missing values and keep empty strings blank.
 
 <img width="660" src="assets/dashboard-data-table.png" alt="Sample CSV with five monthly returns, right-aligned numeric columns and inferred types under each column name">
 
