@@ -777,7 +777,6 @@ class TestAttachmentSurfaceBrowser:
                 branch.wait_for()
                 branch.locator(".attachment-branch-toggle").click()
 
-                # A ## Results link opens the artifact view, not a download.
                 page.locator('#active-node a', has_text="explorer").click()
                 page.wait_for_function("() => location.hash.includes('attachment=attachments%2Fexplorer.html')")
                 frame_el = page.locator("#active-node iframe.artifact-html-frame")
@@ -786,6 +785,7 @@ class TestAttachmentSurfaceBrowser:
                 assert set(sandbox) == {"allow-scripts", "allow-popups",
                                         "allow-popups-to-escape-sandbox", "allow-downloads"}
                 assert "/api/artifact-frame?" in frame_el.get_attribute("src")
+                page.wait_for_function("() => !document.querySelector('.sidebar-spacer').getAnimations().length")
                 pane = page.eval_on_selector("#active-node", "e => e.getBoundingClientRect().width")
                 assert frame_el.bounding_box()["width"] >= pane - 2
                 frame = frame_el.element_handle().content_frame()
