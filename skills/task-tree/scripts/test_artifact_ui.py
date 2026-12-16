@@ -1001,10 +1001,25 @@ $\widehat{\beta}$ & 0.45\sym{***} & $0.29\sym{**}$ \\
                 else:
                     assert "0.45" in slots.nth(1).inner_text()
                     assert "Online-only" in slots.nth(5).inner_text()
+                    page.locator('#active-node a', has_text="External").first.hover()
+                    hover = page.locator("#file-peek .latex-table")
+                    assert hover.inner_html(timeout=5000) == baseline.locator(".latex-table").inner_html()
+                    page.mouse.move(2, 2)
                     table.write_text(source.replace("0.45", r"0.52\customMacro{a}"))
                     _broadcast_manifest(loop, "01-reader")
                     baseline.get_by_text("0.52", exact=False).first.wait_for(timeout=6000)
                     assert "incomplete" in baseline.inner_text()
+                rendered = baseline.locator(".latex-table").inner_html()
+                page.locator('#active-node a', has_text="Baseline").first.click()
+                preview = page.locator(".artifact-preview-body")
+                assert preview.locator(".latex-table").inner_html(timeout=5000) == rendered
+                assert preview.locator("figcaption").inner_text().strip() == "Monthly returns"
+                page.goto(url + "#/01-reader?attachment=attachments%2Funsupported.tex")
+                assert preview.locator("pre").inner_text(timeout=5000) == r"\input{private.tex}"
+                if not offline:
+                    page.goto(url + "#/01-reader?file=superRA%2Ftables%2Fmonthly%20returns.tex")
+                    preview.locator(".latex-table").wait_for(timeout=5000)
+                    assert preview.locator(".latex-table .katex").count() == 3
                 browser.close()
         finally:
             if not offline:
@@ -1481,6 +1496,46 @@ def _graph_url(export: Path, selected: str = "") -> str:
 
 @pytest.mark.skipif(not _have_chromium(), reason="playwright+chromium unavailable")
 class TestFileTracingBrowser:
+    def test_step_reader_file_previews_latex_table(self, tmp_path):
+        from playwright.sync_api import sync_playwright
+
+        _file_tracing_export(tmp_path)
+        table = tmp_path / "out" / "table.tex"
+        table.parent.mkdir()
+        # The tabular starts beyond the text head returned by file-peek.
+        source = r"\begin{tabular}{lr}Return & $0.45$ \\\end{tabular}"
+        table.write_text("% padded\n" * 500 + source)
+        port, server, _, thread = _start_server(tmp_path / "superRA")
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch()
+                page = browser.new_page(viewport={"width": 1400, "height": 900})
+                requests = []
+                page.on("request", lambda request: requests.append(request.url))
+                state = {"layout": "graph", "file": "out/table.tex"}
+                page.goto(f"http://127.0.0.1:{port}/#/01-build?repro={quote(json.dumps(state))}")
+                button = page.get_by_role("button", name="Preview out/table.tex")
+                button.wait_for()
+                assert not any("/api/file-peek" in url for url in requests)
+                button.click()
+                preview = page.locator(".repro-file-preview")
+                assert preview.locator(".latex-table .katex").inner_text(timeout=5000) == "0.45"
+                assert preview.locator("pre").count() == 0
+                assert sum("/api/file-peek" in url for url in requests) == 1
+                assert sum("/files/out/table.tex" in url for url in requests) == 1
+                table.write_text(r"\documentclass{article}")
+                page.reload()
+                button.click()
+                assert preview.locator("pre").inner_text(timeout=5000) == r"\documentclass{article}"
+                table.write_text(source + "\n%" + "x" * 131072)
+                page.reload()
+                button.click()
+                assert preview.locator("pre").inner_text(timeout=5000).startswith(source)
+                assert sum("/files/out/table.tex" in url for url in requests) == 1
+                browser.close()
+        finally:
+            _stop_server(server, thread)
+
     def test_data_preview_scrolls_on_demand_in_file_inspector(self, tmp_path):
         from playwright.sync_api import sync_playwright
 
