@@ -71,7 +71,9 @@ Selection options:
 - `--files <path...>` for explicit relative paths
 - omit both to auto-process current diff (`new` + `modified`)
 
-**Rerun diff after resolving blocked paths.** Apply skips blocked rows and rechecks saved selections. Noninteractive apply counts selected blocked paths as failures and exits 1 on failure, even with `--dry-run`.
+**Choose an unlinked destination.** Apply refuses linked parents and same-file writes. It replaces a destination only after the copy succeeds.
+
+**Rerun diff after resolving blocked paths.** Apply skips blocked rows and rechecks saved selections. Noninteractive apply exits 1 on any failure, including a selected blocked path in `--dry-run`.
 
 No delete/discard action is provided.
 
