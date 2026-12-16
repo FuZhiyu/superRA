@@ -117,6 +117,10 @@ def test_simultaneous_graphs(browser, site):
     project.locator('#repro-node-count').wait_for()
     assert local.locator('.repro-node').count() == 3
     assert local.locator('.rp-task').count() == 1
+    for graph in (local, project):
+        child = graph.locator('.rp-task[data-task="study/sub"]')
+        assert child.locator('.rp-task-summary').inner_text().startswith('1 step · ')
+        assert child.locator('.rp-task-freshness').get_attribute('title').startswith('1 step · ')
     assert local.locator('.rp-task-fold').get_attribute('aria-expanded') == 'false'
     assert page.evaluate("""() => [...document.querySelectorAll('.task-graph [id]')].every(
         n => document.querySelectorAll('#' + CSS.escape(n.id)).length === 1)""")
