@@ -58,7 +58,7 @@ Keep the links from a file to its source and uses in **Freshness**. Describe dif
 
 Use the same six icons from `REPRO_FILE_TYPES` in cards, prose, filters, attachments and the graph. A table grid identifies data, a landscape identifies figures, lines identify text and angle brackets identify code. Reserve the tabbed folder for directories and the folded page for other files. Check that the icons remain distinct in monochrome at inline size.
 
-File chips use the same freshness colors for the icon and a light background tint. Green means fresh, amber means stale, red means failed and purple means unverified. Gray with a missing tag marks an absent file. An external input with no recorded change stays neutral. Spell out the state on hover or focus. Align the label with the surrounding text baseline within 1 px.
+File chips use the same freshness colors for the icon and a light background tint. Green means fresh, amber means stale, red means failed and purple means unverified. Use **missing** for a file known to be absent. Use **no saved run** when the file exists but its source step has no saved result. An external input with no recorded change stays neutral. Spell out the state on hover or focus. Align the label with the surrounding text baseline within 1 px.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-file-icons-dark.png">

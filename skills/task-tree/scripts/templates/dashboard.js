@@ -533,7 +533,7 @@ function setProseFileState(a) {
   if (!f) return;
   var state = reproFileState(f.logical), content = proseRefLabel(a);
   a.dataset.refTitle = a.title;
-  a.title = [a.title, f.logical, state.state === 'none' ? 'external input' : state.state].filter(Boolean).join(' · ');
+  a.title = [a.title, f.logical, state.state === 'none' ? 'external input' : reproFileStateLabel(f, state)].filter(Boolean).join(' · ');
   a.dataset.refFile = f.logical;
   a.dataset.state = state.state;
   a.classList.add('ref', 'ref-file');
@@ -2198,10 +2198,20 @@ function readerStepState(ch) {
   return '<span class="repro-step-state reader-state ' + ch.cls + '"><span class="repro-glyph">' + ch.glyph + '</span> ' + escapeHtml(ch.label) + '</span>';
 }
 /* A file's state as the reference chips read it (reproFileState), or an external input's change. */
+/* A file can exist before its producer has a saved run. Only a comparison
+   that names the file can tell us it is absent. */
+function reproFileStateLabel(f, s) {
+  if (s.state !== 'missing' || !f.producers.length || s.tag === 'missing') return s.state;
+  if (s.tag === 'file or record missing') return s.tag;
+  var statuses = reproStatusIndex(_reproData);
+  var source = statuses[f.producers.find(name => statuses[name]?.status === 'missing')];
+  if (source?.origin) return 'upstream result missing';
+  if (source?.kind === 'check') return 'no saved confirmation';
+  return source && !source.changes?.length ? 'no saved run' : 'source incomplete';
+}
 function readerFileState(f) {
-  var s = reproFileState(f.logical), words = [f.producers.length ? s.state : 'external input'];
-  if (s.tag==='file or record missing' && s.state==='missing') words[0]=s.tag;
-  else if (s.tag && s.tag !== s.state) words.push(s.tag);
+  var s = reproFileState(f.logical), words = [f.producers.length ? reproFileStateLabel(f, s) : 'external input'];
+  if (s.tag && s.tag !== words[0]) words.push(s.tag);
   if (s.cloud) words.push(f.sidecar ? 'file or record online-only' : 'online-only');
   return '<span class="reader-state rp-' + s.state + '">' + reproFileTypeTag(f.type, s.state, 'ref-mark', s.cloud) + ' ' + escapeHtml(words.join(' · ')) + (s.cloud ? ' ' + REPRO_CLOUD_HTML : '') + '</span>';
 }
@@ -2704,8 +2714,9 @@ function readerFileButton(f, info, compact) {
   var tags = (tag ? '<span class="rp-change-tag">' + escapeHtml(tag) + '</span> ' : '')
     + (cloud ? '<span class="repro-cloud-tag">' + REPRO_CLOUD_HTML + ' online-only'
       + (cloud.size != null ? ' · ' + formatArtifactBytes(cloud.size) : '') + '</span> ' : '');
-  var label = [reproFileSummary(f), REPRO_TYPE_LABEL[f.type], state.state !== 'none' && state.state,
-    tag, cloud && 'online-only', info.note].filter(Boolean).join(' · ');
+  var status = state.state !== 'none' && reproFileStateLabel(f, state);
+  var label = [reproFileSummary(f), REPRO_TYPE_LABEL[f.type], status,
+    tag !== status && tag, cloud && 'online-only', info.note].filter(Boolean).join(' · ');
   return '<button type="button" class="file-target ' + (compact ? 'record-card' : 'rp-port')
     + '" data-rp-action="file-open" data-value="' + escapeAttr(path) + '" aria-label="' + escapeAttr(label) + '"'
     + (peek || ' title="' + escapeAttr(path) + '"')

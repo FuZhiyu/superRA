@@ -58,6 +58,8 @@ def site(tmp_path_factory):
         repro_run.main(['--plan-root', str(root), 'build', '--only', '06-figure#plot'])
     except SystemExit as exc:
         assert not exc.code
+    # This output exists even though its step has no saved run.
+    (base / 'out/appendix.txt').write_text('Sample rules\n')
     yield from serve(base, root)
 
 
@@ -639,4 +641,16 @@ def test_hover_cache_evicts_by_recency_and_size(browser, site):
       for (let i=0; i<8; i++) rememberPeek(peekKey(i), '', {rows:[['a'.repeat(800000)]]});
       return result.concat([_peekTables.size, _peekBytes <= 5*1024*1024]);
     }""") == [20, True, False, 6, True]
+    page.close()
+
+
+def test_file_badge_distinguishes_an_absent_file_from_an_unsaved_run(browser, site):
+    page = open_page(browser, site['url'], '03-archive', selected='tables')
+    at_step(page, 'tables')
+    for name, label in [('out/tables.txt', 'missing'), ('out/appendix.txt', 'no saved run')]:
+        page.evaluate("p => inspectFile(p, true)", name)
+        at_file(page, name)
+        badge = page.locator('#repro-detail .reader-head .reader-state')
+        assert badge.inner_text().strip() == label
+        assert 'rp-missing' in badge.get_attribute('class')
     page.close()

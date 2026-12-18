@@ -839,6 +839,7 @@ class TestAttachmentSurfaceBrowser:
                 next_page = slot.get_by_role("button", name="Next page")
                 check_page(1, [0, 0, 255, 255])
                 if declared:
+                    expect(page.locator("#repro-detail .reader-head .reader-state")).to_have_text("no saved run")
                     expect(page.locator(".repro-file-connections")).to_contain_text("plot")
                 else:
                     assert "paper.pdf" in page.title()

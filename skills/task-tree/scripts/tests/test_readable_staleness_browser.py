@@ -547,6 +547,7 @@ def test_reader_comparisons_keep_their_files_and_baselines(browser, comparisons,
     expect(detail.locator('.fn-in .fn-causes')).to_contain_text('accepted after review')
     page.evaluate("inspectFile('output/missing-record.csv', true)")
     at_file(page, 'output/missing-record.csv')
+    expect(detail.locator('.reader-head .reader-state')).to_have_text('file or record missing')
     preview = detail.locator('.repro-file-preview')
     if offline:
         expect(preview).to_contain_text('offline export')
