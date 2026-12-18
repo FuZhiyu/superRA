@@ -29,6 +29,7 @@ Use the [existing state model](../skills/task-tree/references/internals.md#dashb
 - **Step cards** follow declaration order. A description states the purpose. The separate cause explains the current state. Show the logical command, with the full resolved command and parameters in the step reader. Keep check cards free of empty output groups.
 - **File groups** show the first three records on each side, with a counted disclosure for the rest. Two 224 px columns fit side by side with a 16 px gap. Stack them when the reader is narrower. A single group takes the full width. Use the folder to distinguish identical filenames.
 - **Compact cards** use the shared `.record-card` surface, 1 px border and 8 px radius. Nested file targets use a lighter border and 5 px radius. Use the dashboard’s theme and type tokens. Wrap titles, paths and commands. Keep a long filename on one line with an ellipsis and expose the full path to assistive technology.
+- **File actions** use the shared `.reader-btn` preset for both links and buttons. Build the group with `artifactActionRow` and `addArtifactAction`. Keep the buttons together beside the filename, moving the group below it when space runs out.
 - **Touch and keyboard** use native buttons, links and disclosures. Keep standalone touch targets at least 40 px tall and inline chips within the line height. Never put a button inside another button.
 
 ## Trace a task’s steps

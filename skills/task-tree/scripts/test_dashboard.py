@@ -3694,15 +3694,15 @@ console.log(JSON.stringify([
         for modifier/middle clicks — so no surface offers a browser-only open the
         task file itself does not."""
         fn = re.search(
-            r"function buildArtifactActions\(taskPath, entry\)\s*\{.*?\n\}",
+            r"function addArtifactOpen\(row, taskPath, entry\)\s*\{.*?\n\}",
             BASE_HTML,
             re.S,
         )
         assert fn
         body = fn.group(0)
-        assert "open.textContent = entry.kind === 'html' && !window.STANDALONE ? 'Open in new tab' : 'Open';" in body
+        assert "var label = entry.kind === 'html' && !window.STANDALONE ? 'Open in new tab' : 'Open';" in body
         assert "Open raw" not in BASE_HTML
-        assert "open.href = openHref;" in body
+        assert "addArtifactAction(row, label, href)" in body
         assert (
             "open.setAttribute('data-open-path', taskRelOpenPath(taskPath, entry.path));"
             in body

@@ -5543,35 +5543,58 @@ function artifactUnavailableReason(entry) {
   return 'Download only — active or unsupported content is never rendered.';
 }
 
-function buildArtifactActions(taskPath, entry) {
-  var actions = document.createElement('div');
-  actions.className = 'artifact-actions';
-  /* Open matches the card head's task.md button: on a local-open server a plain
-     click hands the attachment to this machine's default application, and the
-     /api/artifact href stays the modifier/middle-click target — the same pair
-     an attachment link in a task body already carries. */
-  var openHref = artifactOpenHref(taskPath, entry.path);
-  if (openHref && openHref !== '#') {
-    var open = document.createElement('a');
-    open.className = 'artifact-action';
-    open.href = openHref;
-    open.target = '_blank';
-    open.textContent = entry.kind === 'html' && !window.STANDALONE ? 'Open in new tab' : 'Open';
-    if (window.LOCAL_OPEN && entry.kind !== 'html') {
-      open.title = 'Open in the default application';
-      open.setAttribute('data-open-path', taskRelOpenPath(taskPath, entry.path));
-    }
-    actions.appendChild(open);
+/* Attachment pages, project files and embedded figures share the reader's
+   button preset. Links retain their URL and native keyboard behavior. */
+function artifactActionRow(embedded) {
+  var row = document.createElement(embedded ? 'span' : 'div');
+  row.className = 'artifact-actions' + (embedded ? ' artifact-embed-actions' : '');
+  row.setAttribute('role', 'group');
+  row.setAttribute('aria-label', embedded ? 'Embedded file actions' : 'File actions');
+  return row;
+}
+
+function addArtifactAction(row, label, target) {
+  var button = typeof target === 'function';
+  var el = document.createElement(button ? 'button' : 'a');
+  el.className = 'reader-btn ' + (button ? 'attachment-owner-action' : 'artifact-action');
+  el.textContent = label;
+  if (button) {
+    el.type = 'button';
+    el.onclick = target;
+  } else {
+    el.href = target;
   }
+  row.appendChild(el);
+  return el;
+}
+
+function addArtifactOpen(row, taskPath, entry) {
+  var href = artifactOpenHref(taskPath, entry.path);
+  if (!href || href === '#') return;
+  var label = entry.kind === 'html' && !window.STANDALONE ? 'Open in new tab' : 'Open';
+  var open = addArtifactAction(row, label, href);
+  open.target = '_blank';
+  if (window.LOCAL_OPEN && entry.kind !== 'html') {
+    open.title = 'Open in the default application';
+    open.setAttribute('data-open-path', taskRelOpenPath(taskPath, entry.path));
+  }
+}
+
+function buildArtifactActions(taskPath, entry) {
+  var actions = artifactActionRow();
+  addArtifactAction(actions, 'Back to task', function() { setActive(taskPath); });
+  if (entry.url) {
+    if (entry.size != null && !entry.online_only) {
+      addArtifactAction(actions, 'Download', entry.url).download = entry.name;
+    }
+    return actions;
+  }
+  addArtifactOpen(actions, taskPath, entry);
   var downloadHref = artifactDownloadHref(taskPath, entry);
   if (downloadHref) {
-    var download = document.createElement('a');
-    download.className = 'artifact-action';
-    download.href = downloadHref;
-    download.textContent = 'Download';
+    var download = addArtifactAction(actions, 'Download', downloadHref);
     if (downloadHref.indexOf('data:') === 0) download.download = entry.name;
     else download.target = '_blank';
-    actions.appendChild(download);
   }
   return actions;
 }
@@ -6007,22 +6030,9 @@ function showHtmlEmbedFailure(slot, reason) {
 }
 
 function htmlEmbedActions(taskPath, entry) {
-  var actions = document.createElement('span');
-  actions.className = 'artifact-actions artifact-embed-actions';
-  var expand = document.createElement('a');
-  expand.className = 'artifact-action';
-  expand.href = attachmentHash(taskPath, entry.path);
-  expand.textContent = 'Expand';
-  actions.appendChild(expand);
-  var openHref = artifactOpenHref(taskPath, entry.path);
-  if (openHref && openHref !== '#') {
-    var open = document.createElement('a');
-    open.className = 'artifact-action';
-    open.href = openHref;
-    open.target = '_blank';
-    open.textContent = window.STANDALONE ? 'Open' : 'Open in new tab';
-    actions.appendChild(open);
-  }
+  var actions = artifactActionRow(true);
+  addArtifactAction(actions, 'Expand', attachmentHash(taskPath, entry.path));
+  addArtifactOpen(actions, taskPath, entry);
   return actions;
 }
 
@@ -6087,22 +6097,15 @@ function refreshEmbeds(taskPath) {
 }
 
 /* The reading-pane header an attachment and a project file share. */
-function buildArtifactPageHead(taskPath, name) {
+function buildArtifactPageHead(taskPath, entry) {
   var head = document.createElement('header');
   head.className = 'active-node-head attachment-active-head';
   var heading = document.createElement('h2');
   heading.className = 'active-node-title';
   heading.tabIndex = -1;
-  heading.textContent = name;
-  /* An attachment is a page in its own right, so the tab names it too. */
-  setTabTitle(name);
-  head.appendChild(heading);
-  var owner = document.createElement('button');
-  owner.type = 'button';
-  owner.className = 'attachment-owner-action';
-  owner.textContent = 'Back to task';
-  owner.onclick = function() { setActive(taskPath); };
-  head.appendChild(owner);
+  heading.textContent = entry.name;
+  setTabTitle(entry.name);
+  head.append(heading, buildArtifactActions(taskPath, entry));
   return head;
 }
 
@@ -6137,18 +6140,8 @@ function loadProjectFile(taskPath, filePath, region, token) {
     if (token !== _artifactPreviewToken || taskPath !== activePath
         || '/' + filePath !== activeArtifactPath) return;
     var name = filePath.split('/').pop() || filePath, url = projectFileUrl(filePath, peek.mtime_ns);
-    var head = buildArtifactPageHead(taskPath, name);
-    if (peek.size != null && !peek.online_only) {
-      var actions = document.createElement('div');
-      actions.className = 'artifact-actions';
-      var download = document.createElement('a');
-      download.className = 'artifact-action';
-      download.href = url;
-      download.download = name;
-      download.textContent = 'Download';
-      actions.appendChild(download);
-      head.appendChild(actions);
-    }
+    var entry = Object.assign({}, peek, { path: '/' + filePath, name: name, url: url });
+    var head = buildArtifactPageHead(taskPath, entry);
     var description = filePath + (peek.exists && !peek.online_only ? ' · ' + projectFileMeta(peek) : '');
     var body = mountArtifactPage(region, head, description);
     syncAttachmentRowActive(taskPath, activeArtifactPath);
@@ -6157,7 +6150,7 @@ function loadProjectFile(taskPath, filePath, region, token) {
     } else if (!peek.exists || peek.size == null) {
       body.appendChild(artifactStateNote(!peek.exists ? 'Not built yet.' : 'Folders and special files have no preview.'));
     } else if (!addDataPreview(body, filePath, peek)) {
-      renderActiveArtifactBody(taskPath, Object.assign({}, peek, { path: '/' + filePath, name: name, url: url }), body, token);
+      renderActiveArtifactBody(taskPath, entry, body, token);
     }
     finishArtifactPage(region);
   }).catch(function(error) { showArtifactLoadError(region, token, error); });
@@ -6203,8 +6196,7 @@ function loadActiveArtifact(taskPath, artifactPath) {
       syncAttachmentRowActive(taskPath, artifactPath);
       return;
     }
-    var head = buildArtifactPageHead(taskPath, entry.name);
-    head.appendChild(buildArtifactActions(taskPath, entry));
+    var head = buildArtifactPageHead(taskPath, entry);
     var body = mountArtifactPage(region, head, artifactMetaText(entry));
     renderActiveArtifactBody(taskPath, entry, body, token);
     syncAttachmentRowActive(taskPath, artifactPath);

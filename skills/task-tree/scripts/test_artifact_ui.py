@@ -632,6 +632,56 @@ class TestAttachmentSurfaceBrowser:
         finally:
             _stop_server(server, thread)
 
+    @pytest.mark.parametrize("width,touch", [(1280, False), (390, True), (320, True)])
+    def test_file_action_preset(self, tmp_path, width, touch):
+        """The button and the two links share the reader preset at every width."""
+        from playwright.sync_api import sync_playwright
+
+        port, server, _, thread = _start_server(_attachment_tree(tmp_path))
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch()
+                page = browser.new_page(viewport={"width": width, "height": 780}, has_touch=touch)
+                page.goto(
+                    f"http://127.0.0.1:{port}/#/01-reader?attachment=attachments%2Fnote.md",
+                    wait_until="domcontentloaded",
+                )
+                row = page.get_by_role("group", name="File actions", exact=True)
+                row.wait_for()
+                page.evaluate("document.fonts.ready")
+                controls = row.locator(":scope > *")
+                assert controls.all_text_contents() == ["Back to task", "Open", "Download"]
+                for theme in ("light", "dark"):
+                    if theme == "dark":
+                        page.locator(".theme-toggle").click()
+                    assert page.locator("html").get_attribute("data-theme") == theme
+                    styles = controls.evaluate_all("""els => els.map(el => {
+                        const s = getComputedStyle(el);
+                        const r = el.getBoundingClientRect();
+                        return [r.height, r.top, s.font, s.padding, s.border, s.borderRadius,
+                                s.backgroundColor, s.color, r.left >= 0 && r.right <= innerWidth];
+                    })""")
+                    assert styles[0] == styles[1] == styles[2]
+                    assert styles[0][0] == (40 if touch else 30)
+                    assert styles[0][-1]
+                if not touch:
+                    title = page.locator(".attachment-active-head h2").bounding_box()
+                    assert styles[0][1] <= title["y"] < styles[0][1] + styles[0][0]
+                if touch:
+                    controls.first.tap()
+                else:
+                    controls.first.focus()
+                    for index in (1, 2):
+                        page.keyboard.press("Tab")
+                        assert controls.nth(index).evaluate(
+                            "el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'"
+                        )
+                    controls.first.press("Enter")
+                page.wait_for_url("**/#/01-reader")
+                browser.close()
+        finally:
+            _stop_server(server, thread)
+
     def test_artifact_pane_open_hands_the_file_to_the_host(self, tmp_path, monkeypatch):
         """The pane's Open button behaves like the card head's task.md button: a
         plain click runs /api/open on the server's host and the page stays put,
@@ -1227,7 +1277,9 @@ $\widehat{\beta}$ & 0.45\sym{***} & $0.29\sym{**}$ \\
                 assert page.locator(f"{LATE_SLOT} iframe").count() == 0
 
                 # Expand opens the side pane; a markdown attachment embeds too.
-                page.locator("#active-node .artifact-embed-actions a", has_text="Expand").first.click()
+                actions = page.get_by_role("group", name="Embedded file actions").first
+                assert actions.locator(".reader-btn").all_text_contents() == ["Expand", "Open in new tab"]
+                actions.get_by_text("Expand").click()
                 page.wait_for_function("() => location.hash.includes('attachment=attachments%2Fsized.html')")
                 page.locator("#active-node iframe.artifact-html-frame:not(.artifact-embed-frame)").wait_for()
                 page.goto(f"http://127.0.0.1:{port}/#/03-embeds?attachment=attachments%2Fnotes.md")
