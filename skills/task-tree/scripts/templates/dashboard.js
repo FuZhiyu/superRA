@@ -2646,7 +2646,7 @@ function reproFileList(items, pathOf, row, options) {
   }).join('');
 }
 function readerFileButton(f, info, compact) {
-  var path = f.logical, state = reproFileState(path);
+  var path = f.logical, state = reproFileState(path), peek = filePeekAttrs(f);
   var dir = path.slice(0, path.lastIndexOf('/') + 1);
   var note = [dir, !info.change && !info.online && reproAbsentExternal(path) ? 'Missing here' : ''].filter(Boolean).join(' · ');
   var cloud = info.online, tag = info.change;
@@ -2656,8 +2656,8 @@ function readerFileButton(f, info, compact) {
   var label = [reproFileSummary(f), REPRO_TYPE_LABEL[f.type], state.state !== 'none' && state.state,
     tag, cloud && 'online-only', info.note].filter(Boolean).join(' · ');
   return '<button type="button" class="file-target ' + (compact ? 'record-card' : 'rp-port')
-    + '" data-rp-action="file-open" data-value="' + escapeAttr(path) + '" title="' + escapeAttr(path) + '" aria-label="' + escapeAttr(label) + '"'
-    + filePeekAttrs(f)
+    + '" data-rp-action="file-open" data-value="' + escapeAttr(path) + '" aria-label="' + escapeAttr(label) + '"'
+    + (peek || ' title="' + escapeAttr(path) + '"')
     + (path === _reproFile ? ' aria-current="true"' : '') + '>'
     + reproFileTypeTag(f.type, state.state, '', cloud || state.cloud) + '<span class="file-identity"><span class="rp-port-name">' + escapeHtml(reproLeaf(path) || path) + '</span>'
     + (note || tags ? '<span class="rp-port-note">' + tags + escapeHtml(note) + '</span>' : '') + '</span></button>';
@@ -3868,7 +3868,8 @@ function reproScopeHTML(drawn,label,set) {
   var n=members.length, total=drawn.steps.length, file=set&&set.file;
   var count=n+(n===1?' step':' steps');
   var peek=file&&filePeekAttrs(file);
-  var attrs=' title="'+escapeAttr(label||'')+'"'+(peek?peek+' tabindex="0" data-ref-file="'+escapeAttr(file.logical)+'"':'');
+  var attrs=peek ? peek+' tabindex="0" data-ref-file="'+escapeAttr(file.logical)+'" aria-description="'+escapeAttr(file.logical)+'"'
+    : ' title="'+escapeAttr(label||'')+'"';
   var name=set?'<b class="repro-scope-name"'+attrs+'>'+escapeHtml(file?reproLeaf(label)||label:label)+'</b>':count;
   var subset=set&&n<total?' · '+n+' of '+total+' steps':'';
   return {legend:reproLegendHTML(members,drawn.statuses,drawn.status,count+(set?' highlighted':' in view')),
@@ -3908,7 +3909,7 @@ function reproOnlineSummary(files) {
   sizes.forEach(function(f) { total += f.online.size; });
   return '<p class="repro-online-summary">' + REPRO_CLOUD_HTML + ' ' + online.length + ' file' + (online.length === 1 ? '' : 's') + ' online-only here'
     + (sizes.length ? ' (' + formatArtifactBytes(total) + (sizes.length < online.length ? ' known' : '') + ')' : '')
-    + '. Before downloading, read <code>references/online-only-files.md</code> in the superRA:reproducibility skill.</p>';
+    + '.</p>';
 }
 /* Where a declared file's link leads: the repository, the local editor, or the dashboard's file page. */
 function reproFileLinkAttrs(resolved, task, explicitOpen) {
@@ -4573,7 +4574,8 @@ function renderReproDetail(name) {
       {limit:side==='out'?3:0, section:'outputs', opened:opened, keep:(i,path)=>reproKeepFile(path,i)})+'</div>';
   }
   var evidence='',ch=reproChannels(entry),own='';
-  var origins=inputs.concat(outs).filter(i=>i.note);
+  var files=inputs.concat(outs),origins=files.filter(i=>i.note);
+  if(files.some(i=>i.online))evidence+='<p>Before downloading, read <code>references/online-only-files.md</code> in the superRA:reproducibility skill.</p>';
   if(origins.length)evidence+='<h4>File sources</h4><ul>'+origins.map(i=>'<li>'+reproFileLink(i.path.logical)+' · '+escapeHtml(i.note)+'</li>').join('')+'</ul>';
   if(entry&&entry.reason&&entry.reason!=='up to date')evidence+='<h4>Run status</h4><pre class="repro-log">'+escapeHtml(entry.reason)+'</pre>';
   if(ch.own!==state&&ch.own==='fresh'&&!entry.acceptance)own='<p class="repro-own-line">This step still matches its saved run.</p>';

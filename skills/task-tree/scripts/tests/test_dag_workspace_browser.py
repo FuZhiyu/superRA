@@ -900,6 +900,7 @@ def test_file_hover_preview(browser, workspace):
     page.wait_for_selector('#repro-node-step-0-0')
     page.locator('#repro-node-step-0-0').dispatch_event('click')
     output = page.locator('#repro-detail [data-peek="out/0-0.txt"]')
+    assert output.get_attribute('title') is None
     output.hover()
     page.wait_for_selector('#file-peek :text("Not built yet")')
     page.evaluate("""() => ['figs/table.csv', 'figs/fig.pdf'].forEach(path => {
@@ -919,8 +920,9 @@ def test_selected_graph_filename_previews_without_a_click(browser, workspace):
     page = browser.new_page(viewport={'width': 1372, 'height': 768})
     enter(page, workspace['url'], {'layout': 'graph', 'file': 'out/0-0.txt'})
     name = page.locator('#repro-step-count [data-peek="out/0-0.txt"]')
+    assert name.get_attribute('title') is None
     name.hover()
-    page.wait_for_selector('#file-peek')
+    expect(page.locator('#file-peek .rp-float-head')).to_have_text('out/0-0.txt')
     page.keyboard.press('Escape')
     page.wait_for_selector('#file-peek', state='detached')
     page.mouse.move(2, 2)

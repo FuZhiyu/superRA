@@ -192,6 +192,8 @@ def test_panel_names_the_own_evidence_the_origin_and_each_online_only_file(brows
     assert page.locator('#repro-detail .repro-status-line [data-rp-action=related] .ref-name').inner_text() == 'clean'
     summary = page.locator('#repro-detail .repro-online-summary').inner_text()
     assert '1 file online-only here (2.3 MiB).' in summary
+    assert 'online-only-files.md' not in page.locator('#repro-detail').inner_text()
+    assert 'online-only-files.md' in page.locator('[data-detail-section=evidence]').text_content()
     online = page.locator('#repro-detail .rp-port-row.is-online-only')
     assert online.count() == 1
     assert '2.3 MiB' in page.locator('#repro-detail .rp-port-note .repro-cloud-tag').inner_text()
