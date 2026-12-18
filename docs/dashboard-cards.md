@@ -52,7 +52,9 @@ On a phone, open the map at full height. Selecting a task, step or file opens it
 
 Show the selection name and, for a subset, the number of highlighted steps out of those in view. Hover over **Status key** or focus it with the keyboard to see the counts by state. Escape dismisses it. On touch screens, tap the key. **Files** filters connections by the file types they carry. It leaves the file lists and steps available.
 
-In **Connections**, count files once on the disclosure for each list. The map has five rows per side. Flag additional exceptions on **View all**. Show **Offline copy** once in the shared header of an export.
+In **Connections**, count files once on the disclosure for each list. On the map, show up to five files per side. Use the reader’s type headings on mixed lists. Let each heading and each **Reads** or **Writes** card fold independently. Start open on a new selection and keep the folds through refreshes. Reserve space for the open cards so folding leaves the map in place. Flag additional exceptions on **View all**.
+
+Show **Offline copy** once in the shared header of an export.
 
 Keep the links from a file to its source and uses in **Freshness**. Describe differences relative to each saved run. Keep exact hashes and run records under **Technical details** or **Run & evidence**. Task approval and file freshness answer separate questions.
 

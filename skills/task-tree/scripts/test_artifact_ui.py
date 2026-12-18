@@ -1817,6 +1817,47 @@ class TestFileTracingBrowser:
         finally:
             _stop_server(server, thread)
 
+    @pytest.mark.parametrize("width,height", [(1400, 900), (390, 844), (360, 740)])
+    def test_selected_task_shows_independent_file_folds_on_the_step_graph(self, tmp_path, width, height):
+        from playwright.sync_api import expect, sync_playwright
+
+        export = _file_tracing_export(tmp_path)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            phone = width < 600
+            page = browser.new_page(viewport={"width": width, "height": height}, has_touch=phone, offline=True)
+            page.goto(export.as_uri() + "#/01-build?step=make-data")
+            reads = page.locator(".rp-map-ports.rp-ports-in")
+            writes = page.locator(".rp-map-ports.rp-ports-out")
+            expect(reads.locator(".file-type-label")).to_have_text(["Data", "Code"])
+            expect(writes.locator(".file-type-label")).to_have_text(["Data", "Figure"])
+            expect(writes.locator(".rp-port:visible")).to_have_count(5)
+            for card in (reads, writes):
+                expect(card).to_be_in_viewport(ratio=0.999)
+
+            viewport = page.evaluate("_reproViewport")
+            data = reads.locator("summary", has_text="Data")
+            data.tap() if phone else data.click()
+            expect(reads.locator(".rp-port-name:visible")).to_have_text(["make.sh"])
+            expect(writes.locator(".rp-port:visible")).to_have_count(5)
+            figure = writes.locator("summary", has_text="Figure")
+            figure.tap() if phone else figure.press("Space")
+            for side in (reads, writes):
+                head = side.locator(".rp-ports-head")
+                head.tap() if phone else head.press("Space")
+                expect(side.locator(".rp-port:visible")).to_have_count(0)
+                head.tap() if phone else head.press("Enter")
+
+            page.evaluate("drawReproView(document.getElementById('view-reproduction'), _reproData)")
+            expect(reads.locator(".rp-port-name:visible")).to_have_text(["make.sh"])
+            expect(writes.locator(".rp-port-name:visible")).to_have_text(["a.parquet", "b.csv"])
+            assert page.evaluate("_reproViewport") == viewport
+            data.tap() if phone else data.press("Enter")
+            expect(reads.locator(".rp-port-name:visible")).to_have_text(["in.csv", "make.sh"])
+            writes.locator(".rp-port-more").click()
+            expect(page.locator("#repro-detail [data-outputs] .rp-port:visible")).to_have_count(7)
+            browser.close()
+
     def test_step_reader_lists_files_and_hover_highlights_only_their_wires(self, tmp_path):
         from playwright.sync_api import sync_playwright
 
@@ -2194,6 +2235,7 @@ class TestFileTracingBrowser:
             expect(page.get_by_text("Offline copy", exact=True)).to_be_visible()
             expect(page.locator(".rp-map-ports.rp-ports-in .rp-port-name")).to_have_text(["a/returns.csv", "b/returns.csv"])
             events = page.locator(".rp-map-ports.rp-ports-out")
+            expect(events.locator(".file-type-label")).to_have_count(0)
             expect(events.locator(".rp-port")).to_have_count(5)
             more = events.locator(".rp-port-more")
             expect(more).to_have_text("View all · +2 missing")
@@ -2221,7 +2263,11 @@ class TestFileTracingBrowser:
             assert page.inner_text("#dag-task-relations > summary").strip() == "Connections"
             assert page.locator("#task-files h3").all_inner_texts() == ["Upstream", "Downstream"]
             assert page.locator("#task-files details > summary").all_inner_texts() == ["Inputs · 8", "Outputs · 9"]
-            page.locator('.rp-map-ports.rp-ports-in [data-rp-action="port-reader"]').click()
+            inputs = page.locator(".rp-map-ports.rp-ports-in")
+            assert inputs.locator(".file-type-label").all_inner_texts() == ["Data", "Code"]
+            inputs.locator("summary", has_text="Data").click()
+            inputs.locator('[data-rp-action="port-reader"]').click()
+            assert inputs.locator(".rp-port:visible").count() == 4
             values = "ports => ports.map(p => p.dataset.value)"
             reads = page.locator(shown.format("in")).evaluate_all(values)
             writes = page.locator(shown.format("out")).evaluate_all(values)

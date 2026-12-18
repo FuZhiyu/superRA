@@ -2170,7 +2170,7 @@ function renderReproView(force) {
       _reproLegacyReveal=false;
       if(selected&&selected.task!==activePath){var was=restoring;restoring=true;setActive(selected.task);restoring=was;}
       drawReproView(container, data);
-      if(reveal){_reproViewport.zoom=1;reproCenter();}
+      if(reveal){_reproViewport.zoom=1;reproCenter();reproRevealPortRows(true);}
     }
   }).catch(function(e) {
     if (wt === ACTIVE_WT) container.innerHTML = '<div class="repro-empty">Could not load the reproduction graph: '
@@ -2510,11 +2510,11 @@ function reproHierarchyLayout(model) {
   var inspection=model.inspection,railOwner=inspection&&byId[inspection.id];
   var stacked=railOwner&&(inspection.compact||railOwner.children.length>0);
   var panelWidth=inspection&&inspection.compact?154:236, gap=10;
-  var panelTop=stacked?HEAD:76;
+  var panelTop=stacked?HEAD+6:76;
   var left=railOwner&&!stacked&&inspection.ins?panelWidth+gap:0;
   var right=railOwner&&!stacked&&inspection.outs?panelWidth+gap:0;
-  var railHeight=inspection?46+24*Math.min(REPRO_PORT_CAP,Math.max(inspection.ins,inspection.outs)):0;
-  var inset=railOwner&&stacked?railHeight+gap:0;
+  var railHeight=inspection?inspection.height:0;
+  var inset=railOwner&&stacked?panelTop-HEAD+railHeight+gap:0;
   function contentTop(id){return vertical ? 0 : HEAD+(railOwner&&id===railOwner.id?inset:0);}
   /* Isolated siblings: a grid of up to three columns. */
   function placeGrid(band, top, offset) {
@@ -2692,8 +2692,7 @@ function filePeekAttrs(f) {
 function reproFileList(items, pathOf, row, options) {
   var o=options||{}, groups=reproFileGroups(items, pathOf, o.limit, o.keep);
   return groups.map(function(group) {
-    var html = groups.length > 1 ? '<div class="file-type-label">'+REPRO_TYPE_LABEL[group.type]+'</div>' : '';
-    var rows = group.rows;
+    var html='', rows=group.rows;
     for (var i=0; i<rows.length;) {
       if (!rows[i].extra) { html += row(rows[i++].item); continue; }
       // A later exception ends the fold. Expanding keeps declaration order.
@@ -2704,7 +2703,9 @@ function reproFileList(items, pathOf, row, options) {
       html+='<details class="file-more" '+attr+'="'+escapeAttr(key)+'"'+(o.opened?.has(key)?' open':'')+'>'
         +'<summary class="reader-disclosure">Show '+(i-start)+' more</summary>'+more+'</details>';
     }
-    return html;
+    if (groups.length === 1) return html;
+    var label=REPRO_TYPE_LABEL[group.type];
+    return o.group ? o.group(group.type,label,html) : '<div class="file-type-label">'+label+'</div>'+html;
   }).join('');
 }
 function readerFileButton(f, info, compact) {
@@ -2787,6 +2788,18 @@ function reproBoundaryFiles(steps,path){
   });
   return {id:'task:'+path,name:reproTaskTitle(path),ins:Array.from(ins),outs:outs};
 }
+/* Reserve the open card's space so folding or changing the highlighted file
+   never moves a node. Match .rp-map-ports padding, headings, rows and footer. */
+function reproPortHeight(paths) {
+  if (!paths.length) return 0;
+  var count=Math.min(REPRO_PORT_CAP,paths.length), types=new Set(paths.map(reproFileType)).size;
+  var headings=1+(types>1?Math.min(types,count):0);
+  return 12+24*headings+23*count+(paths.length>count?20:0);
+}
+function reproPortGroup(key, cls, label, body) {
+  return '<details'+(_reproPortsOpen.closed[key]?'':' open')+'>'
+    +'<summary id="rp-port-toggle-'+key+'" class="reader-disclosure '+cls+'" data-rp-action="port-group" data-value="'+key+'">'+label+'</summary>'+body+'</details>';
+}
 function reproPortsHTML(owner, side, box, folders) {
   var files=reproFiles(), list=(side==='in'?owner.ins:owner.outs).map(p=>files[p]).filter(Boolean);
   if (!list.length) return '';
@@ -2808,18 +2821,25 @@ function reproPortsHTML(owner, side, box, folders) {
         + (hidden.every(f => reproFileState(f.logical).tag === 'missing') ? ' missing' : ' flagged');
     }
   }
-  var body=box ? shown.slice().sort((a,b)=>REPRO_TYPE_RANK[a.type]-REPRO_TYPE_RANK[b.type]).map(port).join('')
-    : reproFileList(shown,path,port);
+  var body=reproFileList(shown,path,port,box && {
+    group:(type,label,rows)=>reproPortGroup(side+'-'+type,'file-type-label',label,rows)
+  });
   var unfolded=list.some(f=>_reproPortsOpen.folders?.[f.logical]);
   var position=box?' style="left:'+box.x+'px;top:'+box.y+'px;width:'+box.width+'px"':'';
   var more=list.length-shown.length;
-  return '<div'+position+' class="rp-ports rp-ports-'+side+(box?' rp-map-ports':'')+(open||unfolded?' is-open':'')+'" role="group" aria-label="'+escapeAttr((side==='in'?'Inputs of ':'Outputs of ')+owner.name)+'">'
-    +(box?'<div class="rp-ports-head">'+(side==='in'?'Reads ':'Writes ')+list.length+'</div>':'')
-    +'<div class="rp-ports-list">'+body+'</div>'
-    +(more||open&&list.length>REPRO_PORT_CAP?'<button type="button" class="rp-port-more" data-rp-action="'+(box?'port-reader':'ports-more')+'" data-value="'+side+'"'+(box?'':' aria-expanded="'+open+'"')+'>'+(box?moreLabel:open?'Show fewer':'+'+more+' more')+'</button>':'')+'</div>';
+  var rows='<div class="rp-ports-list">'+body+'</div>';
+  if (more||open&&list.length>REPRO_PORT_CAP) {
+    rows+='<button type="button" class="rp-port-more" data-rp-action="'+(box?'port-reader':'ports-more')+'" data-value="'+side+'"'+(box?'':' aria-expanded="'+open+'"')+'>'+(box?moreLabel:open?'Show fewer':'+'+more+' more')+'</button>';
+  }
+  if (box) rows=reproPortGroup(side,'rp-ports-head',(side==='in'?'Reads ':'Writes ')+list.length,rows);
+  return '<div'+position+' class="rp-ports rp-ports-'+side+(box?' rp-map-ports':'')+(open||unfolded?' is-open':'')+'" role="group" aria-label="'+escapeAttr((side==='in'?'Inputs of ':'Outputs of ')+owner.name)+'">'+rows+'</div>';
 }
-/* The port state (pin, folds, expanded sides) belongs to one owner and resets when the selection moves. */
-function reproPortsSync(){var owner=reproPortOwner(),id=owner?owner.id:'';if(_reproPortsOpen.step!==id)_reproPortsOpen={step:id,pinned:_reproFile};return owner;}
+function reproPortsSync(){
+  var owner=reproPortOwner(),id=owner?owner.id:'';
+  if(_reproPortsOpen.step!==id||_reproPortsOpen.wt!==ACTIVE_WT)
+    _reproPortsOpen={step:id,wt:ACTIVE_WT,closed:{}};
+  return owner;
+}
 function reproDrawPorts(container){
   var owner=reproPortsSync(),panel=document.getElementById('task-files');
   var layout=_reproLayoutCache&&_reproLayoutCache.layout,boxes=layout&&layout.railBoxes,plot=container.querySelector('.repro-plot');
@@ -3182,7 +3202,10 @@ function drawReproView(container,data) {
   var visibleGraph=reproTypeFilter(filteredGraph),project=reproProject(visibleGraph),statuses=reproStatusIndex(data),paths=reproTasks(data.graph);
   var model=reproHierarchy(visibleGraph,_reproNav,project);
   var owner=reproPortOwner();
-  model.inspection=owner&&(owner.ins.length||owner.outs.length)?{id:owner.id,ins:owner.ins.length,outs:owner.outs.length,compact:window.innerWidth<760}:null;
+  model.inspection=owner&&(owner.ins.length||owner.outs.length)?{
+    id:owner.id,ins:owner.ins.length,outs:owner.outs.length,compact:window.innerWidth<760,
+    height:Math.max(reproPortHeight(owner.ins),reproPortHeight(owner.outs))
+  }:null;
   var signature=JSON.stringify([model.inspection,model.nodes.map(function(n){return [n.id,n.parent,n.expanded];}),model.edges]);
   var oldCanvas=container.querySelector('.repro-canvas'),same=_reproLayoutCache&&_reproLayoutCache.signature===signature&&oldCanvas;
   if(oldCanvas){
@@ -3423,7 +3446,10 @@ function reproPaneBounds(){
   var split=side?height>=320:height>=(width<=620?620:570);
   var fileSplit=!side && (split || window.matchMedia('(orientation: portrait)').matches) && !!(_reproFile || _fileOverview?.focus);
   var min=side?300:Math.min(220,Math.max(160,height*.3));
-  var max=side?width-530:height-(width<=620?390:340)-10;
+  var mapMin=width<=620?390:340;
+  // On a short phone the file cards sit below the node. Allow for two type headings.
+  if(width<=620 && ws.querySelector('.rp-map-ports .file-type-label'))mapMin+=40;
+  var max=side?width-530:height-mapMin-10;
   // On short phones a file shares the height with the map in portrait.
   // In landscape it uses the same full reader as task and step details.
   if (fileSplit) max=split?Math.min(max,height*.55):height*.55;
@@ -3539,6 +3565,7 @@ function reproOpen() {
   _reproViewport = { x: Math.min(12, Math.max(w - 12 - lay.width * zoom, x)),
     y: Math.min(12, Math.max(h - 12 - lay.height * zoom, y)), zoom: zoom };
   reproTransform();
+  if(lay.railBoxes)reproRevealPortRows();
 }
 function reproCenter() {
   var canvas = document.querySelector('#view-reproduction .repro-canvas');
@@ -3596,8 +3623,8 @@ function reproBringSelectionIntoView(){
   _reproViewport.y+=offset(rect.top,rect.bottom,area.top+12,area.bottom-12);
   reproTransform();
 }
-/* Pan just enough on card selection to show its compact file rows at the current zoom. */
-function reproRevealPortRows(){
+/* Only a fresh step link can change the scale. Keep the user's zoom on selection. */
+function reproRevealPortRows(fitOnOpen){
   var canvas=document.querySelector('#view-reproduction .repro-canvas');
   if(!canvas||!canvas.clientWidth)return;
   var rails=canvas.querySelectorAll('.rp-map-ports');if(!rails.length)return;
@@ -3605,13 +3632,21 @@ function reproRevealPortRows(){
   if(!card)return;
   var rects=[card.getBoundingClientRect()].concat(Array.from(rails,function(el){return el.getBoundingClientRect();}));
   var area=canvas.getBoundingClientRect();
-  function shift(near,far){
-    var start=Math.min(...rects.map(function(r){return r[near];}));
-    var end=Math.max(...rects.map(function(r){return r[far];}));
-    if(end-start>area[far]-area[near]-16)return 0;
-    return Math.max(0,area[near]+8-start)+Math.min(0,area[far]-8-end);
+  function span(near,far){
+    var start=Math.min(...rects.map(r=>r[near])),end=Math.max(...rects.map(r=>r[far]));
+    var room=area[far]-area[near],extra=room-(end-start);
+    var pad=Math.min(8,extra/2);
+    var shift=extra<0 ? (near==='top'?area.top+4-start:0)
+      : Math.max(0,area[near]+pad-start)+Math.min(0,area[far]-pad-end);
+    return {fit:(room-16)/(end-start),shift:shift};
   }
-  _reproViewport.x+=shift('left','right');_reproViewport.y+=shift('top','bottom');reproTransform();
+  var x=span('left','right'),y=span('top','bottom');
+  if(fitOnOpen && Math.min(x.fit,y.fit)<1){
+    _reproViewport.zoom=Math.max(REPRO_OPEN_ZOOM,Math.min(x.fit,y.fit));
+    reproCenter();
+    return reproRevealPortRows();
+  }
+  _reproViewport.x+=x.shift;_reproViewport.y+=y.shift;reproTransform();
 }
 function reproZoomAt(canvas, zoom, x, y, camera) {
   var viewport = camera ? camera.viewport : _reproViewport;
@@ -3840,6 +3875,12 @@ function onReproClick(event) {
       if(currentView==='reproduction')drawReproView(document.getElementById('view-reproduction'),_reproData);
       else renderReproDetail(_reproSelected);
       queueReaderReturn(returnReader);
+    }
+    else if(action==='port-group'){
+      // A redraw can arrive before the browser sends the deferred toggle event.
+      var group=control.parentElement;
+      _reproPortsOpen.closed[value]=group.open;
+      group.open=!group.open;
     }
     else if(action==='port-fold'){
       reproPortsSync();

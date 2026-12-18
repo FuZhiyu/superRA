@@ -2356,7 +2356,9 @@ body.sb-drawer-mode #navigation-toggle[aria-controls=sidebar], #nav-hamburger[hi
 .rp-map-ports .rp-port { height:23px;align-items:center;padding-inline:3px; }
 .rp-map-ports .rp-port-meta { flex-shrink:0;margin-left:4px; }
 .rp-map-ports .rp-port[aria-current="true"] { background:var(--bg-hover);color:var(--accent);box-shadow:inset 2px 0 var(--accent); }
-.rp-map-ports .rp-ports-head { height:19px;box-sizing:border-box; }
+.rp-map-ports summary { box-sizing:border-box;height:24px;line-height:24px;margin:0;padding:0 5px;border-radius:4px; }
+.rp-map-ports summary:is(:hover,:focus-visible) { color:var(--text);background:var(--bg-hover); }
+.rp-map-ports summary.file-type-label { padding-inline-start:10px; }
 .rp-map-ports .rp-port-more { height:20px;margin:0; }
 .rp-ports-head { padding:2px 6px 5px;color:var(--text-mute);font-size:var(--fs-micro);text-transform:uppercase;letter-spacing:.06em; }
 .rp-port-row { display:flex;align-items:stretch;border-radius:4px; }
@@ -2462,11 +2464,11 @@ html[data-doc-mode] .active-node-actions:not(:has(> :not(.open-btn,.share-btn)))
 #task-preview .reader-count { margin-left:6px;font:400 var(--fs-meta)/1.35 var(--font-text);color:var(--text-mute); }
 #task-preview .repro-steps > .reader-section-title { margin:2px 0 8px; }
 /* One disclosure chevron wherever a reader section or list collapses. */
-#task-preview :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.fn-group > summary,.rp-dep-evidence > summary) { display:block;list-style:none;cursor:pointer; }
-#task-preview :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.fn-group > summary,.rp-dep-evidence > summary)::-webkit-details-marker { display:none; }
-#task-preview :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.fn-group > summary,.rp-dep-evidence > summary)::before {
+:is(#task-preview,.rp-map-ports) :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.fn-group > summary,.rp-dep-evidence > summary) { display:block;list-style:none;cursor:pointer; }
+:is(#task-preview,.rp-map-ports) :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.fn-group > summary,.rp-dep-evidence > summary)::-webkit-details-marker { display:none; }
+:is(#task-preview,.rp-map-ports) :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.fn-group > summary,.rp-dep-evidence > summary)::before {
   content:'';display:inline-block;width:.38em;height:.38em;margin:0 .6em .15em .1em;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s ease;vertical-align:middle; }
-#task-preview details[open] > :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.fn-group > summary,.rp-dep-evidence > summary)::before { transform:rotate(45deg); }
+:is(#task-preview,.rp-map-ports) details[open] > :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.fn-group > summary,.rp-dep-evidence > summary)::before { transform:rotate(45deg); }
 /* The task page's own sections take the same chevron in place of the ▸ glyph. */
 #task-preview .section-icon { font-size:0;color:var(--text-mid);transform:none;transition:none; }
 #task-preview .section-icon::before { content:'';display:inline-block;font-size:var(--fs-emph);width:.38em;height:.38em;margin-bottom:.15em;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s ease;vertical-align:middle; }
