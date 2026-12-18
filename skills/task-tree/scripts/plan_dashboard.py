@@ -1707,7 +1707,11 @@ def _repro_status_payload(state: WorktreeState, run: _StatusRun | None = None) -
         return {**_empty_status_payload(state), "unavailable": str(exc)}
     payload = report.to_dict()
     del payload["findings"]  # the graph payload carries them
-    for entry in payload["steps"]:
+    for entry, assessment in zip(payload["steps"], report.reported):
+        # After a review expires, changes compare with the review. The individual
+        # file outcomes still compare with the last successful run, if any.
+        if assessment.acceptance_invalid and entry["changes"]:
+            entry["review_changed"] = True
         # Address the log by step name rather than by the path the on-disk run
         # record carries, so nothing this route reads decides what it opens.
         entry["log_tail"] = _log_tail(

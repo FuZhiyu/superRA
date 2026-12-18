@@ -149,10 +149,11 @@ def browser():
         browser.close()
 
 
-def serve(base: Path, root: Path):
+def serve(base: Path, root: Path, *, simulate=True):
     """Serve the fixture at *root* with its online-only files simulated; yields the site."""
     patch = pytest.MonkeyPatch()
-    simulate_dataless(base, patch)
+    if simulate:
+        simulate_dataless(base, patch)
     patch.setattr(dashboard, 'DOC_MODE', False)
     # Keep real checkout names out of the fictional reader and its screenshots.
     patch.setattr(dashboard, 'discover_worktrees', lambda: [])
@@ -442,4 +443,131 @@ def test_standalone_export_shows_sentences_without_evidence(browser, site, tmp_p
     at_file(page, 'Data/survey.csv')
     assert page.locator('#repro-detail .repro-freshness').inner_text().count('differs from the version used by each step') == 1
     assert page.locator('#repro-detail .rp-fresh-evidence, #repro-detail .rp-build-chip').count() == 0
+    page.close()
+
+
+@pytest.fixture(scope='module')
+def comparisons(tmp_path_factory):
+    """Real runner records for different names, verification files and review baselines."""
+    import yaml
+
+    base = tmp_path_factory.mktemp('comparisons')
+    root = base / 'superRA'
+    root.mkdir()
+    (root / 'config.yaml').write_text('reproduction:\n  vars:\n    OUT: output\n')
+    (root / 'task.md').write_text('---\ntitle: Compare estimates\nstatus: in-progress\n---\n')
+    (base / 'output').mkdir()
+    (base / 'inputs').mkdir()
+    for name in ('a.csv', 'b.csv', 'input.csv', 'shared.csv', 'inputs/item.csv', 'interactive.csv', 'kept.csv'):
+        (base / name).write_text('value\n1\n')
+
+    def declare(task, steps):
+        (root / task).mkdir()
+        (root / task / 'task.md').write_text(
+            f'---\ntitle: {task}\nstatus: in-progress\n---\n\n## Objective\n\nCompare samples.\n\n'
+            '## Reproduction\n\n```yaml\n' + yaml.safe_dump({'steps': steps}) + '```\n')
+
+    def copy(name, deps, out):
+        return {'name': name, 'cmd': f'cp {deps[0]} {out}', 'deps': deps, 'outs': [out]}
+
+    def tracked(name):
+        out = f'output/{name}.csv'
+        return {'name': name, 'cmd': f'cp input.csv {out} && echo first > {out}.stamp',
+                'deps': ['input.csv'], 'outs': [{'path': out, 'sidecar': out + '.stamp'}]}
+
+    declare('study', [
+        copy('reviewed', ['a.csv', 'b.csv'], 'estimate.csv'),
+        copy('interactive', ['a.csv'], 'interactive.csv'),
+        copy('kept', ['input.csv'], 'kept.csv'),
+        tracked('missing-record'), tracked('different-record'),
+        dict(copy('writer', ['input.csv'], 'output/item.csv'), outs=['${OUT}/item.csv']),
+        copy('reader', ['a.csv', 'b.csv', 'input.csv', 'inputs/item.csv', 'output/item.csv', 'inputs'], 'report.csv'),
+    ])
+    for i in range(1, 8):
+        declare(f'sample-{i}', [copy(f'read-{i}', ['shared.csv'], f'sample-{i}.csv')])
+
+    def run(*args):
+        try:
+            repro_run.main(['--plan-root', str(root), *args])
+        except SystemExit as exc:
+            assert not exc.code, args
+
+    run('build', 'study#writer', 'study#reader', 'study#reviewed', 'study#missing-record',
+        'study#different-record', 'sample-7')
+    for path in ('a.csv', 'b.csv'):
+        (base / path).write_text('value\n2\n')
+    run('accept', 'study#reviewed', 'study#interactive', 'study#kept', '--reason', 'Reviewed the estimates')
+    (base / 'a.csv').write_text('value\n1\n')
+    (base / 'shared.csv').write_text('value\n3\n')
+    run('build', *(f'sample-{i}' for i in range(1, 7)))
+    (base / 'output/item.csv').write_text('value\n5\n')
+    (base / 'output/missing-record.csv.stamp').unlink()
+    (base / 'output/different-record.csv.stamp').write_text('second\n')
+    yield from serve(base, root, simulate=False)
+
+
+@pytest.mark.parametrize('offline', [False, True])
+def test_reader_comparisons_keep_their_files_and_baselines(browser, comparisons, tmp_path, offline):
+    url = dashboard.generate_dashboard(comparisons['root'], tmp_path / 'study.html').as_uri() if offline else comparisons['url']
+    page = browser.new_page(viewport={'width': 1440, 'height': 900})
+    page.set_default_timeout(6000)
+    page.goto(url + '#/study')
+    card = page.locator('#step-reader')
+    inputs = card.locator('.step-files').first
+    expect(inputs.locator('.file-type-label')).to_have_text(['Data', 'Folder'])
+    alias = inputs.locator('[data-value="output/item.csv"]')
+    expect(alias).to_be_visible()
+    expect(alias.locator('.rp-change-tag')).to_have_text('changed')
+    assert inputs.locator('[data-value="inputs/item.csv"] .rp-change-tag, [data-value="inputs"] .rp-change-tag').count() == 0
+    assert sorted(links(card)) == [
+        ['file-open', 'b.csv'], ['file-open', 'output/item.csv']]
+    assert causes(page.locator('#step-reviewed .step-card-body')) == [
+        'a.csv matches the saved run but differs from the reviewed version.']
+    assert causes(page.locator('#step-interactive .step-card-body')) == [
+        'a.csv differs from the reviewed version.']
+    assert causes(page.locator('#step-missing-record .step-card-body')) == [
+        'missing-record.csv or its verification file is missing here.']
+    assert causes(page.locator('#step-different-record .step-card-body')) == [
+        'different-record.csv has a different verification record.']
+    alias.click()
+    at_file(page, 'output/item.csv')
+    detail = page.locator('#repro-detail')
+    expect(detail.locator('.fn-out .fn-evidence')).to_have_text('used a different version')
+    detail.locator('.fn-step[data-value=reader]').click()
+    at_step(page, 'reader')
+    expect(detail.locator('[data-value="output/item.csv"] .rp-change-tag')).to_be_visible()
+    page.evaluate("inspectFile('a.csv', true)")
+    at_file(page, 'a.csv')
+    for name, words in [('reviewed', 'matches the saved run but differs from the reviewed version'),
+                        ('interactive', 'differs from the reviewed version')]:
+        row = detail.locator('.fn-row', has=page.locator(f'.fn-step[data-value="{name}"]'))
+        expect(row.locator('.fn-evidence')).to_have_text(words)
+    page.evaluate("inspectFile('kept.csv', true)")
+    at_file(page, 'kept.csv')
+    expect(detail.locator('.fn-in .fn-causes')).to_contain_text('accepted after review')
+    page.evaluate("inspectFile('output/missing-record.csv', true)")
+    at_file(page, 'output/missing-record.csv')
+    preview = detail.locator('.repro-file-preview')
+    if offline:
+        expect(preview).to_contain_text('offline export')
+    else:
+        expect(preview).to_contain_text('value')
+        detail.get_by_text('Technical details', exact=True).click()
+        expect(detail.locator('.rp-fresh-evidence')).to_contain_text('Verification file missing here.')
+    page.evaluate("inspectFile('input.csv', true)")
+    at_file(page, 'input.csv')
+    incomplete = detail.locator('.fn-row', has=page.locator('.fn-step[data-value=missing-record]'))
+    expect(incomplete.locator('.fn-evidence')).to_contain_text('an output check is incomplete')
+    page.evaluate("inspectFile('shared.csv', true)")
+    at_file(page, 'shared.csv')
+    different = detail.locator('.fn-row', has=page.locator('.fn-step[data-value=read-7]'))
+    expect(different).to_be_visible()
+    expect(different.locator('.fn-evidence')).to_have_text('used a different version')
+    expect(detail.locator('.fn-out .fn-row')).to_have_count(7)
+    search = detail.locator('.fn-search')
+    search.fill('read-2')
+    expect(detail.locator('.fn-out .fn-step:visible code')).to_have_text(['read-2'])
+    search.clear()
+    different.locator('.fn-step').click()
+    at_step(page, 'read-7')
     page.close()
