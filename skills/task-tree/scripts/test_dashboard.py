@@ -3319,10 +3319,10 @@ class TestTabTitleWiring:
         )
         assert fn
         body = fn.group(0)
-        assert "buildArtifactPageHead(taskPath, entry.name)" in body
+        assert "buildArtifactPageHead(taskPath, entry)" in body
         assert "showArtifactLoadError(region, token, error)" in body
-        head = re.search(r"function buildArtifactPageHead\(taskPath, name\)\s*\{.*?\n\}", BASE_HTML, re.S)
-        assert head and "setTabTitle(name);" in head.group(0)
+        head = re.search(r"function buildArtifactPageHead\(taskPath, entry\)\s*\{.*?\n\}", BASE_HTML, re.S)
+        assert head and "setTabTitle(entry.name);" in head.group(0)
         error = re.search(r"function showArtifactLoadError\(region, token, error\)\s*\{.*?\n\}", BASE_HTML, re.S)
         assert error and "setTabTitle('');" in error.group(0)
 

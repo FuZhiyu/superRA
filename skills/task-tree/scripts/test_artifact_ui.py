@@ -632,25 +632,38 @@ class TestAttachmentSurfaceBrowser:
         finally:
             _stop_server(server, thread)
 
-    @pytest.mark.parametrize("width,touch", [(1280, False), (390, True), (320, True)])
-    def test_file_action_preset(self, tmp_path, width, touch):
+    @pytest.mark.parametrize("width,touch,filename", [
+        (1280, False, "note.md"), (390, True, "note.md"),
+        (320, True, "note.md"), (320, True, "explorer.html"),
+    ])
+    def test_file_action_preset(self, tmp_path, width, touch, filename):
         """The button and the two links share the reader preset at every width."""
         from playwright.sync_api import sync_playwright
 
-        port, server, _, thread = _start_server(_attachment_tree(tmp_path))
+        root = _attachment_tree(tmp_path)
+        child = root / "01-reader" / "01-sample"
+        child.mkdir()
+        _write_task_md(child / "task.md", "Check sample coverage", "in-progress")
+        port, server, _, thread = _start_server(root)
         try:
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch()
                 page = browser.new_page(viewport={"width": width, "height": 780}, has_touch=touch)
                 page.goto(
-                    f"http://127.0.0.1:{port}/#/01-reader?attachment=attachments%2Fnote.md",
+                    f"http://127.0.0.1:{port}/#/01-reader?attachment=attachments%2F{filename}",
                     wait_until="domcontentloaded",
                 )
                 row = page.get_by_role("group", name="File actions", exact=True)
                 row.wait_for()
                 page.evaluate("document.fonts.ready")
+                page.evaluate("""Promise.allSettled(document.querySelector('.sidebar-spacer')
+                    .getAnimations().map(a => a.finished))""")
                 controls = row.locator(":scope > *")
-                assert controls.all_text_contents() == ["Back to task", "Open", "Download"]
+                # A direct file URL should show the same header as a click from the task.
+                assert page.locator("#task-subtasks").is_hidden()
+                assert page.locator("#dag-task-relations").is_hidden()
+                label = "Open in new tab" if filename.endswith(".html") else "Open"
+                assert controls.all_text_contents() == ["Back to task", label, "Download"]
                 for theme in ("light", "dark"):
                     if theme == "dark":
                         page.locator(".theme-toggle").click()
@@ -678,6 +691,7 @@ class TestAttachmentSurfaceBrowser:
                         )
                     controls.first.press("Enter")
                 page.wait_for_url("**/#/01-reader")
+                page.locator("#task-subtasks").get_by_text("Check sample coverage").wait_for()
                 browser.close()
         finally:
             _stop_server(server, thread)
