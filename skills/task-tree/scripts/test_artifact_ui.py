@@ -755,6 +755,102 @@ class TestAttachmentSurfaceBrowser:
             (root / "01-reader" / "attachments" / "readme.txt").resolve()
         )
 
+    def test_pdf_export_respects_the_attachment_limit(self, tmp_path, monkeypatch):
+        from playwright.sync_api import expect, sync_playwright
+
+        root = _attachment_tree(tmp_path)
+        monkeypatch.setattr(_artifacts, "DEFAULT_ARTIFACT_LIMITS",
+                            _artifacts.ArtifactLimits(max_export_total_bytes=0))
+        export = plan_dashboard.generate_dashboard(root, tmp_path / "limited.html")
+        assert "window.STANDALONE_PDF =" not in export.read_text()
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(offline=True)
+            page.goto(export.as_uri() + "#/01-reader?attachment=attachments%2Fpaper.pdf")
+            expect(page.locator(".attachment-active-body")).to_contain_text("total size limit")
+            assert not page.locator(".artifact-pdf-preview").count()
+            browser.close()
+
+    @pytest.mark.parametrize("offline", [False, True])
+    def test_pdf_pages_in_reader_and_export(self, tmp_path, offline):
+        """Compare painted pixels on both pages, including in a disconnected export."""
+        from playwright.sync_api import expect, sync_playwright
+
+        root = _attachment_tree(tmp_path)
+        task = root / "01-reader"
+        source = task / "task.md"
+        source.write_text(source.read_text().replace(
+            "is interactive.", "is interactive. [Two samples](attachments/paper.pdf)"
+        ))
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            book = browser.new_page()
+            book.set_content("""
+                <style>@page { size: 240px 160px; margin:0 } body { margin:0 }
+                div { height:160px; break-after:page; background:blue }
+                div + div { background:red }</style><div>Sample A</div><div>Sample B</div>
+            """)
+            pdf = book.pdf(prefer_css_page_size=True, print_background=True)
+            book.close()
+            (task / "attachments/paper.pdf").write_bytes(pdf)
+            if offline:
+                url = plan_dashboard.generate_dashboard(root, tmp_path / "offline.html").as_uri()
+            else:
+                port, server, loop, thread = _start_server(root)
+                url = f"http://127.0.0.1:{port}/"
+            try:
+                page = browser.new_page(viewport={"width": 390 if offline else 1200, "height": 760},
+                                        offline=offline, has_touch=offline)
+                page.set_default_timeout(6000)
+                reads = []
+                page.on("request", lambda r: reads.append(r.url) if "paper.pdf" in r.url else None)
+                page.goto(url + "#/01-reader", wait_until="domcontentloaded")
+                link = page.get_by_role("link", name="Two samples")
+                link.tap() if offline else link.press("Enter")
+                slot = page.locator(".artifact-pdf-preview")
+                canvas = slot.locator("canvas")
+
+                def check_page(number, color):
+                    expect(slot.get_by_role("group", name="PDF pages")).to_contain_text(f"Page {number} of 2")
+                    assert canvas.evaluate("""c => Array.from(c.getContext('2d').getImageData(
+                        c.width / 2, c.height / 2, 1, 1).data)""") == color
+                    assert canvas.evaluate("""c => {
+                        const pane = c.closest('#task-preview');
+                        return c.getBoundingClientRect().bottom <= pane.getBoundingClientRect().bottom + 1
+                          && pane.scrollWidth <= pane.clientWidth;
+                    }""")
+
+                prev = slot.get_by_role("button", name="Previous page")
+                next_page = slot.get_by_role("button", name="Next page")
+                check_page(1, [0, 0, 255, 255])
+                assert "paper.pdf" in page.title()
+                expect(prev).to_be_disabled()
+                next_page.tap() if offline else next_page.press("Enter")
+                check_page(2, [255, 0, 0, 255])
+                expect(next_page).to_be_disabled()
+                if not offline:
+                    page.wait_for_function("window._sseOpened")
+                    (task / "attachments/new.txt").write_text("Notes")
+                    _broadcast_manifest(loop, "01-reader")
+                    page.locator('[data-artifact-path="attachments/new.txt"]').first.wait_for(state="attached")
+                    check_page(2, [255, 0, 0, 255])
+                    expect(next_page).to_be_focused()
+                prev.tap() if offline else prev.press("Space")
+                check_page(1, [0, 0, 255, 255])
+                assert len(reads) == (0 if offline else 1)
+                if not offline:
+                    (task / "attachments/paper.pdf").write_bytes(b"invalid")
+                    _broadcast_manifest(loop, "01-reader")
+                    expect(slot).to_contain_text("PDF preview failed.")
+                    assert not canvas.count() and not next_page.count()
+                page.go_back()
+                expect(link).to_be_visible()
+                assert not slot.count()
+            finally:
+                browser.close()
+                if not offline:
+                    _stop_server(server, thread)
+
     @pytest.mark.parametrize("offline", [False, True])
     def test_attachment_links_keep_section_in_reader(self, tmp_path, offline, monkeypatch):
         """Reading a section works with the keyboard, touch, history and reload."""

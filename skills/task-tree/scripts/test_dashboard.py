@@ -3315,7 +3315,7 @@ class TestTabTitleWiring:
         """An attachment takes over the same reading pane, so it is the page the
         tab names; a manifest/entry failure clears it like the card error paths."""
         fn = re.search(
-            r"function loadActiveArtifact\(taskPath, artifactPath\)\s*\{.*?\n\}",
+            r"function loadActiveArtifact\([^)]*\)\s*\{.*?\n\}",
             BASE_HTML, re.S,
         )
         assert fn

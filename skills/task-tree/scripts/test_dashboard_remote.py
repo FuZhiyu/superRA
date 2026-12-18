@@ -29,7 +29,7 @@ import dashboard_remote as remote
 
 
 def _write_tiny_pdf(path: Path) -> bytes:
-    """Write a valid one-page PDF for file/iframe response checks."""
+    """Write a valid one-page PDF with a blue center."""
     objects = [b"<< /Type /Catalog /Pages 2 0 R >>",
                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R >>"]
@@ -317,20 +317,18 @@ def test_browser_https_full_access_reconnect_and_revocation(https_dashboard, mon
                 page.evaluate("""url => {const a=document.createElement('a');a.href=url;document.body.append(a);a.click();a.remove();}""",
                     origin + "/api/artifact" + query + "&task=01-a&path=attachments/download.txt&download=true")
             assert Path(download.value.path()).read_text() == "private download"
-            # Exercise the reading pane's actual sandboxed PDF iframe. Native
-            # PDF painting is not available in every headless browser engine.
-            frame_errors = []
-            page.on("console", lambda message: frame_errors.append(message.text))
+            # A successful PDF response can still leave a broken native frame.
             with page.expect_response(lambda response: "/api/artifact" in response.url
                                       and "preview.pdf" in response.url) as preview:
                 page.evaluate("setActive('01-a', 'attachments/preview.pdf')")
-                page.locator("iframe.artifact-pdf-preview").wait_for(state="attached")
+                canvas = page.locator(".artifact-pdf-preview canvas")
+                canvas.wait_for()
             assert preview.value.status == 200
             assert preview.value.headers["content-type"] == "application/pdf"
             assert preview.value.headers["x-frame-options"] == "SAMEORIGIN"
-            assert page.locator("iframe.artifact-pdf-preview").get_attribute("sandbox") == ""
-            assert not any("x-frame-options" in message.lower() and "deny" in message.lower()
-                           for message in frame_errors)
+            assert canvas.evaluate("""c => Array.from(c.getContext('2d').getImageData(
+                c.width / 2, c.height / 2, 1, 1).data)""") == [0, 0, 255, 255]
+            assert page.locator(".artifact-pdf-preview iframe, .pdf-pages").count() == 0
 
             html = page.evaluate("""query=>fetch('/api/artifact-frame'+query+'&task=01-a&path=attachments/index.html')
                 .then(async r=>[r.status,r.headers.get('content-security-policy'),await r.text()])""",query)

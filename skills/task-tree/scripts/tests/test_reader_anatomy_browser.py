@@ -312,6 +312,15 @@ def test_graph_bottom_pane_keeps_the_filename_and_figure_in_view(browser, site):
     chart.wait_for()
     divider = page.locator('#dag-preview-resizer')
     page.evaluate("window.firstPage = document.querySelector('.repro-file-preview canvas')")
+    for width, height in [(320, 568), (780, 405), (390, 844)]:
+        page.set_viewport_size({'width': width, 'height': height})
+        page.wait_for_function("""() => {
+          const panel = document.querySelector('#task-preview').getBoundingClientRect();
+          const r = firstPage.getBoundingClientRect();
+          return firstPage.isConnected && r.width >= 180 && r.bottom <= panel.bottom
+            && r.top >= panel.top && r.right <= panel.right;
+        }""")
+    assert page.evaluate('_reproReaderPreference') is None
     for key in ['Home', 'End']:
         divider.press(key)
         page.wait_for_function("""() => {

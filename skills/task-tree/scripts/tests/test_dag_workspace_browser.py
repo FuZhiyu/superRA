@@ -1023,9 +1023,12 @@ def test_remote_file_links_open_the_reading_pane(browser, workspace):
     table = page.locator('#active-node').get_by_role('region', name='Data preview')
     assert table.locator('th').first.inner_text().splitlines()[0] == 'year'
     assert table.locator('tbody tr').first.locator('td').all_inner_texts() == ['2001', '0.10']
-    page.goto(workspace['url'] + '#/analysis-0?file=figs%2Ffig.pdf')
-    page.wait_for_selector('#active-node iframe.artifact-pdf-preview')
-    assert page.locator('#active-node iframe').get_attribute('src').startswith('/files/figs/fig.pdf?v=')
+    with page.expect_response(lambda response: '/files/figs/fig.pdf?v=' in response.url):
+        page.goto(workspace['url'] + '#/analysis-0?file=figs%2Ffig.pdf')
+    canvas = page.locator('#active-node .artifact-pdf-preview canvas')
+    expect(canvas).to_be_visible()
+    assert canvas.evaluate("e => e.width === 2 * e.height")
+    assert not page.locator('#active-node .pdf-pages').count()
     page.locator('.attachment-owner-action').tap()
     page.wait_for_function("location.hash.indexOf('file=') === -1")
     context.close()

@@ -3249,6 +3249,13 @@ def render_standalone_html(
     for task_path, manifest in standalone_artifacts["manifests"].items():
         fragments[f"/api/artifacts?task={task_path}"] = manifest
     _add_standalone_tables(scoped_root, standalone_artifacts["contents"])
+    # Only an export with a readable PDF needs the local renderer and worker.
+    standalone_pdf = {}
+    if any(entry["kind"] == "pdf" and entry["previewable"] and entry["export"]["status"] != "omitted"
+           for manifest in standalone_artifacts["manifests"].values() for entry in manifest["files"]):
+        for name in ("pdf.min.mjs", "pdf.worker.min.mjs"):
+            packed = gzip.compress(_asset_bytes(_VENDOR_DIR, name), mtime=0)
+            standalone_pdf[name] = base64.b64encode(packed).decode("ascii")
     # Render libraries: inlined JS/CSS read from the vendored files (font-inlined
     # KaTeX CSS), emitted in standalone mode instead of the CDN tags.
     standalone_assets = _build_standalone_assets(include_tables=any(
@@ -3276,6 +3283,7 @@ def render_standalone_html(
         standalone_plan_dir=standalone_plan_dir,
         standalone_images=standalone_images,
         standalone_artifacts=standalone_artifacts,
+        standalone_pdf=standalone_pdf,
         standalone_assets=standalone_assets,
         repo_file_base=repo_file_base.rstrip("/"),
         repo_root_prefix=repo_root_prefix.strip("/"),

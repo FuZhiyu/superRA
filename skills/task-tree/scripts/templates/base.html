@@ -217,6 +217,9 @@ var STANDALONE_IMAGES = {{ standalone_images | tojson }};
    by a named budget; a commit-pinned repo fallback is included when the export
    caller supplied REPO_FILE_BASE. #}
 var STANDALONE_ARTIFACTS = {{ standalone_artifacts | tojson }};
+{% if standalone_pdf %}
+window.STANDALONE_PDF = {{ standalone_pdf | tojson }};
+{% endif %}
 {% endif %}
 {# Doc-mode: render this tree as documentation rather than a task tracker; this
    flag gates the one piece built in JS — the active-node head badge. Strictly

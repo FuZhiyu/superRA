@@ -3370,7 +3370,7 @@ function reproSelectTask(path){
   return loading;
 }
 
-var reproPhone=window.matchMedia('(max-width:620px)'), _reproPhoneReader=false;
+var reproPhone=window.matchMedia('(max-width:620px), (pointer:coarse) and (max-height:620px) and (max-width:1099px)'), _reproPhoneReader=false;
 function reproReaderChoice(value) {
   if (arguments.length) {
     if (reproPhone.matches) _reproPhoneReader=!!value;
@@ -3381,8 +3381,15 @@ function reproReaderChoice(value) {
 var _reproReaderPreference=null, _reproReaderSizes={side:420,bottom:300}, _reproReaderPlacement='side', _reproReaderCompact=false;
 function reproPaneBounds(){
   var ws=document.getElementById('workspace'),width=ws.clientWidth,height=ws.clientHeight,side=width>=1100;
+  var split=side?height>=320:height>=(width<=620?620:570);
+  var fileSplit=!side && (split || window.matchMedia('(orientation: portrait)').matches) && !!(_reproFile || _fileOverview?.focus);
   var min=side?300:Math.min(220,Math.max(160,height*.3));
-  return {placement:side?'side':'bottom',split:side?height>=320:height>=(width<=620?620:570),automatic:side?height>=420:height>=650,min:Math.round(min),max:Math.round(Math.max(min,side?width-530:height-(width<=620?390:340)-10))};
+  var max=side?width-530:height-(width<=620?390:340)-10;
+  // On short phones a file shares the height with the map in portrait.
+  // In landscape it uses the same full reader as task and step details.
+  if (fileSplit) max=split?Math.min(max,height*.55):height*.55;
+  return {placement:side?'side':'bottom',split:split,fileSplit:fileSplit,automatic:side?height>=420:height>=650,
+    min:Math.round(min),max:Math.round(Math.max(min,max))};
 }
 function reproPersistReader(){try{localStorage.setItem('dashboard-dag-preview',JSON.stringify({visible:_reproReaderPreference,side:_reproReaderSizes.side,bottom:_reproReaderSizes.bottom}));}catch(e){}}
 function reproSizeWorkspace() {
@@ -3390,14 +3397,12 @@ function reproSizeWorkspace() {
   if(currentView!=='reproduction'||!workspace)return;
   var bounds=reproPaneBounds();_reproReaderPlacement=bounds.placement;
   var visible=reproReaderChoice();
-  _reproReaderClosed=visible===null?!bounds.automatic:!visible;
-  var fileSplit=(_reproFile||(_fileOverview&&_fileOverview.focus)) && bounds.placement==='bottom';
-  _reproReaderCompact=!_reproReaderClosed&&!bounds.split&&!fileSplit;
+  _reproReaderClosed=visible===null?!bounds.automatic&&!_reproFile:!visible;
+  _reproReaderCompact=!_reproReaderClosed&&!bounds.split&&!bounds.fileSplit;
   workspace.classList.toggle('dag-full-reader',_reproReaderCompact);
   workspace.classList.toggle('dag-reader-bottom',bounds.placement==='bottom');
   workspace.classList.toggle('dag-reader-closed',_reproReaderClosed);
   var size=Math.max(bounds.min,Math.min(bounds.max,_reproReaderSizes[bounds.placement]));
-  if(fileSplit)size=Math.min(size,Math.max(100,Math.floor(workspace.clientHeight*.55)));
   workspace.style.setProperty('--dag-preview-size',size+'px');
   var divider=document.getElementById('dag-preview-resizer');
   if(divider){divider.setAttribute('aria-orientation',bounds.placement==='side'?'vertical':'horizontal');divider.setAttribute('aria-label',bounds.placement==='side'?'Resize task preview width':'Resize task preview height');divider.setAttribute('aria-valuemin',String(bounds.min));divider.setAttribute('aria-valuemax',String(bounds.max));divider.setAttribute('aria-valuenow',String(Math.round(size)));}
@@ -4048,7 +4053,7 @@ function fitReaderPreview(slot, file) {
   function fit() {
     if (!slot.isConnected || !pane.clientHeight) return;
     var shallow = pane.clientHeight < 480 || !!pane.closest('.dag-reader-bottom:not(.dag-full-reader)');
-    slot.parentElement.classList.toggle('compact-figure', shallow && file.type === 'figure');
+    if (file) slot.parentElement.classList.toggle('compact-figure', shallow && file.type === 'figure');
     var top = body.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop;
     var room = Math.max(pane.clientHeight / 3, pane.clientHeight - top - 12);
     slot.style.setProperty('--preview-room', Math.floor(room) + 'px');
@@ -4056,14 +4061,14 @@ function fitReaderPreview(slot, file) {
   fit();
   var observer = slot._fitObserver = new ResizeObserver(fit);
   [pane, pane.querySelector('.reader-topline'), slot.parentElement.querySelector('.reader-head'),
-    slot.parentElement.querySelector('.reader-title'), slot.previousElementSibling, slot.firstChild].forEach(function(el) { if (el) observer.observe(el); });
+    slot.parentElement.querySelector('.reader-title'), slot.previousElementSibling,
+    slot.firstChild, slot.closest('.active-node')?.querySelector('.attachment-active-head')].forEach(function(el) { if (el) observer.observe(el); });
 }
 
 function releaseReaderPreview(slot) {
   if (!slot) return;
   if (slot._fitObserver) slot._fitObserver.disconnect();
   if (slot._abort) slot._abort.abort();
-  if (slot._pdfTask) slot._pdfTask.cancel();
 }
 
 /* Keep a pending request, table scroll and keyboard focus through a redraw of
@@ -4103,7 +4108,7 @@ function readerLoadPreview(slot) {
     if (slot.dataset.stamp) {
       controller.abort();
       slot._abort = new AbortController();
-      if (slot._pdfTask) slot._pdfTask.cancel();
+      slot.querySelector('.pdf-pages')?.remove();
     }
     slot.dataset.stamp = stamp;
     filePeekRender(slot, path, peek);
@@ -4111,6 +4116,9 @@ function readerLoadPreview(slot) {
     if (!live()) return;
     delete slot.dataset.pending;
     delete slot.dataset.stamp;
+    controller.abort();
+    slot._abort = null;
+    slot.querySelector('.pdf-pages')?.remove();
     body.innerHTML = '<p class="repro-hint" role="status"></p>' + readerButton('Retry','file-preview',slot.dataset.logical);
     body.firstChild.textContent = error.message;
   });
@@ -4233,7 +4241,7 @@ function savedInputsHTML(files, task) {
 /* ── The file hover preview ──
    One card at a time: /api/file-peek answers kind, size, and a text head; an
    image or PDF loads from /files/ only under the server's preview limit, and
-   pdf.js is imported on the first PDF hover, never at page load. */
+   pdf.js loads only on the first PDF preview. */
 var FILE_PEEK_DELAY_MS = 300, FILE_PEEK_PDF_BUDGET_MS = 3000, FILE_PEEK_WIDTH = 320;
 /* Extension -> highlight.js language for a text preview; anything else stays plain. */
 var FILE_PEEK_LANGUAGES = { py: 'python', jl: 'julia', r: 'r', sh: 'bash', json: 'json', ipynb: 'json', md: 'markdown',
@@ -4282,7 +4290,6 @@ function filePeekClose() {
   var card = document.getElementById('file-peek');
   if (!card) return;
   card._abort.abort();
-  if (card._pdfTask) card._pdfTask.cancel();
   card.remove();
 }
 function filePeekPlace(card, anchor) {
@@ -4380,69 +4387,138 @@ function filePeekRender(card, path, peek) {
     note('No preview is available for this file type.');
   }
 }
-function filePeekPdf(card, body, url) {
-  var hover = !!card._anchor;
-  function showThumbnail(data, loading) {
+function base64Bytes(encoded) {
+  var binary = atob(encoded), bytes = new Uint8Array(binary.length);
+  for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+async function pdfModuleUrl(name) {
+  if (!window.STANDALONE) return '/static/' + name;
+  var stream = new Blob([base64Bytes(window.STANDALONE_PDF[name])]).stream()
+    .pipeThrough(new DecompressionStream('gzip'));
+  var source = await new Response(stream).arrayBuffer();
+  return URL.createObjectURL(new Blob([source], {type:'text/javascript'}));
+}
+
+async function pdfRenderer() {
+  var lib = await import(await pdfModuleUrl('pdf.min.mjs'));
+  lib.GlobalWorkerOptions.workerSrc = await pdfModuleUrl('pdf.worker.min.mjs');
+  return lib;
+}
+
+/* Keep page controls outside the canvas. Only a multi-page reader needs them. */
+function pdfControls(card, count, render) {
+  var nav = document.createElement('div'), current = 1;
+  nav.className = 'pdf-pages';
+  nav.setAttribute('role', 'group');
+  nav.setAttribute('aria-label', 'PDF pages');
+  nav.innerHTML = '<button type="button" class="hc-btn reader-btn" aria-label="Previous page">←</button>'
+    + '<span aria-live="polite"></span>'
+    + '<button type="button" class="hc-btn reader-btn" aria-label="Next page">→</button>';
+  var prev = nav.firstChild, next = nav.lastChild;
+  prev.onclick = function() { if (current > 1) render(current - 1); };
+  next.onclick = function() { if (current < count) render(current + 1); };
+  card.querySelector('.reader-preview-head').appendChild(nav);
+  return function(number) {
+    current = number;
+    nav.querySelector('span').textContent = 'Page ' + number + ' of ' + count;
+    prev.setAttribute('aria-disabled', String(number === 1));
+    next.setAttribute('aria-disabled', String(number === count));
+  };
+}
+
+async function filePeekPdf(card, body, url) {
+  var hover = !!card._anchor, signal = card._abort.signal;
+  function showThumbnail(data) {
     var img = document.createElement('img');
     img.alt = 'First page';
     img.onload = function() { if (card.isConnected) filePeekPlace(card, card._anchor); };
     img.src = data;
-    if (loading) loading.replaceWith(img); else body.appendChild(img);
+    body.replaceChildren(img);
   }
   if (hover && _filePeekThumbs.has(url)) return showThumbnail(_filePeekThumbs.get(url));
   var status = document.createElement('p');
-  status.className = 'repro-hint';
-  status.classList.add('preview-loading');
+  status.className = 'repro-hint preview-loading';
   status.setAttribute('role','status');
   status.textContent = 'Rendering first page…';
   body.appendChild(status);
-  if (!_pdfjs) _pdfjs = import('/static/pdf.min.mjs').then(function(lib) {
-    lib.GlobalWorkerOptions.workerSrc = '/static/pdf.worker.min.mjs';
-    return lib;
-  });
-  var doc = null, budget = null, task = null;
-  _pdfjs.then(function(lib) {
-    if (!status.isConnected) throw null;
-    return lib.getDocument({ url: url, isEvalSupported: false }).promise;
-  }).then(function(d) {
-    doc = d;
-    if (!status.isConnected) throw null;
-    return doc.getPage(1);
-  }).then(function(page) {
-    if (!status.isConnected) throw null;
-    /* A hover caches a thumbnail. Render the reader once at its widest layout
-       so that dragging the divider never stretches a thumbnail or reloads the PDF. */
-    var rect = page.getViewport({ scale: 1 });
-    var width = hover ? FILE_PEEK_WIDTH : parseFloat(getComputedStyle(card.parentElement).maxWidth) || card.clientWidth;
-    var scale = Math.min(width * (window.devicePixelRatio || 1) / rect.width, 2048 / Math.max(rect.width, rect.height));
-    var viewport = page.getViewport({ scale: scale }), canvas = document.createElement('canvas');
-    canvas.width = Math.ceil(viewport.width);
-    canvas.height = Math.ceil(viewport.height);
-    task = card._pdfTask = page.render({ canvas: canvas, canvasContext: canvas.getContext('2d'), viewport: viewport });
-    budget = setTimeout(function() { task.cancel(); }, FILE_PEEK_PDF_BUDGET_MS);
-    return task.promise.then(function() {
-      if (!status.isConnected) return;
-      if (!hover) {
-        canvas.setAttribute('role', 'img');
-        canvas.setAttribute('aria-label', 'First page of ' + card.dataset.logical);
-        status.replaceWith(canvas);
-        if (doc.numPages > 1) card.querySelector('.reader-preview-meta').textContent += ' · Page 1 of ' + doc.numPages;
-        return;
-      }
-      var data = canvas.toDataURL();
-      if (_filePeekThumbs.size >= 24) _filePeekThumbs.delete(_filePeekThumbs.keys().next().value);
-      _filePeekThumbs.set(url, data);
-      showThumbnail(data, status);
-    });
-  }).catch(function(e) {
-    if (!status.isConnected || !e) return;
+  var loading, doc, task, update, busy = false;
+  function live() { return body.isConnected && !signal.aborted; }
+  function release() {
+    signal.removeEventListener('abort', release);
+    if (task) task.cancel();
+    if (loading) loading.destroy().catch(function() {});
+  }
+  function failed(error) {
+    if (!live()) return;
     status.classList.remove('preview-loading');
-    status.textContent = e.name === 'RenderingCancelledException' ? 'Too complex to preview quickly — open the file.' : 'PDF preview failed.';
-  }).finally(function() {
-    clearTimeout(budget);
-    if (card._pdfTask === task) card._pdfTask = null;
-    if (doc) doc.destroy();
-  });
+    status.textContent = error.name === 'RenderingCancelledException' ? 'Too complex to preview quickly — open the file.' : 'PDF preview failed.';
+    body.replaceChildren(status);
+  }
+  async function render(number) {
+    if (!live() || busy) return;
+    busy = true;
+    var budget;
+    try {
+      var page = await doc.getPage(number);
+      if (!live()) return;
+      /* Render at the widest reader size. A divider drag just resizes the canvas. */
+      var rect = page.getViewport({scale:1});
+      var width = hover ? FILE_PEEK_WIDTH : parseFloat(getComputedStyle(card.closest('.repro-detail, .active-node')).maxWidth) || card.clientWidth;
+      var scale = Math.min(width * (window.devicePixelRatio || 1) / rect.width, 2048 / Math.max(rect.width, rect.height));
+      var viewport = page.getViewport({scale:scale}), canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      task = page.render({canvas:canvas, canvasContext:canvas.getContext('2d'), viewport:viewport});
+      budget = setTimeout(function() { task.cancel(); }, FILE_PEEK_PDF_BUDGET_MS);
+      await task.promise;
+      if (!live()) return;
+      if (hover) {
+        var data = canvas.toDataURL();
+        if (_filePeekThumbs.size >= 24) _filePeekThumbs.delete(_filePeekThumbs.keys().next().value);
+        _filePeekThumbs.set(url, data);
+        showThumbnail(data);
+      } else {
+        canvas.setAttribute('role', 'img');
+        canvas.setAttribute('aria-label', (number === 1 ? 'First page' : 'Page ' + number) + ' of ' + card.dataset.logical);
+        body.replaceChildren(canvas);
+      }
+    } catch (error) {
+      failed(error);
+    } finally {
+      clearTimeout(budget);
+      task = null;
+      busy = false;
+      if (page && live()) page.cleanup();
+      if (update && live()) update(number);
+    }
+  }
+  try {
+    if (!_pdfjs) _pdfjs = pdfRenderer().catch(function(error) { _pdfjs = null; throw error; });
+    var lib = await _pdfjs;
+    if (!live()) return;
+    // Keep remote reads in the authenticated page. Exports use embedded bytes only.
+    var data;
+    if (window.STANDALONE) {
+      data = base64Bytes(url.slice(url.indexOf(',') + 1));
+    } else {
+      var response = await fetch(url, {signal:signal});
+      if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'application/pdf') throw new Error();
+      data = await response.arrayBuffer();
+    }
+    if (!live()) return;
+    loading = lib.getDocument({data:data, isEvalSupported:false});
+    signal.addEventListener('abort', release, {once:true});
+    doc = await loading.promise;
+    if (!live()) return;
+    if (!hover && doc.numPages > 1) update = pdfControls(card, doc.numPages, render);
+    await render(1);
+  } catch (error) {
+    failed(error);
+  } finally {
+    if (!update && !signal.aborted) release();
+  }
 }
 
 /* The transient hover and the full reader have separate request lifetimes. */
@@ -5541,7 +5617,7 @@ async function loadActiveNode(path) {
   var card = region.querySelector('.active-node-body');
   if (card && (card._wt !== ACTIVE_WT || card.dataset.path !== path || _moveFocusOnLoad)) card = null;
   if (card && deferForComment(card)) return;
-  ++_artifactPreviewToken;
+  resetArtifactPreview();
 
   /* Guard against a slow fetch landing after the user has navigated away. */
   var token = (loadActiveNode._token = (loadActiveNode._token || 0) + 1);
@@ -5710,6 +5786,10 @@ function shareSubtree(path) {
 
 /* Attachment data and full-pane rendering helpers. */
 var _artifactPreviewToken = 0;
+function resetArtifactPreview(keep) {
+  if (!keep) releaseReaderPreview(document.querySelector('#active-node .artifact-pdf-preview'));
+  return ++_artifactPreviewToken;
+}
 var _artifactManifests = Object.create(null);
 var _attachmentExpanded = {};
 
@@ -5799,10 +5879,7 @@ function standaloneArtifactText(taskPath, entry) {
     return Promise.reject(new Error('This file was not embedded in the export.'));
   }
   try {
-    var binary = atob(payload.data);
-    var bytes = new Uint8Array(binary.length);
-    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return Promise.resolve(new TextDecoder('utf-8').decode(bytes));
+    return Promise.resolve(new TextDecoder('utf-8').decode(base64Bytes(payload.data)));
   } catch (e) {
     return Promise.reject(new Error('The embedded file could not be decoded.'));
   }
@@ -6163,27 +6240,21 @@ function renderActiveArtifactBody(taskPath, entry, body, token) {
     return;
   }
   if (entry.kind === 'pdf') {
-    var frame = document.createElement('iframe');
-    frame.className = 'artifact-pdf-preview';
-    frame.setAttribute('sandbox', '');
-    frame.title = 'PDF preview: ' + entry.name;
-    var pdfUrl = entry.url || artifactResourceUrl(taskPath, entry.path);
-    if (window.REMOTE_DASHBOARD) {
-      // Sandboxed frame navigations bypass the service worker. Authenticate
-      // the fetch in the parent and retain the frame's opaque origin.
-      fetch(pdfUrl).then(function(response) {
-        if (!response.ok || response.headers.get('content-type') !== 'application/pdf') throw new Error();
-        return response.blob();
-      }).then(function(blob) {
-        if (!frame.isConnected) return;
-        var src = URL.createObjectURL(blob);
-        frame.addEventListener('load', function() { URL.revokeObjectURL(src); }, {once: true});
-        frame.src = src;
-      }).catch(function() { frame.replaceWith(artifactStateNote('PDF preview unavailable.')); });
-    } else {
-      frame.src = pdfUrl;
+    var url = window.STANDALONE ? standaloneArtifactDataUrl(taskPath, entry)
+      : entry.url || artifactResourceUrl(taskPath, entry.path);
+    if (!url) {
+      body.appendChild(artifactStateNote(standaloneOmittedReason(entry)));
+      return;
     }
-    body.appendChild(frame);
+    var slot = document.createElement('div');
+    slot.className = 'reader-preview artifact-pdf-preview';
+    slot.dataset.logical = entry.path;
+    slot._abort = new AbortController();
+    slot.innerHTML = '<div class="reader-preview-head"></div><div class="file-peek-body"></div>';
+    slot.firstChild.appendChild(body.previousElementSibling);
+    body.appendChild(slot);
+    fitReaderPreview(slot);
+    filePeekPdf(slot, slot.lastChild, url);
     return;
   }
   var focusAnchor = _moveFocusOnLoad;
@@ -6447,6 +6518,7 @@ function buildArtifactPageHead(taskPath, entry) {
 
 function showArtifactLoadError(region, token, error) {
   if (token !== _artifactPreviewToken) return;
+  releaseReaderPreview(region.querySelector('.artifact-pdf-preview'));
   region.innerHTML = '<p class="artifact-state artifact-state-unavailable"></p>';
   region.firstChild.textContent = error.message;
   /* The pane names no attachment now, so neither may the tab. */
@@ -6461,12 +6533,20 @@ function finishArtifactPage(region) {
   }
 }
 
-function mountArtifactPage(region, head, description) {
+function mountArtifactPage(region, head, description, entry) {
+  var current = region.querySelector('.attachment-active-body');
+  var stamp = [entry.kind, entry.previewable, readerPeekStamp(entry)].join(':');
+  if (current) {
+    if (entry.mtime_ns && current._stamp === stamp && current._path === entry.path) return null;
+    releaseReaderPreview(current.querySelector('.artifact-pdf-preview'));
+  }
   var meta = document.createElement('p');
   meta.className = 'attachment-active-meta';
   meta.textContent = description;
   var body = document.createElement('div');
   body.className = 'artifact-preview-body attachment-active-body';
+  body._stamp = stamp;
+  body._path = entry.path;
   region.replaceChildren(head, meta, body);
   return body;
 }
@@ -6479,8 +6559,9 @@ function loadProjectFile(taskPath, filePath, region, token) {
     var entry = Object.assign({}, peek, { path: '/' + filePath, name: name, url: url });
     var head = buildArtifactPageHead(taskPath, entry);
     var description = filePath + (peek.exists && !peek.online_only ? ' · ' + projectFileMeta(peek) : '');
-    var body = mountArtifactPage(region, head, description);
+    var body = mountArtifactPage(region, head, description, entry);
     syncAttachmentRowActive(taskPath, activeArtifactPath);
+    if (!body) return;
     if (peek.online_only) {
       body.appendChild(artifactStateNote(onlineOnlyNote(peek)));
     } else if (!peek.exists || peek.size == null) {
@@ -6504,17 +6585,19 @@ function syncAttachmentRowActive(taskPath, artifactPath) {
   });
 }
 
-function loadActiveArtifact(taskPath, artifactPath) {
+function loadActiveArtifact(taskPath, artifactPath, refresh) {
   var region = document.getElementById('active-node');
   if (!region) return;
   loadActiveNode._token = (loadActiveNode._token || 0) + 1;
-  var token = ++_artifactPreviewToken;
+  // Keep a page or a focused Markdown link through updates to unrelated files.
+  var keep = refresh && region.querySelector('.artifact-pdf-preview canvas, .artifact-markdown-preview');
+  var token = resetArtifactPreview(keep);
   /* The same live HTML attachment stays in place: a refresh swaps only its
      frame src, so the pane's scroll and the route survive an edit. */
   var frame = window.STANDALONE ? null : region.querySelector('iframe.artifact-html-frame:not(.artifact-embed-frame)');
   var inPlace = !!frame && frame.dataset.artifactOwner === taskPath
     && frame.dataset.artifactPath === artifactPath;
-  if (!inPlace) region.innerHTML = '<p class="artifact-state">Loading ' + (artifactPath.charAt(0) === '/' ? 'file' : 'attachment') + '…</p>';
+  if (!inPlace && !keep) region.innerHTML = '<p class="artifact-state">Loading ' + (artifactPath.charAt(0) === '/' ? 'file' : 'attachment') + '…</p>';
   if (artifactPath.charAt(0) === '/') { loadProjectFile(taskPath, artifactPath.slice(1), region, token); return; }
   fetchAttachmentManifest(taskPath).then(function(manifest) {
     if (token !== _artifactPreviewToken || taskPath !== activePath
@@ -6533,9 +6616,10 @@ function loadActiveArtifact(taskPath, artifactPath) {
       return;
     }
     var head = buildArtifactPageHead(taskPath, entry);
-    var body = mountArtifactPage(region, head, artifactMetaText(entry));
-    renderActiveArtifactBody(taskPath, entry, body, token);
+    var body = mountArtifactPage(region, head, artifactMetaText(entry), entry);
     syncAttachmentRowActive(taskPath, artifactPath);
+    if (!body) return;
+    renderActiveArtifactBody(taskPath, entry, body, token);
     finishArtifactPage(region);
   }).catch(function(error) { showArtifactLoadError(region, token, error); });
 }
@@ -6545,7 +6629,7 @@ function refreshAttachmentManifest(taskPath, manifest) {
   renderAttachmentBranch(taskPath, manifest);
   refreshEmbeds(taskPath);
   if (taskPath === activePath && activeArtifactPath) {
-    loadActiveArtifact(taskPath, activeArtifactPath);
+    loadActiveArtifact(taskPath, activeArtifactPath, true);
   }
 }
 
@@ -7800,7 +7884,7 @@ async function onFullReload() {
     nav.scrollTop = top;
     updateBreadcrumb(target, activeArtifactPath);
     renderSubtasks();
-    if (activeArtifactPath) loadActiveArtifact(target, activeArtifactPath);
+    if (activeArtifactPath) loadActiveArtifact(target, activeArtifactPath, true);
     else loadActiveNode(target);
   }
   onReproUpdated();
@@ -8053,7 +8137,10 @@ async function applyWorktree(wtId, path, artifactPath) {
   _dismissActiveEdit();
   _commentEditPaths = {};
   loadActiveNode._token = (loadActiveNode._token || 0) + 1;
-  ++_artifactPreviewToken;
+  resetArtifactPreview();
+  filePeekClose();
+  releaseReaderPreview(document.querySelector('#repro-detail .repro-file-preview'));
+  document.getElementById('repro-detail').replaceChildren();
   document.getElementById('active-node').replaceChildren();
   _reproWorktrees[ACTIVE_WT]={projectMap:_projectMap,file:_reproFile,fileOverview:_fileOverview,nav:JSON.parse(JSON.stringify(_reproNav)),viewport:Object.assign({},_reproViewport),entered:_reproEntered,view:currentView,phoneReader:_reproPhoneReader,inspectorClosed:_reproInspectorClosed,notice:_reproNotice,filters:JSON.parse(JSON.stringify(_workspaceFilters))};
   ACTIVE_WT = wtId || '';
@@ -8067,10 +8154,10 @@ async function applyWorktree(wtId, path, artifactPath) {
   _fileOverview=remembered&&remembered.fileOverview||null;_reproFile=remembered&&remembered.file||'';
   _reproNav=remembered?remembered.nav:{selected:'',expanded:[]};
   _reproViewport=remembered?remembered.viewport:{x:0,y:0,zoom:1};
+  _reproPhoneReader=!!remembered?.phoneReader;
   reproSizeWorkspace();
   document.getElementById('workspace').classList.toggle('dag-full-reader',_reproReaderCompact);
   document.getElementById('workspace').classList.toggle('dag-reader-closed',_reproReaderClosed);
-  _reproPhoneReader=!!remembered?.phoneReader;
   _reproEntered=!!remembered;_reproSelected=_reproNav.selected;
   _reproData=null;_reproPending=null;_reproLoadSeq++;_reproLayoutCache=null;_reproInspectorClosed=!!(remembered&&remembered.inspectorClosed);_reproNotice=remembered?remembered.notice:'';_reproViewNext=remembered?'':'open';
   _artifactManifests = Object.create(null);
