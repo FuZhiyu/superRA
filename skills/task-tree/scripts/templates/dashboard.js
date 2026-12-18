@@ -232,7 +232,7 @@ function resolveArtifactRelativePath(sourcePath, href) {
 
 /* Resolve a task-relative href (`task.md`, `../merge/task.md`, `sibling/task.md`)
    against the active task's tree path and, if it names a real task, return that
-   task's canonical tree path; otherwise null (caller keeps the vscode:// path).
+   task's canonical tree path; otherwise null (a regular file link).
    A target is an in-tree task when, after dropping a trailing `/task.md` or a
    bare trailing `/`, the search index names it, even in an unloaded branch. */
 function resolveInternalTaskPath(href, taskPath, contentBaseDir) {
@@ -312,6 +312,7 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
      - repoPathPrefix: the same path prefixed with the root's repo-relative name
        (ROOT_PREFIX), passed to repoFileHref for the GitHub branch. */
   var artifactPath = contentBase && contentBase.artifactPath;
+  var sourceFile = artifactPath || (contentBase && contentBase.projectPath && '/' + contentBase.projectPath);
   var contentBaseDir = artifactPath ? artifactDirectory(artifactPath) : '';
   var taskDirRel = taskPath ? taskPath + '/' : '';
   var contentDirRel = taskDirRel + (contentBaseDir ? contentBaseDir + '/' : '');
@@ -333,10 +334,8 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
     fileRoot = PROJECT_ROOT;
   }
 
-  /* Rewrite relative links. A relative href that resolves to a real task in
-     this tree becomes an internal hash link (#/<task-path>) so it focuses that
-     card via the existing hashchange/setActive router; everything else (scripts,
-     figures, paths outside the tree) keeps the vscode://file rewrite. */
+  /* Preserve task and step navigation. Other relative links use the reader
+     when the file is available here, including attachments in exports. */
   var proseSteps=false;
   container.querySelectorAll('a[href]').forEach(function(a) {
     var href = a.getAttribute('href');
@@ -345,6 +344,10 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
       var owner=href.startsWith('#')&&!artifactPath?taskPath:resolveInternalTaskPath(href,taskPath,contentBaseDir);
       if(owner!==null){a.setAttribute('href','#/'+owner+'?step='+encodeURIComponent(stepMatch[1]));a.classList.add('task-link');a.removeAttribute('target');proseStepRef(a,stepMatch[1]);proseSteps=true;return;}
     }
+    if (sourceFile && href && href.startsWith('#') && !href.startsWith('#/')) {
+      linkReaderFile(a, taskPath, sourceFile, href);
+      return;
+    }
     if (href && isRelativeResource(href) && !href.startsWith('#')) {
       var internal = projectDir == null ? resolveInternalTaskPath(href, taskPath, contentBaseDir) : null;
       if (internal !== null) {
@@ -352,9 +355,6 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
         a.removeAttribute('target');
         a.classList.add('task-link');
       } else {
-        /* Genuine file link. GitHub artifact exports keep GitHub-style anchors;
-           local/editor links translate those anchors to VS Code's path:line[:col]
-           form because vscode://file ignores a #L... fragment. */
         var attachment = projectDir == null
           ? resolveArtifactRelativePath(artifactPath || '', href) : '';
         if (isHtmlArtifactPath(attachment)) {
@@ -381,23 +381,9 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
           }
           if (_reproData) setProseFileState(a);
         }
-        if (artifactPath) {
-          var artifactTarget = resolveArtifactRelativePath(artifactPath, href);
-          if (artifactTarget) {
-            a.setAttribute('href', artifactOpenHref(taskPath, artifactTarget));
-            a.setAttribute('target', '_blank');
-            /* An attachment sits on disk under its task, so a local-open server
-               hands it to the right application like any other file link; the
-               raw /api/artifact href stays for modifier/middle clicks. The
-               resolver already decoded and normalized the target. */
-            if (window.LOCAL_OPEN) {
-              a.setAttribute('data-open-path', taskRelOpenPath(taskPath, artifactTarget));
-            }
-            if (!window.STANDALONE) a.setAttribute('data-peek', taskRelOpenPath(taskPath, artifactTarget));
-            return;
-          }
-          /* Outside attachments/: a project file link, resolved from the
-             attachment's own folder (contentDirRel carries it). */
+        if (attachment && (!window.DOC_MODE || artifactPath)) {
+          linkReaderFile(a, taskPath, attachment, href);
+          return;
         }
         if (window.DOC_MODE) {
           /* Doc pages cite repo files by repo-root-relative path (the authoring
@@ -422,17 +408,13 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
         }
         if (REPO_FILE_BASE) {
           a.setAttribute('href', repoFileHref(repoLinkPrefix + href));
-        } else if (!window.LOCAL_OPEN && !window.STANDALONE) {
-          /* A browser on another machine has no editor or app to hand the file
-             to, so the link opens it in the reading pane instead. */
+        } else if (!window.STANDALONE) {
           var fileRel = normalizeProjectPath(rootRel + contentDirRel + decodePathHref(href.replace(/[?#].*$/, '')));
-          a.setAttribute('href', projectFileHash(taskPath, fileRel));
-          a.setAttribute('data-file-page', fileRel);
-          a.setAttribute('data-file-task', taskPath);
-          a.setAttribute('data-peek', fileRel);
-          a.removeAttribute('target');
+          linkReaderFile(a, taskPath, '/' + fileRel, href);
           return;
         } else {
+          /* A standalone export cannot read unbundled files. Keep the editor
+             fallback, translating line fragments to its path:line:column form. */
           var relHref = href;
           var loc = '';
           var lm = relHref.match(/#L(\d+)(?:C(\d+))?(?:-L?\d+(?:C\d+)?)?$/);
@@ -441,20 +423,6 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
             relHref = relHref.slice(0, lm.index);
           }
           a.setAttribute('href', 'vscode://file/' + fileRoot + '/' + contentDirRel + relHref + loc);
-          /* With the local-open route a plain click hands the file to the
-             application this machine uses for its type; the vscode:// href above
-             stays for modifier/middle clicks (and carries the line anchor, which
-             an OS-level open cannot). Same project-root-relative composition the
-             /files/ route is handed — but decoded: /files/ rides a URL path that
-             the server decodes, while /api/open takes the path in a JSON body,
-             which nothing decodes. The server refuses a written-out `..`, so
-             collapse it here as the peek path below does. */
-          if (window.LOCAL_OPEN) {
-            a.setAttribute('data-open-path', normalizeProjectPath(rootRel + contentDirRel + decodePathHref(relHref.replace(/[?#].*$/, ''))));
-          }
-          if (!window.STANDALONE) {
-            a.setAttribute('data-peek', normalizeProjectPath(rootRel + contentDirRel + decodePathHref(relHref.replace(/[?#].*$/, ''))));
-          }
         }
         a.setAttribute('target', '_blank');
       }
@@ -1314,6 +1282,7 @@ function restoreReaderAnchor(anchor) {
 function showView(view) {
   view=view==='reproduction'?'reproduction':'workspace';
   var reader=document.getElementById('task-preview'), anchor=readerAnchor(), pageScroll=window.scrollY;
+  var previewToken = _artifactPreviewToken;
   var previousView=currentView;currentView=view;
   if(previousView!==view)reproCloseGraphDetail(false);
   if(view==='reproduction')closeDrawer();
@@ -1340,7 +1309,9 @@ function showView(view) {
   if(!restoring)history.replaceState(history.state,'',reproHash());
   requestAnimationFrame(function(){
     if(_readerReturn)restoreReaderPosition();
-    else restoreReaderAnchor(anchor);
+    /* An offline file can finish loading before this frame. Its destination
+       takes priority over the previous document's scroll position. */
+    else if (previewToken === _artifactPreviewToken) restoreReaderAnchor(anchor);
     if(view==='workspace')window.scrollTo(0,pageScroll);
   });
 }
@@ -1963,6 +1934,7 @@ function reproHash() {
   /* Default tree state stays out of the URL; reproReadHash reads its absence as that default. */
   var plain=state.layout==='tree'&&!state.expanded.length&&!state.selected&&!state.filters&&!state.types&&!state.file;
   var query=(activeArtifactPath?[activeArtifactPath.charAt(0)==='/'?'file='+encodeURIComponent(activeArtifactPath.slice(1)):'attachment='+encodeURIComponent(activeArtifactPath)]:[]).concat(plain?[]:['repro='+encodeURIComponent(JSON.stringify(state))]);
+  if (activeArtifactAnchor) query.push('anchor=' + encodeURIComponent(activeArtifactAnchor));
   return '#/'+activePath+(query.length?'?'+query.join('&'):'');
 }
 function reproPushHash(readerBack){
@@ -3821,9 +3793,10 @@ function reproOnlineSummary(files) {
     + '. Before downloading, read <code>references/online-only-files.md</code> in the superRA:reproducibility skill.</p>';
 }
 /* Where a declared file's link leads: the repository, the local editor, or the dashboard's file page. */
-function reproFileLinkAttrs(resolved, task) {
+function reproFileLinkAttrs(resolved, task, explicitOpen) {
+  var native = explicitOpen && window.LOCAL_OPEN;
   return REPO_FILE_BASE?' href="'+escapeAttr(repoFileHref(resolved))+'" target="_blank"'
-    :(window.LOCAL_OPEN||window.STANDALONE)?' href="'+escapeAttr(vscodeFileUri(resolved.startsWith('/')?resolved:PROJECT_ROOT+'/'+resolved))+'" target="_blank"'+(window.LOCAL_OPEN?' data-open-path="'+escapeAttr(resolved)+'"':'')
+    :(native||window.STANDALONE)?' href="'+escapeAttr(vscodeFileUri(resolved.startsWith('/')?resolved:PROJECT_ROOT+'/'+resolved))+'" target="_blank"'+(native?' data-open-path="'+escapeAttr(resolved)+'"':'')
     :projectFileLinkAttrs(task||'',resolved);
 }
 /* The details pane on one file: its path, a preview, the steps that write and read it. */
@@ -3842,7 +3815,7 @@ function renderReproFile(host) {
     +(reader&&reader!==origin?(origin?' · ':'')+'Read by '+reproStepLink(reader):'');
   host.innerHTML='<article class="repro-detail repro-file-detail">'
     +readerHeadHTML('File',reproLeaf(f.logical)||f.logical,f.logical,readerFileState(f),{cls:'repro-detail-head',titleCls:'repro-detail-title',slugCls:'repro-detail-name',after:route?'<p class="rp-file-context">'+route+'</p>':''})
-    +'<div class="reader-actions repro-detail-actions">'+(anchor?'':readerButton('Filter to dependencies','file-filter',f.logical))+'<a class="hc-btn reader-btn"'+reproFileLinkAttrs(f.resolved,step?step.task:activePath)+'>Open file</a></div>'
+    +'<div class="reader-actions repro-detail-actions">'+(anchor?'':readerButton('Filter to dependencies','file-filter',f.logical))+'<a class="hc-btn reader-btn"'+reproFileLinkAttrs(f.resolved,step?step.task:activePath,true)+'>Open file</a></div>'
     +readerPreviewHTML(f)
     +reproFileFreshnessHTML(f,groups)
     +(f.members.length?'<section class="repro-detail-section"><h3 class="reader-section-title">Declared files inside <span class="reader-count">'+f.members.length+'</span></h3>'+f.members.map(function(p){return '<div class="repro-related">'+reproFileLink(p)+'</div>';}).join('')+'</section>':'')+'</article>';
@@ -4287,15 +4260,32 @@ document.addEventListener('pointerout', function(e) {
   var anchor = e.pointerType !== 'touch' && e.target.closest && e.target.closest('[data-peek]');
   if (anchor && !(e.relatedTarget && anchor.contains(e.relatedTarget))) filePeekSchedule(null);
 });
-/* A plain click on a project-file link opens the in-page file view; the hash
-   href stays for a new tab. */
+/* The reading pane uses a leading / for a project file and a task-relative
+   path for an attachment. The href also works in a new tab and offline. */
+function linkReaderFile(a, task, path, href) {
+  var project = path.charAt(0) === '/';
+  var file = project ? path.slice(1) : path;
+  var url = project ? projectFileHash(task, file) : attachmentHash(task, file);
+  var hash = href.indexOf('#');
+  if (hash !== -1 && hash + 1 < href.length) url += '&anchor=' + encodeURIComponent(decodePathHref(href.slice(hash + 1)));
+  a.setAttribute('href', url);
+  a.removeAttribute('target');
+  a.dataset.fileTask = task;
+  if (project) a.dataset.filePage = file;
+  else a.dataset.attachmentPage = file;
+  if (!window.STANDALONE) a.dataset.peek = project ? file : taskRelOpenPath(task, file);
+}
+
 function openFilePageLink(e) {
-  var link = e.target.closest && e.target.closest('a[data-file-page],a[data-ref-file]');
+  var link = e.target.closest && e.target.closest('a[data-file-page],a[data-attachment-page],a[data-ref-file]');
   if (!link || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
   filePeekClose();
   if (link.dataset.refFile) inspectFile(link.dataset.refFile, true);
-  else setActive(link.dataset.fileTask || '', '/' + link.dataset.filePage);
+  else {
+    var path = link.dataset.attachmentPage || '/' + link.dataset.filePage;
+    setActive(link.dataset.fileTask || '', path, readerParams(link.hash).get('anchor'));
+  }
 }
 document.addEventListener('click', openFilePageLink);
 document.addEventListener('focusin', function(e) {
@@ -4308,9 +4298,6 @@ document.addEventListener('focusout', function(e) { if (e.target.matches('[data-
   document.addEventListener(type, function(e) { if (type === 'scroll' ? document.getElementById('file-peek') : e.key === 'Escape') filePeekClose(); }, true);
 });
 
-/* A project file shown in the reading pane — the remote viewer's stand-in for
-   opening it on this machine.  Addressed as `#/<task>?file=<path>`, carried in
-   activeArtifactPath with a leading '/' (an attachment path never has one). */
 function projectFileHash(task, path) {
   return '#/' + task + '?file=' + encodeURIComponent(path);
 }
@@ -4931,7 +4918,8 @@ function onReproUpdated() {
    ════════════════════════════════════════════════════════════════════════ */
 
 var activePath = '';        /* owning task; '' = root */
-var activeArtifactPath = ''; /* attachment selected in the normal reading pane */
+var activeArtifactPath = ''; /* attachment or project file in the normal reading pane */
+var activeArtifactAnchor = '';
 var restoring = false;      /* true while applying a load/popstate hash — suppress pushState */
 /* Each history entry records how many dashboard entries precede it, so the
    reader's Back is enabled only when an earlier selection exists. A plain hash
@@ -4999,22 +4987,26 @@ function parseHash() {
   return query === -1 ? h : h.slice(0, query);
 }
 
+function readerParams(hash) {
+  var query = hash.indexOf('?');
+  return new URLSearchParams(query === -1 ? '' : hash.slice(query + 1));
+}
+
 function parseArtifactHash() {
-  var h = location.hash || '';
-  var query = h.indexOf('?');
-  if (query === -1) return '';
-  var params = new URLSearchParams(h.slice(query + 1));
+  var params = readerParams(location.hash);
   return params.get('attachment') || (params.get('file') ? '/' + params.get('file') : '');
 }
 
 /* The one navigation entry point. Sets activePath, writes history (unless
    restoring), then refreshes every derived region. */
-function setActive(path, artifactPath) {
+function setActive(path, artifactPath, anchor) {
   reproCloseGraphDetail(false);
   path = path || '';
   if(!restoring){leaveFileNeighborhood();_reproSelected='';_reproNav.selected='';_reproFile='';renderReproDetail('');}
   activePath = path;
   activeArtifactPath = artifactPath || '';
+  if (restoring) anchor = readerParams(location.hash).get('anchor');
+  activeArtifactAnchor = activeArtifactPath ? anchor || '' : '';
 
   if (!restoring) {
     var hash = reproHash();
@@ -5217,12 +5209,8 @@ document.addEventListener('click',function(e){
   if(params.has('step'))revealReproStep(params.get('step'),parts[0]);else reproFollowTask(parts[0]);
 });
 
-/* One delegated handler for every local-open control: the card-head button, the
-   header VS Code button, body file links, attachment links, and the artifact
-   pane's Open button all carry data-open-path. A plain left-click opens on the
-   server's host; a modifier or middle click falls through to the element's own
-   vscode:// or /api/artifact href, so the browser's own "open elsewhere"
-   gestures still work. */
+/* Only explicit Open and editor controls hand files to the host. Modified
+   clicks follow the link's own destination. */
 document.addEventListener('click', function(e) {
   if (!window.LOCAL_OPEN || e.defaultPrevented) return;
   var el = (e.target && e.target.closest) ? e.target.closest('[data-open-path]') : null;
@@ -5569,14 +5557,14 @@ function addArtifactAction(row, label, target) {
 }
 
 function addArtifactOpen(row, taskPath, entry) {
-  var href = artifactOpenHref(taskPath, entry.path);
+  var href = entry.url || artifactOpenHref(taskPath, entry.path);
   if (!href || href === '#') return;
   var label = entry.kind === 'html' && !window.STANDALONE ? 'Open in new tab' : 'Open';
   var open = addArtifactAction(row, label, href);
   open.target = '_blank';
   if (window.LOCAL_OPEN && entry.kind !== 'html') {
     open.title = 'Open in the default application';
-    open.setAttribute('data-open-path', taskRelOpenPath(taskPath, entry.path));
+    open.setAttribute('data-open-path', entry.url ? entry.path.slice(1) : taskRelOpenPath(taskPath, entry.path));
   }
 }
 
@@ -5585,6 +5573,7 @@ function buildArtifactActions(taskPath, entry) {
   addArtifactAction(actions, 'Back to task', function() { setActive(taskPath); });
   if (entry.url) {
     if (entry.size != null && !entry.online_only) {
+      if (window.LOCAL_OPEN && entry.kind !== 'html') addArtifactOpen(actions, taskPath, entry);
       addArtifactAction(actions, 'Download', entry.url).download = entry.name;
     }
     return actions;
@@ -5798,6 +5787,51 @@ function loadAttachmentBranches(nodes) {
   });
 }
 
+/* Locate the heading inside this file only. Keep authored IDs and support
+   ordinary Markdown heading fragments without putting document IDs into the app. */
+function revealArtifactAnchor(body, anchor, focus) {
+  var target = Array.from(body.querySelectorAll('h1,h2,h3,h4,h5,h6')).find(function(h) {
+    var slug = h.textContent.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-');
+    return h.id === anchor || slug === anchor.toLowerCase();
+  });
+  /* Source links use #L42 or #L42C3. Place a marker in the existing text
+     nodes so jumping to a line preserves syntax highlighting and copy/paste. */
+  var code = body.querySelector(':scope > pre > code');
+  var line = code && anchor.match(/^L([1-9]\d*)(?:C([1-9]\d*))?(?:-L?\d+(?:C\d+)?)?$/);
+  if (!target && line) {
+    var lines = code.textContent.split('\n'), index = Number(line[1]) - 1;
+    if (index >= lines.length) return;
+    var offset = lines.slice(0, index).join('\n').length + (index ? 1 : 0)
+      + Math.min(lines[index].length, Number(line[2] || 1) - 1);
+    var nodes = document.createTreeWalker(code, NodeFilter.SHOW_TEXT), node;
+    while ((node = nodes.nextNode())) {
+      if (offset <= node.length) {
+        target = document.createElement('span');
+        target.setAttribute('aria-label', 'Line ' + line[1]);
+        node.splitText(offset).before(target);
+        break;
+      }
+      offset -= node.length;
+    }
+  }
+  if (!target) return;
+  /* On mobile the sidebar collapses during initial layout. Measure after
+     that transition and font loading, when the line breaks have settled. */
+  var spacer = document.querySelector('.sidebar-spacer');
+  var ready = spacer ? spacer.getAnimations().map(function(a) { return a.finished; }) : [];
+  ready.push(document.fonts.ready);
+  Promise.allSettled(ready).then(function() {
+    if (!target.isConnected) return;
+    var pane = document.getElementById('task-preview');
+    var bar = pane.querySelector('.reader-topline');
+    pane.scrollTop += target.getBoundingClientRect().top - bar.getBoundingClientRect().bottom - 12;
+    if (focus && document.activeElement === pane.querySelector('.attachment-active-head h2')) {
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+    }
+  });
+}
+
 function renderActiveArtifactBody(taskPath, entry, body, token) {
   var languages = { python: 'python', julia: 'julia', r: 'r' };
   if (!entry.previewable && entry.head != null) {
@@ -5852,9 +5886,10 @@ function renderActiveArtifactBody(taskPath, entry, body, token) {
     body.appendChild(frame);
     return;
   }
+  var focusAnchor = _moveFocusOnLoad;
   body.textContent = 'Loading preview…';
   var contentBase = entry.url
-    ? { projectDir: entry.path.slice(1).replace(/\/?[^/]*$/, '') }
+    ? { projectDir: artifactDirectory(entry.path.slice(1)), projectPath: entry.path.slice(1) }
     : { artifactPath: entry.path };
   var read = entry.url ? fetch(entry.url).then(function(resp) {
     if (!resp.ok) throw new Error('Preview unavailable (' + resp.status + ').');
@@ -5875,6 +5910,7 @@ function renderActiveArtifactBody(taskPath, entry, body, token) {
       body.appendChild(renderArtifactCode(text, languages[entry.kind] || ''));
     }
     hydrateEmbeds(body);
+    if (activeArtifactAnchor) revealArtifactAnchor(body, activeArtifactAnchor, focusAnchor);
   }).catch(function(error) {
     if (token !== _artifactPreviewToken) return;
     body.innerHTML = '<p class="artifact-state artifact-state-unavailable"></p>';
@@ -6625,7 +6661,8 @@ window.addEventListener('popstate', function() {
    otherwise apply it in restoring mode (no extra pushState/history entry). */
 window.addEventListener('hashchange', function() {
   queueReaderReturn(history.state&&history.state.rpReader);
-  if (parseHash() === activePath && parseArtifactHash() === activeArtifactPath) {
+  if (parseHash() === activePath && parseArtifactHash() === activeArtifactPath
+      && (readerParams(location.hash).get('anchor') || '') === activeArtifactAnchor) {
     reproReadHash(true);
     return;
   }
@@ -6640,7 +6677,7 @@ window.addEventListener('hashchange', function() {
 function initRouter() {
   var path = parseHash();
   var artifactPath = parseArtifactHash();
-  var routeParams = new URLSearchParams((location.hash || '').split('?').slice(1).join('?'));
+  var routeParams = readerParams(location.hash);
   var reproState = routeParams.get('repro'), stepState=routeParams.get('step');
   restoring = true;
   history.replaceState(

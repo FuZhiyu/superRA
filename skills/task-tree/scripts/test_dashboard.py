@@ -3137,7 +3137,7 @@ class TestWorktreeOpenButton:
     def test_href_repoints_on_navigation(self):
         """setActive re-points the button, so it follows the researcher through the
         tree instead of freezing on the task that was active at page load."""
-        fn = re.search(r"function setActive\(path, artifactPath\)\s*\{.*?\n\}",
+        fn = re.search(r"function setActive\(path, artifactPath, anchor\)\s*\{.*?\n\}",
                        BASE_HTML, re.S)
         assert fn and "updateWorktreeOpenHref();" in fn.group(0)
 
@@ -3652,17 +3652,6 @@ class TestLocalOpen:
         assert "return taskRelOpenPath(path, 'task.md');" in BASE_HTML
         assert "taskRelOpenPath(taskPath, entry.path)" in BASE_HTML
 
-    def test_body_links_carry_open_path_beside_the_vscode_href(self):
-        """A body file link keeps its vscode:// href (modifier/middle click, and it
-        carries the line anchor) and gains the route address for a plain click.
-        The address rides `contentDirRel`, the same base the vscode:// href uses,
-        so the two cannot drift: the task directory for a body link, the
-        attachment's own folder for an attachment link outside `attachments/`."""
-        assert (
-            "a.setAttribute('data-open-path', normalizeProjectPath(rootRel + contentDirRel + decodePathHref(relHref.replace(/[?#].*$/, ''))));"
-            in BASE_HTML
-        )
-
     @pytest.mark.skipif(_NODE is None, reason="node not available")
     def test_open_path_collapses_dotdot_inside_the_project(self):
         """`/api/open` refuses a written-out `..`, so a body link such as
@@ -3680,14 +3669,6 @@ console.log(JSON.stringify([
             "superRA/output/fig.png", "superRA/a/c.md", "superRA/../../etc/hosts",
         ]
 
-    def test_attachment_links_carry_open_path(self):
-        """A link between attachments in a rendered companion also opens on the
-        host; the raw /api/artifact href stays for modifier/middle clicks."""
-        assert (
-            "a.setAttribute('data-open-path', taskRelOpenPath(taskPath, artifactTarget));"
-            in BASE_HTML
-        )
-
     def test_artifact_pane_open_matches_the_task_file_button(self):
         """The artifact pane's Open carries the same pair the card head's task.md
         button does — a route address for the plain click, the /api/artifact href
@@ -3704,7 +3685,7 @@ console.log(JSON.stringify([
         assert "Open raw" not in BASE_HTML
         assert "addArtifactAction(row, label, href)" in body
         assert (
-            "open.setAttribute('data-open-path', taskRelOpenPath(taskPath, entry.path));"
+            "open.setAttribute('data-open-path', entry.url ? entry.path.slice(1) : taskRelOpenPath(taskPath, entry.path));"
             in body
         )
         # Gated: a doc-mode / standalone / off-loopback page keeps the href alone,
@@ -3714,10 +3695,10 @@ console.log(JSON.stringify([
             body, re.S,
         )
 
-    def test_body_link_open_path_is_percent_decoded(self):
+    def test_body_link_path_is_percent_decoded(self):
         """markdown-it encodes a link href (`my file.md` -> `my%20file.md`), and the
         route takes a real filesystem path, so the client decodes before sending.
-        The vscode:// href keeps the encoded form — VS Code decodes the URI."""
+        The standalone editor fallback keeps the encoded form."""
         fn = re.search(r"function decodePathHref\(path\)\s*\{.*?\n\}", BASE_HTML, re.S)
         assert fn
         body = fn.group(0)

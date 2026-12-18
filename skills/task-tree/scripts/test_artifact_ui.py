@@ -530,7 +530,7 @@ class TestAttachmentSurfaceBrowser:
                 image_src = page.get_attribute(
                     "#active-node .artifact-markdown-preview img", "src"
                 )
-                assert "path=attachments%2Fnotes%2Freport.md" in report_href
+                assert report_href == "#/01-reader?attachment=attachments%2Fnotes%2Freport.md"
                 assert "path=attachments%2Fimages%2Ftiny.png" in image_src
                 assert page.locator("#task-subtasks").is_hidden()
                 assert page.locator(
@@ -751,10 +751,92 @@ class TestAttachmentSurfaceBrowser:
             (root / "01-reader" / "attachments" / "readme.txt").resolve()
         )
 
+    @pytest.mark.parametrize("offline", [False, True])
+    def test_attachment_links_keep_section_in_reader(self, tmp_path, offline, monkeypatch):
+        """Reading a section works with the keyboard, touch, history and reload."""
+        from playwright.sync_api import sync_playwright
+
+        root = _attachment_tree(tmp_path)
+        task = root / "01-reader"
+        page_md = task / "task.md"
+        page_md.write_text(page_md.read_text(encoding="utf-8").replace(
+            "is interactive.", "is interactive. [Read the sample](attachments/field%20notes.md#sample-rules)"
+        ), encoding="utf-8")
+        (task / "attachments" / "field notes.md").write_text(
+            "# Survey\n\n" + "Price and volume for the monthly sample.\n\n" * 45
+            + "## Sample rules\n\n[Survey](#survey) · [Report](notes/report.md)\n\n"
+            + "The survey uses closing prices.\n\n" * 30,
+            encoding="utf-8",
+        )
+        source = "x = 1\n" * 100
+        (task / "attachments" / "model.py").write_text(source, encoding="utf-8")
+        (task / "attachments" / "notes" / "report.md").write_text(
+            "# Nested report\n\n[Estimate](../model.py#L60C2)\n", encoding="utf-8"
+        )
+        spawned = []
+        monkeypatch.setattr(plan_dashboard, "_spawn", spawned.append)
+        if offline:
+            export = tmp_path / "dashboard.html"
+            export.write_text(plan_dashboard.render_standalone_html(root), encoding="utf-8")
+            url = export.as_uri()
+        else:
+            port, server, _, thread = _start_server(root)
+            url = f"http://127.0.0.1:{port}/"
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch()
+                page = browser.new_page(
+                    viewport={"width": 390 if offline else 1200, "height": 760},
+                    has_touch=offline,
+                )
+                page.goto(url + "#/01-reader", wait_until="domcontentloaded")
+                link = page.get_by_role("link", name="Read the sample")
+                route = "#/01-reader?attachment=attachments%2Ffield%20notes.md&anchor=sample-rules"
+                assert link.get_attribute("href") == route
+                assert link.get_attribute("data-open-path") is None
+                if offline:
+                    link.tap()
+                else:
+                    link.focus()
+                    page.wait_for_selector("#file-peek")
+                    link.press("Enter")
+                heading = page.get_by_role("heading", name="Sample rules")
+                page.wait_for_function("document.activeElement.textContent === 'Sample rules'")
+                assert page.locator("#file-peek").count() == 0
+                assert page.url.endswith(route)
+                page.reload(wait_until="domcontentloaded")
+                heading.wait_for()
+                page.evaluate("document.fonts.ready")
+                page.wait_for_function("""() => {
+                    const h = document.querySelector('.artifact-markdown-preview h2');
+                    const bar = document.querySelector('.reader-topline');
+                    return h && h.getBoundingClientRect().top > bar.getBoundingClientRect().bottom
+                        && h.getBoundingClientRect().bottom < innerHeight;
+                }""")
+                page.get_by_role("link", name="Survey", exact=True).click()
+                page.wait_for_function("document.activeElement.textContent === 'Survey'")
+                assert page.url.endswith("&anchor=survey")
+                page.go_back()
+                heading.wait_for()
+                assert page.url.endswith(route)
+                page.get_by_role("link", name="Report", exact=True).click()
+                page.get_by_role("heading", name="Nested report").wait_for()
+                page.get_by_role("link", name="Estimate", exact=True).click()
+                page.wait_for_function("document.activeElement.getAttribute('aria-label') === 'Line 60'")
+                target = page.locator('code [aria-label="Line 60"]')
+                # A queued view switch must not restore the previous file's scroll.
+                page.evaluate("new Promise(resolve => requestAnimationFrame(resolve))")
+                assert 0 < target.bounding_box()["y"] < 760
+                assert page.locator(".attachment-active-body code").text_content() == source
+                assert len(page.context.pages) == 1
+                assert not spawned
+                browser.close()
+        finally:
+            if not offline:
+                _stop_server(server, thread)
+
     def test_dotdot_file_links_open_inside_the_project(self, tmp_path, monkeypatch):
-        """A `..` link that stays inside the project opens through /api/open:
-        from a task body (with a heading anchor), and from an attachment page
-        when the target lies outside attachments/."""
+        """Task and nested attachment paths open in the reader. Only Open launches the host."""
         from playwright.sync_api import sync_playwright
 
         root = _attachment_tree(tmp_path)
@@ -778,20 +860,27 @@ class TestAttachmentSurfaceBrowser:
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch()
                 page = browser.new_page(viewport={"width": 1200, "height": 800})
-                for hash_, selector in (
-                    ("#/01-reader", "#active-node a[data-open-path='data/raw.csv']"),
-                    ("#/01-reader?attachment=attachments%2Flinks.md",
-                     "#active-node .artifact-markdown-preview a[data-open-path='data/raw.csv']"),
-                ):
+                for hash_ in ("#/01-reader", "#/01-reader?attachment=attachments%2Flinks.md"):
                     page.goto(f"http://127.0.0.1:{port}/{hash_}", wait_until="domcontentloaded")
-                    page.wait_for_selector(selector)
+                    link = page.locator("#active-node a[data-file-page='data/raw.csv']")
+                    assert link.get_attribute("data-peek") == "data/raw.csv"
+                    assert link.get_attribute("data-open-path") is None
                     before = len(spawned)
-                    page.click(selector)
-                    for _ in range(100):
-                        if len(spawned) > before:
-                            break
-                        time.sleep(0.05)
-                    assert spawned and spawned[-1][-1] == target, hash_
+                    link.click()
+                    row = page.get_by_role("group", name="File actions", exact=True)
+                    row.wait_for()
+                    assert row.locator(".reader-btn").all_text_contents() == ["Back to task", "Open", "Download"]
+                    assert "file=data%2Fraw.csv" in page.url
+                    assert len(spawned) == before
+                    with page.expect_download() as download:
+                        row.get_by_text("Download").click()
+                    assert download.value.suggested_filename == "raw.csv"
+                    assert len(spawned) == before
+                    with page.expect_response(lambda r: "/api/open" in r.url):
+                        row.get_by_text("Open", exact=True).click()
+                    assert spawned[-1][-1] == target
+                    row.get_by_text("Back to task").click()
+                    page.wait_for_url("**/#/01-reader")
                 browser.close()
         finally:
             _stop_server(server, thread)

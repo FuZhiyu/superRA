@@ -76,9 +76,10 @@ The [step contract](../skills/task-tree/references/task-file-contract.md#reprodu
 | Show a figure in the text | `![Monthly estimates](attachments/estimates.png)` | Inline image |
 | Show a LaTeX table | `[Joint test](attachments/models.tex "embed")` | Source link followed by the rendered table |
 | Inspect data inline | `[Monthly returns](../data/returns.csv "embed")` | Source link followed by a scrollable sample |
-| Cite a specific line | `[estimator](../../Code/model.jl#L42)` | Original file link with its location |
+| Cite a section | `[Sampling rules](attachments/notes.md#sampling-rules)` | Open the attachment at the heading |
+| Cite a specific line | `[estimator](../../Code/model.jl#L42)` | Jump to the line in the source preview |
 
-Resolve relative file links from the document’s directory. Match a declared path or an unambiguous resolved path. Leave code spans, external URLs, query strings, fragments, HTML attachments and unmatched links to their existing handlers. A modified click keeps the underlying link destination.
+Resolve relative file links from the document’s directory. Match a declared path or an unambiguous resolved path. Open ordinary project files and attachments in the reader. Keep heading and line references in the URL. Reserve the local application for explicit **Open** actions. A modified click follows the link destination. Keep external URLs, offline fallbacks and sandboxed HTML handling intact.
 
 ## Inline LaTeX tables
 
