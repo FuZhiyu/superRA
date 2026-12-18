@@ -179,10 +179,10 @@ async function reproStopBuild(id) {
       old.job.id !== id || old.pending || old.stopping || old.unknown) return;
   var build = reproBuildSession({pending:'stop', job:old.job, steps:old.steps, running:true});
   try {
-    await reproBuildRequest('/api/repro/build/stop', {});
+    await reproBuildRequest('/api/repro/build/stop', {id:id});
     build.stopping = true;
   } catch (e) {
-    build.error = 'Could not confirm the stop request. ' + e.message;
+    build.error = e.refused ? e.message : 'Could not confirm the stop request. ' + e.message;
   }
   if (build !== _reproBuild || build.wt !== ACTIVE_WT) return;
   build.pending = '';
@@ -205,7 +205,7 @@ async function reproPollBuild() {
     var job = state.job;
     if (tracked && job?.id !== tracked.id) {
       if (!job || !(job.started_at > tracked.started_at)) throw new Error('No matching job');
-      build.error = 'The previous outcome is unknown. Showing the newer build.';
+      if (!build.error) build.error = 'The previous outcome is unknown. Showing the newer build.';
       build.stopping = false;
     }
     if (build.unconfirmed && !state.running) {

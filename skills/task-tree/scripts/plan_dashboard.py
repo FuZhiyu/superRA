@@ -2221,11 +2221,11 @@ async def repro_build_stop(request: Request):
     """Stop the build this page started; the runner records its stopped steps as failed."""
     if not _repro_actions_enabled():
         raise HTTPException(status_code=403, detail="Builds are disabled on this server")
-    await _same_origin_json(request, _is_trusted_authority)
+    body = await _same_origin_json(request, _is_trusted_authority)
     state = await resolve_worktree(request)
     _invalidate_repro_status(state.wt_id)
     try:
-        return await asyncio.to_thread(dashboard_jobs._stop_build_sync, state)
+        return await asyncio.to_thread(dashboard_jobs._stop_build_sync, state, body.get("id"))
     except ReproStateError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
 

@@ -357,6 +357,7 @@ def test_build_feedback_tracks_one_job_through_lost_status_and_stop(browser, sta
     host.get_by_role('button', name='Stop').click()
     expect(host).to_contain_text('Stopping build')
     stop = page.evaluate("sent.findIndex(s => s[1].endsWith('/stop'))")
+    assert page.evaluate("i => sent[i][3]", stop) == {'id': JOB['id']}
     if stop > 6:
         reply(page, 6, running)
         expect(host).to_contain_text('Stopping build')

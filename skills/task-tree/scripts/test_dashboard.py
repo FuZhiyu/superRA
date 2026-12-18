@@ -6746,7 +6746,10 @@ class TestReproBuildRoutes:
             second = c.post("/api/repro/build", json={"target": "02-panel"})
             assert second.status_code == 409
             assert "another reproduction build" in second.json()["detail"]
-            assert c.post("/api/repro/build/stop", json={}).status_code == 200
+            late = c.post("/api/repro/build/stop", json={"id": "earlier"})
+            assert late.status_code == 409 and "different build" in late.json()["detail"]
+            assert c.get("/api/repro/build").json()["job"]["alive"]
+            assert c.post("/api/repro/build/stop", json={"id": state["job"]["id"]}).status_code == 200
             state = self._finish(c)
             entry = {e["name"]: e for e in c.get("/api/repro/status").json()["steps"]}["fetch-crsp"]
         assert state["job"]["returncode"] != 0

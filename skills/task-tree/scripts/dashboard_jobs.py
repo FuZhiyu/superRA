@@ -169,15 +169,18 @@ def _build_state_sync(state) -> dict:
     return {"running": running, "job": job, "steps": steps}
 
 
-def _stop_build_sync(state) -> dict:
+def _stop_build_sync(state, expected_id: str | None = None) -> dict:
     paths = runner_paths(Path(state.project_root), state.plan_root)
-    job = _read_job(paths)
-    if not _job_alive(job, lock_holder(paths)):
-        raise ReproStateError("No build started from the dashboard is running")
-    try:
-        os.killpg(int(job["pid"]), signal.SIGTERM)  # its own group: start_new_session
-    except (OSError, ValueError) as exc:
-        raise ReproStateError(f"Could not stop the build: {exc}")
+    with _build_start_lock:
+        job = _read_job(paths)
+        if not _job_alive(job, lock_holder(paths)):
+            raise ReproStateError("No build started from the dashboard is running")
+        if expected_id is not None and job.get("id") != expected_id:
+            raise ReproStateError("Stop skipped. A different build is running.")
+        try:
+            os.killpg(int(job["pid"]), signal.SIGTERM)  # its own group: start_new_session
+        except (OSError, ValueError) as exc:
+            raise ReproStateError(f"Could not stop the build: {exc}")
     return {"status": "stopping", "pid": job["pid"]}
 
 
