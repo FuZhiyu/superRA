@@ -109,7 +109,9 @@ def test_task_title_and_step_inspect_and_disclosure_expands(browser, workspace, 
     assert page.locator('#repro-node-step-0-0').count() == 0
     assert page.locator('.rp-task.is-selected').get_attribute('data-task') == 'analysis-0'
     assert page.locator('.rp-map-ports.rp-ports-out .rp-port').count() > 0
-    assert 'inputs' in page.locator('#dag-task-relations > summary').inner_text()
+    assert page.locator('#dag-task-relations > summary').inner_text() == 'Connections'
+    assert not page.locator('#task-files [data-side="in"]').count()
+    assert page.locator('#task-files [data-side="out"] summary').text_content() == 'Outputs · 4'
     assert page.locator('#task-preview').is_visible()
     assert 'Analysis 0' in page.locator('#active-node h2').inner_text()
 

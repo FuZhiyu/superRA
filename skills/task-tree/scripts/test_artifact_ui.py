@@ -1931,7 +1931,8 @@ class TestFileTracingBrowser:
             choose_global(file)
             assert names() == ['make-data', 'use-a', 'use-b']
             assert main_wires.count() == 2
-            assert 'a.parquet · 3 of 9 steps · Offline copy' == page.locator('#repro-step-count').text_content()
+            assert 'a.parquet · 3 of 9 steps' == page.locator('#repro-step-count').text_content()
+            assert page.locator('.offline-copy').is_visible()
             choose_global("out/table.tex")
             page.wait_for_selector('#repro-detail[data-file="out/table.tex"]')
             page.get_by_role("button", name="Back from file inspection").click()
@@ -2094,6 +2095,8 @@ class TestFileTracingBrowser:
             wire.press("Enter")
             evidence = page.locator("#task-preview #repro-edge-detail")
             assert evidence.locator(".rp-port").count() == 26
+            for path in ("raw/prices.csv", "adjusted/prices.csv"):
+                assert evidence.locator(f'.rp-port[data-value="{path}"] .rp-port-name').inner_text() == path
             assert "Logical prerequisite" in evidence.inner_text()
             assert wire.get_attribute("aria-pressed") == "true"
             assert page.locator(".repro-stage #repro-edge-detail").count() == 0
@@ -2157,6 +2160,48 @@ class TestFileTracingBrowser:
             assert page.locator(".repro-file-detail .repro-detail-title").inner_text() == "f25.csv"
             browser.close()
 
+    @pytest.mark.parametrize("width", [1400, 390])
+    def test_a_selected_task_shows_distinct_files_and_flags_hidden_exceptions(self, tmp_path, width):
+        from playwright.sync_api import expect, sync_playwright
+
+        root = tmp_path / "superRA"
+        task = root / "study"
+        task.mkdir(parents=True)
+        _write_task_md(root / "task.md", "Compare two samples", "in-progress")
+        outputs = [f"out/sample-{i}.csv" for i in range(10)]
+        (tmp_path / "out").mkdir()
+        for path in outputs[:3]:
+            (tmp_path / path).write_text("id\n1\n")
+        _write_task_md(
+            task / "task.md", "Calculate returns", "in-progress",
+            reproduction="steps:\n  - name: estimate\n    cmd: echo estimate\n"
+                         "    deps: [raw/a/returns.csv, raw/b/returns.csv]\n"
+                         f"    outs: [{', '.join(outputs)}]",
+        )
+        export = plan_dashboard.generate_dashboard(root, tmp_path / "graph.html")
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={"width": width, "height": 844}, has_touch=width < 600, offline=True)
+            page.goto(export.as_uri() + "#/study")
+            expect(page.get_by_text("Offline copy", exact=True)).to_be_visible()
+            connections = page.locator("#dag-task-relations")
+            connections.locator("> summary").click()
+            expect(connections.locator(".rp-ports-in .rp-port-name")).to_have_text(["a/returns.csv", "b/returns.csv"])
+            expect(connections.locator(".rp-ports-out .rp-port")).to_have_count(7)
+            expect(connections.locator('[data-side="in"] > h3')).to_have_text("Upstream")
+            expect(connections.locator('[data-side="in"] summary')).to_have_text("Inputs · 2")
+            page.locator("#btn-reproduction").click()
+            expect(page.get_by_text("Offline copy", exact=True)).to_be_visible()
+            expect(page.locator(".rp-map-ports.rp-ports-in .rp-port-name")).to_have_text(["a/returns.csv", "b/returns.csv"])
+            events = page.locator(".rp-map-ports.rp-ports-out")
+            expect(events.locator(".rp-port")).to_have_count(5)
+            more = events.locator(".rp-port-more")
+            expect(more).to_have_text("View all · +2 missing")
+            assert more.evaluate("e => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 2")
+            more.tap() if width < 600 else more.press("Enter")
+            expect(connections.locator(".rp-ports-out .rp-port:visible")).to_have_count(10)
+            browser.close()
+
     def test_a_selected_task_shows_the_files_crossing_its_boundary(self, tmp_path):
         """A task's inputs are the files no step inside it writes; its outputs
         are the files no step inside it is the only reader of."""
@@ -2173,8 +2218,9 @@ class TestFileTracingBrowser:
             assert page.locator(".repro-canvas .rp-map-ports").count() == 2
             shown = '#task-files [data-side="{}"] [data-rp-action="file-open"]'
             page.wait_for_selector(shown.format("out"))
-            assert page.inner_text('#task-files [data-side="in"] h3').strip().upper() == "UPSTREAM · READS 8"
-            assert page.inner_text('#task-files [data-side="out"] h3').strip().upper() == "DOWNSTREAM · WRITES 9"
+            assert page.inner_text("#dag-task-relations > summary").strip() == "Connections"
+            assert page.locator("#task-files h3").all_inner_texts() == ["Upstream", "Downstream"]
+            assert page.locator("#task-files details > summary").all_inner_texts() == ["Inputs · 8", "Outputs · 9"]
             page.locator('.rp-map-ports.rp-ports-in [data-rp-action="port-reader"]').click()
             values = "ports => ports.map(p => p.dataset.value)"
             reads = page.locator(shown.format("in")).evaluate_all(values)

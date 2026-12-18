@@ -271,6 +271,7 @@ body {
   border-bottom: 1px solid var(--border);
   box-shadow: var(--shadow-sm);
 }
+.offline-copy { flex:none; color:var(--text-mid); font-size:var(--fs-meta); white-space:nowrap; }
 .project-name { position: relative; display: flex; align-items: center; min-width: 0; flex: 1; }
 #project-toggle, .project-title { display: none; }
 #project-info { display: contents; }
@@ -2349,11 +2350,11 @@ body.sb-drawer-mode #navigation-toggle[aria-controls=sidebar], #nav-hamburger[hi
 .repro-node.has-code .repro-node-name { -webkit-line-clamp:2; }
 .repro-node-code { display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--fs-micro) var(--font-mono);color:var(--rp-ink-2); }
 .repro-plot.is-zoomed-out .repro-node-code { visibility:hidden; }
-.rp-dep-rest .rp-ports-head { display:none; }
 .rp-dep-rest .rp-ports { margin:2px 0 0; }
 .rp-ports { margin:0 0 8px;font:var(--fs-meta) var(--font-mono); }
 .rp-map-ports { position:absolute;z-index:4;box-sizing:border-box;margin:0;padding:5px;background:var(--bg-card);border:1px solid var(--border);border-radius:7px;box-shadow:var(--shadow-sm); }
-.rp-map-ports .rp-port { height:23px;align-items:center; }
+.rp-map-ports .rp-port { height:23px;align-items:center;padding-inline:3px; }
+.rp-map-ports .rp-port-meta { flex-shrink:0;margin-left:4px; }
 .rp-map-ports .rp-port[aria-current="true"] { background:var(--bg-hover);color:var(--accent);box-shadow:inset 2px 0 var(--accent); }
 .rp-map-ports .rp-ports-head { height:19px;box-sizing:border-box; }
 .rp-map-ports .rp-port-more { height:20px;margin:0; }
@@ -2393,6 +2394,7 @@ data-table-preview button { margin:6px 12px; }
 .rp-port { display:flex;align-items:baseline;width:100%;box-sizing:border-box;padding:4px 6px;border:0;border-radius:4px;background:transparent;color:var(--text);font:inherit;text-align:left;cursor:pointer; }
 .rp-port:hover,.rp-port:focus-visible { background:var(--bg-hover); }
 .rp-port-name { flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+:is(.rp-dep-rest,.rp-edge-files) .rp-port-name { white-space:normal; overflow-wrap:anywhere; }
 .rp-port-meta { flex:0 1 auto;max-width:42%;margin-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-mute);font-size:var(--fs-micro); }
 .rp-port-more { display:block;width:100%;margin-top:2px;padding:4px 6px;border:0;border-top:1px solid var(--border-lt);background:transparent;color:var(--accent);font:inherit;font-size:var(--fs-micro);text-align:left;cursor:pointer; }
 .rp-port-more:hover,.rp-port-more:focus-visible { background:var(--bg-hover); }

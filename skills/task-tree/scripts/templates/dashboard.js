@@ -2724,7 +2724,27 @@ function readerFileButton(f, info, compact) {
     + reproFileTypeTag(f.type, state.state, '', cloud || state.cloud) + '<span class="file-identity"><span class="rp-port-name">' + escapeHtml(reproLeaf(path) || path) + '</span>'
     + (note || tags ? '<span class="rp-port-note">' + tags + escapeHtml(note) + '</span>' : '') + '</span></button>';
 }
-function reproPortHTML(f,side,nested,info){
+/* Only colliding basenames need a folder. Compare the whole list before
+   shortening it, so expanding a group never changes the names already shown. */
+function reproFileFolders(paths) {
+  var groups = new Map(), folders = new Map();
+  new Set(paths).forEach(function(path) {
+    var leaf = reproLeaf(path);
+    if (!groups.has(leaf)) groups.set(leaf, []);
+    groups.get(leaf).push(path);
+  });
+  groups.forEach(function(group, leaf) {
+    if (group.length < 2) return;
+    var parts = group.map(path => path.split('/')), depth = 1, names;
+    do {
+      depth++;
+      names = parts.map(p => p.slice(-depth).join('/'));
+    } while (new Set(names).size < group.length);
+    group.forEach((path, i) => folders.set(path, names[i].slice(0, names[i].length - leaf.length)));
+  });
+  return folders;
+}
+function reproPortHTML(f,side,nested,info,folders){
   var open=!nested&&!!(_reproPortsOpen.folders||{})[f.logical],value=escapeAttr(f.logical);
   var meta=side==='in'?(f.producers.length>1?f.producers.length+' steps':f.producers[0]||'external'):(f.readers.length?'→ '+f.readers.length:'final');
   if(info){
@@ -2734,12 +2754,14 @@ function reproPortHTML(f,side,nested,info){
       +(list.length>1?' <button type="button" class="rp-port-more-steps" data-rp-action="file-open" data-value="'+value+'" title="'+escapeAttr(list.slice(1).join(', '))+'">+'+(list.length-1)+'</button>':''):escapeHtml(meta);
   }
   var peek=filePeekAttrs(f),state=reproFileState(f.logical);
+  var name = (folders?.get(f.logical) || '') + reproLeaf(f.logical);
+  var members = open && !info ? reproFileFolders(f.members) : null;
   var target=info ? readerFileButton(f,info,false)+'<span class="rp-port-meta">'+meta+'</span>'
     : '<button type="button" class="rp-port" data-rp-action="file-open" data-value="'+value+'"'+(f.logical===_reproFile?' aria-current="true"':'')+peek+' aria-label="'+escapeAttr(reproFileSummary(f))+'">'
-      +reproFileTypeTag(f.type,state.state,'',state.cloud)+'<span class="rp-port-name">'+escapeHtml(reproLeaf(f.logical))+'</span><span class="rp-port-meta">'+escapeHtml(meta)+'</span></button>';
+      +reproFileTypeTag(f.type,state.state,'',state.cloud)+'<span class="rp-port-name">'+escapeHtml(name)+'</span><span class="rp-port-meta">'+escapeHtml(meta)+'</span></button>';
   return '<div data-port-side="'+side+'" class="rp-port-row'+(info?' record-card':'')+(info&&info.selected?' is-context-file':'')+(info&&info.online?' is-online-only':'')+(info&&info.change?' is-changed':'')+'">'+target
     +(f.members.length&&!nested?'<button type="button" class="rp-port-fold" data-rp-action="port-fold" data-value="'+value+'" aria-expanded="'+open+'" aria-label="'+escapeAttr((open?'Hide the ':'Show the ')+f.members.length+' declared files in '+f.logical)+'" title="'+f.members.length+' declared files">'+(open?'▾':'▸')+'</button>':'')+'</div>'
-    +(open?'<div class="rp-port-members">'+reproFileList(f.members, p=>p, p=>reproPortHTML(reproFiles()[p],side,true,info&&{}))+'</div>':'');
+    +(open?'<div class="rp-port-members">'+reproFileList(f.members, p=>p, p=>reproPortHTML(reproFiles()[p],side,true,info&&{},members))+'</div>':'');
 }
 function reproFileSummary(f){
   return f.logical+' · '+(f.producers.length>1?'written by '+f.producers.length+' steps':f.producers.length?'written by '+f.producers[0]:'external input')+' · '+(f.readers.length?'read by '+f.readers.length+' step'+(f.readers.length===1?'':'s'):'no step reads it');
@@ -2764,11 +2786,11 @@ function reproBoundaryFiles(steps,path){
   });
   return {id:'task:'+path,name:reproTaskTitle(path),ins:Array.from(ins),outs:outs};
 }
-function reproPortsHTML(owner, side, box) {
+function reproPortsHTML(owner, side, box, folders) {
   var files=reproFiles(), list=(side==='in'?owner.ins:owner.outs).map(p=>files[p]).filter(Boolean);
   if (!list.length) return '';
-  var open=!box&&!!_reproPortsOpen[side], path=f=>f.logical, port=f=>reproPortHTML(f,side,!!box);
-  var shown=list;
+  var open=!box&&!!_reproPortsOpen[side], path=f=>f.logical, port=f=>reproPortHTML(f,side,!!box,null,folders);
+  var shown=list, moreLabel='View all '+list.length;
   if (!open && list.length>REPRO_PORT_CAP) {
     // The canvas has room for five rows. Reserve space for the selection and
     // exceptions, then one sample per type before filling from the start.
@@ -2779,6 +2801,11 @@ function reproPortsHTML(owner, side, box) {
     list.forEach(f=>priority.add(f));
     var chosen=new Set(Array.from(priority).slice(0,REPRO_PORT_CAP));
     shown=list.filter(f=>chosen.has(f)||(!box&&reproKeepFile(f.logical)));
+    if (box) {
+      var hidden = list.filter(f => !chosen.has(f) && reproKeepFile(f.logical));
+      if (hidden.length) moreLabel = 'View all · +' + hidden.length
+        + (hidden.every(f => reproFileState(f.logical).tag === 'missing') ? ' missing' : ' flagged');
+    }
   }
   var body=box ? shown.slice().sort((a,b)=>REPRO_TYPE_RANK[a.type]-REPRO_TYPE_RANK[b.type]).map(port).join('')
     : reproFileList(shown,path,port);
@@ -2786,8 +2813,9 @@ function reproPortsHTML(owner, side, box) {
   var position=box?' style="left:'+box.x+'px;top:'+box.y+'px;width:'+box.width+'px"':'';
   var more=list.length-shown.length;
   return '<div'+position+' class="rp-ports rp-ports-'+side+(box?' rp-map-ports':'')+(open||unfolded?' is-open':'')+'" role="group" aria-label="'+escapeAttr((side==='in'?'Inputs of ':'Outputs of ')+owner.name)+'">'
-    +'<div class="rp-ports-head">'+(side==='in'?'Reads ':'Writes ')+list.length+'</div><div class="rp-ports-list">'+body+'</div>'
-    +(more||open&&list.length>REPRO_PORT_CAP?'<button type="button" class="rp-port-more" data-rp-action="'+(box?'port-reader':'ports-more')+'" data-value="'+side+'"'+(box?'':' aria-expanded="'+open+'"')+'>'+(box?'View all '+list.length:open?'Show fewer':'+'+more+' more')+'</button>':'')+'</div>';
+    +(box?'<div class="rp-ports-head">'+(side==='in'?'Reads ':'Writes ')+list.length+'</div>':'')
+    +'<div class="rp-ports-list">'+body+'</div>'
+    +(more||open&&list.length>REPRO_PORT_CAP?'<button type="button" class="rp-port-more" data-rp-action="'+(box?'port-reader':'ports-more')+'" data-value="'+side+'"'+(box?'':' aria-expanded="'+open+'"')+'>'+(box?moreLabel:open?'Show fewer':'+'+more+' more')+'</button>':'')+'</div>';
 }
 /* The port state (pin, folds, expanded sides) belongs to one owner and resets when the selection moves. */
 function reproPortsSync(){var owner=reproPortOwner(),id=owner?owner.id:'';if(_reproPortsOpen.step!==id)_reproPortsOpen={step:id,pinned:_reproFile};return owner;}
@@ -2800,7 +2828,8 @@ function reproDrawPorts(container){
       var node=plot.querySelector('[data-node-id="'+CSS.escape(owner.id)+'"]');
       var chip=node.nextElementSibling;
       var after=chip&&chip.classList.contains('rp-build-chip-step')?chip:node;
-      after.insertAdjacentHTML('afterend',reproPortsHTML(owner,'in',boxes.in)+reproPortsHTML(owner,'out',boxes.out));
+      var folders = reproFileFolders(owner.ins.concat(owner.outs));
+      after.insertAdjacentHTML('afterend',reproPortsHTML(owner,'in',boxes.in,folders)+reproPortsHTML(owner,'out',boxes.out,folders));
     }
   }
   if(panel)reproDrawConnections(owner);
@@ -3197,18 +3226,15 @@ function drawReproView(container,data) {
 }
 var _reproPreserve='', _reproDrawn=null;
 /* Keep each connecting file once per step pair, with paths to distinguish equal filenames. */
-function reproDependencyEvidence(edge){
-  var routes=new Map(),paths=new Set(),basenames=new Map(),declarations=[];
+function reproDependencyEvidence(edge, folders){
+  var routes=new Map(),paths=new Set(),declarations=[];
   edge.evidence.forEach(function(e){
     if(e.kind==='logical'){declarations.push(e.declaration);return;}
     if(!e.via)return;
     var from=e.producer||e.from,to=e.consumer||e.to,key=JSON.stringify([from,to]);
     if(!routes.has(key))routes.set(key,{from:from,to:to,files:new Set()});
     routes.get(key).files.add(e.via);
-    if(!paths.has(e.via)){
-      paths.add(e.via);var leaf=reproLeaf(e.via);
-      basenames.set(leaf,(basenames.get(leaf)||0)+1);
-    }
+    paths.add(e.via);
   });
   var count=[];
   if(paths.size)count.push(paths.size+(paths.size===1?' file':' files'));
@@ -3216,8 +3242,8 @@ function reproDependencyEvidence(edge){
   var body='';
   routes.forEach(function(route){
     body+='<div class="rp-dep-route" data-writer="'+escapeAttr(route.from)+'" data-reader="'+escapeAttr(route.to)+'"><p>'+reproStepLink(route.from)+' → '+reproStepLink(route.to)+'</p>'+reproFileList(Array.from(route.files),p=>p,function(path){
-      var leaf=reproLeaf(path),folder=path.slice(0,path.length-leaf.length);
-      return reproFileLink(path,'file-open',path,'Inspect '+path,{cls:'rp-dep-file',tail:basenames.get(leaf)>1?'<small>'+escapeHtml(folder||'.')+'</small>':''});
+      var folder=folders.get(path);
+      return reproFileLink(path,'file-open',path,'Inspect '+path,{cls:'rp-dep-file',tail:folder?'<small>'+escapeHtml(folder)+'</small>':''});
     })+'</div>';
   });
   body+=declarations.map(function(d){return '<p class="rp-dep-declaration">'+escapeHtml(d)+'</p>';}).join('');
@@ -3233,7 +3259,8 @@ function reproEdgeFilesHTML(evidence){
     var carried=f.matches.filter(function(p){return files[p].producers.indexOf(r.from)>=0;});
     (carried.length?carried:[r.via]).forEach(function(p){if(!seen[p]){seen[p]=true;list.push(files[p]);}});
   });
-  return (list.length?'<p class="repro-hint">'+list.length+' file'+(list.length===1?'':'s')+'</p><div class="rp-edge-files">'+reproFileList(list,f=>f.logical,f=>reproPortHTML(f,'in',true))+'</div>':'')
+  var folders = reproFileFolders(list.map(f => f.logical));
+  return (list.length?'<p class="repro-hint">'+list.length+' file'+(list.length===1?'':'s')+'</p><div class="rp-edge-files">'+reproFileList(list,f=>f.logical,f=>reproPortHTML(f,'in',true,null,folders))+'</div>':'')
     +(logical?'<ul>'+logical+'</ul>':'');
 }
 var reproTaskRelations=document.getElementById('dag-task-relations');
@@ -3273,11 +3300,9 @@ function reproDrawConnections(owner){
   if(!cache||cache.graph!==graph||cache.path!==activePath)cache=host._edges={graph:graph,path:activePath,edges:reproTaskDependencies(graph,activePath)};
   var edges=cache.edges,moved=host.dataset.owner!==activePath;
   if(moved){host.open=false;host.dataset.owner=activePath;}
-  var counts=[];
-  if(edges.length)counts.push(edges.length+' task'+(edges.length===1?'':'s'));
-  if(task&&(task.ins.length||task.outs.length))counts.push(task.ins.length+(task.ins.length===1?' input':' inputs')+' · '+task.outs.length+(task.outs.length===1?' output':' outputs'));
-  host.hidden=!counts.length;
-  host.querySelector('summary').innerHTML='Connections'+(counts.length?' <span class="reader-count">'+counts.join(' · ')+'</span>':'');
+  host.hidden=!edges.length && !(task && (task.ins.length || task.outs.length));
+  var count = edges.length + (edges.length === 1 ? ' task' : ' tasks');
+  host.querySelector('summary').innerHTML='Connections'+(edges.length?' <span class="reader-count">'+count+'</span>':'');
   var files=reproFiles(),html=host.hidden?'':['in','out'].map(function(side){
     var group=edges.filter(function(e){return (e.to===activePath)===(side==='in');}),list=task?(side==='in'?task.ins:task.outs):[];
     if(!group.length&&!list.length)return '';
@@ -3291,10 +3316,11 @@ function reproDrawConnections(owner){
       });
     });
     var rest = list.filter(function(path) { return !connected.has(path); });
-    var label=side==='in'?'Upstream':'Downstream',other=side==='in'?'inputs':'outputs';
-    return '<section class="rp-dep-group" data-side="'+side+'"><h3>'+label+(list.length?' · '+(side==='in'?'reads ':'writes ')+list.length:'')+'</h3>'
-      +group.map(function(e){var end=side==='in'?e.from:e.to;return '<div class="rp-dep-task">'+reproTaskLink(end,reproTaskTitle(end))+reproDependencyEvidence(e)+'</div>';}).join('')
-      +(rest.length?'<details class="rp-dep-evidence rp-dep-rest" data-reader-section="rest-'+side+'"'+(group.length?'':' open')+'><summary>'+(group.length?'Other '+other:'Files')+' · '+rest.length+'</summary>'+reproPortsHTML({name:owner.name,ins:rest,outs:rest},side)+'</details>':'')
+    var folders = reproFileFolders(list.concat(Array.from(connected)));
+    var label=side==='in'?'Upstream':'Downstream',other=side==='in'?'Inputs':'Outputs';
+    return '<section class="rp-dep-group" data-side="'+side+'"><h3>'+label+'</h3>'
+      +group.map(function(e){var end=side==='in'?e.from:e.to;return '<div class="rp-dep-task">'+reproTaskLink(end,reproTaskTitle(end))+reproDependencyEvidence(e,folders)+'</div>';}).join('')
+      +(rest.length?'<details class="rp-dep-evidence rp-dep-rest" data-reader-section="rest-'+side+'"'+(group.length?'':' open')+'><summary>'+(group.length?'Other '+other.toLowerCase():other)+' · '+rest.length+'</summary>'+reproPortsHTML({name:owner.name,ins:rest,outs:rest},side,null,folders)+'</details>':'')
       +'</section>';
   }).join('');
   if(body._html===html)return;
@@ -3948,7 +3974,7 @@ function reproScopeHTML(drawn,label,set) {
   var name=set?'<b class="repro-scope-name"'+attrs+'>'+escapeHtml(file?reproLeaf(label)||label:label)+'</b>':count;
   var subset=set&&n<total?' · '+n+' of '+total+' steps':'';
   return {legend:reproLegendHTML(members,drawn.statuses,drawn.status,count+(set?' highlighted':' in view')),
-    count:name+subset+(window.STANDALONE?' · Offline copy':'')};
+    count:name+subset};
 }
 function selectReproStep(name, fromFile) {
   var step=workspaceStepIndex().byName[name];if(!step)return;

@@ -52,6 +52,8 @@ On a phone, open the map at full height. Selecting a task, step or file opens it
 
 Show the selection name and, for a subset, the number of highlighted steps out of those in view. Hover over **Status key** or focus it with the keyboard to see the counts by state. Escape dismisses it. On touch screens, tap the key. **Files** filters connections by the file types they carry. It leaves the file lists and steps available.
 
+In **Connections**, count files once on the disclosure for each list. The map has five rows per side. Flag additional exceptions on **View all**. Show **Offline copy** once in the shared header of an export.
+
 Keep the links from a file to its source and uses in **Freshness**. Describe differences relative to each saved run. Keep exact hashes and run records under **Technical details** or **Run & evidence**. Task approval and file freshness answer separate questions.
 
 ## File icons
@@ -82,10 +84,14 @@ The [step contract](../skills/task-tree/references/task-file-contract.md#reprodu
 | Cite a step | `[Check the estimates](#step-check-estimates)` | Step chip with the author’s words |
 | Cite a declared file | `[monthly estimates](../../out/estimates.csv)` | File chip with the author’s words |
 | Show a figure in the text | `![Monthly estimates](attachments/estimates.png)` | Inline image |
+| Read a PDF | `[Monthly estimates](attachments/estimates.pdf)` | Open the document in the reader with controls for multiple pages |
+| Show an interactive figure | `[Explore returns](attachments/returns.html "embed")` | Source link and a sandboxed view |
 | Show a LaTeX table | `[Joint test](attachments/models.tex "embed")` | Source link followed by the rendered table |
 | Inspect data inline | `[Monthly returns](../data/returns.csv "embed")` | Source link followed by a scrollable sample |
 | Cite a section | `[Sampling rules](attachments/notes.md#sampling-rules)` | Open the attachment at the heading |
 | Cite a specific line | `[estimator](../../Code/model.jl#L42)` | Jump to the line in the source preview |
+
+The `"embed"` title asks the dashboard to show content inline. Other Markdown readers keep a clickable source link. Image syntax asks those readers to decode the file as an image.
 
 Resolve relative file links from the document’s directory. Match a declared path or an unambiguous resolved path. Open ordinary project files and attachments in the reader. Keep heading and line references in the URL. Reserve the local application for explicit **Open** actions. A modified click follows the link destination. Keep external URLs, offline fallbacks and sandboxed HTML handling intact.
 
