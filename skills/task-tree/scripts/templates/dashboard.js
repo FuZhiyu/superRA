@@ -3004,8 +3004,9 @@ function restoreReaderPosition(){
   if(_reproFile && detail.dataset.file!==_reproFile)return;
   if(!_reproFile && _reproSelected && detail.dataset.step!==_reproSelected)return;
   if(!_reproFile && !_reproSelected){
-    var body=pane.querySelector('.active-node-body');
-    if(!body||body.dataset.path!==activePath)return;
+    if(activeArtifactPath){
+      if(pane.querySelector('.attachment-active-body')?._path!==activeArtifactPath)return;
+    }else if(pane.querySelector('.active-node-body')?.dataset.path!==activePath)return;
   }
   pane.querySelectorAll('details[data-reader-section],details[data-detail-section]').forEach(function(section){
     var key=readerSectionKey(section);
@@ -3987,6 +3988,7 @@ function renderReproFile(host) {
   var anchor=_workspaceFilters.lineage.find(function(a){return a.file===f.logical;});
   document.getElementById('task-preview').classList.add('step-reading');
   var statuses=reproStatusIndex(_reproData),groups=reproFileReaderGroups(f,statuses);
+  var pdf = window.STANDALONE && exportedFilePdf(f.resolved);
   var old = host.querySelector('.repro-file-preview');
   var focus = old && old.contains(document.activeElement) && document.activeElement;
   // Removing a scrollable element from the document resets both offsets.
@@ -4003,10 +4005,10 @@ function renderReproFile(host) {
   host.innerHTML='<article class="repro-detail repro-file-detail">'
     +readerHeadHTML('File',reproLeaf(f.logical)||f.logical,f.logical,readerFileState(f),{file:f,cls:'repro-detail-head',titleCls:'repro-detail-title',slugCls:'repro-detail-name',after:route?'<p class="rp-file-context">'+route+'</p>':''})
     +'<div class="reader-actions repro-detail-actions">'+(anchor?'':readerButton('Filter to dependencies','file-filter',f.logical))+'<a class="hc-btn reader-btn"'+reproFileLinkAttrs(f.resolved,step?step.task:activePath,true)+'>Open file</a></div>'
-    +readerPreviewHTML(f)
+    +readerPreviewHTML(f, pdf)
     +reproFileFreshnessHTML(f,groups,detailsOpen)
     +(f.members.length?'<section class="repro-detail-section"><h3 class="reader-section-title">Declared files inside <span class="reader-count">'+f.members.length+'</span></h3>'+reproFileList(f.members, p=>p, p=>'<div class="repro-related">'+reproFileLink(p)+'</div>')+'</section>':'')+'</article>';
-  mountReaderPreview(host, f, old);
+  mountReaderPreview(host, f, old, pdf);
   if (focus && focus.isConnected) focus.focus({preventScroll:true});
   if (sample && sample.isConnected) sample.scrollTo(offsets[0], offsets[1]);
   renderFileConnections(host.querySelector('.repro-file-connections'),f,anchor?anchor.direction:'both',groups,statuses);
@@ -4025,14 +4027,27 @@ function readerTableType(path) {
   var ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
   return path.includes('.') && Object.prototype.hasOwnProperty.call(READER_TABLE_TYPES, ext) ? READER_TABLE_TYPES[ext] : '';
 }
-function readerPreviewHTML(f) {
+/* A declared file can also be a bundled task attachment. Use only its
+   exported bytes, including in a subtree whose task paths were rebased. */
+function exportedFilePdf(path) {
+  if (!/\.pdf$/i.test(path)) return '';
+  var full = path.startsWith('/') ? path : PROJECT_ROOT + '/' + path;
+  if (!full.startsWith(RESOLVED_ROOT + '/')) return '';
+  var parts = full.slice(RESOLVED_ROOT.length + 1).split('/');
+  var index = parts.indexOf('attachments');
+  if (index < 0) return '';
+  var task = parts.slice(0, index).join('/');
+  var entry = artifactManifestEntry(task, parts.slice(index).join('/'));
+  return entry?.kind === 'pdf' && entry.previewable && standaloneArtifactDataUrl(task, entry);
+}
+function readerPreviewHTML(f, pdf) {
   var rows=[], key=f.record||f.logical;
   (_reproData.status.steps||[]).forEach(function(e){(e.files||[]).forEach(function(r){if(r.node===key)rows.push(r);});});
   var sized=rows.find(function(r){return r.size!=null;}),online=rows.find(function(r){return r.online_only;});
   // A missing verification file also yields "absent". Let the preview check the output.
   var absent=!online&&!f.sidecar&&(rows.some(function(r){return r.outcome==='absent';})||reproAbsentExternal(f.logical));
   var meta=REPRO_TYPE_LABEL[f.type]+(sized&&!online?' · '+formatArtifactBytes(sized.size):'');
-  var reason=window.STANDALONE?'No preview is available in the offline export.'
+  var reason=window.STANDALONE?(pdf?'':'No preview is available in the offline export.')
     :online&&!f.sidecar?onlineOnlyNote({size:online.size})
     :absent?'Not on disk here.':'';
   return '<section class="repro-detail-section reader-preview repro-file-preview"'+(reason?'':' data-auto-preview')+'>'
@@ -4073,7 +4088,7 @@ function releaseReaderPreview(slot) {
 
 /* Keep a pending request, table scroll and keyboard focus through a redraw of
    the same selection. A changed file, path or worktree gets a new preview. */
-function mountReaderPreview(host, file, old) {
+function mountReaderPreview(host, file, old, pdf) {
   var slot = host.querySelector('.repro-file-preview');
   if (slot.hasAttribute('data-auto-preview') && old && old.dataset.path === file.resolved
       && old.dataset.wt === ACTIVE_WT && old.dataset.logical === file.logical) {
@@ -4087,7 +4102,12 @@ function mountReaderPreview(host, file, old) {
     slot.dataset.path = file.resolved;
     slot.dataset.wt = ACTIVE_WT;
   }
-  readerLoadPreview(slot);
+  if (pdf) {
+    if (!slot._abort) {
+      slot._abort = new AbortController();
+      filePeekPdf(slot, slot.lastChild, pdf);
+    }
+  } else readerLoadPreview(slot);
   fitReaderPreview(slot, file);
 }
 
@@ -6529,6 +6549,7 @@ function finishArtifactPage(region) {
   var heading = region.querySelector('.active-node-title');
   if (_moveFocusOnLoad && heading) {
     _moveFocusOnLoad = false;
+    document.getElementById('task-preview').scrollTop = 0;
     heading.focus({ preventScroll: true });
   }
 }

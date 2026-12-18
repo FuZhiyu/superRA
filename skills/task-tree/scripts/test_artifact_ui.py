@@ -771,17 +771,23 @@ class TestAttachmentSurfaceBrowser:
             assert not page.locator(".artifact-pdf-preview").count()
             browser.close()
 
-    @pytest.mark.parametrize("offline", [False, True])
-    def test_pdf_pages_in_reader_and_export(self, tmp_path, offline):
+    @pytest.mark.parametrize("offline, declared", [(False, False), (True, False), (True, True)])
+    def test_pdf_pages_in_reader_and_export(self, tmp_path, offline, declared):
         """Compare painted pixels on both pages, including in a disconnected export."""
         from playwright.sync_api import expect, sync_playwright
 
         root = _attachment_tree(tmp_path)
         task = root / "01-reader"
-        source = task / "task.md"
-        source.write_text(source.read_text().replace(
-            "is interactive.", "is interactive. [Two samples](attachments/paper.pdf)"
-        ))
+        (task / "attachments/note.md").write_text(
+            "Closing prices in the sample.\n\n" * 45 + "[Two samples](paper.pdf)\n\n"
+        )
+        if declared:
+            # A declared output can also be a bundled attachment in a scoped export.
+            _write_task_md(
+                task / "task.md", "Read the results", "in-progress",
+                reproduction="steps:\n  - name: plot\n    cmd: python3 plot.py\n"
+                             "    deps: [plot.py]\n    outs: [superRA/01-reader/attachments/paper.pdf]",
+            )
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             book = browser.new_page()
@@ -794,7 +800,9 @@ class TestAttachmentSurfaceBrowser:
             book.close()
             (task / "attachments/paper.pdf").write_bytes(pdf)
             if offline:
-                url = plan_dashboard.generate_dashboard(root, tmp_path / "offline.html").as_uri()
+                url = plan_dashboard.generate_dashboard(
+                    root, tmp_path / "offline.html", root="01-reader" if declared else None
+                ).as_uri()
             else:
                 port, server, loop, thread = _start_server(root)
                 url = f"http://127.0.0.1:{port}/"
@@ -804,10 +812,17 @@ class TestAttachmentSurfaceBrowser:
                 page.set_default_timeout(6000)
                 reads = []
                 page.on("request", lambda r: reads.append(r.url) if "paper.pdf" in r.url else None)
-                page.goto(url + "#/01-reader", wait_until="domcontentloaded")
+                owner = "" if declared else "01-reader"
+                page.goto(url + f"#/{owner}?attachment=attachments%2Fnote.md", wait_until="domcontentloaded")
                 link = page.get_by_role("link", name="Two samples")
+                if declared:
+                    expect(link).to_have_attribute("data-ref-file", "superRA/01-reader/attachments/paper.pdf")
+                link.scroll_into_view_if_needed()
+                pane = page.locator("#task-preview")
+                origin = pane.evaluate("p => p.scrollTop")
+                assert origin > 100
                 link.tap() if offline else link.press("Enter")
-                slot = page.locator(".artifact-pdf-preview")
+                slot = page.locator(".repro-file-preview" if declared else ".artifact-pdf-preview")
                 canvas = slot.locator("canvas")
 
                 def check_page(number, color):
@@ -816,14 +831,17 @@ class TestAttachmentSurfaceBrowser:
                         c.width / 2, c.height / 2, 1, 1).data)""") == color
                     assert canvas.evaluate("""c => {
                         const pane = c.closest('#task-preview');
-                        return c.getBoundingClientRect().bottom <= pane.getBoundingClientRect().bottom + 1
-                          && pane.scrollWidth <= pane.clientWidth;
+                        return pane.scrollTop === 0 && pane.scrollWidth <= pane.clientWidth
+                          && c.getBoundingClientRect().bottom <= pane.getBoundingClientRect().bottom + 1;
                     }""")
 
                 prev = slot.get_by_role("button", name="Previous page")
                 next_page = slot.get_by_role("button", name="Next page")
                 check_page(1, [0, 0, 255, 255])
-                assert "paper.pdf" in page.title()
+                if declared:
+                    expect(page.locator(".repro-file-connections")).to_contain_text("plot")
+                else:
+                    assert "paper.pdf" in page.title()
                 expect(prev).to_be_disabled()
                 next_page.tap() if offline else next_page.press("Enter")
                 check_page(2, [255, 0, 0, 255])
@@ -844,7 +862,8 @@ class TestAttachmentSurfaceBrowser:
                     expect(slot).to_contain_text("PDF preview failed.")
                     assert not canvas.count() and not next_page.count()
                 page.go_back()
-                expect(link).to_be_visible()
+                expect(link).to_be_in_viewport()
+                assert abs(pane.evaluate("p => p.scrollTop") - origin) <= 1
                 assert not slot.count()
             finally:
                 browser.close()
