@@ -8,7 +8,6 @@ set, also saves screenshots of the three readers and the hover card.
 """
 import json
 import os
-import re
 import struct
 import sys
 import zlib
@@ -191,8 +190,6 @@ FRESHNESS_NAMES = r"""() => [...document.querySelectorAll('#repro-detail .repro-
 
 def test_file_page_states_each_fact_once(browser, site):
     """Header, actions, Preview, Freshness; the writer and every reader listed once, inside Freshness."""
-    evidence = {'out/clean.csv': {'merge': 'unchanged since it last ran', 'vendor-join': 'unchanged since it last ran'},
-                'Data/survey.csv': {'clean': 'changed since it last ran', 'wide-8': 'changed since it last ran'}}
     page = open_page(browser, site['url'], '02-model')
     page.wait_for_selector('#active-node .repro-steps')
     for path, writers, readers in [('out/clean.csv', ['clean'], ['merge', 'vendor-join']),
@@ -208,14 +205,11 @@ def test_file_page_states_each_fact_once(browser, site):
         assert page.locator('#repro-detail .fn-in .fn-step').evaluate_all('els => els.map(e => e.dataset.value)') == writers
         assert page.locator('#repro-detail .repro-freshness .fn-step').count() == len(steps)
         assert page.locator('#repro-detail .rp-fresh-readers, #repro-detail > article > .fn-in, #repro-detail > article > .fn-out').count() == 0
-        # Freshness names each step once: the summary counts, and each row carries its own evidence.
         named = page.evaluate(FRESHNESS_NAMES)
         assert len(named) == len(set(named)) and sorted(named) == sorted(writers + readers), named
-        summary = page.locator('#repro-detail .repro-freshness > .rp-causes').inner_text()
-        assert not [n for n in writers + readers if re.search(rf'\b{re.escape(n)}\b', summary)], summary
-        for name, said in evidence[path].items():
-            row = page.locator('#repro-detail .fn-row', has=page.locator(f'.fn-step[data-value="{name}"]'))
-            assert row.locator('.fn-evidence').inner_text() == said, (path, name)
+        assert not page.locator('#repro-detail .repro-freshness > .rp-causes').count()
+        notes = page.locator('#repro-detail .fn-evidence').all_text_contents()
+        assert notes == ([] if writers else ['used a different version'] * len(readers))
     page.close()
 
 

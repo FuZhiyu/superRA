@@ -1627,16 +1627,15 @@ function reproChannels(entry) {
   var state = reproStateOf(entry), own = (entry && entry.local_status) || state;
   var why = own === 'unverified' ? reproUnverifiedCause(entry) : '';
   var fill = why === 'online-only' ? ' rp-hatched' : own !== state ? ' rp-inherited' : '';
-  var label = state === 'unverified' ? 'unverified · ' + why : own !== state ? state + ' · upstream' : state;
+  var label = state === 'unverified' && why ? 'unverified · ' + why : own !== state ? state + ' · upstream' : state;
   return { state: state, own: own, cls: 'rp-' + state + fill, glyph: REPRO_GLYPHS[state] || '?', label: label,
     cloud: why === 'online-only' && state !== 'unverified' };
 }
-/* Why a step's own state is `unverified`: a file it cannot check is online-only
-   here, or an external input is not on disk, or a file is unreadable. With no
-   such file row (a saved input), online-only. */
+/* Only name a cause when the comparison identifies it. */
 function reproUnverifiedCause(entry) {
   var rows = (entry && entry.files || []).filter(function(r) { return r.outcome === 'unknown'; });
-  if (!rows.length || rows.some(function(r) { return r.online_only; })) return 'online-only';
+  if (!rows.length) return '';
+  if (rows.some(function(r) { return r.online_only; })) return 'online-only';
   return rows.some(function(r) { return reproAbsentExternal(r.node); }) ? 'not on disk' : 'unreadable';
 }
 function reproAbsentExternal(node) {
@@ -1645,8 +1644,7 @@ function reproAbsentExternal(node) {
 
 /* ── Why a step is not fresh, as linked sentences ──
    Composed from a status entry's structured fields (`origin`, `changes`,
-   `files`, `acceptance`); the `reason` string stays the CLI's and shows only
-   when no field explains it. The step reader, the step cards, the explain card,
+   `files`, `acceptance`). The step reader, the step cards, the explain card,
    and the file page's Freshness section all render through reproCausesHTML. */
 var REPRO_CAUSE_CAP = 4, REPRO_CHANGE_TAGS = { changed: 'changed', missing: 'missing', added: 'new input', unbaselined: 'needs baseline' };
 /* ── One inline reference for steps, files and tasks ──
@@ -1694,7 +1692,7 @@ function reproFileState(path) {
     state = writers.find(function(s) { return REPRO_REWRITES.indexOf(s) >= 0; })
       || (writers.indexOf('unknown') >= 0 ? 'unknown' : memo.unread[path] ? 'unverified' : 'fresh');
   } else if (tag) state = tag === 'missing' ? 'missing' : 'stale';
-  return { state: state, tag: tag, cloud: memo.cloud[path] };
+  return { state: state, tag: tag, cloud: memo.cloud[path], unavailable: !!(memo.unread[path] || memo.cloud[path]) };
 }
 function reproFileTags(s, noTag) {
   return (s.tag && !noTag ? ' <span class="ref-tag" data-tag="' + escapeAttr(s.tag) + '">' + escapeHtml(s.tag) + '</span>' : '')
@@ -1722,35 +1720,64 @@ function reproTaskLink(path, title, cls) {
   title = title || workspaceTaskTitle(path);
   return reproRef('task', 'task', path, reproTaskMark(status), title, { status: status, title: title + (status ? ' · ' + status : ''), cls: cls });
 }
-function reproChangeSentence(c) {
-  var f = reproFileLink(c.node, null, null, null, { noTag: true });
-  if (c.kind === 'spec') return ({ resolved: 'The resolved command', cleaners: 'The output cleaners' }[c.change] || 'The step definition') + ' changed since this step last ran.';
-  if (c.kind === 'output') return 'Output ' + f + (c.change === 'missing' ? ' is missing.' : ' changed since this step wrote it.');
-  if (c.kind === 'boundary') return 'Saved input ' + f + (c.change === 'unbaselined' ? ' needs a full-byte baseline.' : c.change === 'missing' ? ' is missing.' : ' changed since this step last ran.');
-  return c.change === 'missing' ? 'Input ' + f + ' is missing.' : c.change === 'added' ? f + ' became an input since this step last ran.' : f + ' changed since this step last ran.';
-}
-/* A file this machine cannot check: online-only, an absent external input, or unreadable. */
-function reproUnreadSentence(row) {
-  var f = (row.role === 'output' ? 'Output ' : '') + reproFileLink(row.node, null, null, null, { noTag: true });
-  if (row.online_only) return f + ' is online-only here' + (row.size != null ? ' (' + formatArtifactBytes(row.size) + ')' : '') + '.';
-  return f + (reproAbsentExternal(row.node) ? ' is not on disk, and no step produces it.' : ' is unreadable here.');
-}
-function reproCauses(entry, statuses) {
-  if (!entry) return ['Runner state unavailable.'];
-  statuses = statuses || reproStatusIndex(_reproData);
-  var own = entry.local_status || entry.status, changes = entry.changes || [], out = [];
-  if (entry.running) out.push('Building now.');
-  if (entry.origin) {
-    var origin = statuses[entry.origin];
-    out.push('Stale because upstream step ' + reproStepLink(entry.origin) + ' is ' + escapeHtml(origin ? origin.local_status || origin.status : 'not fresh') + '.');
+/* A comparison says which versions differ, not which is newer. Keep link
+   targets separate from text so cards and readers use the same evidence. */
+function reproChangeParts(change) {
+  var file = {file: change.node};
+  if (change.kind === 'spec') {
+    if (change.change === 'cleaners') return ['The output cleaning rules differ from the saved run.'];
+    return [change.change === 'resolved' ? 'The command differs from the saved run.' : 'The step definition differs from the saved run.'];
   }
-  if (own === 'failed') out.push('Its last run did not finish successfully.');
-  if (own === 'missing' && !changes.length) out.push('Never built.');
-  changes.forEach(function(c) { out.push(reproChangeSentence(c)); });
-  if (own === 'unverified') (entry.files || []).forEach(function(row) { if (row.outcome === 'unknown') out.push(reproUnreadSentence(row)); });
-  if (own === 'fresh' && entry.acceptance) out.push('Accepted after review, without a rerun: ' + escapeHtml(entry.acceptance.reason || 'reviewed unchanged output') + '.');
-  if (!out.length) out.push(entry.status === 'fresh' && entry.reason === 'up to date' ? 'Up to date.' : escapeHtml(entry.reason));
-  return out;
+  var role = change.kind === 'output' ? 'Output ' : change.kind === 'boundary' ? 'Saved input ' : 'Input ';
+  if (change.change === 'missing') return [role, file, ' is missing here.'];
+  if (change.change === 'added') return [file, ' isn’t listed among the saved inputs.'];
+  if (change.change === 'unbaselined') return ['There’s no saved version of ', file, ' to compare.'];
+  if (change.change !== 'changed') return [role, file, ' could not be compared with the saved run.'];
+  return [file, change.kind === 'output' ? ' differs from the output this step recorded.'
+    : ' differs from the version used for this step.'];
+}
+
+function reproReasonParts(entry, statuses) {
+  if (!entry) return [['No status is available for this step.']];
+  var own = reproChannels(entry).own, changes = entry.changes || [], reasons = [];
+  if (entry.running) reasons.push(['Building now.']);
+  if (entry.origin) {
+    var upstream = statuses[entry.origin], ref = {step: entry.origin};
+    var state = reproChannels(upstream).own;
+    var change = upstream && (upstream.changes || []).find(c => c.kind !== 'spec' && c.change === 'changed');
+    if (state === 'failed') reasons.push(['The last run of ', ref, ' failed.']);
+    else if (state === 'missing') reasons.push(['The required step ', ref, ' has no current result.']);
+    else if (change) reasons.push([{file: change.node}, change.kind === 'output'
+      ? ' differs from the output recorded by ' : ' differs from the version used by ', ref, '.']);
+    else reasons.push(['This step depends on ', ref, state === 'stale' ? ', which is out of date.' : ', whose results need checking.']);
+  }
+  if (own === 'failed') reasons.push(['The last run failed.']);
+  if (own === 'missing' && entry.kind === 'check') reasons.push(['There’s no saved confirmation for this check.']);
+  else if (own === 'missing' && !changes.length) reasons.push(['There’s no saved run for this step.']);
+  else changes.forEach(c => reasons.push(reproChangeParts(c)));
+  if (own === 'unverified') {
+    var before = reasons.length;
+    (entry.files || []).forEach(function(row) {
+      if (row.outcome !== 'unknown') return;
+      var file = {file:row.node};
+      if (row.online_only) reasons.push([file, ' is online-only here' + (row.size != null ? ' (' + formatArtifactBytes(row.size) + ')' : '') + '.']);
+      else if (reproAbsentExternal(row.node)) reasons.push(['External input ', file, ' is missing here.']);
+      else reasons.push(['This computer can’t verify ', file, '.']);
+    });
+    if (reasons.length === before) reasons.push(['This computer can’t verify all the files for this step.']);
+  }
+  if (entry.acceptance) reasons.push(['The existing result was accepted after review without rerunning this step.']);
+  if (!reasons.length) reasons.push([own === 'fresh' ? 'Up to date.' : own === 'stale' ? 'The saved run is out of date.' : 'No comparison is available.']);
+  return reasons;
+}
+
+function reproCauses(entry, statuses) {
+  return reproReasonParts(entry, statuses || reproStatusIndex(_reproData)).map(function(parts) {
+    return parts.map(function(part) {
+      if (typeof part === 'string') return escapeHtml(part);
+      return part.step ? reproStepLink(part.step) : reproFileLink(part.file, null, null, null, {noTag:true});
+    }).join('');
+  });
 }
 /* The causes as a list: the first REPRO_CAUSE_CAP, then the rest behind a disclosure unless *all*. */
 function reproCausesHTML(entry, all, statuses) {
@@ -1802,6 +1829,27 @@ function reproFileType(path){
   var leaf=reproLeaf(path),dot=leaf.lastIndexOf('.');
   return dot<0?'folder':REPRO_TYPE_OF[leaf.slice(dot+1).toLowerCase()]||'other';
 }
+/* Group one role at a time. Keep every row in declaration order, including
+   exceptions shown past the normal limit, even after the list expands. */
+function reproFileGroups(items, pathOf, limit, keep) {
+  var byType = new Map();
+  items.forEach(function(item) {
+    var path = pathOf(item), type = reproFileType(path);
+    if (!byType.has(type)) byType.set(type, {type:type, rows:[], hidden:0});
+    var group = byType.get(type);
+    var extra = !!limit && group.rows.length >= limit && !(keep && keep(item, path));
+    group.rows.push({item:item, path:path, extra:extra});
+    if (extra) group.hidden++;
+  });
+  return Array.from(byType.values()).sort((a,b) => REPRO_TYPE_RANK[a.type] - REPRO_TYPE_RANK[b.type]);
+}
+
+function reproKeepFile(path, info) {
+  var state = reproFileState(path);
+  return path === _reproFile || path === _fileOverview?.focus || state.unavailable ||
+    (info ? info.selected || info.change || info.online : state.tag);
+}
+
 /* File keys retain declaration spelling. The graph matches resolved aliases,
    directories and globs to the individual outputs that supply them. */
 var _reproFilesMemo=null;
@@ -2935,7 +2983,7 @@ function fileNeighborhoodSide(names, steps, query, side, state, evidence, status
     var ch=reproChannels(statuses[name]),state=ch.state;
     return '<div class="repro-related fn-row record-card"><button type="button" class="fn-step" data-rp-action="file-step" data-value="'+escapeAttr(name)+'" data-state="'+state+'" aria-pressed="'+!!inOrigin+'" title="'+escapeAttr(name+' · '+state)+'">'+reproStepMark(state)+'<code>'+escapeHtml(name)+'</code></button>'
       +' <span class="repro-step-state '+ch.cls+'">'+escapeHtml(ch.label)+'</span>'
-      +(evidence[name]?' <span class="fn-evidence">'+escapeHtml(evidence[name])+'</span>':'')
+      +(side==='out'&&evidence[name]?' <span class="fn-evidence">'+escapeHtml(evidence[name])+'</span>':'')
       +(withOwner?' <small class="repro-hint">'+reproTaskLink(steps.get(name).task,null,'fn-task')+'</small>':'')
       +(ch.state==='fresh'?'':reproChipHTML(reproStepTarget(steps.get(name)),'▶ Build','reader-btn rp-build-chip-reader',name))
       +(side==='in'&&ch.state!=='fresh'?'<div class="fn-causes">'+reproCausesHTML(statuses[name],false,statuses)+'</div>':'')+'</div>';
@@ -2973,7 +3021,7 @@ function renderFileConnections(container, file, direction, groups, statuses){
   var searchable=Math.max(hasReaders?file.readers.length:0,hasWriters?file.producers.length:0)>FILE_NEIGHBOR_CAP;
   container.innerHTML=(searchable?'<input type="search" class="wf-pop-search fn-search" aria-label="Find a connected step or task" placeholder="Find a step or task…" value="'+escapeAttr(state.query)+'">':'')+'<div class="file-relationships"></div>';
   var map=container.querySelector('.file-relationships');
-  var evidence=reproFileRowEvidence(groups);
+  var evidence=reproFileRowEvidence(groups, file.readers.length);
   function render(){
     var query=state.query.trim().toLowerCase();
     map.innerHTML=(hasWriters?fileNeighborhoodSide(file.producers,steps,query,'in',state,evidence,statuses):'')
@@ -3938,7 +3986,7 @@ function reproFileReaderGroups(f, statuses) {
     var entry=statuses[n];if(!entry)return;
     var writer=i<f.producers.length,row=(entry.files||[]).find(function(r){return r.node===f.logical&&r.role===(writer?'output':'dependency');});
     var change=(entry.changes||[]).find(function(c){return c.node===f.logical&&c.kind!=='output';});
-    if(row&&row.outcome==='unknown'){if(groups.unknown.indexOf(n)<0)groups.unknown.push(n);groups.unknown.row=row;return;}
+    if(row&&row.outcome==='unknown'){if(!writer&&groups.unknown.indexOf(n)<0)groups.unknown.push(n);groups.unknown.row=row;return;}
     if(writer)return;
     var own=entry.local_status||entry.status,outcome=row&&row.outcome;
     var key=own==='missing'&&!(entry.changes||[]).length?'never':change&&change.change==='added'?'added':change&&change.change==='unbaselined'?'unbaselined'
@@ -3949,22 +3997,25 @@ function reproFileReaderGroups(f, statuses) {
   });
   return groups;
 }
-/* What each reader's evidence says about a file: the Freshness summary (from a
-   count of readers) and the fragment beside each reader's row. */
-var REPRO_FILE_EVIDENCE={
-  changed:[function(c){return 'Changed since '+c+' last ran.';},'changed since it last ran'],
-  accepted:[function(c){return 'Changed since '+c+' last ran; accepted after review, without a rerun.';},'changed since it last ran; accepted after review, without a rerun'],
-  missing:[function(c){return 'Missing here, and '+c+' read it when last run.';},'missing here; read it when it last ran'],
-  added:[function(c){return 'Became an input of '+c+' since the last run.';},'became its input since it last ran'],
-  unbaselined:[function(c,pl){return c+(pl?' need':' needs')+' a full-byte baseline of it.';},'needs a full-byte baseline of it'],
-  blocked:[function(c){return 'Not compared by '+c+' with a missing output.';},'not compared: its output is missing'],
-  never:[function(c,pl){return 'Not yet read: '+c+(pl?' have':' has')+' never run.';},'not yet read: it has never run'],
-  unchanged:[function(c){return 'Unchanged since '+c+' last ran.';},'unchanged since it last ran']
+/* Describe each use separately. An agreed match needs no repeated note
+   unless another reader used a different version. */
+var REPRO_FILE_EVIDENCE = {
+  changed: 'used a different version',
+  accepted: 'used a different version and kept the result after review without rerunning',
+  missing: 'used this file, which is missing here',
+  added: 'has no record of this input in the saved run',
+  unbaselined: 'has no saved version to compare',
+  blocked: 'could not compare this input because an output is missing',
+  never: 'has no saved comparison',
+  unchanged: 'used this version',
+  unknown: 'could not verify this file here'
 };
-function reproFileRowEvidence(groups){
-  var out={};
-  groups.unknown.forEach(function(n){out[n]='cannot check it on this machine';});
-  Object.keys(REPRO_FILE_EVIDENCE).forEach(function(key){groups[key].forEach(function(n){out[n]=REPRO_FILE_EVIDENCE[key][1];});});
+function reproFileRowEvidence(groups, readerCount) {
+  var out = Object.create(null);
+  Object.keys(REPRO_FILE_EVIDENCE).forEach(function(key) {
+    if (key === 'unchanged' && groups[key].length === readerCount) return;
+    groups[key].forEach(function(name) { out[name] = REPRO_FILE_EVIDENCE[key]; });
+  });
   return out;
 }
 /* The file page's Freshness section, from the status payload: what each reader's
@@ -3973,16 +4024,9 @@ function reproFileRowEvidence(groups){
    recorded and current evidence comes from explain on a live server
    (reproFileEvidence). */
 function reproFileFreshnessHTML(f,groups) {
-  var lines=[];
-  function count(list,noun){return list.length+' '+noun+(list.length===1?'':'s');}
-  var row=groups.unknown.row,absent=!!row&&!row.online_only&&reproAbsentExternal(f.logical);
-  /* Counts only: the writer and reader rows below name each step with its own evidence. */
-  if(row)lines.push((row.online_only?'Online-only here'+(row.size!=null?' ('+formatArtifactBytes(row.size)+')':''):absent?'Not on disk here, and no step produces it':'Unreadable here')+', so '+count(groups.unknown,'step')+' cannot check it on this machine.');
-  Object.keys(REPRO_FILE_EVIDENCE).forEach(function(key){
-    var list=groups[key];if(list.length)lines.push(REPRO_FILE_EVIDENCE[key][0](count(list,'reader'),list.length>1));
-  });
-  if(!f.producers.length&&!absent)lines.push('No step writes it: it is an external input'+(reproAbsentExternal(f.logical)?', and it is not on disk here.':'.'));
-  return '<section class="repro-detail-section repro-freshness"><h3 class="reader-section-title">Freshness</h3>'+(lines.length?'<ul class="rp-causes">'+lines.map(function(l){return '<li>'+l+'</li>';}).join('')+'</ul>':'')
+  var row = groups.unknown.row;
+  var note = row && !row.online_only && !reproAbsentExternal(f.logical) ? 'This computer can’t read this file.' : '';
+  return '<section class="repro-detail-section repro-freshness"><h3 class="reader-section-title">Freshness</h3>'+(note?'<p class="repro-hint">'+note+'</p>':'')
     +'<div class="repro-file-connections"></div>'+(window.STANDALONE?'':'<div class="rp-fresh-evidence"><h4>Evidence</h4><p class="repro-hint">Loading…</p></div>')+'</section>';
 }
 /* Escaped *text* with each declared step name in it as a step link: explain's

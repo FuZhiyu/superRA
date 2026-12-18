@@ -60,42 +60,32 @@ NEVER_BUILT = ('appendix', 'appendix-index')
 DATALESS = ('Data/vendor.csv', 'Data/archive.csv')  # vendor.csv is unhashed here; archive.csv keeps its cached hash
 ACCEPT_REASON = 'Relabelled codebook leaves the row count unchanged'
 SENTENCES = {
-    'clean': ['survey.csv changed since this step last ran.'],
-    'merge': ['Stale because upstream step clean is stale.'],
-    'report': ['Stale because upstream step clean is stale.'],
-    'vendor-join': ['Stale because upstream step clean is stale.', 'vendor.csv is online-only here (2.3 MiB).'],
-    'tables': ['Output tables.txt is missing.'],
-    'summary': [f'Accepted after review, without a rerun: {ACCEPT_REASON}.'],
-    'appendix': ['Never built.'],
-    'appendix-index': ['Never built.'],
-    'gone-rows': ['gone.csv is not on disk, and no step produces it.'],
+    'clean': ['survey.csv differs from the version used for this step.'],
+    'merge': ['survey.csv differs from the version used by clean.'],
+    'report': ['survey.csv differs from the version used by clean.'],
+    'vendor-join': ['survey.csv differs from the version used by clean.', 'vendor.csv is online-only here (2.3 MiB).'],
+    'tables': ['Output tables.txt is missing here.'],
+    'summary': ['The existing result was accepted after review without rerunning this step.'],
+    'appendix': ['There’s no saved run for this step.'],
+    'appendix-index': ['There’s no saved run for this step.'],
+    'gone-rows': ['External input gone.csv is missing here.'],
     'archive-rows': ['Up to date.'],
 }
-EXTERNAL = 'No step writes it: it is an external input.'
-FRESHNESS = {  # what Freshness says of each input, from each reader's own evidence
-    'Data/survey.csv': ['Changed since 9 readers last ran.', EXTERNAL],
-    'Data/codebook.csv': ['Changed since 1 reader last ran; accepted after review, without a rerun.', EXTERNAL],
-    'Data/notes.csv': ['Not compared by 1 reader with a missing output.', 'Not yet read: 1 reader has never run.', EXTERNAL],
-    'Data/vendor.csv': ['Online-only here (2.3 MiB), so 1 step cannot check it on this machine.', EXTERNAL],
-    'Data/archive.csv': ['Unchanged since 1 reader last ran.', EXTERNAL],
-    'Data/gone.csv': ['Not on disk here, and no step produces it, so 1 step cannot check it on this machine.'],
-    'out/appendix.txt': ['Not yet read: 1 reader has never run.'],
-}
-ROW_EVIDENCE = {  # what each reader's row says of the file, beside its name
-    'Data/survey.csv': {'clean': 'changed since it last ran'},
-    'Data/codebook.csv': {'summary': 'changed since it last ran; accepted after review, without a rerun'},
-    'Data/notes.csv': {'tables': 'not compared: its output is missing', 'appendix': 'not yet read: it has never run'},
-    'Data/vendor.csv': {'vendor-join': 'cannot check it on this machine'},
-    'Data/archive.csv': {'archive-rows': 'unchanged since it last ran'},
-    'Data/gone.csv': {'gone-rows': 'cannot check it on this machine'},
-    'out/appendix.txt': {'appendix-index': 'not yet read: it has never run'},
+ROW_EVIDENCE = {
+    'Data/survey.csv': {'clean': 'used a different version'},
+    'Data/codebook.csv': {'summary': 'used a different version and kept the result after review without rerunning'},
+    'Data/notes.csv': {'tables': 'could not compare this input because an output is missing', 'appendix': 'has no saved comparison'},
+    'Data/vendor.csv': {'vendor-join': 'could not verify this file here'},
+    'Data/archive.csv': {'archive-rows': None},
+    'Data/gone.csv': {'gone-rows': 'could not verify this file here'},
+    'out/appendix.txt': {'appendix-index': 'has no saved comparison'},
 }
 
 LINKS = {  # what each step's sentences link: (action, value)
     'clean': [('file-open', 'Data/survey.csv')],
-    'merge': [('related', 'clean')],
-    'report': [('related', 'clean')],
-    'vendor-join': [('related', 'clean'), ('file-open', 'Data/vendor.csv')],
+    'merge': [('file-open', 'Data/survey.csv'), ('related', 'clean')],
+    'report': [('file-open', 'Data/survey.csv'), ('related', 'clean')],
+    'vendor-join': [('file-open', 'Data/survey.csv'), ('related', 'clean'), ('file-open', 'Data/vendor.csv')],
     'tables': [('file-open', 'out/tables.txt')],
     'gone-rows': [('file-open', 'Data/gone.csv')],
 }
@@ -233,6 +223,56 @@ def test_step_reader_lists_every_cause_as_linked_sentences(browser, site):
     page.close()
 
 
+@pytest.mark.parametrize('offline', [False, True])
+def test_file_groups_and_evidence_use_only_the_status_payload(browser, site, tmp_path, offline):
+    if offline:
+        page = browser.new_page()
+        page.goto(dashboard.generate_dashboard(site['root'], tmp_path / 'dashboard.html').as_uri()
+                  + '#/01-clean?repro=' + quote(json.dumps({'selected': 'clean'})))
+    else:
+        page = open_page(browser, site['url'], '01-clean', selected='clean')
+    at_step(page, 'clean')
+    requests = []
+    page.on('request', lambda req: requests.append(req.url))
+    result = page.evaluate("""() => {
+      const paths = ['run.jl', 'A/x.csv', 'B/x.csv', 'out', 'Data/vendor.csv', 'Data/survey.csv', 'C/x.csv'];
+      const groups = reproFileGroups(paths, p => p, 1, (_, p) => reproKeepFile(p));
+      const f = {logical:'run.jl', producers:['both'], readers:['first','both','last']};
+      const use = outcome => ({node:f.logical, role:'dependency', outcome});
+      const uses = reproFileReaderGroups(f, {
+        first:{status:'fresh', files:[use('matches')]},
+        both:{status:'stale', files:[{node:f.logical, role:'output', outcome:'unknown'}, use('changed')]},
+        last:{status:'stale', local_status:'fresh', files:[use('matches')]}
+      });
+      const check = {kind:'check', status:'missing', changes:[{kind:'output', node:'stamp', change:'missing'}]};
+      const unknown = {status:'stale', origin:'start', local_status:'unverified', reason:'raw diagnostic'};
+      return {
+        groups:groups.map(g => [g.type, g.hidden, g.rows.map(r => [r.path, r.extra])]),
+        evidence:reproFileRowEvidence(uses, f.readers.length),
+        label:reproChannels({status:'unverified'}).label,
+        check:reproReasonParts(check, {}),
+        unknown:reproReasonParts(unknown, {start:{status:'failed'}}),
+        missing:reproReasonParts(null, {}),
+        origin:reproReasonParts(reproStatusIndex(_reproData).merge, reproStatusIndex(_reproData))
+      };
+    }""")
+    assert result == {
+        'groups': [
+            ['data', 2, [['A/x.csv', False], ['B/x.csv', True], ['Data/vendor.csv', False],
+                         ['Data/survey.csv', False], ['C/x.csv', True]]],
+            ['code', 0, [['run.jl', False]]], ['folder', 0, [['out', False]]]],
+        'evidence': {'first': 'used this version', 'both': 'used a different version', 'last': 'used this version'},
+        'label': 'unverified',
+        'check': [['There’s no saved confirmation for this check.']],
+        'unknown': [['The last run of ', {'step': 'start'}, ' failed.'],
+                    ['This computer can’t verify all the files for this step.']],
+        'missing': [['No status is available for this step.']],
+        'origin': [[{'file': 'Data/survey.csv'}, ' differs from the version used by ', {'step': 'clean'}, '.']],
+    }
+    assert requests == []
+    page.close()
+
+
 def test_changed_files_are_marked_in_inputs_and_outputs(browser, site):
     page = open_page(browser, site['url'], '01-clean', selected='clean')
     at_step(page, 'clean')
@@ -271,10 +311,11 @@ def test_explain_card_lists_every_cause_and_its_links_open_records(browser, site
     card = page.locator('#rp-explain-card')
     page.wait_for_selector('#rp-explain-card .rp-explain-reason .rp-causes')
     assert causes(card.locator('.rp-explain-reason')) == SENTENCES['vendor-join']
-    card.locator('.rp-explain-reason [data-rp-action=file-open]').click()
+    assert [tuple(x) for x in links(card.locator('.rp-explain-reason'))] == LINKS['vendor-join']
+    card.locator('.rp-explain-reason [data-value="Data/vendor.csv"]').click()
     at_file(page, 'Data/vendor.csv')
     assert card.count() == 0
-    assert 'Online-only here (2.3 MiB)' in page.locator('#repro-detail .repro-freshness').inner_text()
+    assert 'Online-only here (2.3 MiB)' in page.locator('#repro-detail .repro-file-preview').inner_text()
     page.close()
 
 
@@ -287,7 +328,7 @@ def test_reason_file_freshness_writer_loop_and_back(browser, site, layout):
     page.locator('#repro-detail .repro-status-line [data-value="Data/survey.csv"]').click()
     at_file(page, 'Data/survey.csv')
     fresh = page.locator('#repro-detail .repro-freshness')
-    assert causes(fresh) == FRESHNESS['Data/survey.csv']
+    assert not causes(fresh)  # The reader rows already state each comparison.
     assert texts(fresh.locator('.fn-out .fn-group > summary'))[0] == 'Clean the survey 1'
     fresh.locator('.fn-group').first.locator('summary').click()
     fresh.locator('.fn-step[data-value=clean]').click()
@@ -314,13 +355,14 @@ def test_reason_file_freshness_writer_loop_and_back(browser, site, layout):
 
 def test_freshness_reads_each_readers_own_evidence(browser, site):
     page = open_page(browser, site['url'], '01-clean')
-    for path, expected in FRESHNESS.items():
+    for path, expected in ROW_EVIDENCE.items():
         page.evaluate("p => inspectFile(p, true)", path)
         at_file(page, path)
-        assert causes(page.locator('#repro-detail .repro-freshness')) == expected, path
-        for name, said in ROW_EVIDENCE[path].items():
+        assert not causes(page.locator('#repro-detail .repro-freshness')), path
+        for name, said in expected.items():
             row = page.locator('#repro-detail .fn-row', has=page.locator(f'.fn-step[data-value="{name}"]'))
-            assert row.locator('.fn-evidence').text_content() == said, (path, name)
+            assert row.count() == 1
+            assert row.locator('.fn-evidence').all_text_contents() == ([said] if said else []), (path, name)
     page.close()
 
 
@@ -394,6 +436,6 @@ def test_standalone_export_shows_sentences_without_evidence(browser, site, tmp_p
     page = browser.new_page(viewport={'width': 1440, 'height': 900})
     page.goto(export.as_uri() + '#/01-clean?repro=' + quote(json.dumps({'layout': 'tree', 'file': 'Data/survey.csv'})))
     at_file(page, 'Data/survey.csv')
-    assert causes(page.locator('#repro-detail .repro-freshness')) == FRESHNESS['Data/survey.csv']
+    assert page.locator('#repro-detail .fn-evidence').all_text_contents() == ['used a different version'] * 9
     assert page.locator('#repro-detail .rp-fresh-evidence, #repro-detail .rp-build-chip').count() == 0
     page.close()

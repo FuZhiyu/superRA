@@ -190,7 +190,7 @@ def test_panel_names_the_own_evidence_the_origin_and_each_online_only_file(brows
     assert own.inner_text() == ("Own evidence: unverified. A build runs it only if a producer's rerun changes its inputs, "
                                 'and then needs its online-only files here.')
     causes = page.locator('#repro-detail .repro-status-line .rp-causes li').evaluate_all(f'els => els.map({REF_TEXT})')
-    assert causes == ['Stale because upstream step clean is stale.', 'vendor.csv is online-only here (2.3 MiB).']
+    assert causes == ['survey.csv differs from the version used by clean.', 'vendor.csv is online-only here (2.3 MiB).']
     assert page.locator('#repro-detail .repro-status-line [data-rp-action=related] .ref-name').inner_text() == 'clean'
     summary = page.locator('#repro-detail .repro-online-summary').inner_text()
     assert '1 file online-only here (2.3 MiB).' in summary
