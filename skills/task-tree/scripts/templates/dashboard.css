@@ -2516,23 +2516,45 @@ html[data-doc-mode] .active-node-actions:not(:has(> :not(.open-btn,.share-btn)))
 #task-preview .section-icon.expanded { transform:none; }
 #task-preview .section-icon.expanded::before { transform:rotate(45deg); }
 #task-preview summary.reader-disclosure { font:500 var(--fs-meta)/1.4 var(--font-text);color:var(--text-mid);padding:8px 0; }
-/* The file page: the preview slot keeps its top and height through loading. */
-.reader-preview .repro-file-preview { box-sizing:border-box;display:flex;flex-direction:column;height:260px;margin:10px 0 0;overflow:hidden;border:1px solid var(--border-lt);border-radius:5px;background:var(--bg-alt); }
-.repro-file-preview > .file-peek-body { display:flex;flex-direction:column;flex:1;min-height:0;padding:8px 10px; }
-.repro-file-preview > .file-peek-body.is-idle { align-items:center;justify-content:center;gap:10px;text-align:center; }
-.repro-file-preview .repro-hint, .reader-preview-meta { margin:0 0 6px;color:var(--text-mute);font-size:var(--fs-meta); }
-.repro-file-preview .is-idle .repro-hint { max-width:44ch;margin:0; }
-.repro-file-preview .file-peek-body img { flex:1;min-height:0;width:100%;max-height:none;margin:0;object-fit:contain;background:none;border:0; }
-.repro-file-preview .file-peek-text { flex:1;min-height:0;max-height:none;margin:0;overflow:auto; }
-.repro-file-preview .data-preview-scroll { flex:1;min-height:0;max-height:none;background:var(--bg); }
+/* The preview flows under the actions. Only long text and tables scroll
+   inside the reader. Figures always show the entire image or first page. */
+.reader-preview { padding-block:16px; }
+.reader-preview-head { display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px; }
+.reader-preview-meta { font:var(--fs-meta)/1.4 var(--font-text);color:var(--text-mute); }
+.reader-preview .file-peek-body { margin-top:10px; }
+.reader-preview .file-peek-body:empty { display:none; }
+.reader-preview .repro-hint { margin:0; }
+.reader-preview .repro-hint + * { margin-top:8px; }
+.reader-preview .file-peek-body :is(img,canvas) {
+  display:block;max-width:100%;max-height:var(--preview-room,60vh);
+  width:auto;height:auto;margin:0 auto;background:white;border-radius:4px;
+}
+.reader-preview .file-peek-body img.preview-vector { width:min(100%, calc(var(--preview-room) * var(--vector-ratio))); }
+.reader-preview .file-peek-body:has(.data-preview-scroll) {
+  display:flex;flex-direction:column;max-height:max(12rem,var(--preview-room,50vh));
+}
+.reader-preview .file-peek-text, .reader-preview .data-preview-scroll {
+  max-height:min(var(--preview-room,50vh),28rem);overflow:auto;border-radius:5px;
+}
+.reader-preview .file-peek-text { margin:0;padding:12px;font-size:var(--fs-meta); }
+.reader-preview .data-preview-scroll { background:var(--bg-card); }
+.reader-preview .data-preview-scroll:focus-visible { outline:2px solid var(--accent);outline-offset:2px; }
+/* In short readers put the chart just below the filename. The full path,
+   state and actions follow it in the same scroll pane. */
+.compact-figure { display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px; }
+.compact-figure > :is(.reader-head,.reader-preview) { display:contents; }
+.compact-figure > *, .compact-figure > .reader-head > *, .compact-figure .file-peek-body { grid-column:1/-1; }
+.compact-figure .reader-kind, .compact-figure .reader-preview-head h3 { display:none; }
+.compact-figure .reader-head .reader-title { grid-column:1;grid-row:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis; }
+.compact-figure .reader-preview-head { grid-column:2;grid-row:1;align-self:center; }
+.compact-figure .file-peek-body { grid-row:2;margin:8px 0 2px; }
+#repro-detail .compact-figure > .reader-actions { margin-top:12px; }
 .repro-freshness .repro-file-connections { margin:10px 0 0; }
 .repro-freshness .fn-in, .repro-freshness .fn-out { margin:12px 0 0; }
 .fn-row { display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px; }
 
 .fn-row .repro-hint { margin:0; }
 .fn-row .fn-evidence { font-size:var(--fs-meta);color:var(--text-mid); }
-.reader-preview .repro-file-preview:focus { outline:none; }
-.reader-preview .repro-file-preview:focus-visible { outline:2px solid var(--accent);outline-offset:2px; }
 .fn-causes { flex-basis:100%;padding-left:18px; }
 
 /* Reader cards. Geometry and interaction rules live in docs/dashboard-cards.md. */

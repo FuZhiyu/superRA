@@ -806,10 +806,9 @@ def test_five_chips_never_overflow_the_page(browser, workspace):
             assert overflow <= 0, f'{width}px {theme}: {overflow}px horizontal overflow'
             page.close()
 
-def _tiny_pdf():
+def _tiny_pdf(draw=b'0 0 1 rg 20 20 160 60 re f'):
     objs = [b'<< /Type /Catalog /Pages 2 0 R >>', b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
             b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R >>']
-    draw = b'0 0 1 rg 20 20 160 60 re f'
     objs.append(b'<< /Length %d >>\nstream\n%s\nendstream' % (len(draw), draw))
     out, offsets = bytearray(b'%PDF-1.4\n'), []
     for i, body in enumerate(objs, 1):
@@ -931,8 +930,6 @@ def test_remote_file_links_open_the_reading_pane(browser, workspace):
     assert page.locator('#file-peek').count() == 0
     assert 'file=out%2F0-0.txt' in page.url and page.evaluate('_reproSelected') == ''
     page.goto(workspace['url'] + '#/analysis-0?file=figs%2Fbig.csv')
-    preview = page.locator('#active-node').get_by_role('button', name='Preview rows')
-    preview.tap()
     table = page.locator('#active-node').get_by_role('region', name='Data preview')
     assert table.locator('th').first.inner_text().splitlines()[0] == 'year'
     assert table.locator('tbody tr').first.locator('td').all_inner_texts() == ['2001', '0.10']

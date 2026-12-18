@@ -1638,7 +1638,7 @@ def _graph_url(export: Path, selected: str = "") -> str:
 
 @pytest.mark.skipif(not _have_chromium(), reason="playwright+chromium unavailable")
 class TestFileTracingBrowser:
-    def test_data_preview_scrolls_on_demand_in_file_inspector(self, tmp_path):
+    def test_data_preview_scrolls_in_file_inspector(self, tmp_path):
         from playwright.sync_api import sync_playwright
 
         export = _file_tracing_export(tmp_path)
@@ -1662,12 +1662,10 @@ class TestFileTracingBrowser:
                 row = pane.locator('.rp-port-row').filter(has=page.locator(
                     '.rp-port[data-value="out/b.csv"]'))
                 row.locator('.rp-port[data-rp-action="file-open"]').tap()
-                button = page.get_by_role("button", name="Preview out/b.csv")
-                button.wait_for()
-                assert not any("/api/data-preview" in url or "/api/file-peek" in url for url in requests)
-                button.click()
                 table = page.get_by_role("region", name="Data preview")
                 table.wait_for()
+                assert page.get_by_role("button", name="Preview out/b.csv").count() == 0
+                assert sum("/api/data-preview" in url for url in requests) == 1
                 assert table.locator("tbody tr").count() == 50
                 headings = table.locator("thead tr")
                 assert headings.count() == 2
@@ -1693,7 +1691,6 @@ class TestFileTracingBrowser:
                     "limit_reason": "This file exceeds the 64 MiB preview input budget.",
                 }))
                 page.reload()
-                page.get_by_role("button", name="Preview out/b.csv").click()
                 page.get_by_text("Showing column schema", exact=False).wait_for()
                 assert page.get_by_text("64 MiB preview input budget", exact=False).is_visible()
                 assert table.locator("thead th").all_text_contents() == ["column_00", "string"]

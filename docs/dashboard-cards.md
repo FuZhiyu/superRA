@@ -97,6 +97,12 @@ Show the sample below its citation when readers need the rows to interpret the t
 
 Load as the card approaches the viewport. Use the file reader’s limits and show the format, sample size, inferred types and any truncation in the footer. The source link stays available on failure. Offline previews use only the attachments already packed in the export.
 
+## File preview in the reader
+
+Selecting a file or following its link loads the preview automatically in Tree and Graph. Keep keyboard focus in place. Show the preview under the actions, with type and size beside **Preview**. In a short reader or below the map, put the figure directly below its filename and keep the file actions within reach underneath. An unavailable file needs only a short explanation.
+
+Center the whole image or first PDF page. Fit it to the reader width and the space below the controls, keeping its proportions. Keep small raster images at their original size. Recalculate when the pane changes size. Scrolling leaves the figure steady. Short text and tables take their natural height. Long samples scroll inside the preview.
+
 ## Preview on hover and keyboard focus
 
 After 300 ms on a file, show its path and a loading indicator with a status message. Keep the message visible with reduced motion. Online-only files show availability and size without reading content. The offline export keeps navigation and skips live previews.

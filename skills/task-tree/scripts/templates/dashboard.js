@@ -3567,7 +3567,7 @@ function onReproClick(event) {
     }
     else if(action==='history-back')history.back();
     else if(action==='copy-command')reproCopyCommand(control);
-    else if(action==='file-preview')readerLoadPreview(control);
+    else if(action==='file-preview')readerLoadPreview(control.closest('.repro-file-preview'));
     else if(action==='build-menu')reproOpenBuildMenu(control);
     else if(action==='build')reproStartBuild(value,control.dataset.mode||'');
     else if(action==='build-stop')reproStopBuild();
@@ -3805,7 +3805,11 @@ function renderReproFile(host) {
   var anchor=_workspaceFilters.lineage.find(function(a){return a.file===f.logical;});
   document.getElementById('task-preview').classList.add('step-reading');
   var statuses=reproStatusIndex(_reproData),groups=reproFileReaderGroups(f,statuses);
-  var loaded=host.dataset.file===f.logical&&host.querySelector('.repro-file-preview[data-stamp]');
+  var old = host.querySelector('.repro-file-preview');
+  var focus = old && old.contains(document.activeElement) && document.activeElement;
+  // Removing a scrollable element from the document resets both offsets.
+  var sample = old && old.querySelector('.file-peek-text, .data-preview-scroll');
+  var offsets = sample && [sample.scrollLeft, sample.scrollTop];
   host.dataset.step='';host.dataset.file=f.logical;
   reproReaderBack(readerButton('← Back','file-close',null,'Back from file inspection'));
   var origin=reproFileOriginSteps(f,_fileOverview).length&&(_fileOverview.originStep||reproTaskTitle(_fileOverview.originTask));
@@ -3819,14 +3823,13 @@ function renderReproFile(host) {
     +readerPreviewHTML(f)
     +reproFileFreshnessHTML(f,groups)
     +(f.members.length?'<section class="repro-detail-section"><h3 class="reader-section-title">Declared files inside <span class="reader-count">'+f.members.length+'</span></h3>'+f.members.map(function(p){return '<div class="repro-related">'+reproFileLink(p)+'</div>';}).join('')+'</section>':'')+'</article>';
-  if(loaded)readerKeepPreview(host,loaded);
+  mountReaderPreview(host, f, old);
+  if (focus && focus.isConnected) focus.focus({preventScroll:true});
+  if (sample && sample.isConnected) sample.scrollTo(offsets[0], offsets[1]);
   renderFileConnections(host.querySelector('.repro-file-connections'),f,anchor?anchor.direction:'both',groups,statuses);
   if(window.STANDALONE)return;
   reproFileEvidence(host,f);
 }
-/* The file page's preview slot: a fixed height that shows the file's type and
-   size from the status payload, and loads the file's content only on a click.
-   Online-only and absent files say so in place of the button. */
 var READER_TABLE_TYPES = {csv:'CSV', parquet:'Parquet', arrow:'Arrow', arrows:'Arrow stream', feather:'Feather', dta:'Stata'};
 function readerTableType(path) {
   var ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
@@ -3836,12 +3839,13 @@ function readerPreviewHTML(f) {
   var rows=[];(_reproData.status.steps||[]).forEach(function(e){(e.files||[]).forEach(function(r){if(r.node===f.logical)rows.push(r);});});
   var sized=rows.find(function(r){return r.size!=null;}),online=rows.find(function(r){return r.online_only;});
   var absent=!online&&(rows.some(function(r){return r.outcome==='absent';})||reproAbsentExternal(f.logical));
-  var meta=REPRO_TYPE_LABEL[f.type]+(sized?' · '+formatArtifactBytes(sized.size):'');
-  var body=window.STANDALONE?'<p class="repro-hint">No preview is available in the offline export.</p>'
-    :online?'<p class="repro-hint">'+escapeHtml(onlineOnlyNote({size:online.size}))+'</p>'
-    :absent?'<p class="repro-hint">Not on disk here.</p>'
-    :readerButton('Preview','file-preview',f.logical,'Preview '+f.logical);
-  return '<section class="repro-detail-section reader-preview"><h3 class="reader-section-title">Preview</h3><div class="repro-file-preview"><div class="file-peek-body is-idle"><p class="reader-preview-meta">'+escapeHtml(meta)+'</p>'+body+'</div></div></section>';
+  var meta=REPRO_TYPE_LABEL[f.type]+(sized&&!online?' · '+formatArtifactBytes(sized.size):'');
+  var reason=window.STANDALONE?'No preview is available in the offline export.'
+    :online?onlineOnlyNote({size:online.size})
+    :absent?'Not on disk here.':'';
+  return '<section class="repro-detail-section reader-preview repro-file-preview"'+(reason?'':' data-auto-preview')+'>'
+    +'<div class="reader-preview-head"><h3 class="reader-section-title">Preview</h3><span class="reader-preview-meta">'+escapeHtml(meta)+'</span></div>'
+    +'<div class="file-peek-body">'+(reason?'<p class="repro-hint">'+escapeHtml(reason)+'</p>':'')+'</div></section>';
 }
 function readerPeek(path, signal){
   return fetch(wtUrl('/api/file-peek?path='+encodeURIComponent(path)), {signal:signal}).then(function(resp){
@@ -3849,37 +3853,80 @@ function readerPeek(path, signal){
     return resp.json();
   });
 }
-function readerPeekStamp(peek){return [peek.exists,peek.size,peek.mtime_ns].join(':');}
-/* A redraw of the same file page puts its loaded preview back, and resets it
-   only once a fresh stat shows the file's size or mtime changed. */
-function readerKeepPreview(host, old) {
-  var fresh=host.querySelector('.repro-file-preview'),logical=host.dataset.file;
-  if(!fresh)return;
-  var focused=old.contains(document.activeElement);
-  fresh.replaceWith(old);
-  if(focused)old.focus({preventScroll:true});
-  readerPeek(reproFiles()[logical].resolved).then(function(peek){
-    if(old.isConnected&&host.dataset.file===logical&&readerPeekStamp(peek)!==old.dataset.stamp)old.replaceWith(fresh);
-  },function(){if(old.isConnected)old.replaceWith(fresh);});
+function readerPeekStamp(peek){return [peek.exists,peek.online_only,peek.size,peek.mtime_ns].join(':');}
+/* Measure from the top of the document so scrolling never resizes a figure.
+   In a short split pane leave enough room to read it by scrolling the header away. */
+function fitReaderPreview(slot, file) {
+  var pane = document.getElementById('task-preview'), body = slot.lastChild;
+  function fit() {
+    if (!slot.isConnected || !pane.clientHeight) return;
+    var shallow = pane.clientHeight < 480 || !!pane.closest('.dag-reader-bottom:not(.dag-full-reader)');
+    slot.parentElement.classList.toggle('compact-figure', shallow && file.type === 'figure');
+    var top = body.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop;
+    var room = Math.max(pane.clientHeight / 3, pane.clientHeight - top - 12);
+    slot.style.setProperty('--preview-room', Math.floor(room) + 'px');
+  }
+  fit();
+  var observer = slot._fitObserver = new ResizeObserver(fit);
+  [pane, pane.querySelector('.reader-topline'), slot.parentElement.querySelector('.reader-head'),
+    slot.parentElement.querySelector('.reader-title'), slot.previousElementSibling, slot.firstChild].forEach(function(el) { if (el) observer.observe(el); });
 }
-function readerLoadPreview(button) {
-  var host=document.getElementById('repro-detail'),logical=host.dataset.file,f=reproFiles()[logical],slot=button.closest('.repro-file-preview');
-  if(!f||!slot)return;
-  var path=f.resolved,body=slot.lastChild,meta=(body.querySelector('.reader-preview-meta')||{}).textContent;
-  function live(){return slot.isConnected&&host.dataset.file===logical;}
-  body.classList.remove('is-idle');
-  body.innerHTML='<p class="repro-hint preview-loading" role="status">Loading…</p>';
-  /* The button goes with the idle body: focus moves to the slot it filled. */
-  slot.tabIndex=-1;slot.setAttribute('aria-label','Preview of '+logical);
-  if(button.contains(document.activeElement)||document.activeElement===document.body||!document.activeElement)slot.focus({preventScroll:true});
-  readerPeek(path).then(function(peek){
-    if(!live())return;
-    slot.dataset.stamp=readerPeekStamp(peek);
-    filePeekRender(slot,path,peek);
-    /* Keep the slot's own type label rather than the peek's kind. */
-    if(meta&&peek.exists&&!peek.online_only)body.firstChild.textContent=meta+' · modified '+new Date(peek.mtime_ns/1e6).toLocaleString();
-    addDataPreview(body,path,peek,true);
-  }).catch(function(e){if(live()){body.innerHTML='<p class="repro-hint"></p>';body.firstChild.textContent=e.message;}});
+
+function releaseReaderPreview(slot) {
+  if (!slot) return;
+  if (slot._fitObserver) slot._fitObserver.disconnect();
+  if (slot._abort) slot._abort.abort();
+  if (slot._pdfTask) slot._pdfTask.cancel();
+}
+
+/* Keep a pending request, table scroll and keyboard focus through a redraw of
+   the same selection. A changed file, path or worktree gets a new preview. */
+function mountReaderPreview(host, file, old) {
+  var slot = host.querySelector('.repro-file-preview');
+  if (slot.hasAttribute('data-auto-preview') && old && old.dataset.path === file.resolved
+      && old.dataset.wt === ACTIVE_WT && old.dataset.logical === file.logical) {
+    old._fitObserver.disconnect();
+    slot.replaceWith(old);
+    slot = old;
+  } else {
+    releaseReaderPreview(old);
+    if (!slot.hasAttribute('data-auto-preview')) return;
+    slot.dataset.logical = file.logical;
+    slot.dataset.path = file.resolved;
+    slot.dataset.wt = ACTIVE_WT;
+  }
+  readerLoadPreview(slot);
+  fitReaderPreview(slot, file);
+}
+
+function readerLoadPreview(slot) {
+  if (!slot || slot.dataset.pending) return;
+  var path = slot.dataset.path, body = slot.lastChild;
+  if (!slot.dataset.stamp) {
+    body.innerHTML = '<p class="repro-hint preview-loading" role="status">Loading…</p>';
+  }
+  slot.dataset.pending = 'true';
+  var controller = slot._abort || (slot._abort = new AbortController());
+  function live() { return slot.isConnected && !controller.signal.aborted && slot.dataset.wt === ACTIVE_WT; }
+  readerPeek(path, controller.signal).then(function(peek) {
+    if (!live()) return;
+    delete slot.dataset.pending;
+    var stamp = readerPeekStamp(peek);
+    if (slot.dataset.stamp === stamp) return;
+    if (slot.dataset.stamp) {
+      controller.abort();
+      slot._abort = new AbortController();
+      if (slot._pdfTask) slot._pdfTask.cancel();
+    }
+    slot.dataset.stamp = stamp;
+    filePeekRender(slot, path, peek);
+  }).catch(function(error) {
+    if (!live()) return;
+    delete slot.dataset.pending;
+    delete slot.dataset.stamp;
+    body.innerHTML = '<p class="repro-hint" role="status"></p>' + readerButton('Retry','file-preview',slot.dataset.logical);
+    body.firstChild.textContent = error.message;
+  });
 }
 /* The steps that read or write *f*, grouped by what each one's status entry says
    about the file: its own `files` row (`outcome`) and `changes`. A step that did
@@ -4082,10 +4129,17 @@ function filePeekRender(card, path, peek) {
   }
   var format = readerTableType(path);
   var meta = format && peek.size != null ? format + ' · ' + formatArtifactBytes(peek.size) : projectFileMeta(peek);
-  note(meta + ' · modified ' + new Date(peek.mtime_ns / 1e6).toLocaleString());
-  if (format && card._anchor && peek.size != null && peek.kind !== 'directory') {
-    card.classList.add('table-peek');
-    addDataPreview(body, path, peek, true, card);
+  if (card._anchor) {
+    note(meta + ' · modified ' + new Date(peek.mtime_ns / 1e6).toLocaleString());
+  } else {
+    var label = card.querySelector('.reader-preview-meta');
+    if (peek.size != null) label.textContent = label.textContent.split(' · ')[0] + ' · ' + formatArtifactBytes(peek.size);
+    if (peek.mtime_ns) label.title = 'Modified ' + new Date(peek.mtime_ns / 1e6).toLocaleString();
+    if (peek.kind === 'directory') label.textContent = meta;
+  }
+  if (format && peek.size != null && peek.kind !== 'directory') {
+    if (card._anchor) card.classList.add('table-peek');
+    addDataPreview(body, path, peek, card._anchor ? card : null);
     return;
   }
   if (peek.head != null) {
@@ -4097,22 +4151,36 @@ function filePeekRender(card, path, peek) {
   } else if (peek.kind === 'image') {
     var img = document.createElement('img');
     img.alt = path;
+    img.onload = function() {
+      if (card._anchor) filePeekPlace(card, card._anchor);
+      else if (/\.svg$/i.test(path) && img.naturalHeight) {
+        img.className = 'preview-vector';
+        img.style.setProperty('--vector-ratio', img.naturalWidth / img.naturalHeight);
+      }
+    };
+    img.onerror = function() { if (img.isConnected) { img.remove(); note('Image preview unavailable.'); } };
     img.src = url;
-    img.onload = function() { if (card._anchor) filePeekPlace(card, card._anchor); };
     body.appendChild(img);
   } else if (peek.kind === 'pdf') {
     filePeekPdf(card, body, url);
+  } else if (!card._anchor && peek.kind !== 'directory') {
+    note('No preview is available for this file type.');
   }
 }
 function filePeekPdf(card, body, url) {
-  var cached = _filePeekThumbs.get(url);
-  var img = document.createElement('img');
-  img.alt = 'First page';
-  body.appendChild(img);
-  if (cached) { img.src = cached; return; }
-  img.hidden = true;
+  var hover = !!card._anchor;
+  function showThumbnail(data, loading) {
+    var img = document.createElement('img');
+    img.alt = 'First page';
+    img.onload = function() { if (card.isConnected) filePeekPlace(card, card._anchor); };
+    img.src = data;
+    if (loading) loading.replaceWith(img); else body.appendChild(img);
+  }
+  if (hover && _filePeekThumbs.has(url)) return showThumbnail(_filePeekThumbs.get(url));
   var status = document.createElement('p');
   status.className = 'repro-hint';
+  status.classList.add('preview-loading');
+  status.setAttribute('role','status');
   status.textContent = 'Rendering first page…';
   body.appendChild(status);
   if (!_pdfjs) _pdfjs = import('/static/pdf.min.mjs').then(function(lib) {
@@ -4121,51 +4189,61 @@ function filePeekPdf(card, body, url) {
   });
   var doc = null, budget = null, task = null;
   _pdfjs.then(function(lib) {
-    if (!card.isConnected) throw null;
+    if (!status.isConnected) throw null;
     return lib.getDocument({ url: url, isEvalSupported: false }).promise;
   }).then(function(d) {
     doc = d;
-    if (!card.isConnected) throw null;
+    if (!status.isConnected) throw null;
     return doc.getPage(1);
   }).then(function(page) {
-    if (!card.isConnected) throw null;
-    var scale = FILE_PEEK_WIDTH / page.getViewport({ scale: 1 }).width * (window.devicePixelRatio || 1);
+    if (!status.isConnected) throw null;
+    /* A hover caches a thumbnail. Render the reader once at its widest layout
+       so that dragging the divider never stretches a thumbnail or reloads the PDF. */
+    var rect = page.getViewport({ scale: 1 });
+    var width = hover ? FILE_PEEK_WIDTH : parseFloat(getComputedStyle(card.parentElement).maxWidth) || card.clientWidth;
+    var scale = Math.min(width * (window.devicePixelRatio || 1) / rect.width, 2048 / Math.max(rect.width, rect.height));
     var viewport = page.getViewport({ scale: scale }), canvas = document.createElement('canvas');
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
     task = card._pdfTask = page.render({ canvas: canvas, canvasContext: canvas.getContext('2d'), viewport: viewport });
     budget = setTimeout(function() { task.cancel(); }, FILE_PEEK_PDF_BUDGET_MS);
-    return task.promise.then(function() { return canvas.toDataURL(); });
-  }).then(function(data) {
-    if (_filePeekThumbs.size >= 24) _filePeekThumbs.delete(_filePeekThumbs.keys().next().value);
-    _filePeekThumbs.set(url, data);
-    if (!card.isConnected) return;
-    img.src = data;
-    img.hidden = false;
-    status.remove();
-    if (card._anchor) filePeekPlace(card, card._anchor);
+    return task.promise.then(function() {
+      if (!status.isConnected) return;
+      if (!hover) {
+        canvas.setAttribute('role', 'img');
+        canvas.setAttribute('aria-label', 'First page of ' + card.dataset.logical);
+        status.replaceWith(canvas);
+        if (doc.numPages > 1) card.querySelector('.reader-preview-meta').textContent += ' · Page 1 of ' + doc.numPages;
+        return;
+      }
+      var data = canvas.toDataURL();
+      if (_filePeekThumbs.size >= 24) _filePeekThumbs.delete(_filePeekThumbs.keys().next().value);
+      _filePeekThumbs.set(url, data);
+      showThumbnail(data, status);
+    });
   }).catch(function(e) {
-    if (!card.isConnected || !e) return;
+    if (!status.isConnected || !e) return;
+    status.classList.remove('preview-loading');
     status.textContent = e.name === 'RenderingCancelledException' ? 'Too complex to preview quickly — open the file.' : 'PDF preview failed.';
   }).finally(function() {
     clearTimeout(budget);
-    card._pdfTask = null;
+    if (card._pdfTask === task) card._pdfTask = null;
     if (doc) doc.destroy();
   });
 }
 
 /* The transient hover and the full reader have separate request lifetimes. */
-function addDataPreview(body, path, peek, loadNow, hover) {
+function addDataPreview(body, path, peek, hover) {
   if (!peek.exists || peek.online_only || peek.size == null || !readerTableType(path)) return false;
   var status = document.createElement('p');
   status.className = 'repro-hint';
   status.setAttribute('role', 'status');
   body.appendChild(status);
-  function offerPreview() {
+  function offerRetry() {
     var button = document.createElement('button');
     button.type = 'button';
-    button.className = 'hc-btn';
-    button.textContent = 'Preview rows';
+    button.className = 'reader-btn';
+    button.textContent = 'Retry';
     button.onclick = function() { button.remove(); loadRows(); };
     status.before(button);
   }
@@ -4173,7 +4251,8 @@ function addDataPreview(body, path, peek, loadNow, hover) {
     status.textContent = 'Loading rows…';
     status.classList.add('preview-loading');
     try {
-      var data = hover ? await peekTable(path, peek, hover._abort.signal) : await fetchDataPreview(path);
+      var owner = body.parentElement;
+      var data = hover ? await peekTable(path, peek, hover._abort.signal) : await fetchDataPreview(path, owner._abort && owner._abort.signal);
       if (!status.isConnected) return;
       var raw = body.querySelector('.file-peek-text');
       if (raw) raw.remove();
@@ -4181,13 +4260,13 @@ function addDataPreview(body, path, peek, loadNow, hover) {
     } catch (error) {
       if (!status.isConnected || error.name === 'AbortError') return;
       status.textContent = error.message || 'Preview unavailable.';
-      if (!hover) offerPreview();
+      if (!hover) offerRetry();
     } finally {
       status.classList.remove('preview-loading');
       if (hover && hover.isConnected) filePeekPlace(hover, hover._anchor);
     }
   }
-  if (loadNow) loadRows(); else offerPreview();
+  loadRows();
   return true;
 }
 
@@ -4339,6 +4418,7 @@ function renderReproDetail(name) {
   var files=_reproFile&&reproFiles();
   if(files&&!files[_reproFile]){_reproFile='';_fileOverview=null;history.replaceState(history.state,'',reproHash());}
   else if(files&&!_reproInspectorClosed){renderReproFile(host);return;}
+  if (host.dataset.file) releaseReaderPreview(host.querySelector('.repro-file-preview'));
   host.removeAttribute('data-file');
   var step=_reproData&&workspaceStepIndex().byName[name];
   var visible=!!step&&!_reproInspectorClosed;
