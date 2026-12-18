@@ -5248,7 +5248,9 @@ class TestIdleShutdownLifespan:
             stream_cm = client.stream("GET", f"{url}/events")
             resp = stream_cm.__enter__()
             assert resp.status_code == 200
-            next(resp.iter_lines())  # establish, registering the queue
+            # Keep the iterator alive until the explicit disconnect below.
+            lines = resp.iter_lines()
+            next(lines)
 
             # The connection is registered server-side.
             deadline = time.monotonic() + 3.0
@@ -6714,7 +6716,9 @@ class TestReproBuildRoutes:
             (paths.logs_dir / jobs.BUILD_LOG_FILENAME).write_text("1 step(s): 1 executed\n")
             after = c.get("/api/repro/build").json()["job"]
             assert after["summary"] == job["summary"] and after["detail"] == job["detail"]
-            jobs._write_job(paths, dict(jobs._read_job(paths), id="next"))
+            # Simulate a new job under the same lock as the previous job's reaper.
+            with jobs._build_start_lock:
+                jobs._write_job(paths, dict(jobs._read_job(paths), id="next"))
             assert "unavailable" in c.get("/api/repro/build").json()["job"]["summary"]
 
     def test_job_diagnostics_are_bounded(self, tmp_path, monkeypatch):
