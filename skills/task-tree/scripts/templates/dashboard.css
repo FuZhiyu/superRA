@@ -1150,6 +1150,9 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
   min-width: 0;
   margin-inline-start: auto;
 }
+@media (max-width: 340px) {
+  .artifact-actions { column-gap: 4px; }
+}
 .artifact-state {
   padding: 12px;
   border-radius: 6px;

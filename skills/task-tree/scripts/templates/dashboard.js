@@ -6024,8 +6024,7 @@ function revealArtifactAnchor(body, anchor, focus) {
     }
   }
   if (!target) return;
-  /* On mobile the sidebar collapses during initial layout. Measure after
-     that transition and font loading, when the line breaks have settled. */
+  /* Wait for any ongoing sidebar transition and font swap before aligning the heading. */
   var spacer = document.querySelector('.sidebar-spacer');
   var ready = spacer ? spacer.getAnimations().map(function(a) { return a.finished; }) : [];
   ready.push(document.fonts.ready);
@@ -7291,6 +7290,10 @@ function initSidebarChrome() {
     if (!isNaN(savedW)) sbWidth = Math.max(SB_WIDTH_MIN,savedW);
   } catch (e) {}
   applySidebarMode();
+  // Start at the saved width or a closed drawer. Only later changes should slide.
+  workspaceEl().querySelectorAll(':scope > .sidebar-spacer, :scope > .nav-tree').forEach(function(el) {
+    el.getAnimations().forEach(function(a) { a.finish(); });
+  });
 
   var sidebar = document.getElementById('sidebar');
 

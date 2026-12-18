@@ -657,10 +657,12 @@ class TestAttachmentSurfaceBrowser:
                 )
                 row = page.get_by_role("group", name="File actions", exact=True)
                 row.wait_for()
-                page.evaluate("document.fonts.ready")
-                page.evaluate("""Promise.allSettled(document.querySelector('.sidebar-spacer')
-                    .getAnimations().map(a => a.finished))""")
+                # The initial sidebar mode must be settled before the first file renders.
+                assert page.evaluate("""[...document.querySelectorAll('.sidebar-spacer, #sidebar')]
+                    .every(el => !el.getAnimations().length)""")
                 controls = row.locator(":scope > *")
+                assert len(set(controls.evaluate_all("els => els.map(el => el.offsetTop)"))) == 1
+                page.evaluate("document.fonts.ready")
                 # A direct file URL should show the same header as a click from the task.
                 assert page.locator("#task-subtasks").is_hidden()
                 assert page.locator("#dag-task-relations").is_hidden()
