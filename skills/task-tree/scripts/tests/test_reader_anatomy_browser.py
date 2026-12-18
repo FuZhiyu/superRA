@@ -400,7 +400,8 @@ def test_standalone_export_says_no_preview_offline(browser, site, tmp_path):
     at_file(page, 'Data/survey.csv')
     slot = page.locator('#repro-detail .repro-file-preview')
     assert 'No preview is available in the offline export.' in slot.inner_text() and slot.get_by_role('button').count() == 0
-    assert page.locator('#active-node .reader-actions .rp-build-chip, #repro-detail .rp-build-chip').count() == 0
+    assert page.locator('#repro-build-status, .rp-build-chip').count() == 0
+    assert not page.evaluate('reproActionsOn()')
     page.close()
 
 

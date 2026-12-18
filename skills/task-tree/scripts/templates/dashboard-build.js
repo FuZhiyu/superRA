@@ -3,7 +3,7 @@
    and polls GET /api/repro/build while it runs. The estimate reads cached
    status on the server. Only an explicit request for details
    fetches /api/repro/explain, once per target until the next refresh. */
-var _reproBuild = { running: false, job: null, steps: {}, wt: null, error: '', seen: false };
+var _reproBuild = { steps: {}, wt: null };
 var _reproBuildTimer = null, _reproExplainCache = {}, _reproExplainTimer = null, _reproExplainPinned = false;
 var REPRO_BUILD_POLL_MS = 1500, REPRO_EXPLAIN_DELAY_MS = 350, REPRO_BUILD_RECENT_S = 900;
 
@@ -87,7 +87,7 @@ function reproOpenBuildMenu(chip) {
   reproCloseFloats(false);
   var stage = chip.closest('#view-reproduction') && chip.closest('#view-reproduction').querySelector('.repro-stage');
   if (!_reproData) return;
-  var target = chip.dataset.value, hash = target.indexOf('#'), busy = _reproBuild.running;
+  var target = chip.dataset.value, hash = target.indexOf('#'), busy = reproBuildBusy();
   var title = hash >= 0 ? target.slice(hash + 1) : reproTaskTitle(target === '.' ? '' : target);
   var noun = hash >= 0 ? 'step' : 'task';
   var items = [['', 'Build with producers'], ['only', 'Build only this ' + noun], ['force', 'Force rebuild this ' + noun]];
@@ -101,7 +101,7 @@ function reproOpenBuildMenu(chip) {
     return (item[0] === 'force' ? '<hr>' : '') + '<button type="button" class="hc-btn rp-build-item" role="menuitem" data-rp-action="build" data-value="' + escapeAttr(target)
       + '" data-mode="' + item[0] + '"' + (busy ? ' disabled' : '') + '><span class="rp-build-label">' + item[1] + '</span><code>' + escapeHtml(reproBuildCommand(target, item[0]))
       + '</code><span class="rp-build-est">Estimating…</span></button>';
-  }).join('') + (busy ? '<p class="repro-hint">A build is running in this worktree.</p>' : '');
+  }).join('') + '<p class="repro-hint"' + (busy ? '>' + escapeHtml(reproBuildMessage()) : ' hidden>') + '</p>';
   menu.onkeydown = function(e) {
     var items = Array.from(menu.querySelectorAll('button:not([disabled])')), at = items.indexOf(document.activeElement);
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (items.length) items[(at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus(); }
@@ -126,70 +126,158 @@ function reproCloseBuildMenu(focusChip) {
 async function reproBuildRequest(url, body) {
   var response = await fetch(wtUrl(url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   var payload = await response.json().catch(function() { return {}; });
-  if (!response.ok) throw new Error(payload.detail || ('refused (' + response.status + ')'));
+  if (!response.ok) {
+    var error = new Error(payload.detail || ('Request failed (' + response.status + ')'));
+    error.refused = response.status < 500;
+    throw error;
+  }
   return payload;
 }
-async function reproStartBuild(target, mode) {
-  var wt = ACTIVE_WT;
-  reproCloseBuildMenu(false);
-  _reproBuild.error = '';
-  try {
-    var job = await reproBuildRequest('/api/repro/build', { target: target, only: mode === 'only', force: mode === 'force' });
-    if (wt !== ACTIVE_WT) return;
-    _reproBuild.job = Object.assign({ alive: true }, job);
-    _reproBuild.running = true;
-    _reproBuild.seen = true;
-  } catch (e) { if (wt !== ACTIVE_WT) return; _reproBuild.error = 'Build not started: ' + e.message; }
-  reproPaintBuild();
-  if (_reproBuild.running) reproPollBuild();
+function reproBuildBusy() {
+  return !!(_reproBuild.pending || _reproBuild.running || _reproBuild.unknown);
 }
-async function reproStopBuild() {
-  var wt = ACTIVE_WT;
-  try { await reproBuildRequest('/api/repro/build/stop', {}); }
-  catch (e) { if (wt !== ACTIVE_WT) return; _reproBuild.error = 'Could not stop the build: ' + e.message; reproPaintBuild(); }
+function reproBuildMessage() {
+  if (_reproBuild.pending === 'start') return 'Starting build…';
+  if (_reproBuild.unknown) return 'Build status unavailable. Checking again…';
+  if (_reproBuild.stopping || _reproBuild.pending === 'stop') return 'Stopping build…';
+  return 'A build is running in this worktree.';
+}
+/* Each start, stop and worktree change retires outstanding requests, even if
+   the user returns to the same worktree before the old response arrives. */
+function reproBuildSession(next) {
+  clearTimeout(_reproBuildTimer);
+  _reproBuildTimer = null;
+  _reproBuild = Object.assign({steps:{}, wt:ACTIVE_WT}, next);
+  reproCloseBuildMenu(false);
+  reproPaintBuild();
+  return _reproBuild;
+}
+async function reproStartBuild(target, mode) {
+  if (!reproActionsOn() || reproBuildBusy()) return;
+  var build = reproBuildSession({pending:'start'});
+  try {
+    var job = await reproBuildRequest('/api/repro/build', {target:target, only:mode==='only', force:mode==='force'});
+    if (!job.id) throw new Error('Missing build identifier');
+    build.job = Object.assign({alive:true}, job);
+    build.running = true;
+  } catch (e) {
+    if (e.refused) build.error = 'Build not started. ' + e.message;
+    else {
+      // The launch may have reached the server. Only the status read is safe to retry.
+      build.unknown = true;
+      build.unconfirmed = true;
+    }
+  }
+  if (build !== _reproBuild || build.wt !== ACTIVE_WT) return;
+  build.pending = '';
+  reproPaintBuild();
+  if (!build.error) reproPollBuild();
+}
+async function reproStopBuild(id) {
+  var old = _reproBuild;
+  if (!reproActionsOn() || old.wt !== ACTIVE_WT || !old.running || !old.job?.alive ||
+      old.job.id !== id || old.pending || old.stopping || old.unknown) return;
+  var build = reproBuildSession({pending:'stop', job:old.job, steps:old.steps, running:true});
+  try {
+    await reproBuildRequest('/api/repro/build/stop', {});
+    build.stopping = true;
+  } catch (e) {
+    build.error = 'Could not confirm the stop request. ' + e.message;
+  }
+  if (build !== _reproBuild || build.wt !== ACTIVE_WT) return;
+  build.pending = '';
+  reproPaintBuild();
   reproPollBuild();
 }
 async function reproPollBuild() {
+  if (!reproActionsOn()) return;
+  var build = _reproBuild.wt === ACTIVE_WT ? _reproBuild : reproBuildSession();
+  if (build.pending || build.polling) return;
   clearTimeout(_reproBuildTimer);
   _reproBuildTimer = null;
-  if (!reproActionsOn()) return;
-  var wt = ACTIVE_WT, was = _reproBuild.wt === wt && _reproBuild.running, state;
+  var was = build.running, tracked = was && build.job?.alive && build.job;
+  build.polling = true;
   try {
     var response = await fetch(wtUrl('/api/repro/build'));
-    if (!response.ok) return;
-    state = await response.json();
-  } catch (e) { return; }
-  if (wt !== ACTIVE_WT) return;
-  _reproBuild.running = state.running;
-  _reproBuild.job = state.job;
-  _reproBuild.wt = wt;
-  _reproBuild.steps = {};
-  (state.steps || []).forEach(function(s) { _reproBuild.steps[s.name] = s; });
-  if (state.running) { _reproBuild.seen = true; _reproBuildTimer = setTimeout(reproPollBuild, REPRO_BUILD_POLL_MS); }
-  if (was && !state.running) onReproUpdated();
-  else reproPaintBuild();
+    var state = response.ok && await response.json();
+    if (build !== _reproBuild || build.wt !== ACTIVE_WT) return;
+    if (typeof state.running !== 'boolean') throw new Error('No build status');
+    var job = state.job;
+    if (tracked && job?.id !== tracked.id) {
+      if (!job || !(job.started_at > tracked.started_at)) throw new Error('No matching job');
+      build.error = 'The previous outcome is unknown. Showing the newer build.';
+      build.stopping = false;
+    }
+    if (build.unconfirmed && !state.running) {
+      build.error = 'The start request could not be confirmed. No build is running.';
+      build.ignoreId = job?.id;
+    }
+    build.unknown = build.unconfirmed = false;
+    build.running = state.running;
+    build.external = state.running && !job?.alive;
+    // An external process can hold the lock alongside a previous dashboard result.
+    if (build.external) build.ignoreId = job?.id;
+    build.job = build.external || (job && !job.alive && job.id === build.ignoreId) ? null : job;
+    if (!state.running || build.external) build.stopping = false;
+    build.steps = Object.create(null);
+    (state.steps || []).forEach(function(s) { build.steps[s.name] = s; });
+    if (build.running) _reproBuildTimer = setTimeout(reproPollBuild, REPRO_BUILD_POLL_MS);
+  } catch (e) {
+    if (build !== _reproBuild || build.wt !== ACTIVE_WT) return;
+    build.unknown = true;
+    _reproBuildTimer = setTimeout(reproPollBuild, REPRO_BUILD_POLL_MS);
+  } finally {
+    build.polling = false;
+  }
+  reproPaintBuild();
+  if (was && !build.running && !build.unknown) onReproUpdated(true);
 }
 
 function reproBuildStatusHTML() {
   var build = _reproBuild, job = build.job;
-  if (build.wt !== ACTIVE_WT && !build.error) return '';
-  if (build.error) return '<span class="rp-build-error">' + escapeHtml(build.error) + '</span>';
-  if (build.running) {
+  if (build.wt !== ACTIVE_WT) return '';
+  var html = build.error ? '<span class="rp-build-error">' + escapeHtml(build.error) + '</span>' : '';
+  if (build.pending || build.unknown || build.stopping) {
+    html += '<span class="rp-build-live">' + reproBuildMessage() + '</span>';
+  } else if (build.running) {
     var count = Object.keys(build.steps).length;
-    return '<span class="rp-build-live">▶ Building ' + (job && job.alive ? '<code>' + escapeHtml(job.command) + '</code>' : 'from outside the dashboard')
-      + (count ? ' · ' + count + ' running' : '') + '</span>' + (job && job.alive ? reproButton('Stop', 'build-stop') : '');
+    html += '<span class="rp-build-live">▶ Building ' + (job?.alive ? '<code>' + escapeHtml(job.command) + '</code>' : 'from outside the dashboard')
+      + (count ? ' · ' + count + ' running' : '') + '</span>' + (job?.alive ? reproButton('Stop', 'build-stop', job.id) : '');
+  } else if (job && job.summary && (!job.ended_at || Date.now()/1000 - job.ended_at < REPRO_BUILD_RECENT_S)) {
+    var label = job.interrupted ? 'Build stopped' : job.returncode ? 'Build failed' : job.returncode === 0 ? 'Build complete' : 'Last build';
+    html += '<span class="rp-build-done' + (job.returncode ? ' is-failed' : '') + '">' + label + ' · ' + escapeHtml(job.summary) + '</span>';
+  } else return html;
+  if (job && (job.log_tail || job.detail?.length)) {
+    html += '<details class="rp-menu rp-build-log"><summary>Log</summary><div class="rp-menu-body">'
+      + (job.command ? '<p><code>' + escapeHtml(job.command) + '</code></p>' : '')
+      + (job.detail?.length ? '<pre class="rp-build-detail">' + escapeHtml(job.detail.join('\n')) + '</pre>' : '')
+      + (job.log_tail ? '<pre class="repro-log">' + escapeHtml(job.log_tail) + '</pre>' : '') + '</div></details>';
   }
-  var recent = job && job.ended_at && (build.seen || Date.now() / 1000 - job.ended_at < REPRO_BUILD_RECENT_S);
-  if (!recent || !job.summary) return '';
-  return '<span class="rp-build-done' + (job.returncode ? ' is-failed' : '') + '">Last build: ' + escapeHtml(job.summary) + '</span>'
-    + (job.detail && job.detail.length ? '<pre class="rp-build-detail">' + escapeHtml(job.detail.join('\n')) + '</pre>' : '')
-    + (job.log_tail ? '<details class="rp-menu rp-build-log" data-rp-menu="build-log"><summary>Log</summary><div class="rp-menu-body"><p><code>' + escapeHtml(job.command)
-      + '</code></p><pre class="repro-log">' + escapeHtml(job.log_tail) + '</pre></div></details>' : '');
+  return html;
 }
 /* Repaint build state in place, so polling never re-lays out the graph. */
 function reproPaintBuild() {
   var host = document.getElementById('repro-build-status'), html = reproBuildStatusHTML();
-  if (host && host.dataset.html !== html) { host.innerHTML = html; host.dataset.html = html; }
+  if (host && host._html !== html) {
+    var log = host.querySelector('details[open] .rp-menu-body');
+    var scroll = log && log.scrollTop;
+    var focus = host.contains(document.activeElement) && document.activeElement;
+    host.innerHTML = html;
+    host._html = html;
+    var details = host.querySelector('details');
+    if (log && details) {
+      details.open = true;
+      details.lastElementChild.scrollTop = scroll;
+    }
+    if (focus) host.querySelector(focus.tagName)?.focus({preventScroll:true});
+  }
+  var menu = document.getElementById('rp-build-menu');
+  if (menu) {
+    var busy = reproBuildBusy(), hint = menu.querySelector('.repro-hint');
+    menu.querySelectorAll('[data-mode]').forEach(item => { item.disabled = busy; });
+    hint.hidden = !busy;
+    hint.textContent = busy ? reproBuildMessage() : '';
+  }
   var container = document.getElementById('view-reproduction');
   if (!container || !_reproData) return;
   var statuses = reproStatusIndex(_reproData), job = _reproBuild.job;

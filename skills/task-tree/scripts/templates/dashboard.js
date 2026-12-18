@@ -2071,6 +2071,7 @@ async function loadReproData(force) {
     var loaded = { graph: await g.json(), status: await s.json() };
     if (seq === _reproLoadSeq) {
       _reproData = loaded;
+      if (reproActionsOn() && _reproBuild.wt!==ACTIVE_WT) reproPollBuild();
       refreshReproCards();
       refreshProseRefs();
       syncTreeRollups();
@@ -2119,7 +2120,6 @@ function renderReproView(force) {
       if(selected&&selected.task!==activePath){var was=restoring;restoring=true;setActive(selected.task);restoring=was;}
       drawReproView(container, data);
       if(reveal){_reproViewport.zoom=1;reproCenter();}
-      if(reproActionsOn()&&_reproBuild.wt!==ACTIVE_WT)reproPollBuild();
     }
   }).catch(function(e) {
     if (wt === ACTIVE_WT) container.innerHTML = '<div class="repro-empty">Could not load the reproduction graph: '
@@ -3679,7 +3679,7 @@ function onReproClick(event) {
     else if(action==='file-preview')readerLoadPreview(control.closest('.repro-file-preview'));
     else if(action==='build-menu')reproOpenBuildMenu(control);
     else if(action==='build')reproStartBuild(value,control.dataset.mode||'');
-    else if(action==='build-stop')reproStopBuild();
+    else if(action==='build-stop')reproStopBuild(value);
     else if(action==='explain-pin')reproPinExplain();
     else if(action==='explain-close')reproCloseExplain(true);
     else if(action==='fold'){
@@ -5097,7 +5097,8 @@ function refreshReproCards() {
 
 /* A build rewrote the lock: drop the cached payloads and repaint whatever is
    showing them. */
-function onReproUpdated() {
+function onReproUpdated(fromBuild) {
+  if (!fromBuild && reproActionsOn()) reproPollBuild();
   _reproData = null;
   _reproExplainCache = {};
   if (currentView === 'reproduction') renderReproView(true);
@@ -7957,8 +7958,12 @@ async function applyWorktree(wtId, path, artifactPath) {
   loadActiveNode._token = (loadActiveNode._token || 0) + 1;
   ++_artifactPreviewToken;
   document.getElementById('active-node').replaceChildren();
-  _reproWorktrees[ACTIVE_WT]={projectMap:_projectMap,file:_reproFile,fileOverview:_fileOverview,nav:JSON.parse(JSON.stringify(_reproNav)),viewport:Object.assign({},_reproViewport),entered:_reproEntered,view:currentView,inspectorClosed:_reproInspectorClosed,notice:_reproNotice,filters:JSON.parse(JSON.stringify(_workspaceFilters))};
+  _reproWorktrees[ACTIVE_WT]={projectMap:_projectMap,file:_reproFile,fileOverview:_fileOverview,nav:JSON.parse(JSON.stringify(_reproNav)),viewport:Object.assign({},_reproViewport),entered:_reproEntered,view:currentView,phoneReader:_reproPhoneReader,inspectorClosed:_reproInspectorClosed,notice:_reproNotice,filters:JSON.parse(JSON.stringify(_workspaceFilters))};
   ACTIVE_WT = wtId || '';
+  reproCloseFloats(false);
+  _reproExplainCache = {};
+  reproBuildSession();
+  if (reproActionsOn()) reproPollBuild();
   var remembered=_reproWorktrees[ACTIVE_WT];
   _workspaceFilters=normalizeWorkspaceFilters(remembered&&remembered.filters);
   _projectMap=!!(remembered&&remembered.projectMap);
@@ -7968,6 +7973,7 @@ async function applyWorktree(wtId, path, artifactPath) {
   reproSizeWorkspace();
   document.getElementById('workspace').classList.toggle('dag-full-reader',_reproReaderCompact);
   document.getElementById('workspace').classList.toggle('dag-reader-closed',_reproReaderClosed);
+  _reproPhoneReader=!!remembered?.phoneReader;
   _reproEntered=!!remembered;_reproSelected=_reproNav.selected;
   _reproData=null;_reproPending=null;_reproLoadSeq++;_reproLayoutCache=null;_reproInspectorClosed=!!(remembered&&remembered.inspectorClosed);_reproNotice=remembered?remembered.notice:'';_reproViewNext=remembered?'':'open';
   _artifactManifests = Object.create(null);

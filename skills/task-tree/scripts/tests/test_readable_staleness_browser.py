@@ -430,7 +430,7 @@ def test_freshness_build_menu_and_explain_evidence(browser, site):
         status=409, content_type='application/json', body=json.dumps({'detail': 'refused in test'})))
         if route.request.method == 'POST' else route.continue_())
     menu.locator('[data-mode=only]').click()
-    page.wait_for_function('() => _reproBuild.error')
+    expect(page.locator('#repro-build-status')).to_contain_text('Build not started. refused in test')
     assert sent == [{'target': '01-clean#clean', 'only': True, 'force': False}] and menu.count() == 0
     page.close()
 

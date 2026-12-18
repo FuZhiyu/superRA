@@ -2065,12 +2065,14 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .rp-build-detail { flex-basis:100%;margin:0;font:var(--fs-micro)/1.5 var(--font-mono);color:var(--text-mid);white-space:pre-wrap; }
 .rp-build-status:empty { display:none; }
 .rp-build-status code { font:var(--fs-micro) var(--font-mono);color:var(--text-mid); }
-.rp-build-status .hc-btn { height:auto;padding:2px 8px; }
+.rp-build-status .hc-btn, .rp-build-log > summary {
+  display:inline-flex;align-items:center;height:var(--reader-btn-h);padding:0 9px;
+}
 .rp-build-live { color:var(--accent); }
 .rp-build-error, .rp-build-done.is-failed { color:var(--rp-failed-t); }
 .rp-build-log { position:static; }
 .rp-build-log > .rp-menu-body { right:16px;width:min(560px,calc(100% - 32px)); }
-.rp-build-log > summary { font-family:var(--font-text);padding:3px 8px; }
+.rp-build-log > summary { font-family:var(--font-text); }
 .rp-task-summary[data-rp-explain] { pointer-events:auto;cursor:help;text-decoration:underline dotted;text-underline-offset:2px; }
 .rp-explain { width:360px;max-height:min(420px,70%);cursor:pointer; }
 .rp-explain.is-pinned { cursor:auto; }
