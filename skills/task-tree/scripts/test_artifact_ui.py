@@ -1858,6 +1858,54 @@ class TestFileTracingBrowser:
             expect(page.locator("#repro-detail [data-outputs] .rp-port:visible")).to_have_count(7)
             browser.close()
 
+    @pytest.mark.parametrize("width,height,shared", [
+        (375, 667, False), (844, 390, False), (844, 390, True), (360, 740, False), (390, 844, False),
+    ])
+    def test_selected_task_shows_both_view_all_controls_on_phone_entry(self, tmp_path, width, height, shared):
+        from playwright.sync_api import expect, sync_playwright
+
+        root = tmp_path / "superRA"
+        (root / "compare").mkdir(parents=True)
+        _write_task_md(root / "task.md", "Study", "in-progress")
+        inputs = ["a.csv", "a.pdf", "a.txt", "a.py", "a.bin", "extra.csv"]
+        sources = "".join(f"  - name: source-{i}\n    cmd: echo source\n    outs: [{path}]\n"
+                          for i, path in enumerate(inputs))
+        _write_task_md(
+            root / "compare/task.md", "Compare samples", "in-progress",
+            reproduction=f"steps:\n{sources}  - name: compare\n    cmd: echo compare\n"
+                         f"    deps: [{', '.join(inputs)}]\n"
+                         "    outs: [b.csv, b.pdf, b.txt, b.py, b.bin, other.csv]",
+        )
+        export = plan_dashboard.generate_dashboard(root, tmp_path / "graph.html")
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={"width": width, "height": height}, has_touch=True, offline=True)
+            state = {"layout": "graph", "selected": "compare", "expanded": ["compare"]}
+            query = "repro=" + quote(json.dumps(state)) if shared else "step=compare"
+            page.goto(export.as_uri() + "#/compare?" + query)
+            back = page.get_by_role("button", name="Back to graph")
+            if height < 700:
+                back.tap()
+            # Check before tapping a file control, since the browser can scroll it into view.
+            step = page.locator("#repro-node-compare")
+            expect(step).to_be_in_viewport(ratio=0.999)
+            for side in ("in", "out"):
+                files = page.locator(f".rp-map-ports.rp-ports-{side}")
+                expect(files.locator(".file-type-label")).to_have_count(5)
+                expect(files.locator(".rp-port-more")).to_be_in_viewport(ratio=0.999)
+                if width < 760:
+                    box = step.bounding_box()
+                    assert files.bounding_box()["y"] >= box["y"] + box["height"]
+            if height < 700:
+                canvas = page.locator("#view-reproduction .repro-canvas")
+                canvas.press("ArrowDown")
+                canvas.press("-")
+                moved = page.evaluate("_reproViewport")
+                page.get_by_role("button", name="Show details").tap()
+                back.tap()
+                assert page.evaluate("_reproViewport") == moved
+            browser.close()
+
     def test_step_reader_lists_files_and_hover_highlights_only_their_wires(self, tmp_path):
         from playwright.sync_api import sync_playwright
 

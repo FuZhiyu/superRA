@@ -2166,11 +2166,13 @@ function renderReproView(force) {
         _reproSelected='';_reproNav.selected='';selected=null;reveal=false;
       }
       _reproLinkOwner=null;
-      if(reveal)reproRevealOwner(selected.task);
+      if(reveal){
+        reproRevealOwner(selected.task);
+        if(_reproViewNext!=='restore')_reproViewNext='step';
+      }
       _reproLegacyReveal=false;
       if(selected&&selected.task!==activePath){var was=restoring;restoring=true;setActive(selected.task);restoring=was;}
       drawReproView(container, data);
-      if(reveal){_reproViewport.zoom=1;reproCenter();reproRevealPortRows(true);}
     }
   }).catch(function(e) {
     if (wt === ACTIVE_WT) container.innerHTML = '<div class="repro-empty">Could not load the reproduction graph: '
@@ -2510,7 +2512,12 @@ function reproHierarchyLayout(model) {
   var inspection=model.inspection,railOwner=inspection&&byId[inspection.id];
   var stacked=railOwner&&(inspection.compact||railOwner.children.length>0);
   var panelWidth=inspection&&inspection.compact?154:236, gap=10;
+  function portOffset(side, count) { return (side === 'right' ? 28 : 61.5) + 7 * count; }
   var panelTop=stacked?HEAD+6:76;
+  if(railOwner) ['left','right'].forEach(function(side){
+    var count=(ports[railOwner.id+'|'+side]||[]).length;
+    panelTop=Math.max(panelTop,Math.ceil(portOffset(side,count))+6);
+  });
   var left=railOwner&&!stacked&&inspection.ins?panelWidth+gap:0;
   var right=railOwner&&!stacked&&inspection.outs?panelWidth+gap:0;
   var railHeight=inspection?inspection.height:0;
@@ -2572,6 +2579,7 @@ function reproHierarchyLayout(model) {
       n.slotWidth=n.width;
       n.slotHeight=n.height;
       if(n===railOwner){
+        if(stacked&&!n.children.length)panelTop=n.height+6;
         var pairWidth=(inspection.ins&&inspection.outs?2:1)*panelWidth+gap;
         n.slotWidth=stacked?Math.max(n.width,pairWidth):n.width+left+right;
         n.slotHeight=Math.max(n.height,panelTop+railHeight+gap);
@@ -2605,7 +2613,7 @@ function reproHierarchyLayout(model) {
 
   /* Route: port y on a card side, gutter x beside a card, track y above its band. */
   function portY(id, side, i) {
-    return pos[id].y + (side === 'right' ? 28 : 61.5) + 7 * (ports[id + '|' + side].indexOf(i) + 1);
+    return pos[id].y + portOffset(side, ports[id + '|' + side].indexOf(i) + 1);
   }
   function gutter(id, side, i) {
     var info = levels[nodeParent[id] || ''], channel = info.bandOf[id].channels[side][info.rank[id]];
@@ -2661,7 +2669,8 @@ function reproHierarchyLayout(model) {
   var railBoxes=null;
   if(railOwner){
     var p=pos[railOwner.id],top=p.y+panelTop;
-    railBoxes={owner:railOwner.id, in:{x:stacked?p.x:p.x-left,y:top,width:panelWidth},
+    railBoxes={owner:railOwner.id,height:panelTop+railHeight,
+      in:{x:stacked?p.x:p.x-left,y:top,width:panelWidth},
       out:{x:stacked?p.x+(inspection.ins?panelWidth+gap:0):p.x+p.width+gap,y:top,width:panelWidth}};
   }
   return {pos: pos, bands: bands, edges: edges, railBoxes:railBoxes, width: levels[''].width, height: levels[''].height,
@@ -3244,8 +3253,11 @@ function drawReproView(container,data) {
   container.onkeydown=function(e){if(e.key==='Escape'){reproCloseFloats(true);container.querySelectorAll('.rp-menu[open]').forEach(function(menu){menu.open=false;menu.querySelector('summary').focus();});reproCloseGraphDetail(true);}if((e.key==='Enter'||e.key===' ')&&e.target.matches('.rp-wire')){e.preventDefault();onReproClick(e);}};
   reproBindHead(container);reproBindViewport(container);reproBindExplain(container);renderReproDetail(_reproSelected);reproReaderControls();reproSizeWorkspace();
   if(menuKey){var menu=container.querySelector('[data-rp-menu="'+menuKey+'"]');if(menu)menu.open=true;}
-  var place=_reproViewNext;_reproViewNext='';
-  if(place==='fit')reproFit();else if(place==='open')reproOpen();else reproTransform();
+  if(_reproViewNext==='open'||_reproViewNext==='step')reproOpen();
+  else {
+    var fit=_reproViewNext==='fit';_reproViewNext='';
+    if(fit)reproFit();else reproTransform();
+  }
   if(focusId){var target=document.getElementById(focusId);if(target)target.focus({preventScroll:true});}
 }
 var _reproPreserve='', _reproDrawn=null;
@@ -3447,8 +3459,15 @@ function reproPaneBounds(){
   var fileSplit=!side && (split || window.matchMedia('(orientation: portrait)').matches) && !!(_reproFile || _fileOverview?.focus);
   var min=side?300:Math.min(220,Math.max(160,height*.3));
   var mapMin=width<=620?390:340;
-  // On a short phone the file cards sit below the node. Allow for two type headings.
-  if(width<=620 && ws.querySelector('.rp-map-ports .file-type-label'))mapMin+=40;
+  var boxes=_reproLayoutCache?.layout.railBoxes;
+  if(!side && split && boxes){
+    var graph=document.getElementById('view-reproduction'),canvas=graph.querySelector('.repro-canvas');
+    if(canvas && canvas.clientHeight){
+      var controls=graph.clientHeight-canvas.offsetHeight;
+      mapMin=Math.max(mapMin,controls+Math.ceil(boxes.height*REPRO_OPEN_ZOOM)+16);
+      min=Math.min(min,Math.max(160,height-mapMin-10));
+    }
+  }
   var max=side?width-530:height-mapMin-10;
   // On short phones a file shares the height with the map in portrait.
   // In landscape it uses the same full reader as task and step details.
@@ -3461,7 +3480,7 @@ function reproSizeWorkspace() {
   var workspace=document.getElementById('workspace');
   if(currentView!=='reproduction'||!workspace)return;
   var bounds=reproPaneBounds();_reproReaderPlacement=bounds.placement;
-  var visible=reproReaderChoice();
+  var visible=reproReaderChoice(),wasCompact=_reproReaderCompact;
   _reproReaderClosed=visible===null?!bounds.automatic&&!_reproFile:!visible;
   _reproReaderCompact=!_reproReaderClosed&&!bounds.split&&!bounds.fileSplit;
   workspace.classList.toggle('dag-full-reader',_reproReaderCompact);
@@ -3472,6 +3491,7 @@ function reproSizeWorkspace() {
   var divider=document.getElementById('dag-preview-resizer');
   if(divider){divider.setAttribute('aria-orientation',bounds.placement==='side'?'vertical':'horizontal');divider.setAttribute('aria-label',bounds.placement==='side'?'Resize task preview width':'Resize task preview height');divider.setAttribute('aria-valuemin',String(bounds.min));divider.setAttribute('aria-valuemax',String(bounds.max));divider.setAttribute('aria-valuenow',String(Math.round(size)));}
   reproReaderControls();
+  if(wasCompact && !_reproReaderCompact && (_reproViewNext==='open'||_reproViewNext==='step'))reproOpen();
 }
 function initReproReader(){
   try{var saved=JSON.parse(localStorage.getItem('dashboard-dag-preview'));if(saved){if(typeof saved.visible==='boolean')_reproReaderPreference=saved.visible;['side','bottom'].forEach(function(key){if(Number.isFinite(saved[key])&&saved[key]>=120)_reproReaderSizes[key]=saved[key];});}}catch(e){}
@@ -3534,7 +3554,7 @@ function reproTransform() {
   var plot = document.querySelector('#view-reproduction .repro-plot');
   if (!plot) return;
   plot.style.transform = 'translate(' + _reproViewport.x + 'px,' + _reproViewport.y + 'px) scale(' + _reproViewport.zoom + ')';
-  plot.classList.toggle('is-zoomed-out', _reproViewport.zoom < 0.55);
+  plot.classList.toggle('is-zoomed-out', _reproViewport.zoom < REPRO_LABEL_ZOOM);
   reproUpdateLocate();
   if(currentView==='reproduction')history.replaceState(Object.assign({},history.state||{},{rpViewport:Object.assign({},_reproViewport)}),'',location.href);
   document.getElementById('repro-zoom').textContent = Math.round(_reproViewport.zoom * 100) + '%';
@@ -3549,11 +3569,16 @@ function reproFit() {
 /* Open at a readable scale: the whole graph when it fits at 80% or more,
    otherwise 80% on the selected step or task (centered when it fits, else from
    its top-left corner), clamped to the graph's edges. */
-var REPRO_OPEN_ZOOM = 0.8;
+var REPRO_OPEN_ZOOM = 0.8, REPRO_LABEL_ZOOM = 0.55;
 function reproOpen() {
   var canvas = document.querySelector('#view-reproduction .repro-canvas');
   if (!canvas || !_reproLayoutCache) return;
   var lay = _reproLayoutCache.layout, w = canvas.clientWidth, h = canvas.clientHeight;
+  // A direct link can start in the full-screen reader. Consume its placement
+  // only once the map is visible, so later returns keep a manual pan or zoom.
+  if(!w||!h)return;
+  var step=_reproViewNext==='step';_reproViewNext='';
+  if(step){_reproViewport.zoom=1;reproCenter();reproRevealPortRows(true);return;}
   var fit = Math.min(1, (w - 24) / lay.width, (h - 24) / lay.height);
   if (fit >= REPRO_OPEN_ZOOM) { reproFit(); return; }
   var zoom = REPRO_OPEN_ZOOM, pos = lay.pos[(_reproSelected && lay.model.reps[_reproSelected]) || lay.model.taskReps[activePath]];
@@ -3565,7 +3590,7 @@ function reproOpen() {
   _reproViewport = { x: Math.min(12, Math.max(w - 12 - lay.width * zoom, x)),
     y: Math.min(12, Math.max(h - 12 - lay.height * zoom, y)), zoom: zoom };
   reproTransform();
-  if(lay.railBoxes)reproRevealPortRows();
+  if(lay.railBoxes)reproRevealPortRows(!!_reproSelected);
 }
 function reproCenter() {
   var canvas = document.querySelector('#view-reproduction .repro-canvas');
@@ -3640,9 +3665,9 @@ function reproRevealPortRows(fitOnOpen){
       : Math.max(0,area[near]+pad-start)+Math.min(0,area[far]-pad-end);
     return {fit:(room-16)/(end-start),shift:shift};
   }
-  var x=span('left','right'),y=span('top','bottom');
-  if(fitOnOpen && Math.min(x.fit,y.fit)<1){
-    _reproViewport.zoom=Math.max(REPRO_OPEN_ZOOM,Math.min(x.fit,y.fit));
+  var x=span('left','right'),y=span('top','bottom'),fit=Math.min(x.fit,y.fit);
+  if(fitOnOpen && fit<1){
+    _reproViewport.zoom=Math.max(REPRO_LABEL_ZOOM,_reproViewport.zoom*fit);
     reproCenter();
     return reproRevealPortRows();
   }
@@ -5199,7 +5224,7 @@ customElements.define('task-graph-view', class extends HTMLElement {
   transform() {
     var v = this.viewport;
     this.plot.style.transform = 'translate(' + v.x + 'px,' + v.y + 'px) scale(' + v.zoom + ')';
-    this.plot.classList.toggle('is-zoomed-out', v.zoom < .55);
+    this.plot.classList.toggle('is-zoomed-out', v.zoom < REPRO_LABEL_ZOOM);
     this.querySelector('.task-zoom').textContent = Math.round(v.zoom * 100) + '%';
   }
   fit(opening) {
