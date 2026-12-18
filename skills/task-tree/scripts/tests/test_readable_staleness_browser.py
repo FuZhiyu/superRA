@@ -164,6 +164,8 @@ def serve(base: Path, root: Path):
     patch = pytest.MonkeyPatch()
     simulate_dataless(base, patch)
     patch.setattr(dashboard, 'DOC_MODE', False)
+    # Keep real checkout names out of the fictional reader and its screenshots.
+    patch.setattr(dashboard, 'discover_worktrees', lambda: [])
     previous = dashboard.PLAN_ROOT
     dashboard.PLAN_ROOT = root
     dashboard.rebuild_tree()
