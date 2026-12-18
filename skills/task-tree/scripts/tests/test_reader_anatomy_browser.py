@@ -101,13 +101,13 @@ def test_screenshots(browser, site, theme, viewport, layout):
         page.evaluate('p => inspectFile(p, true)', path)
         at_file(page, path)
         load_preview(page)
-        page.wait_for_selector('#repro-detail .rp-fresh-evidence p:not(.repro-hint), #repro-detail .rp-fresh-evidence .rp-fresh-recorded')
+        assert page.locator('#repro-detail .rp-fresh-evidence').is_hidden()
         page.wait_for_timeout(300)
         page.screenshot(path=str(out / f'file-reader-{name}-{suffix}.png'))
     # An output's Freshness: the writer and each reader once, with its own evidence.
     page.evaluate("inspectFile('out/clean.csv', true)")
     at_file(page, 'out/clean.csv')
-    page.wait_for_selector('#repro-detail .rp-fresh-evidence p:not(.repro-hint), #repro-detail .rp-fresh-evidence .rp-fresh-recorded')
+    assert page.locator('#repro-detail .rp-fresh-evidence').is_hidden()
     page.evaluate("document.querySelector('#repro-detail .repro-freshness').scrollIntoView({block: 'start'})")
     page.wait_for_timeout(300)
     page.screenshot(path=str(out / f'file-reader-freshness-{suffix}.png'))
@@ -147,6 +147,10 @@ def one(rows):
 @pytest.mark.parametrize('viewport', list(VIEWPORTS))
 def test_readers_share_one_header_action_row_and_section_style(browser, site, layout, viewport):
     page = open_page(browser, site['url'], '02-model', viewport=viewport, layout=layout)
+    if layout == 'graph' and viewport == 'narrow':
+        page.wait_for_selector('.repro-canvas')
+        assert page.locator('#task-preview').is_hidden()
+        page.locator('#navigation-toggle').click()
     page.wait_for_selector('#active-node .repro-steps .reader-section-title')
     page.wait_for_selector('#active-node .reader-actions .rp-build-chip')
     page.evaluate("document.getElementById('dag-task-relations').open = true")
@@ -209,7 +213,8 @@ def test_file_page_states_each_fact_once(browser, site):
         assert len(named) == len(set(named)) and sorted(named) == sorted(writers + readers), named
         assert not page.locator('#repro-detail .repro-freshness > .rp-causes').count()
         notes = page.locator('#repro-detail .fn-evidence').all_text_contents()
-        assert notes == ([] if writers else ['used a different version'] * len(readers))
+        assert not notes
+        assert page.locator('#repro-detail .repro-freshness > p').count() == (0 if writers else 1)
     page.close()
 
 
@@ -445,10 +450,11 @@ def test_step_titles_disclosures_and_original_declaration(browser, site):
         assert page.evaluate("q => runSearch(q).some(r => r.kind === 'Step' && r.step === 'plot')", query)
     check = page.locator('#step-verify-plot.is-check')
     assert check.locator('.step-files-label').all_inner_texts() == ['Inputs 4']
-    assert check.locator('.file-target:visible').count() == 3
-    check.locator('summary').click()
-    page.evaluate('refreshReproCards()')
-    assert check.locator('.file-target:visible').count() == 4
+    assert check.locator('.file-type-label').all_inner_texts() == ['Data', 'Figure']
+    assert check.locator('summary').count() == 0
+    assert check.locator('.file-target:visible').evaluate_all('rows=>rows.map(r=>r.dataset.value)') == [
+        'Data/panel.arrow', 'out/plot.png', 'Data/guide.pdf', 'Data/plot.png']
+    assert card.locator('.file-type-label').count() == 0
     source = page.locator('.repro-source .commentable-block[data-block="0"] pre')
     assert source.count() == 1 and not source.is_visible()
     card.locator('.repro-step-name').press('Enter')

@@ -77,8 +77,6 @@
   --rp-hatch: repeating-linear-gradient(135deg,
     var(--rp-unverified) 0 4px, var(--bg-card) 4px 7px);
 
-  --progress-bg:    #e8e5df;
-  --progress-fill:  #6b9e6d;
 
 
   /* Syntax-highlight tokens (light) — readable on --bg-alt code blocks. */
@@ -141,8 +139,6 @@
   --rp-hatch: repeating-linear-gradient(135deg,
     color-mix(in srgb, var(--rp-unverified-t) 10%, var(--rp-unverified)) 0 4px, var(--bg-card) 4px 7px);
 
-  --progress-bg:    #33312e;
-  --progress-fill:  #5a9a5c;
 
 
   /* Syntax-highlight tokens (dark) — readable on --bg-alt code blocks. */
@@ -168,14 +164,11 @@
    navigable doc site, not a tracker. Strictly additive — these rules are inert
    without the attribute, so a normal dashboard is unchanged.
    Suppressed: status badges (sidebar rows, child cards, active-node head),
-   per-group approved progress counts, the header summary stats + progress bar,
    the layout toggle, and the children dependency ("Subtasks") view (which
    is meaningless for a docs tree carrying no depends_on edges — see the task
    Results for this judgment call). Sidebar nav, sections, math, images, code
    highlighting, hash deep links, and theming are untouched. */
 html[data-doc-mode] .badge,
-html[data-doc-mode] .task-progress { display: none !important; }
-html[data-doc-mode] #summary-bar { display: none !important; }
 html[data-doc-mode] #btn-reproduction { display: none !important; }
 html[data-doc-mode] #task-subtasks { display: none !important; }
 
@@ -290,35 +283,11 @@ body {
   color: var(--text);
   white-space: nowrap;
 }
-.header-stats {
-  display: flex; align-items: center; gap: 14px;
-  min-width: 0;
-  flex-wrap: wrap; row-gap: 2px;
-  font-size: var(--fs-meta); color: var(--text-mute);
-}
 @media (min-width: 1200px) and (pointer: fine) {
   .project-name { flex: 1 0 180px; }
   .header .worktree-selector .hc-select { max-width: 14vw; }
-  .progress-track { flex: 1 0 60px; max-width: 120px; }
 }
-.header-stats strong { color: var(--text-mid); font-weight: 600; }
-
-/* Progress bar */
-.progress-track {
-  width: 120px; height: 6px;
-  background: var(--progress-bg);
-  border-radius: 3px;
-  overflow: hidden;
-}
-.progress-fill {
-  height: 100%;
-  background: var(--progress-fill);
-  border-radius: 3px;
-  transition: width 0.4s ease;
-}
-
-#stat-tasks { min-width: 0; }
-#stat-approved, .header-controls, #logout { flex: none; white-space: nowrap; }
+.header-controls, #logout { flex: none; white-space: nowrap; }
 #btn-find .search-label-short { display: none; }
 @media (max-width: 1399px), (pointer: coarse) {
   #btn-find .search-label-full { display: none; }
@@ -417,8 +386,6 @@ body {
   }
   .header:has(#project-toggle[aria-expanded=true]) #project-info { display: flex; }
   .project-title { display: block; flex-basis: 100%; font: 600 var(--fs-head)/1.3 var(--font-display); overflow-wrap: anywhere; }
-  .header-stats { flex: 1 0 100%; gap: 8px; }
-  .progress-track { flex: 1 0 64px; }
   .worktree-selector { margin: 0; min-width: 0; }
   #worktree-select { min-width: 0; }
   .header-controls .hc-btn { padding-inline: 10px; }
@@ -1499,7 +1466,6 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .ref-tag { padding:0 4px;border-radius:3px;background:var(--rp-stale);color:var(--text);font:600 var(--fs-micro)/1.4 var(--font-text); }
 .ref-tag[data-tag=missing] { background:var(--rp-missing); }
-.rp-fresh-evidence h4 { margin-top: 10px; }
 
 /* Steps and task prose occupy the same reader, with the task breadcrumb retained. */
 .step-reading #active-node { display:none; }
@@ -1649,13 +1615,6 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .badge-archived     { background: var(--st-arch); color: var(--st-arch-t); opacity: 0.7; }
 .badge-postponed    { background: var(--st-post); color: var(--st-post-t); }
 .badge-error        { background: var(--st-rev);  color: var(--st-rev-t);  }
-
-.task-progress {
-  font-family: var(--font-mono);
-  font-size: var(--fs-micro);
-  color: var(--text-mute);
-  flex-shrink: 0;
-}
 
 /* ── Task body (expanded) ── */
 .task-body {
@@ -2027,7 +1986,7 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .rp-menu-body > .hc-btn:hover { background:var(--bg-hover); }
 .rp-menu-body p { margin:8px;font:var(--fs-meta)/1.5 var(--font-text);overflow-wrap:anywhere; }
 .rp-menu-body hr { border:0;border-top:1px solid var(--border-lt);margin:6px 0; }
-#repro-step-count { flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+#repro-step-count { display:flex;align-items:baseline;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .repro-summary .rp-menu > summary { border:0;background:transparent;padding:4px 0;font:inherit; }
 .repro-summary .rp-menu { position:static; }
 .repro-summary .rp-menu-body { max-width:100%; }
@@ -2050,12 +2009,11 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .repro-viewport-controls .hc-btn { border:0; }
 @media (pointer: coarse) {
   .repro-viewport-controls .hc-btn { min-width:44px; }
-  .repro-gesture-hint, .search-palette-foot, .wf-pop-foot:has(.wf-kbd) { display:none; }
+  .search-palette-foot, .wf-pop-foot:has(.wf-kbd) { display:none; }
   .repro-summary .rp-menu > summary { display:flex; align-items:center; }
 }
 .repro-viewport-controls .hc-btn:hover { background:var(--bg-hover); }
 #repro-zoom { min-width:42px;text-align:center;color:var(--text-mid);font:var(--fs-meta) var(--font-mono); }
-.repro-gesture-hint { position:absolute;bottom:22px;right:14px;color:var(--text-mute);font:var(--fs-micro) var(--font-mono);pointer-events:none; }
 #repro-edge-detail:empty { display:none; }
 #repro-edge-detail { font-size:var(--fs-meta);overflow-wrap:anywhere; }
 #task-preview:has(#repro-edge-detail:not(:empty)) :is(#reader-back,#crumbs,#selection-filter-notice,#repro-detail,#dag-task-relations,#active-node),
@@ -2098,14 +2056,21 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .rp-build-item code { font:var(--fs-micro) var(--font-mono);color:var(--text-mid);overflow-wrap:anywhere; }
 .rp-build-est { font:var(--fs-micro)/1.4 var(--font-text);color:var(--text-mute); }
 .rp-menu-body > .rp-build-item[disabled] { opacity:.55;cursor:not-allowed;background:transparent; }
-.rp-build-status { display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;min-width:0; }
+.rp-build-status {
+  position:relative;z-index:40;flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;min-width:0;
+  padding:5px max(16px,env(safe-area-inset-right)) 5px max(16px,env(safe-area-inset-left));
+  background:var(--bg-card);border-bottom:1px solid var(--border);color:var(--text-mid);
+  font:var(--fs-meta)/1.45 var(--font-text);overflow-wrap:anywhere;
+}
 .rp-build-detail { flex-basis:100%;margin:0;font:var(--fs-micro)/1.5 var(--font-mono);color:var(--text-mid);white-space:pre-wrap; }
 .rp-build-status:empty { display:none; }
 .rp-build-status code { font:var(--fs-micro) var(--font-mono);color:var(--text-mid); }
 .rp-build-status .hc-btn { height:auto;padding:2px 8px; }
 .rp-build-live { color:var(--accent); }
 .rp-build-error, .rp-build-done.is-failed { color:var(--rp-failed-t); }
-.repro-summary .rp-build-log > .rp-menu-body { width:min(560px,80vw); }
+.rp-build-log { position:static; }
+.rp-build-log > .rp-menu-body { right:16px;width:min(560px,calc(100% - 32px)); }
+.rp-build-log > summary { font-family:var(--font-text);padding:3px 8px; }
 .rp-task-summary[data-rp-explain] { pointer-events:auto;cursor:help;text-decoration:underline dotted;text-underline-offset:2px; }
 .rp-explain { width:360px;max-height:min(420px,70%);cursor:pointer; }
 .rp-explain.is-pinned { cursor:auto; }
@@ -2151,16 +2116,12 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .repro-related { margin-bottom:10px; }
 #repro-detail pre { max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere; }
 #repro-detail .hc-btn { height:auto;min-height:28px;max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.35;text-align:left; }
-@media(max-width:1000px) {
-  .repro-gesture-hint { display:none; }
-}
 @media(max-width:620px) {
   .workspace.dag-mode { width:100%;min-width:0; }
   #view-reproduction:not(.hidden) { padding:10px 10px 4px; }
   .repro-head { gap:4px;justify-content:space-between; }
-  .repro-head strong, .repro-scope-prefix { display:none; }
+  .repro-head strong { display:none; }
   .repro-head .repro-viewport-controls { margin:0; }
-  #repro-step-count .repro-scope-name { max-width:36%; }
   .repro-summary { gap:0 12px;flex-wrap:wrap; }
   #repro-step-count { flex-basis:100%; }
   .repro-summary .rp-menu-body { left:0;right:auto; }
@@ -2220,10 +2181,10 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .has-file-focus :is(.repro-node,.rp-task):not(.is-file-end,.is-file-owner) { opacity:var(--context-fade);filter:saturate(.5); }
 .has-lineage:not(.has-file-focus) .rp-wire:not(.in-lineage,.is-edge-active) { opacity:.26; }
 .has-lineage:not(.has-file-focus) .rp-wire.in-lineage { stroke:var(--accent); }
-.repro-scope-name { display:inline-block;max-width:24ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;font-weight:600;color:var(--text); }
-.repro-scope-rollup { display:inline-flex;gap:6px; }
-.repro-scope-rollup > span { background:none; }
-.repro-scope-rollup .repro-glyph { font-size:.9em; }
+.repro-scope-name { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--text); }
+.repro-scope-name[data-peek]:hover { color:var(--accent); }
+.repro-scope-name[data-peek]:focus-visible { outline:2px solid var(--accent);outline-offset:-2px; }
+.repro-scope-name { margin-right:.6ch; }
 #repro-connection-label { position:absolute;left:12px;right:12px;top:12px;z-index:4;width:fit-content;max-width:calc(100% - 24px);padding:6px 10px;background:var(--bg);border:1px solid var(--border);border-radius:5px;font:12px var(--font-mono);pointer-events:none; }
 #repro-connection-label:empty { display:none; }
 
@@ -2436,9 +2397,6 @@ data-table-preview button { margin:6px 12px; }
 .rp-port:hover,.rp-port:focus-visible { background:var(--bg-hover); }
 .rp-port-name { flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .rp-port-meta { flex:0 1 auto;max-width:42%;margin-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-mute);font-size:var(--fs-micro); }
-.rp-port-dir { display:flex;gap:6px;padding:6px 6px 2px;color:var(--text-mute);font-size:var(--fs-micro); }
-.rp-port-dir span { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
-.rp-port-dir b { font-weight:500; }
 .rp-port-more { display:block;width:100%;margin-top:2px;padding:4px 6px;border:0;border-top:1px solid var(--border-lt);background:transparent;color:var(--accent);font:inherit;font-size:var(--fs-micro);text-align:left;cursor:pointer; }
 .rp-port-more:hover,.rp-port-more:focus-visible { background:var(--bg-hover); }
 .repro-edges .rp-wire.is-file-lit { stroke:var(--accent);stroke-width:3;opacity:1;marker-end:url(#rp-arrow-active); }
@@ -2553,7 +2511,8 @@ html[data-doc-mode] .active-node-actions:not(:has(> :not(.open-btn,.share-btn)))
 .repro-freshness .fn-in, .repro-freshness .fn-out { margin:12px 0 0; }
 .fn-row { display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px; }
 
-.fn-row .repro-hint { margin:0; }
+.fn-row .repro-hint { margin:0;min-width:0;max-width:100%; }
+.fn-row .fn-task { max-width:calc(100% - 2px); }
 .fn-row .fn-evidence { font-size:var(--fs-meta);color:var(--text-mid); }
 .fn-causes { flex-basis:100%;padding-left:18px; }
 
@@ -2639,6 +2598,9 @@ task-graph-view { display:block;min-height:216px; }
 .step-command code { font:inherit; }
 .step-io { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,224px),1fr));gap:10px 16px;margin-top:10px; }
 .step-files { min-width:0; }
+.file-type-label { margin:6px 0 3px;color:var(--text-mute);font:600 var(--fs-micro)/1.4 var(--font-text); }
+.repro-file-rows .file-type-label { margin:2px 0 0; }
+.repro-file-rows .file-more[open] { display:grid;gap:6px; }
 .step-files-label { margin-bottom:4px; }
 .step-files .record-card + .record-card { margin-top:4px; }
 .repro-source { scroll-margin-top:70px; }

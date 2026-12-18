@@ -72,7 +72,7 @@ SENTENCES = {
     'archive-rows': ['Up to date.'],
 }
 ROW_EVIDENCE = {
-    'Data/survey.csv': {'clean': 'used a different version'},
+    'Data/survey.csv': {'clean': None},
     'Data/codebook.csv': {'summary': 'used a different version and kept the result after review without rerunning'},
     'Data/notes.csv': {'tables': 'could not compare this input because an output is missing', 'appendix': 'has no saved comparison'},
     'Data/vendor.csv': {'vendor-join': 'could not verify this file here'},
@@ -391,7 +391,7 @@ def test_freshness_lists_every_reader_with_build_menus(browser, site):
     page = open_page(browser, site['url'], '01-clean', file='Data/survey.csv')
     at_file(page, 'Data/survey.csv')
     fresh = page.locator('#repro-detail .repro-freshness')
-    assert fresh.locator('.fn-out h4').inner_text().split() == ['Read', 'by', '9', 'steps', 'across', '2', 'tasks']
+    assert fresh.locator('.fn-out h4').inner_text() == 'Used in'
     assert texts(fresh.locator('.fn-out .fn-group > summary')) == ['Clean the survey 1', 'Read the survey widely 8']
     fresh.locator('.fn-group').nth(1).locator('summary').click()
     rows = fresh.locator('.fn-group').nth(1).locator('.fn-row')
@@ -409,6 +409,10 @@ def test_freshness_build_menu_and_explain_evidence(browser, site):
     page = open_page(browser, site['url'], '01-clean', file='Data/survey.csv')
     at_file(page, 'Data/survey.csv')
     evidence = page.locator('#repro-detail .rp-fresh-evidence')
+    assert evidence.is_hidden()
+    assert 'Current bytes' not in page.locator('#repro-detail').inner_text()
+    assert 'differs from the version used by each step' in page.locator('#repro-detail .repro-freshness').inner_text()
+    page.get_by_text('Technical details', exact=True).click()
     page.wait_for_selector('#repro-detail .rp-fresh-evidence .rp-fresh-recorded li')
     assert evidence.locator('p').first.inner_text().startswith('Current bytes ')
     row = texts(evidence.locator('.rp-fresh-recorded li'))[0]
@@ -436,6 +440,6 @@ def test_standalone_export_shows_sentences_without_evidence(browser, site, tmp_p
     page = browser.new_page(viewport={'width': 1440, 'height': 900})
     page.goto(export.as_uri() + '#/01-clean?repro=' + quote(json.dumps({'layout': 'tree', 'file': 'Data/survey.csv'})))
     at_file(page, 'Data/survey.csv')
-    assert page.locator('#repro-detail .fn-evidence').all_text_contents() == ['used a different version'] * 9
+    assert page.locator('#repro-detail .repro-freshness').inner_text().count('differs from the version used by each step') == 1
     assert page.locator('#repro-detail .rp-fresh-evidence, #repro-detail .rp-build-chip').count() == 0
     page.close()

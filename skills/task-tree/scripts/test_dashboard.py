@@ -2312,7 +2312,8 @@ class TestTouchPolishRendered:
                     page.locator(".drawer-close").tap()
                     assert menu.get_attribute("aria-expanded") == "false"
                 page.locator("#project-toggle").tap()
-                assert page.locator("#summary-bar").is_visible()
+                assert page.locator("#project-info .project-title").is_visible()
+                assert page.locator("#summary-bar, .task-progress").count() == 0
                 page.locator("#btn-find").tap()
                 assert page.locator("#project-info").is_hidden()
                 assert page.locator("#search-palette-input").evaluate("e => parseFloat(getComputedStyle(e).fontSize)") >= 16
@@ -4391,14 +4392,13 @@ class TestDocMode:
 
     def test_doc_mode_suppresses_chrome_via_css(self, tmp_path):
         """Doc-mode output carries the chrome-suppression rules keyed off
-        html[data-doc-mode] (badges, progress, summary bar, kanban toggle, DAG)."""
+        html[data-doc-mode] (badges and subtasks)."""
         plan = _docs_plan(tmp_path)
         out = plan / "doc.html"
         plan_dashboard.generate_dashboard(plan, out, doc_mode=True)
         html = out.read_text("utf-8")
         for selector in (
             "html[data-doc-mode] .badge",
-            "html[data-doc-mode] #summary-bar",
             "html[data-doc-mode] #task-subtasks",
         ):
             assert selector in html, f"missing doc-mode rule: {selector}"
@@ -7394,10 +7394,11 @@ class TestReproStateChannels:
         out = _run_repro_render_node(
             "var box={innerHTML:'',querySelector:function(){return null;}};"
             "var steps=['clean','merge','join','rows','gate'].map(function(n){return {name:n,task:n==='rows'?'cloud':'est',kind:n==='gate'?'check':'build',deps:[],outs:[]};});"
+            "var cloud=[{node:'survey.csv',role:'dependency',outcome:'unknown',online_only:true}];"
             "var data={graph:{steps:steps,step_edges:[{from:'clean',to:'merge',via:'a'},{from:'clean',to:'join',via:'a'}],findings:[],"
             "  dependencies:{tasks:[{path:'est',title:'Est',status:'in-progress'},{path:'cloud',title:'Cloud',status:'in-progress'}],logical:[]}},"
             "  status:{steps:[{name:'clean',status:'stale'},{name:'merge',status:'stale',local_status:'fresh',origin:'clean'},"
-            "    {name:'join',status:'stale',local_status:'unverified',origin:'clean'},{name:'rows',status:'unverified'},{name:'gate',status:'fresh'}]}};"
+            "    {name:'join',status:'stale',local_status:'unverified',origin:'clean',files:cloud},{name:'rows',status:'unverified',files:cloud},{name:'gate',status:'fresh'}]}};"
             "_reproNav.expanded=['est','cloud'];drawReproView(box, data);"
             "console.log(JSON.stringify({html: box.innerHTML}));"
         )

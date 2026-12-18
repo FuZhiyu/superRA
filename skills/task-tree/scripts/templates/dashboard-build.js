@@ -1,14 +1,14 @@
 /* ── Graph actions: the Build menu, card timings, and the explain hover card ──
    A card's Build menu runs `superra repro build` through POST /api/repro/build
    and polls GET /api/repro/build while it runs. The estimate reads cached
-   status on the server. The hover card fetches
-   /api/repro/explain once per target until the next refresh. */
+   status on the server. Only an explicit request for details
+   fetches /api/repro/explain, once per target until the next refresh. */
 var _reproBuild = { running: false, job: null, steps: {}, wt: null, error: '', seen: false };
 var _reproBuildTimer = null, _reproExplainCache = {}, _reproExplainTimer = null, _reproExplainPinned = false;
 var REPRO_BUILD_POLL_MS = 1500, REPRO_EXPLAIN_DELAY_MS = 350, REPRO_BUILD_RECENT_S = 900;
 
 function reproActionsOn() { return !!window.REPRO_ACTIONS && !window.STANDALONE; }
-function reproExplainable(state) { return reproActionsOn() && ['stale', 'missing', 'failed', 'unverified'].indexOf(state) >= 0; }
+function reproExplainable(state) { return ['stale', 'missing', 'failed', 'unverified'].indexOf(state) >= 0; }
 function reproStepTarget(step) { return (step.task || '.') + '#' + step.name; }
 function reproTaskTarget(path) { return path || '.'; }
 function reproShellWord(word) { return /^[A-Za-z0-9_.\/-]+$/.test(word) ? word : "'" + word.replace(/'/g, "'\\''") + "'"; }
@@ -188,6 +188,8 @@ function reproBuildStatusHTML() {
 }
 /* Repaint build state in place, so polling never re-lays out the graph. */
 function reproPaintBuild() {
+  var host = document.getElementById('repro-build-status'), html = reproBuildStatusHTML();
+  if (host && host.dataset.html !== html) { host.innerHTML = html; host.dataset.html = html; }
   var container = document.getElementById('view-reproduction');
   if (!container || !_reproData) return;
   var statuses = reproStatusIndex(_reproData), job = _reproBuild.job;
@@ -201,6 +203,4 @@ function reproPaintBuild() {
     chip.classList.toggle('is-building', building);
     if (!chip.classList.contains('rp-build-chip-step')) chip.textContent = building ? 'Building…' : chip.dataset.label;
   });
-  var host = container.querySelector('#repro-build-status'), html = reproBuildStatusHTML();
-  if (host && host.dataset.html !== html) { host.innerHTML = html; host.dataset.html = html; }
 }

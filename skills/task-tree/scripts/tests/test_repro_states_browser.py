@@ -185,10 +185,8 @@ def test_tree_rows_count_states_beside_the_status_badge(browser, states):
 
 def test_panel_names_the_own_evidence_the_origin_and_each_online_only_file(browser, states):
     page = open_view(browser, states, '02-panel-model', layout='tree', selected='vendor-join')
-    page.wait_for_selector('#repro-detail .repro-own-line')
-    own = page.locator('#repro-detail .repro-own-line')
-    assert own.inner_text() == ("Own evidence: unverified. A build runs it only if a producer's rerun changes its inputs, "
-                                'and then needs its online-only files here.')
+    page.wait_for_selector('#repro-detail[data-step="vendor-join"] .repro-status-line')
+    assert page.locator('#repro-detail .repro-own-line').count() == 0
     causes = page.locator('#repro-detail .repro-status-line .rp-causes li').evaluate_all(f'els => els.map({REF_TEXT})')
     assert causes == ['survey.csv differs from the version used by clean.', 'vendor.csv is online-only here (2.3 MiB).']
     assert page.locator('#repro-detail .repro-status-line [data-rp-action=related] .ref-name').inner_text() == 'clean'
@@ -209,8 +207,7 @@ def test_panel_names_the_own_evidence_the_origin_and_each_online_only_file(brows
     page.mouse.move(2, 2)
     page.evaluate("revealReproStep('merge')")
     page.wait_for_selector('#repro-detail[data-step="merge"] .repro-own-line')
-    assert page.locator('#repro-detail .repro-own-line').inner_text().startswith(
-        "Own evidence: fresh. A build reruns it only if a producer's rerun changes its inputs.")
+    assert page.locator('#repro-detail .repro-own-line').inner_text() == "This step still matches its saved run."
     assert page.locator('#repro-detail .repro-online-summary').count() == 0
     page.close()
 

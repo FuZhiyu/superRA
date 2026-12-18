@@ -1048,11 +1048,8 @@ def _render_node_body(task: Task, project_root: str) -> str:
 
 
 def _render_summary(root_task: Task | None) -> str:
-    """Render the summary_bar.html template for *root_task*'s tree."""
-    env = _get_jinja_env()
-    template = env.get_template("summary_bar.html")
-    all_tasks = collect_all_tasks(root_task) if root_task else []
-    return template.render(root_task=root_task, all_tasks=all_tasks)
+    """Update the project title without walking or counting the task tree."""
+    return _get_jinja_env().get_template("summary_bar.html").render(root_task=root_task)
 
 
 # ---------------------------------------------------------------------------

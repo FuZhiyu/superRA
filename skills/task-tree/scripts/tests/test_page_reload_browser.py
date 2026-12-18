@@ -130,10 +130,26 @@ def test_eight_tabs_share_updates_and_release_the_stream(browser, served):
         _write_task_md(root / 'a/task.md', 'Shared update', 'approved', objective='Shared content')
         for page in pages:
             page.wait_for_selector('#active-node p:text("Shared content")', timeout=8000)
-            assert '1/1' in page.locator('#stat-approved').text_content()
+            page.wait_for_selector('#active-node .active-node-head .badge-approved', timeout=8000)
+            assert page.locator('#stat-approved, .task-progress').count() == 0
     finally:
         context.close()
     wait_for(lambda: not dashboard._worktree_clients)
+
+
+def test_live_results_keep_subtasks_after_the_findings(browser, served):
+    server, root = served
+    page, _ = open_page(browser, server.url)
+    page.wait_for_selector('.active-node-body > [data-section="Objective"] + #task-subtasks[open]')
+    task = root / 'task.md'
+    task.write_text(task.read_text().replace('title: "Root"', 'title: "Survey"') +
+                    '\n## Results\n\nThe sample is balanced.\n\n## Details\n\nSee the appendix.\n')
+    page.wait_for_selector('.active-node-body > [data-section="Results"] + #task-subtasks[open] + [data-section="Details"]',
+                           timeout=8000)
+    page.wait_for_function("document.querySelector('#header-title').textContent === 'Survey'", timeout=8000)
+    assert page.locator('#task-subtasks').count() == 1
+    assert page.locator('#summary-bar, .task-progress').count() == 0
+    page.close()
 
 
 def test_one_structural_reload_updates_links_and_fetches_one_graph(browser, served):
@@ -148,7 +164,8 @@ def test_one_structural_reload_updates_links_and_fetches_one_graph(browser, serv
     page.wait_for_function("window._reproData?.graph.dependencies.tasks.some(t => t.path === 'b')", timeout=10000)
     assert page.evaluate("resolveInternalTaskPath('b/task.md', '')") == 'b'
     page.wait_for_selector('#nav-tree [data-path="b"]')
-    page.wait_for_function("document.querySelector('#stat-tasks strong').textContent === '2'")
+    page.wait_for_selector('#nav-tree [data-path="a"]')
+    assert page.locator('#stat-tasks, #stat-approved, .task-progress').count() == 0
     for path in ('/nav', '/api/repro/graph', '/api/repro/status'):
         assert paths.count(path) == 1, (path, paths)
     page.close()

@@ -253,7 +253,7 @@ def test_screenshots(browser, site, theme, viewport):
     page.screenshot(path=str(out / f'step-reader-{suffix}.png'))
     page.evaluate("inspectFile('Data/survey.csv', true)")
     at_file(page, 'Data/survey.csv')
-    page.wait_for_selector('#repro-detail .rp-fresh-evidence .rp-fresh-recorded li')
+    assert page.locator('#repro-detail .rp-fresh-evidence').is_hidden()
     page.wait_for_timeout(300)
     page.screenshot(path=str(out / f'file-reader-{suffix}.png'))
     page.close()

@@ -209,6 +209,10 @@ def test_one_reader_shows_the_same_record_in_both_layouts(browser, workspace, wi
         for layout in ('tree', 'graph'):
             page = browser.new_page(viewport={'width': width, 'height': height})
             page.goto(workspace['url'] + f'#/{path}?repro=' + quote(json.dumps({**state, 'layout': layout})))
+            if width <= 620 and layout == 'graph' and not state:
+                page.wait_for_selector('.repro-canvas')
+                assert page.locator('#task-preview').is_hidden()
+                page.locator('#navigation-toggle').click()
             page.wait_for_selector(ready[record])
             assert page.locator('#btn-workspace' if layout == 'tree' else '#btn-reproduction').get_attribute('class').endswith('active')
             assert page.locator('#task-preview').is_visible()
@@ -407,20 +411,84 @@ def test_one_reader_history_url_names_the_layout_shown(browser, workspace):
 def test_task_title_and_step_keep_files_reachable_on_a_short_phone(browser, workspace):
     page = browser.new_page(viewport={'width': 390, 'height': 550})
     enter(page, workspace['url'])
+    assert page.locator('#task-preview').is_hidden()
     title = page.locator('.rp-task-title[data-value="analysis-1"]')
     title.press('Enter')
+    page.wait_for_selector('.active-node-body[data-path=analysis-1]')
+    page.get_by_role('button', name='Back to graph').click()
     assert page.locator('#view-reproduction .repro-canvas').is_visible()
     assert page.locator('.rp-map-ports .rp-port').first.is_visible()
     assert page.locator('#task-preview').is_hidden()
     page.locator('.rp-task-fold[data-value="analysis-1"]').press('Space')
     step = page.locator('#repro-node-step-1-0')
     step.press('Enter')
-    assert page.locator('.rp-map-ports .rp-port').first.is_visible()
-    assert page.locator('#task-preview').is_hidden()
-    page.locator('#navigation-toggle').click()
     assert page.locator('.repro-detail-title').inner_text() == 'Step 1 0'
     page.get_by_role('button', name='Back to graph').click()
     assert step.is_visible()
+    page.close()
+
+
+def test_status_key_hover_and_keyboard(browser, workspace):
+    page = browser.new_page()
+    enter(page, workspace['url'])
+    trigger = page.locator('.rp-legend-menu summary')
+    body = page.locator('.rp-legend-menu .rp-menu-body')
+    assert body.is_hidden()
+    trigger.hover()
+    body.hover()
+    page.wait_for_timeout(240)
+    assert body.is_visible() and 'stale' in body.inner_text()
+    page.keyboard.press('Escape')
+    assert body.is_hidden()
+    page.mouse.move(1, 1)
+    trigger.hover()
+    assert body.is_visible()
+    page.mouse.move(1, 1)
+    body.wait_for(state='hidden', timeout=1000)
+    page.keyboard.press('Tab')
+    trigger.focus()
+    assert body.is_visible()
+    page.keyboard.press('Escape')
+    assert body.is_hidden() and trigger.evaluate('e => document.activeElement === e')
+    page.keyboard.press('Tab')
+    page.keyboard.press('Shift+Tab')
+    assert body.is_visible()
+    page.keyboard.press('Tab')
+    assert body.is_hidden()
+    page.close()
+
+
+def test_phone_opens_on_the_map_and_keeps_selection_links(browser, workspace):
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True)
+    page.set_default_timeout(6000)
+    page.add_init_script("localStorage.setItem('dashboard-dag-preview', JSON.stringify({visible:true, bottom:300}))")
+    enter(page, workspace['url'], {'layout': 'graph', 'expanded': ['analysis-0']})
+    reader = page.locator('#task-preview')
+    canvas = page.locator('#view-reproduction .repro-canvas')
+    assert reader.is_hidden() and canvas.bounding_box()['height'] > 560
+    assert not page.locator('.repro-gesture-hint').count()
+    assert 'Arrow keys pan' in canvas.get_attribute('aria-label')
+    key = page.locator('.rp-legend-menu summary')
+    key.tap()
+    assert page.locator('.rp-legend-menu .rp-menu-body').is_visible()
+    key.tap()
+    assert page.locator('.rp-legend-menu .rp-menu-body').is_hidden()
+    page.locator('#navigation-toggle').tap()
+    assert reader.is_visible()
+    page.locator('#btn-workspace').tap()
+    page.locator('#btn-reproduction').tap()
+    assert reader.is_hidden()
+    step = page.locator('#repro-node-step-0-0')
+    step.tap()
+    page.wait_for_selector('#repro-detail[data-step="step-0-0"]')
+    state = '() => [_reproViewport, _reproHiddenTypes, _workspaceFilters]'
+    before = page.evaluate(state)
+    page.locator('#navigation-toggle').tap()
+    assert reader.is_hidden() and page.evaluate(state) == before
+    page.reload()
+    page.wait_for_selector('#repro-detail[data-step="step-0-0"]')
+    assert reader.is_visible()
+    assert page.evaluate("JSON.parse(localStorage.getItem('dashboard-dag-preview')).visible")
     page.close()
 
 
@@ -444,7 +512,8 @@ def test_build_menu_and_explain_card(browser, workspace):
     page.keyboard.press('Escape')
     assert page.locator('#rp-build-menu').count() == 0
     page.locator('#repro-node-step-1-0').hover()
-    page.wait_for_selector('#rp-explain-card .rp-explain-body section, #rp-explain-card .rp-explain-body .repro-hint:not(:has-text("Loading"))')
+    page.wait_for_selector('#rp-explain-card .rp-causes')
+    assert page.locator('#rp-explain-card .rp-explain-evidence').count() == 0
     assert 'step-1-0' in page.locator('#rp-explain-card').inner_text()
     page.mouse.move(2, 2)
     page.wait_for_selector('#rp-explain-card', state='detached')
@@ -458,7 +527,7 @@ def test_build_menu_and_explain_card(browser, workspace):
     page.locator('#rp-explain-card').get_by_role('button', name='Close').click()
     page.locator('.rp-task[data-task="analysis-2"] .rp-task-summary').hover()
     page.wait_for_selector('#rp-explain-card[data-target="analysis-2"]')
-    assert '4 of 4 steps not fresh' in page.locator('#rp-explain-card').inner_text()
+    assert 'no saved run' in page.locator('#rp-explain-card').inner_text()
     step_chip = page.locator('#repro-node-step-1-0 + .rp-build-chip-step')
     assert step_chip.get_attribute('data-value') == 'analysis-1#step-1-0'
     page.close()
@@ -479,13 +548,13 @@ def test_selection_traces_dependencies_and_the_filter_keeps_them(browser, worksp
     page.locator('#repro-node-step-1-3').dispatch_event('click')
     assert faded(page, '.has-lineage .repro-node.in-lineage') == ['step-1-2', 'step-1-3', 'step-3-0']
     assert faded(page, '.has-lineage .rp-task:not(.in-lineage)') == ['analysis-0', 'analysis-2']
-    assert page.locator('#repro-step-count').inner_text().startswith('Direct context of step-1-3: 3 of 19 steps')
+    assert page.locator('#repro-step-count').text_content() == 'step-1-3 · 3 of 19 steps'
     page.locator('.rp-task-title[data-value="analysis-1"]').dispatch_event('click')
     assert faded(page, '.has-lineage .repro-node.in-lineage') == [f'step-1-{j}' for j in range(4)] + ['step-3-0']
     assert faded(page, '.has-lineage .rp-task:not(.in-lineage)') == ['analysis-0']
     assert '5 of 19 steps' in page.locator('#repro-step-count').inner_text()
     assert page.evaluate('window._layouts') <= 2, 'only the changed selection needs a new port footprint'
-    page.locator('.rp-legend-menu summary').click()
+    page.locator('.rp-legend-menu summary').hover()
     assert page.locator('.rp-legend-menu .repro-legend-item.rp-missing .repro-count').inner_text() == '5'
 
     page.locator('#active-node .lineage-btn').click()
@@ -843,6 +912,25 @@ def test_file_hover_preview(browser, workspace):
     page.wait_for_selector('#file-peek img[src^="data:image/png"]')
     page.mouse.move(2, 2)
     page.wait_for_selector('#file-peek', state='detached')
+    page.close()
+
+
+def test_selected_graph_filename_previews_without_a_click(browser, workspace):
+    page = browser.new_page(viewport={'width': 1372, 'height': 768})
+    enter(page, workspace['url'], {'layout': 'graph', 'file': 'out/0-0.txt'})
+    name = page.locator('#repro-step-count [data-peek="out/0-0.txt"]')
+    name.hover()
+    page.wait_for_selector('#file-peek')
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#file-peek', state='detached')
+    page.mouse.move(2, 2)
+    page.locator('.rp-legend-menu summary').focus()
+    page.keyboard.press('Shift+Tab')
+    assert name.evaluate('e => document.activeElement === e')
+    page.wait_for_selector('#file-peek')
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#file-peek', state='detached')
+    assert name.evaluate('e => document.activeElement === e')
     page.close()
 
 

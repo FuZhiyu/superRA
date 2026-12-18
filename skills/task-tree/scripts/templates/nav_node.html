@@ -1,7 +1,7 @@
 {#- Jinja2 macro: navigation-only task node for the master-detail sidebar.
 
     Renders the .task-row chrome (toggle caret, slug, title, status badge,
-    progress, comment badge, the filter menu's ⋯ button) and the recursive children container, but NO
+    comment badge, the filter menu's ⋯ button) and the recursive children container, but NO
     task body / no `## ` sections — the sole row-rendering path. Keeps the per-node
     attributes the rest of the system keys off: id="task-<path-id>", data-path,
     data-status, and sse-swap="task:<path>" so SSE row swaps keep working.
@@ -42,13 +42,6 @@
     <span class="badge badge-error" title="task.md failed to parse: {{ task.parse_error }}">parse error</span>
     {% endif %}
     <span class="badge badge-{{ eff_status }}">{{ eff_status }}</span>
-    {% if not task.is_leaf and has_children %}
-    {% set approved_count = [] %}
-    {% for c in task.children %}
-      {% if c.effective_status() == 'approved' %}{% set _ = approved_count.append(1) %}{% endif %}
-    {% endfor %}
-    <span class="task-progress">({{ approved_count | length }}/{{ task.children | length }})</span>
-    {% endif %}
     <button class="task-row-more" type="button" tabindex="-1" aria-haspopup="menu" aria-expanded="false" aria-label="Filter options">&#8943;</button>
   </div>
 

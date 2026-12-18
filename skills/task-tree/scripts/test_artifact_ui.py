@@ -1711,14 +1711,15 @@ class TestFileTracingBrowser:
             row.wait_for()
             assert page.locator(".repro-canvas .rp-map-ports").count() == 2
             assert "make.sh" in page.inner_text('.repro-node[data-step="make-data"] .repro-node-code')
-            assert page.get_by_text("Show 4 more outputs").is_visible()
+            assert page.locator('#repro-detail [data-outputs] .file-type-label').all_inner_texts() == ['Data', 'Figure', 'Text']
             row.hover()
             page.wait_for_selector(".rp-wire.is-file-lit")
             assert page.locator(".rp-wire.is-file-lit").count() == 2
             assert page.locator(".is-file-end").count() == 3
-            assert "read by 2 steps" in page.inner_text("#repro-connection-label")
-            page.get_by_text("Show 4 more outputs").click()
-            assert page.locator('#repro-detail .repro-detail-section .rp-port:visible').count() == 7
+            assert page.inner_text("#repro-connection-label") == ""
+            assert "read by 2 steps" in row.get_attribute("aria-label")
+            assert row.get_attribute('title') == 'out/a.parquet'
+            assert page.locator('#repro-detail [data-outputs] .rp-port:visible').count() == 7
             browser.close()
 
 
@@ -1812,7 +1813,7 @@ class TestFileTracingBrowser:
             choose_global(file)
             assert names() == ['make-data', 'use-a', 'use-b']
             assert main_wires.count() == 2
-            assert 'out/a.parquet: 3 of 9 steps' in page.locator('#repro-step-count').inner_text()
+            assert 'a.parquet · 3 of 9 steps · Offline copy' == page.locator('#repro-step-count').text_content()
             choose_global("out/table.tex")
             page.wait_for_selector('#repro-detail[data-file="out/table.tex"]')
             page.get_by_role("button", name="Back from file inspection").click()
@@ -2019,7 +2020,7 @@ class TestFileTracingBrowser:
             assert page.locator('#crumbs .crumb.active').inner_text() == 'Read'
             route.get_by_role('button', name='Inspect raw/prices.csv').press('Enter')
             assert page.locator('.repro-detail-name').inner_text() == 'raw/prices.csv'
-            assert page.locator('.rp-file-context').evaluate(REF_TEXT) == 'Output of write · Read by read'
+            assert page.locator('.rp-file-context').evaluate(REF_TEXT) == 'Output of write · Used in read'
             assert page.locator('.fn-step[aria-pressed=true]').count() == 2
             page.locator('.fn-step[data-value="read"]').press('Enter')
             assert page.locator('.rp-file-context').evaluate(REF_TEXT) == 'Reads prices.csv'
@@ -2110,7 +2111,7 @@ class TestFileTracingBrowser:
             assert page.locator("#repro-detail .repro-file-rows").first.locator(".rp-port-row").evaluate_all(rows) == ["out/b_summary.csv final"]
             page.click('#repro-detail [data-detail-section="inputs"] > summary')
             assert page.locator('#repro-detail [data-detail-section="inputs"] .rp-port-row').evaluate_all(rows) == [
-                "code/use_b.sh external", "out/a.parquet make-data", "out/b.csv make-data",
+                "out/a.parquet make-data", "out/b.csv make-data", "code/use_b.sh external",
             ]
 
             page.goto(_graph_url(export, "make-data"))
@@ -2167,7 +2168,7 @@ class TestFileTracingBrowser:
             page.wait_for_selector('.search-result[aria-selected="true"]:has-text("raw/in.csv")')
             page.keyboard.press('Enter')
             page.wait_for_selector('.repro-file-detail')
-            assert 'no step produces it' in page.locator('.repro-freshness .rp-causes').inner_text()
+            assert 'external input' in page.locator('.repro-file-detail .reader-state').inner_text()
             assert page.locator('.fn-in').count() == 0
             assert page.locator('.fn-out .fn-step code').all_text_contents() == ['make-data']
             page.get_by_role('button', name='Back from file inspection').click()
@@ -2272,7 +2273,7 @@ class TestFileTracingBrowser:
             page.fill('#search-palette-input', 'out/a.parquet')
             page.wait_for_selector('.search-result[aria-selected="true"]:has-text("out/a.parquet")')
             page.keyboard.press('Enter')
-            assert page.locator('.fn-out .fn-count').inner_text() == "40 steps across 11 tasks"
+            assert page.locator('.fn-out h4').inner_text() == "Used in"
             assert appears_on_map('#repro-node-make-data')
             assert page.evaluate('_reproViewport.zoom') == zoom
             first_groups = page.locator('.fn-out .fn-group').evaluate_all("els => els.map(e => e.dataset.group)")
@@ -2342,7 +2343,7 @@ class TestFileTracingBrowser:
             page.reload()
             page.wait_for_selector('.fn-out .fn-step')
             assert page.locator('.fn-out .fn-step:visible code').all_text_contents() == expected
-            assert 'no step produces it' in page.locator('.repro-freshness .rp-causes').inner_text()
+            assert 'external input' in page.locator('.repro-file-detail .reader-state').inner_text()
             # A task can contribute several direct readers of the same external file.
             nav = {"layout": "graph", "expanded": ["consumer-0", "consumer-2"], "selected": ""}
             page.goto(f"{export.as_uri()}#/consumer-0?repro={quote(json.dumps(nav))}")
@@ -2383,7 +2384,7 @@ class TestFileTracingBrowser:
             page.wait_for_selector('.search-result[aria-selected="true"]:has-text("paper.pdf")')
             page.keyboard.press("Enter")
             assert page.locator('.repro-file-detail .repro-detail-title').inner_text() == "paper.pdf"
-            assert "No declared readers" in page.locator('.fn-out').inner_text()
+            assert page.locator('.fn-out').count() == 0
             page.get_by_role("button", name="Back from file inspection").click()
             assert page.locator('.repro-file-detail .repro-detail-title').inner_text() == "table.tex"
             assert page.locator('.fn-in').count() == 0
@@ -2471,8 +2472,7 @@ class TestFileTracingBrowser:
                 assert page.locator('.wf-chip.is-lineage').count() == 0
                 assert page.locator('.wf-chip').count() == 1
                 headings = page.locator('.repro-file-detail :is(h2, h3, h4)').all_inner_texts()
-                assert headings[:3] == ['table.tex', 'Preview', 'Freshness'] and headings[3].startswith('Written by')
-                assert headings[4].startswith('Read by')
+                assert headings[:5] == ['table.tex', 'Preview', 'Freshness', 'Source', 'Used in']
                 page.locator('.repro-canvas').click(position={'x': 2, 'y': 2})
                 assert page.locator('.rp-wire.is-file-lit').count() == 1
                 page.reload()

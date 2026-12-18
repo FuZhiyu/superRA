@@ -27,7 +27,7 @@ A hover preview supplements the corresponding control. A tap reaches the full re
 Use the [existing state model](../skills/task-tree/references/internals.md#dashboard-plan_dashboardpy) for every form. The state label and glyph report what a build would do. A tint, plain surface or hatch distinguishes local evidence, upstream influence and online-only files. Reserve dashed card edges for checks. Keep selection and keyboard focus distinct from freshness.
 
 - **Step cards** follow declaration order. A description states the purpose. The separate cause explains the current state. Show the logical command, with the full resolved command and parameters in the step reader. Keep check cards free of empty output groups.
-- **File groups** show the first three records on each side, with a counted disclosure for the rest. Two 224 px columns fit side by side with a 16 px gap. Stack them when the reader is narrower. A single group takes the full width. Use the folder to distinguish identical filenames.
+- **File groups** keep Inputs and Outputs separate. Label the types only when the list mixes them. Within each type, keep declaration order and distinguish identical names by folder. Step cards and the step reader’s Outputs show the first three of each type. Keep focused, changed, missing and unavailable files visible beyond that limit. Expanding a group reveals the other rows in place. Stack the columns when two 224 px columns and a 16 px gap no longer fit.
 - **Compact cards** use the shared `.record-card` surface, 1 px border and 8 px radius. Nested file targets use a lighter border and 5 px radius. Use the dashboard’s theme and type tokens. Wrap titles, paths and commands. Keep a long filename on one line with an ellipsis and expose the full path to assistive technology.
 - **File actions** use the shared `.reader-btn` preset for both links and buttons. Build the group with `artifactActionRow` and `addArtifactAction`. Keep the buttons together beside the filename, moving the group below it when space runs out.
 - **Touch and keyboard** use native buttons, links and disclosures. Keep standalone touch targets at least 40 px tall and inline chips within the line height. Never put a button inside another button.
@@ -36,7 +36,7 @@ Use the [existing state model](../skills/task-tree/references/internals.md#dashb
 
 **Reproduction** sits after Objective and counts all steps in the task’s subtree. With two to six steps, the graph opens by default. The reader remembers the disclosure for each task and worktree. The graph loads when the open section comes into view.
 
-- **Subtasks** appear only if they or their descendants have steps. Each folded node summarizes freshness for that subtree. Select its chevron to expand it. File edges retain their evidence in either view.
+- **Subtasks** in the task reader follow Results, or the end of the body when there are no Results. A child title opens the full task. The graph itself includes children only when they or their descendants have steps. Each folded node summarizes freshness for that subtree. Select its chevron to expand it.
 - **Show in graph** on a step card focuses its node. Select a node for its files and **Show step card** to return to the method. Select an edge to inspect the files it carries. With no selection, Inputs lists files the subtree reads from outside, including scripts. Outputs lists files consumed outside the subtree or left as final products.
 - **Enlarge** keeps the same steps, folds and selection. Escape returns to the reader. A narrow pane lays out the same dependencies from top to bottom.
 - **Drag** to pan, pinch or Ctrl-scroll to zoom. Ordinary scrolling moves the page. On the focused canvas use arrow keys to pan, plus and minus to zoom, and zero to fit. Tab reaches steps and edges. Enter selects them.
@@ -45,6 +45,14 @@ Use the [existing state model](../skills/task-tree/references/internals.md#dashb
   <source media="(max-width: 560px)" srcset="assets/dashboard-task-graph-phone.png">
   <img width="784" src="assets/dashboard-task-graph.png" alt="The model comparison feeds the GRS check and the interactive grid. A second check reads both the grid and the original estimates.">
 </picture>
+
+## Read the project graph
+
+On a phone, open the map at full height. Selecting a task, step or file opens its details. A direct step or file link opens the same record. Closing details keeps the map position, zoom and filters.
+
+Show the selection name and, for a subset, the number of highlighted steps out of those in view. Hover over **Status key** or focus it with the keyboard to see the counts by state. Escape dismisses it. On touch screens, tap the key. **Files** filters connections by the file types they carry. It leaves the file lists and steps available.
+
+Keep the links from a file to its source and uses in **Freshness**. Describe differences relative to each saved run. Keep exact hashes and run records under **Technical details** or **Run & evidence**. Task approval and file freshness answer separate questions.
 
 ## File icons
 
@@ -105,7 +113,7 @@ Center the whole image or first PDF page. Fit it to the reader width and the spa
 
 ## Preview on hover and keyboard focus
 
-After 300 ms on a file, show its path and a loading indicator with a status message. Keep the message visible with reduced motion. Online-only files show availability and size without reading content. The offline export keeps navigation and skips live previews.
+After 300 ms on a file, including the selected filename above the graph, show its path and a loading indicator with a status message. Keep the message visible with reduced motion. Online-only files show availability and size without reading content. The offline export keeps navigation and skips live previews.
 
 For CSV, Arrow, Feather, Parquet and Stata, show column names, types and up to five rows by five columns. The file reader’s **Preview** shows up to 50 rows and 24 columns. If the decoder reaches its budget, keep the available schema and explain the limit.
 
