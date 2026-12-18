@@ -3554,7 +3554,7 @@ function reproTransform() {
   var plot = document.querySelector('#view-reproduction .repro-plot');
   if (!plot) return;
   plot.style.transform = 'translate(' + _reproViewport.x + 'px,' + _reproViewport.y + 'px) scale(' + _reproViewport.zoom + ')';
-  plot.classList.toggle('is-zoomed-out', _reproViewport.zoom < REPRO_LABEL_ZOOM);
+  plot.classList.toggle('is-zoomed-out', _reproViewport.zoom < 0.55);
   reproUpdateLocate();
   if(currentView==='reproduction')history.replaceState(Object.assign({},history.state||{},{rpViewport:Object.assign({},_reproViewport)}),'',location.href);
   document.getElementById('repro-zoom').textContent = Math.round(_reproViewport.zoom * 100) + '%';
@@ -3569,7 +3569,7 @@ function reproFit() {
 /* Open at a readable scale: the whole graph when it fits at 80% or more,
    otherwise 80% on the selected step or task (centered when it fits, else from
    its top-left corner), clamped to the graph's edges. */
-var REPRO_OPEN_ZOOM = 0.8, REPRO_LABEL_ZOOM = 0.55;
+var REPRO_OPEN_ZOOM = 0.8, REPRO_MIN_ZOOM = 0.05;
 function reproOpen() {
   var canvas = document.querySelector('#view-reproduction .repro-canvas');
   if (!canvas || !_reproLayoutCache) return;
@@ -3667,7 +3667,7 @@ function reproRevealPortRows(fitOnOpen){
   }
   var x=span('left','right'),y=span('top','bottom'),fit=Math.min(x.fit,y.fit);
   if(fitOnOpen && fit<1){
-    _reproViewport.zoom=Math.max(REPRO_LABEL_ZOOM,_reproViewport.zoom*fit);
+    _reproViewport.zoom=Math.max(REPRO_MIN_ZOOM,_reproViewport.zoom*fit);
     reproCenter();
     return reproRevealPortRows();
   }
@@ -3675,7 +3675,7 @@ function reproRevealPortRows(fitOnOpen){
 }
 function reproZoomAt(canvas, zoom, x, y, camera) {
   var viewport = camera ? camera.viewport : _reproViewport;
-  zoom=Math.max(0.05,Math.min(3,zoom));
+  zoom=Math.max(REPRO_MIN_ZOOM,Math.min(3,zoom));
   var ratio=zoom/viewport.zoom;
   viewport.x=x-(x-viewport.x)*ratio;
   viewport.y=y-(y-viewport.y)*ratio;
@@ -5224,7 +5224,7 @@ customElements.define('task-graph-view', class extends HTMLElement {
   transform() {
     var v = this.viewport;
     this.plot.style.transform = 'translate(' + v.x + 'px,' + v.y + 'px) scale(' + v.zoom + ')';
-    this.plot.classList.toggle('is-zoomed-out', v.zoom < REPRO_LABEL_ZOOM);
+    this.plot.classList.toggle('is-zoomed-out', v.zoom < .55);
     this.querySelector('.task-zoom').textContent = Math.round(v.zoom * 100) + '%';
   }
   fit(opening) {

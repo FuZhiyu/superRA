@@ -1867,7 +1867,7 @@ class TestFileTracingBrowser:
         root = tmp_path / "superRA"
         (root / "compare").mkdir(parents=True)
         _write_task_md(root / "task.md", "Study", "in-progress")
-        inputs = ["a.csv", "a.pdf", "a.txt", "a.py", "a.bin", "extra.csv"]
+        inputs = ["a.csv", "a.pdf", "a.txt", "a.py", "a.bin"] + [f"part-{i}.csv" for i in range(7)]
         sources = "".join(f"  - name: source-{i}\n    cmd: echo source\n    outs: [{path}]\n"
                           for i, path in enumerate(inputs))
         _write_task_md(
@@ -1892,6 +1892,7 @@ class TestFileTracingBrowser:
             for side in ("in", "out"):
                 files = page.locator(f".rp-map-ports.rp-ports-{side}")
                 expect(files.locator(".file-type-label")).to_have_count(5)
+                expect(files).to_be_in_viewport(ratio=0.999)
                 expect(files.locator(".rp-port-more")).to_be_in_viewport(ratio=0.999)
                 if width < 760:
                     box = step.bounding_box()
