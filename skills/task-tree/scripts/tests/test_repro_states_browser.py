@@ -282,9 +282,9 @@ JOB = {'id': 'trial', 'target': '02-panel-model#merge', 'started_at': 50,
        'command': 'superra repro build 02-panel-model#merge --force'}
 
 
-def build_page(browser, states, layout='tree'):
+def build_page(browser, states, layout='tree', width=1440):
     """Hold build responses so a test can deliver them out of order."""
-    page = browser.new_page(viewport={'width': 1440, 'height': 900})
+    page = browser.new_page(viewport={'width': width, 'height': 900}, has_touch=width < 600)
     page.set_default_timeout(6000)
     page.route('**/api/repro/build**', lambda route: route.abort())
     page.add_init_script("""{
@@ -313,9 +313,9 @@ def reply(page, index, payload):
     page.evaluate('([i, data]) => replies[i](data)', [index, payload])
 
 
-@pytest.mark.parametrize('layout', ['tree', 'graph'])
-def test_build_feedback_tracks_one_job_through_lost_status_and_stop(browser, states, layout):
-    page = build_page(browser, states, layout)
+@pytest.mark.parametrize('layout,width', [('tree', 1440), ('graph', 1440), ('tree', 390)])
+def test_build_feedback_tracks_one_job_through_lost_status_and_stop(browser, states, layout, width):
+    page = build_page(browser, states, layout, width)
     host = page.locator('#repro-build-status')
     page.evaluate('REPRO_BUILD_POLL_MS = 40')
     page.locator('#repro-detail .rp-build-chip').click()
@@ -335,9 +335,17 @@ def test_build_feedback_tracks_one_job_through_lost_status_and_stop(browser, sta
     assert 'earlier' not in host.inner_text()
     running = {'running': True, 'job': dict(JOB, alive=True, log_tail='working'), 'steps': [{'name': 'merge'}]}
     reply(page, 4, running)
-    expect(host).to_contain_text('1 running')
+    expect(host).to_contain_text('Building · Merge')
+    assert 'superra repro build' not in host.inner_text()
     assert page.evaluate('[_reproViewport, _workspaceFilters, _reproSelected, location.hash]') == before
-    host.locator('summary').click()
+    sizes = host.locator('button, summary').evaluate_all("""els => els.map(e =>
+        [e.offsetHeight, e.getBoundingClientRect().top, getComputedStyle(e).font])""")
+    assert sizes[0] == sizes[1] and sizes[0][0] == (40 if width == 390 else 30)
+    if width == 390:
+        host.locator('summary').tap()
+    else:
+        host.locator('summary').press('Enter')
+    expect(host.locator('code')).to_have_text(JOB['command'])
     expect(host.locator('pre')).to_have_text('working')
     reply(page, 5, dict(running, job=dict(JOB, alive=True, log_tail='writing')))
     expect(host.locator('pre')).to_have_text('writing')
@@ -400,7 +408,7 @@ def test_delayed_start_cannot_replace_the_new_worktrees_result(browser, states):
     reply(page, 3, {'running': False, 'job': dict(JOB, id='latest', returncode=1, summary='failed check')})
     expect(host).to_contain_text('Build failed')
     reply(page, 1, JOB)
-    expect(host).to_have_text('Build failed · failed check')
+    expect(host.locator('.rp-build-done')).to_have_text('Build failed · failed check')
     assert page.evaluate('sent.length') == 4
     page.close()
 

@@ -240,15 +240,19 @@ function reproBuildStatusHTML() {
   if (build.pending || build.unknown || build.stopping) {
     html += '<span class="rp-build-live">' + reproBuildMessage() + '</span>';
   } else if (build.running) {
-    var count = Object.keys(build.steps).length;
-    html += '<span class="rp-build-live">▶ Building ' + (job?.alive ? '<code>' + escapeHtml(job.command) + '</code>' : 'from outside the dashboard')
-      + (count ? ' · ' + count + ' running' : '') + '</span>' + (job?.alive ? reproButton('Stop', 'build-stop', job.id) : '');
+    var running = Object.keys(build.steps), target = job?.target || '';
+    var step = target.includes('#') ? target.slice(target.indexOf('#') + 1) : '';
+    var title = step ? (_reproData ? reproStepTitle(step) : step) : reproTaskTitle(target === '.' ? '' : target);
+    var label = job?.alive ? 'Building · ' + escapeHtml(title) : 'Building outside the dashboard';
+    var progress = running.length && (running.length > 1 || running[0] !== step) ? ' · ' + running.length + ' running' : '';
+    html += '<span class="rp-build-live">▶ ' + label + progress + '</span>'
+      + (job?.alive ? readerButton('Stop', 'build-stop', job.id) : '');
   } else if (job && job.summary && (!job.ended_at || Date.now()/1000 - job.ended_at < REPRO_BUILD_RECENT_S)) {
-    var label = job.interrupted ? 'Build stopped' : job.returncode ? 'Build failed' : job.returncode === 0 ? 'Build complete' : 'Last build';
-    html += '<span class="rp-build-done' + (job.returncode ? ' is-failed' : '') + '">' + label + ' · ' + escapeHtml(job.summary) + '</span>';
+    var outcome = job.interrupted ? 'Build stopped' : job.returncode ? 'Build failed' : job.returncode === 0 ? 'Build complete' : 'Last build';
+    html += '<span class="rp-build-done' + (job.returncode ? ' is-failed' : '') + '">' + outcome + ' · ' + escapeHtml(job.summary) + '</span>';
   } else return html;
-  if (job && (job.log_tail || job.detail?.length)) {
-    html += '<details class="rp-menu rp-build-log"><summary>Log</summary><div class="rp-menu-body">'
+  if (job && (job.command || job.log_tail || job.detail?.length)) {
+    html += '<details class="rp-menu rp-build-log"><summary class="reader-btn">Log</summary><div class="rp-menu-body">'
       + (job.command ? '<p><code>' + escapeHtml(job.command) + '</code></p>' : '')
       + (job.detail?.length ? '<pre class="rp-build-detail">' + escapeHtml(job.detail.join('\n')) + '</pre>' : '')
       + (job.log_tail ? '<pre class="repro-log">' + escapeHtml(job.log_tail) + '</pre>' : '') + '</div></details>';
