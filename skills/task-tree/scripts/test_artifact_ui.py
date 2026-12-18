@@ -297,6 +297,8 @@ def _start_server(plan_root: Path):
     plan_dashboard.PLAN_ROOT = plan_root
     plan_dashboard._jinja_env = None
     plan_dashboard._worktree_cache.clear()
+    # Each test server uses its own event loop.
+    plan_dashboard._worktree_locks.clear()
     plan_dashboard.rebuild_tree()
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
