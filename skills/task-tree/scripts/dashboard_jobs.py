@@ -100,6 +100,9 @@ def _reap_build(proc: subprocess.Popen, paths, job: dict) -> None:
     with _build_start_lock:
         current = _read_job(paths)
         if current and current.get("id") == job["id"]:
+            if current.get("stop_requested") and returncode == -signal.SIGTERM:
+                # The child may have exited before installing its interruption handler.
+                current["interrupted"] = True
             _write_job(paths, dict(current, returncode=returncode, ended_at=time.time()))
 
 
@@ -154,7 +157,8 @@ def _build_state_sync(state) -> dict:
         running = running or job["alive"]
         tail = _log_tail(paths.logs_dir / BUILD_LOG_FILENAME, BUILD_LOG_TAIL_LINES, REPRO_LOG_TAIL_BYTES)
         if not result:
-            job.update(summary="" if job["alive"] else "Build result unavailable. See the log.", detail=[])
+            summary = "Stopped before a result was recorded." if job.get("interrupted") else "Build result unavailable. See the log."
+            job.update(summary="" if job["alive"] else summary, detail=[])
         job["log_tail"] = tail
     steps = []
     if running and paths.runs_dir.is_dir():
@@ -181,6 +185,7 @@ def _stop_build_sync(state, expected_id: str | None = None) -> dict:
             os.killpg(int(job["pid"]), signal.SIGTERM)  # its own group: start_new_session
         except (OSError, ValueError) as exc:
             raise ReproStateError(f"Could not stop the build: {exc}")
+        _write_job(paths, dict(job, stop_requested=True))
     return {"status": "stopping", "pid": job["pid"]}
 
 

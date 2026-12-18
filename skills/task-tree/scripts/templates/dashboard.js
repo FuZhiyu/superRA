@@ -2122,6 +2122,7 @@ async function loadReproData(force) {
     if (seq === _reproLoadSeq) {
       _reproData = loaded;
       if (reproActionsOn() && _reproBuild.wt!==ACTIVE_WT) reproPollBuild();
+      else if (_reproBuild.running) reproPaintBuild();
       refreshReproCards();
       refreshProseRefs();
       syncTreeRollups();

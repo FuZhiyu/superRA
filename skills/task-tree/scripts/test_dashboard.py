@@ -6758,6 +6758,26 @@ class TestReproBuildRoutes:
         with self._client(plan) as c:
             assert c.post("/api/repro/build/stop", json={}).status_code == 409
 
+    def test_stop_before_the_runner_installs_its_handler(self, plan, monkeypatch):
+        from types import SimpleNamespace
+
+        jobs = plan_dashboard.dashboard_jobs
+        paths = jobs.runner_paths(plan.parent, plan)
+        jobs.ensure_state_dir(paths)
+        job = {"id": "starting", "pid": 123, "target": "01-ingest"}
+        jobs._write_job(paths, job)
+        signals = []
+        monkeypatch.setattr(jobs, "_job_alive", lambda current, holder: "returncode" not in current)
+        monkeypatch.setattr(jobs.os, "killpg", lambda pid, sig: signals.append((pid, sig)))
+        with self._client(plan) as c:
+            assert c.post("/api/repro/build/stop", json={"id": job["id"]}).status_code == 200
+            assert signals == [(job["pid"], jobs.signal.SIGTERM)]
+            jobs._reap_build(SimpleNamespace(wait=lambda: -jobs.signal.SIGTERM), paths, job)
+            state = c.get("/api/repro/build").json()
+        assert not state["running"] and not state["steps"]
+        assert state["job"]["interrupted"] is True
+        assert state["job"]["summary"] == "Stopped before a result was recorded."
+
     def test_a_build_outside_the_dashboard_refuses_the_page(self, plan):
         """A CLI build holds the lock: the page cannot start or stop one, and a
         step a crashed build left in flight still reads interrupted."""

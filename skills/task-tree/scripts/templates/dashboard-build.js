@@ -3,7 +3,7 @@
    and polls GET /api/repro/build while it runs. The estimate reads cached
    status on the server. Only an explicit request for details
    fetches /api/repro/explain, once per target until the next refresh. */
-var _reproBuild = { steps: {}, wt: null };
+var _reproBuild = { steps: {}, wt: null }, _reproBuilds = new Map();
 var _reproBuildTimer = null, _reproExplainCache = {}, _reproExplainTimer = null, _reproExplainPinned = false;
 var REPRO_BUILD_POLL_MS = 1500, REPRO_EXPLAIN_DELAY_MS = 350, REPRO_BUILD_RECENT_S = 900;
 
@@ -142,12 +142,16 @@ function reproBuildMessage() {
   if (_reproBuild.stopping || _reproBuild.pending === 'stop') return 'Stopping build…';
   return 'A build is running in this worktree.';
 }
-/* Each start, stop and worktree change retires outstanding requests, even if
-   the user returns to the same worktree before the old response arrives. */
+/* A POST belongs to its worktree even while another worktree is visible.
+   A status read belongs only to the current visit. */
 function reproBuildSession(next) {
   clearTimeout(_reproBuildTimer);
   _reproBuildTimer = null;
-  _reproBuild = Object.assign({steps:{}, wt:ACTIVE_WT}, next);
+  _reproBuild.polling = null;
+  var saved = !next && _reproBuilds.get(ACTIVE_WT);
+  _reproBuild = saved || Object.assign({steps:{}, wt:ACTIVE_WT}, next);
+  _reproBuilds.set(ACTIVE_WT, _reproBuild);
+  if (saved?.running && !saved.pending) saved.unknown = true;
   reproCloseBuildMenu(false);
   reproPaintBuild();
   return _reproBuild;
@@ -161,15 +165,17 @@ async function reproStartBuild(target, mode) {
     build.job = Object.assign({alive:true}, job);
     build.running = true;
   } catch (e) {
-    if (e.refused) build.error = 'Build not started. ' + e.message;
-    else {
+    if (e.refused) {
+      build.error = 'Build not started. ' + e.message;
+      build.startFailed = true;
+    } else {
       // The launch may have reached the server. Only the status read is safe to retry.
       build.unknown = true;
       build.unconfirmed = true;
     }
   }
-  if (build !== _reproBuild || build.wt !== ACTIVE_WT) return;
   build.pending = '';
+  if (build !== _reproBuild || build.wt !== ACTIVE_WT) return;
   reproPaintBuild();
   if (!build.error) reproPollBuild();
 }
@@ -184,8 +190,8 @@ async function reproStopBuild(id) {
   } catch (e) {
     build.error = e.refused ? e.message : 'Could not confirm the stop request. ' + e.message;
   }
-  if (build !== _reproBuild || build.wt !== ACTIVE_WT) return;
   build.pending = '';
+  if (build !== _reproBuild || build.wt !== ACTIVE_WT) return;
   reproPaintBuild();
   reproPollBuild();
 }
@@ -196,11 +202,11 @@ async function reproPollBuild() {
   clearTimeout(_reproBuildTimer);
   _reproBuildTimer = null;
   var was = build.running, tracked = was && build.job?.alive && build.job;
-  build.polling = true;
+  var poll = build.polling = {};
   try {
     var response = await fetch(wtUrl('/api/repro/build'));
     var state = response.ok && await response.json();
-    if (build !== _reproBuild || build.wt !== ACTIVE_WT) return;
+    if (build.polling !== poll) return;
     if (typeof state.running !== 'boolean') throw new Error('No build status');
     var job = state.job;
     if (tracked && job?.id !== tracked.id) {
@@ -208,9 +214,22 @@ async function reproPollBuild() {
       if (!build.error) build.error = 'The previous outcome is unknown. Showing the newer build.';
       build.stopping = false;
     }
+    // Stop can arrive before the child starts. Give the reaper a poll to record its exit.
+    if (build.stopping && !state.running && job?.returncode == null && !build.awaitedExit) {
+      build.awaitedExit = true;
+      _reproBuildTimer = setTimeout(reproPollBuild, REPRO_BUILD_POLL_MS);
+      return;
+    }
     if (build.unconfirmed && !state.running) {
       build.error = 'The start request could not be confirmed. No build is running.';
-      build.ignoreId = job?.id;
+      build.startFailed = true;
+    }
+    if (build.startFailed) {
+      if (!Object.hasOwn(build, 'ignoreId')) build.ignoreId = job?.id;
+      if (state.running || (job && job.id !== build.ignoreId)) {
+        build.startFailed = false;
+        build.error = '';
+      }
     }
     build.unknown = build.unconfirmed = false;
     build.running = state.running;
@@ -223,11 +242,11 @@ async function reproPollBuild() {
     (state.steps || []).forEach(function(s) { build.steps[s.name] = s; });
     if (build.running) _reproBuildTimer = setTimeout(reproPollBuild, REPRO_BUILD_POLL_MS);
   } catch (e) {
-    if (build !== _reproBuild || build.wt !== ACTIVE_WT) return;
+    if (build.polling !== poll) return;
     build.unknown = true;
     _reproBuildTimer = setTimeout(reproPollBuild, REPRO_BUILD_POLL_MS);
   } finally {
-    build.polling = false;
+    if (build.polling === poll) build.polling = null;
   }
   reproPaintBuild();
   if (was && !build.running && !build.unknown) onReproUpdated(true);
