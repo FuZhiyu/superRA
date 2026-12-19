@@ -209,9 +209,9 @@ def test_long_names_truncate_inside_a_narrow_reader(browser, site):
     page = open_page(browser, site['url'], '02-model', viewport='narrow')
     page.wait_for_selector('#active-node .repro-steps')
     got = page.evaluate("""() => { const host = document.createElement('p'); host.style.width = '160px';
-      workspaceTaskIndex().byPath['02-model'].title = 'A task title long enough to need an ellipsis in a narrow reader';
-      host.innerHTML = 'Written by ' + reproTaskLink('02-model');
-      document.getElementById('task-preview').appendChild(host); const chip = host.querySelector('.ref'), name = chip.querySelector('.ref-name');
+      workspaceTaskIndex().byPath['sample'] = {status:'in-progress',title:'A task title long enough to need an ellipsis in a narrow reader'};
+      host.innerHTML = 'See ' + reproTaskLink('sample');
+      document.getElementById('task-preview').appendChild(host); const chip = host.querySelector('.ref');
       const r = [chip.getBoundingClientRect().width <= 160, chip.scrollWidth > chip.clientWidth, getComputedStyle(chip).textOverflow, chip.title];
       host.remove(); return r; }""")
     assert got == [True, True, 'ellipsis', 'A task title long enough to need an ellipsis in a narrow reader · in-progress']
