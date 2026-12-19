@@ -1117,13 +1117,17 @@ def test_remote_file_links_open_the_reading_pane(browser, workspace):
 def test_project_markdown_resolves_against_its_own_folder(browser, workspace):
     notes = workspace['base'] / 'notes'
     notes.mkdir(exist_ok=True)
-    (notes / 'README.md').write_text('# Notes\n\n![fig](fig.png)\n\n[table](table.csv#L2)\n')
+    (notes / 'README.md').write_text('# Notes\n\n![fig](fig.svg)\n\n[table](table.csv#L2)\n')
     (notes / 'table.csv').write_text('a\n1\n')
     page = browser.new_page(viewport={'width': 1372, 'height': 768})
     remote(page)
     page.goto(workspace['url'] + '#/analysis-0?file=notes%2FREADME.md')
-    page.wait_for_selector('#active-node .rendered-md img')
-    assert page.locator('#active-node .rendered-md img').get_attribute('src').startswith('/files/notes/fig.png')
+    # The output can arrive after the Markdown report. Verify the actual image.
+    image = "document.querySelector('#active-node .rendered-md img')"
+    page.wait_for_function(f"{image}?._embedVersion === null", timeout=5000)
+    (notes / 'fig.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg" width="127" height="40"/>')
+    page.wait_for_function(f"{image}.naturalWidth === 127", timeout=5000)
+    assert page.evaluate(f"new URL({image}.src).pathname") == '/files/notes/fig.svg'
     link = page.locator('#active-node .rendered-md a:has-text("table")')
     assert link.get_attribute('data-file-page') == 'notes/table.csv'
     page.close()
