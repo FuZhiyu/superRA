@@ -123,6 +123,7 @@ class DeferredFilePreview extends HTMLElement {
       if (!this.isConnected || !entries.some(entry => entry.isIntersecting)) return;
       this.observer.disconnect();
       this._abort = new AbortController();
+      if (this.parentElement.dataset.embedFile) scheduleEmbedWatch();
       var signal = this._abort.signal, type = this.constructor;
       type.queue = (type.queue || Promise.resolve()).then(() => this.load(signal));
     }, {rootMargin:'240px'});

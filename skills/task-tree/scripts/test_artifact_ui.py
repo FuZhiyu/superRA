@@ -1270,6 +1270,123 @@ class TestAttachmentSurfaceBrowser:
                 if not offline:
                     _stop_server(server, thread)
 
+    def test_pdf_embeds_watch_only_active_files_and_refresh_in_place(self, tmp_path, monkeypatch):
+        from playwright.sync_api import expect, sync_playwright
+        import watchfiles
+
+        root = _attachment_tree(tmp_path)
+        task = root / "01-reader"
+        _write_task_md(task / "task.md", "Monthly samples", "in-progress", results=(
+            "Read the [method](../../notes.csv).\n\n"
+            "![Chart](../../sample%20plot.svg)\n\n"
+            '[Estimates](../../panel.csv "embed") and [second view](../../panel.csv "embed").\n\n'
+            '[Spread](../../sample.pdf "embed")\n\n'
+            '[Unchanged](attachments/guide.pdf "embed")\n\n'
+            '[Summary](../../summary.tex "embed")\n\n' + "Closing paragraph.\n\n" * 15))
+        plot, table, source = tmp_path / "sample plot.svg", tmp_path / "panel.csv", tmp_path / "summary.tex"
+        plot.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="125" height="30"/>')
+        table.write_text("Code,Estimate\nA,42\n")
+        source.write_text(r"\begin{tabular}{lr}Sample & 17 \\ \end{tabular}")
+        watched, stops = [], []
+        original = watchfiles.awatch
+
+        def trace(*paths, **kwargs):
+            if kwargs.get("recursive") is False:
+                watched.append(set(map(Path, paths)))
+                stops.append(kwargs["stop_event"])
+            return original(*paths, **kwargs)
+
+        monkeypatch.setattr(watchfiles, "awatch", trace)
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            pdf = tmp_path / "sample.pdf"
+            pdf.write_bytes(_sample_pdf(browser))
+            (task / "attachments/guide.pdf").write_bytes(pdf.read_bytes())
+            port, server, _, thread = _start_server(root)
+            try:
+                page = browser.new_page(viewport={"width": 1220, "height": 1080})
+                page.set_default_timeout(7000)
+                errors, requests = [], []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.on("request", lambda req: requests.append(req.url))
+                url = f"http://127.0.0.1:{port}/#/01-reader"
+                page.goto(url, wait_until="domcontentloaded")
+                views = page.locator("#active-node inline-pdf")
+                keep = views.last
+                keep.scroll_into_view_if_needed()
+                keep.get_by_role("button", name="Next page").press("Enter")
+                expect(keep).to_contain_text("Page 2 of 2")
+                grid = page.locator("#active-node data-table-preview tbody")
+                expect(grid).to_have_count(2)
+                expect(grid.first).to_contain_text("42")
+                latex = page.locator("#active-node .latex-table")
+                expect(latex).to_contain_text("17")
+                page.wait_for_function("window._sseOpened && document.querySelector('[data-embed-file]')._embedVersion")
+                offset = page.evaluate("""() => {
+                    window.originalPage = document.querySelector('.active-node-body');
+                    window.unchanged = document.querySelectorAll('inline-pdf canvas')[1];
+                    const pane = document.getElementById('task-preview');
+                    pane.scrollTop = 160;
+                    return pane.scrollTop;
+                }""")
+                assert offset > 0
+                expected = {p.resolve() for p in (table, plot, source, pdf)}
+                assert watched and watched[-1] == expected
+                requests.clear()
+                # No task edit, build, explicit browser update or simulated event.
+                (tmp_path / "notes.csv").write_text("ordinary link")
+                source.write_text(source.read_text().replace("17", "29"))
+                plot.write_text(plot.read_text().replace("125", "154"))
+                for value in ("58", "71"):
+                    replacement = tmp_path / "new.csv"
+                    replacement.write_text(f"Code,Estimate\nA,{value}\n")
+                    replacement.replace(table)
+                    expect(grid.first).to_contain_text(value)
+                    expect(grid.last).to_contain_text(value)
+                expect(latex).to_contain_text("29")
+                page.wait_for_function("document.querySelector('img[alt=Chart]').naturalWidth === 154")
+                assert page.evaluate("document.getElementById('task-preview').scrollTop") == offset
+                assert not any("/node/" in req or "notes.csv" in req for req in requests)
+                assert not any("panel.csv" in req and "/events" in req for req in requests)
+                assert all(paths <= expected for paths in watched)
+                pdf.write_bytes(_sample_pdf(browser, "1"))
+                expect(views.first.locator(".pdf-pages")).to_have_count(0)
+                expect(views.first.locator("canvas")).to_be_visible()
+                expect(keep).to_contain_text("Page 2 of 2")
+                assert page.evaluate("originalPage.isConnected && unchanged.isConnected")
+                assert page.url == url
+                # A real attachment save updates the current page, even in a two-page PDF.
+                keep.scroll_into_view_if_needed()
+                guide = task / "attachments/guide.pdf"
+                guide.write_bytes(guide.read_bytes() + b"\n")
+                page.wait_for_function("!unchanged.isConnected")
+                expect(keep).to_contain_text("Page 2 of 2")
+                assert page.evaluate("originalPage.isConnected")
+                grid.first.scroll_into_view_if_needed()
+                # The tab may be hidden when the user switches devices or apps.
+                page.evaluate("""() => {
+                    Object.defineProperty(document, 'hidden', {configurable:true, value:true});
+                    document.dispatchEvent(new Event('visibilitychange'));
+                }""")
+                assert page.evaluate("!embedStreams.length")
+                table.write_text("Code,Estimate\nA,82\n")
+                page.evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
+                expect(grid.first).to_contain_text("82")
+                expect(keep).to_contain_text("Page 2 of 2")
+                table.unlink()
+                expect(page.locator("data-table-preview").first).to_contain_text("unavailable")
+                table.write_text("Code,Estimate\nA,99\n")
+                expect(grid.last).to_contain_text("99")
+                page.evaluate("setActive('')")
+                page.wait_for_function("document.querySelector('.active-node-body')?.dataset.path === '' && !embedStreams.length")
+                deadline = time.monotonic() + 5
+                while not all(s.is_set() for s in stops) and time.monotonic() < deadline:
+                    time.sleep(.02)
+                assert all(s.is_set() for s in stops) and not errors
+            finally:
+                browser.close()
+                _stop_server(server, thread)
+
     @pytest.mark.parametrize("offline", [False, True])
     def test_pdf_embeds_project_files_and_fallbacks(self, tmp_path, offline, monkeypatch):
         from playwright.sync_api import expect, sync_playwright
@@ -1782,6 +1899,15 @@ $\widehat{\beta}$ & 0.45\sym{***} & $0.29\sym{**}$ \\
                 )
                 assert len(live) == 1 and "wt=wt-b" in live[0]
                 assert page.evaluate("window.__streams.length") == 2
+                # Identical embed paths in different worktrees get independent file watches.
+                page.evaluate("setActive('01-reader', 'attachments/notes/report.md')")
+                page.wait_for_function("document.querySelector('#active-node img[data-embed-file]')?._embedVersion")
+                page.evaluate("window.previousWatch = embedStreams[0]")
+                page.select_option("#worktree-select", "")
+                page.wait_for_function("""() => previousWatch.readyState === 2 &&
+                    document.querySelector('#active-node img[data-embed-file]')?._embedVersion &&
+                    !!embedStreams[0] && !new URL(embedStreams[0].url).searchParams.has('wt')""")
+                assert page.evaluate("previousWatch.url.includes('wt=wt-b')")
                 browser.close()
         finally:
             _stop_server(server, thread)

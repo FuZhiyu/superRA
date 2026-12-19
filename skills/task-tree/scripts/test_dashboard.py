@@ -2626,7 +2626,7 @@ function makeEl(tag) {
       while ((im = ire.exec(html))) {
         (function (val) {
           self._imgs.push({
-            _src: val,
+            _src: val, dataset: {},
             getAttribute: function (n) { return n === 'src' ? this._src : null; },
             setAttribute: function (n, v) { if (n === 'src') this._src = v; },
           });
@@ -2664,7 +2664,7 @@ var DOMPurify = { sanitize: function (html) { return html; } };
 def _render_markdown_image_src(
     root_prefix, task_path, src, active_wt="", repo_file_base=""
 ):
-    defs = _extract_js_defs(["wtUrl", "isRelativeResource", "renderMarkdown"])
+    defs = _extract_js_defs(["wtUrl", "isRelativeResource", "decodePathHref", "normalizeProjectPath", "renderMarkdown"])
     harness = (
         _RENDER_MD_SHIM
         + "var ACTIVE_WT = " + json.dumps(active_wt) + ";\n"
@@ -2714,6 +2714,10 @@ class TestRenderMarkdownImageRewrite:
         root prefix: /files/<ROOT_PREFIX>/<src>."""
         out = self._run("superRA", "", "fig.png")
         assert out["src"] == "/files/superRA/fig.png"
+
+    def test_server_image_src_keeps_the_worktree_before_the_fragment(self):
+        out = self._run("tasks", "sample", "chart.svg#price", "second")
+        assert out["src"] == "/files/tasks/sample/chart.svg?wt=second#price"
 
     def test_server_image_src_preserves_existing_query_string(self):
         out = self._run(

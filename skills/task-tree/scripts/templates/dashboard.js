@@ -300,9 +300,10 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
   var container = document.createElement('div');
   container.innerHTML = html;
   /* Embed slots come only from placeEmbed below, never from authored markup. */
-  container.querySelectorAll('.artifact-embed, [data-embed-state]').forEach(function(el) {
+  container.querySelectorAll('.artifact-embed, [data-embed-state], [data-embed-file]').forEach(function(el) {
     el.classList.remove('artifact-embed');
     el.removeAttribute('data-embed-state');
+    el.removeAttribute('data-embed-file');
   });
 
   /* Base directory for resolving relative paths within a task, derived from the
@@ -444,7 +445,10 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
         var artifactImageUrl = artifactImage
           ? artifactResourceUrl(taskPath, artifactImage)
           : '';
-        if (artifactImageUrl) img.setAttribute('src', artifactImageUrl);
+        if (artifactImageUrl) {
+          img.setAttribute('src', artifactImageUrl);
+          if (!window.STANDALONE) img.dataset.embedFile = taskRelOpenPath(taskPath, artifactImage);
+        }
       } else if (window.STANDALONE) {
         /* Prefer the base64 data URI embedded at build time (figure-portable in a
            moved/offline file). Key it exactly as the build helper does: taskPath +
@@ -462,7 +466,10 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
            (= resolved-root parent), so the path must carry the root's
            repo-relative name plus the task dir — the same repoPathPrefix the
            GitHub/relative-link branch builds (ROOT_PREFIX + '/' + taskPath + '/'). */
-        img.setAttribute('src', wtUrl('/files/' + repoPathPrefix + src));
+        var imagePath = normalizeProjectPath(repoPathPrefix + decodePathHref(src.replace(/[?#].*$/, '')));
+        if (imagePath && !imagePath.startsWith('/')) img.dataset.embedFile = imagePath;
+        var hash = src.indexOf('#');
+        img.setAttribute('src', wtUrl('/files/' + repoPathPrefix + (hash < 0 ? src : src.slice(0, hash))) + (hash < 0 ? '' : src.slice(hash)));
       }
     }
   });
@@ -1593,6 +1600,7 @@ function toggleSection(toggleEl, event) {
   var icon = toggleEl.querySelector('.section-icon');
   var preview = toggleEl.querySelector('.section-preview');
 
+  scheduleEmbedWatch();
   var wasOpen = content.classList.contains('open');
 
   if (wasOpen) {
@@ -4718,6 +4726,7 @@ async function filePeekPdf(card, body, url) {
       } else {
         canvas.setAttribute('role', 'img');
         canvas.setAttribute('aria-label', (number === 1 ? 'First page' : 'Page ' + number) + ' of ' + card.dataset.logical);
+        if (card.localName === 'inline-pdf') card.parentElement._pdfPage = number;
         body.replaceChildren(canvas);
       }
     } catch (error) {
@@ -4749,7 +4758,7 @@ async function filePeekPdf(card, body, url) {
     doc = await loading.promise;
     if (!live()) return;
     if (!hover && doc.numPages > 1) update = pdfControls(card, doc.numPages, render);
-    await render(1);
+    await render(card.localName === 'inline-pdf' ? Math.min(card.parentElement._pdfPage || 1, doc.numPages) : 1);
   } catch (error) {
     failed(error);
   } finally {
@@ -5581,7 +5590,7 @@ function refreshReproCards() {
    showing them. */
 function onReproUpdated(fromBuild) {
   if (!fromBuild && reproActionsOn()) reproPollBuild();
-  if (!window.STANDALONE) document.querySelectorAll('inline-pdf').forEach(view => view.refresh());
+  scheduleEmbedWatch();
   _reproData = null;
   _reproExplainCache = {};
   if (currentView === 'reproduction') renderReproView(true);
@@ -6700,11 +6709,88 @@ function placeEmbed(a, taskPath, artifactPath, container) {
   return slot;
 }
 
+/* The task stream already updates attachment documents. Only subscribe to
+   loose images and project embeds while their reader is on screen. */
+var embedStreams = [], watchedEmbeds = [], embedFrame;
+function stopEmbedWatch() {
+  cancelAnimationFrame(embedFrame);
+  embedStreams.forEach(stream => stream.close());
+  embedStreams = [];
+  watchedEmbeds = [];
+}
+
+function scheduleEmbedWatch() {
+  if (window.STANDALONE) return;
+  if (document.hidden) return stopEmbedWatch();
+  cancelAnimationFrame(embedFrame);
+  embedFrame = requestAnimationFrame(watchEmbedFiles);
+}
+
+function watchEmbedFiles() {
+  var files = new Map(), slots = [];
+  document.querySelectorAll('#active-node [data-embed-file]').forEach(function(slot) {
+    if (!slot.getClientRects().length || slot.closest('.section-content:not(.open)')) return;
+    var deferred = slot.querySelector(':scope > :is(inline-pdf, data-table-preview)');
+    if (deferred && !deferred._abort && slot._embedVersion === undefined) return;
+    slots.push(slot);
+    var path = slot.dataset.embedFile;
+    if (!files.has(path)) files.set(path, []);
+    files.get(path).push(slot);
+  });
+  if (slots.length === watchedEmbeds.length && slots.every((slot, i) => slot === watchedEmbeds[i])) return;
+  stopEmbedWatch();
+  watchedEmbeds = slots;
+  var batches = [], url = '/events?', paths = [];
+  for (var path of files.keys()) {
+    var param = 'embed=' + encodeURIComponent(path);
+    if (paths.length && (paths.length === 128 || url.length + param.length > 12000)) {
+      batches.push({url, paths});
+      url = '/events?';
+      paths = [];
+    }
+    url += (paths.length ? '&' : '') + param;
+    paths.push(path);
+  }
+  if (paths.length) batches.push({url, paths});
+  batches.forEach(function(batch) {
+    var stream = new EventSource(wtUrl(batch.url));
+    embedStreams.push(stream);
+    stream.addEventListener('embeds', function(event) {
+      if (document.hidden || !embedStreams.includes(stream)) return;
+      var versions = JSON.parse(event.data);
+      batch.paths.forEach(function(path, i) {
+        files.get(path).forEach(function(slot) {
+          if (!slot.isConnected) return;
+          var before = slot._embedVersion, version = versions[i];
+          slot._embedVersion = version;
+          if (before === undefined || before === version) return;
+          if (slot.tagName === 'IMG') {
+            if (!slot._embedUrl) slot._embedUrl = new URL(slot.src);
+            if (!version || version === 'online') return slot.removeAttribute('src');
+            slot._embedUrl.searchParams.set('v', version);
+            slot.src = slot._embedUrl.href;
+          } else hydrateFileEmbed(slot);
+        });
+      });
+    });
+  });
+}
+
+if (!window.STANDALONE) {
+  document.addEventListener('visibilitychange', scheduleEmbedWatch);
+  window.addEventListener('pagehide', stopEmbedWatch);
+  window.addEventListener('pageshow', scheduleEmbedWatch);
+  new ResizeObserver(scheduleEmbedWatch).observe(document.getElementById('active-node'));
+}
+
 function hydrateEmbeds(root) {
   root.querySelectorAll('.artifact-embed:not([data-embed-state])').forEach(function(slot) {
-    if (slot.dataset.tableSource || slot.dataset.pdfSource) hydrateFileEmbed(slot);
-    else hydrateHtmlEmbed(slot);
+    var path = slot.dataset.tableSource || slot.dataset.pdfSource;
+    if (!path) return hydrateHtmlEmbed(slot);
+    if (!window.STANDALONE && !slot.dataset.artifactPath && !path.startsWith('/')) slot.dataset.embedFile = path;
+    hydrateFileEmbed(slot);
   });
+  if (root.querySelector('[data-embed-file]')) scheduleEmbedWatch();
 }
 
 async function embedAttachment(slot) {
@@ -6720,6 +6806,7 @@ async function embedAttachment(slot) {
 }
 
 function hydrateFileEmbed(slot) {
+  if (slot.dataset.embedState === 'shown') slot.style.setProperty('--embed-height', slot.offsetHeight + 'px');
   if (slot.dataset.tableSource) return queueTableEmbed(slot);
   slot.dataset.embedState = 'pending';
   var preview = document.createElement('inline-pdf');
@@ -6733,18 +6820,6 @@ function hydrateFileEmbed(slot) {
 }
 
 customElements.define('inline-pdf', class extends DeferredFilePreview {
-  // Recheck project outputs after a build. Attachments get their own manifest event.
-  async refresh() {
-    var slot = this.parentElement;
-    if (slot.dataset.artifactPath || !this._abort) return;
-    var signal = this._abort.signal;
-    try {
-      var peek = await readerPeek(slot.dataset.pdfSource, signal);
-      if (!signal.aborted && this.stamp !== readerPeekStamp(peek)) hydrateFileEmbed(slot);
-    } catch (error) {
-      if (!signal.aborted) hydrateFileEmbed(slot);
-    }
-  }
   async load(signal) {
     if (signal.aborted) return;
     var slot = this.parentElement, file = slot.dataset.pdfSource;
@@ -6753,7 +6828,6 @@ customElements.define('inline-pdf', class extends DeferredFilePreview {
       if (signal.aborted) return;
       var meta = window.STANDALONE ? entry : await readerPeek(file, signal);
       if (signal.aborted) return;
-      this.stamp = readerPeekStamp(meta);
       if (meta.online_only) throw new Error(onlineOnlyNote(meta));
       if (meta.kind !== 'pdf') throw new Error('PDF unavailable.');
       if (!meta.previewable) throw new Error(artifactUnavailableReason(meta));
@@ -8535,6 +8609,7 @@ async function applyWorktree(wtId, path, artifactPath) {
   document.getElementById('repro-detail').replaceChildren();
   document.getElementById('active-node').replaceChildren();
   _reproWorktrees[ACTIVE_WT]={projectMap:_projectMap,file:_reproFile,fileOverview:_fileOverview,nav:JSON.parse(JSON.stringify(_reproNav)),viewport:Object.assign({},_reproViewport),entered:_reproEntered,view:currentView,phoneReader:_reproPhoneReader,inspectorClosed:_reproInspectorClosed,notice:_reproNotice,filters:JSON.parse(JSON.stringify(_workspaceFilters))};
+  stopEmbedWatch();
   ACTIVE_WT = wtId || '';
   reproCloseFloats(false);
   _reproExplainCache = {};

@@ -102,6 +102,8 @@ The `"embed"` title asks the dashboard to show content inline. Other Markdown re
 
 Resolve relative file links from the document’s directory. Match a declared path or an unambiguous resolved path. Open ordinary project files and attachments in the reader. Keep heading and line references in the URL. Reserve the local application for explicit **Open** actions. A modified click follows the link destination. Keep external URLs, offline fallbacks and sandboxed HTML handling intact.
 
+On a live dashboard, saving an embedded image, PDF, table or HTML attachment updates just that item. Keep other previews and the reader in place. A refreshed PDF stays on its current page when possible. Switching back to a hidden page picks up edits made while it was away. An offline copy keeps its exported content.
+
 ## Inline PDFs
 
 Use the link title `"embed"` to place the figure after its paragraph or list item. Select the link to open the full reader. A single page needs no controls. For a longer PDF, keep **Previous page**, **Page 1 of 2** and **Next page** above the figure. Each document has its own page position.
