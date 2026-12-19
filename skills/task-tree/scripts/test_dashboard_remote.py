@@ -17,7 +17,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlsplit
 
 import httpx
 import pytest
@@ -234,19 +234,21 @@ def test_local_and_remote_are_separate(https_dashboard):
         assert client.get(local).status_code == 200
 
 
-def _launch_link(fixture, monkeypatch, *, interactive=True, new=False):
+def _launch_link(fixture, monkeypatch, *, interactive=True, new=False, route="", stdin=True):
     # Keep disposable pairing links in memory, including on assertion failures.
     repo_id, pid = fixture["descriptor"].stem.split("-")
-    target = "http://localhost/?wt=" + quote(fixture["worktree"].name, safe="")
+    target = pd._dashboard_url(8080, fixture["worktree"] / "superRA", route=route)
     with monkeypatch.context() as ctx:
         ctx.delenv("SUPERRA_DASHBOARD_LOCAL", raising=False)
         output = io.StringIO()
         ctx.setattr(sys, "stdout", output)
         ctx.setattr(sys, "stdin", io.StringIO())
-        ctx.setattr(sys.stdin, "isatty", lambda: True)
+        ctx.setattr(sys.stdin, "isatty", lambda: stdin)
         ctx.setattr(output, "isatty", lambda: interactive)
         assert remote.announce(repo_id, int(pid), target, new=new) == 0
-    return output.getvalue().splitlines()[0].removeprefix("Tailscale: ")
+    heading, _, destination = output.getvalue().splitlines()[0].partition(": ")
+    assert heading == ("Tailscale" if interactive and stdin else "Tailscale (paired browsers only)")
+    return destination
 
 
 def test_browser_https_full_access_reconnect_and_revocation(https_dashboard, monkeypatch):
@@ -254,12 +256,14 @@ def test_browser_https_full_access_reconnect_and_revocation(https_dashboard, mon
     fixture = https_dashboard
     origin = fixture["origin"]
     first = _launch_link(fixture, monkeypatch, new=True)
-    link = _launch_link(fixture, monkeypatch)
-    token = link.split("#pair=")[1]
+    route = "#/01-a?attachment=attachments%2Fdownload.txt"
+    link = _launch_link(fixture, monkeypatch, route=route)
+    token = parse_qs(urlsplit(link).fragment)["pair"][0]
     assert fixture["grants"].redeem(first.split("#pair=")[1]) is None
     wt = fixture["worktree"].name
     query = "?wt=" + quote(wt, safe="")
     assert _launch_link(fixture, monkeypatch, interactive=False) == origin + "/" + query
+    assert _launch_link(fixture, monkeypatch, stdin=False, route=route) == origin + "/" + query + route
     assert token not in fixture["descriptor"].read_text()
     with sync_playwright() as playwright:
         kind = os.environ.get("SUPERRA_HTTPS_BROWSER", "chromium")
@@ -301,12 +305,17 @@ def test_browser_https_full_access_reconnect_and_revocation(https_dashboard, mon
             page.locator("#logout").wait_for(state="attached")
             assert "#pair=" not in page.url and "/auth/link" not in page.url
             assert fixture["grants"].redeem(token) is None
+            page.locator("#active-node .attachment-active-body pre").wait_for()
+            assert page.url == origin + "/" + query + route
+            assert "private download" in page.inner_text("#active-node")
             before = fixture["grants"].browsers()
-            again = _launch_link(fixture, monkeypatch)
+            again = _launch_link(fixture, monkeypatch, route="#/01-a")
             page.goto(again)
             page.locator("#logout").wait_for(state="attached")
             assert fixture["grants"].browsers() == before
-            assert fixture["grants"].redeem(again.split("#pair=")[1]) is None
+            assert fixture["grants"].redeem(parse_qs(urlsplit(again).fragment)["pair"][0]) is None
+            page.locator('#active-node .active-node-body[data-path="01-a"]').wait_for()
+            assert page.url == origin + "/" + query + "#/01-a"
             assert not context.cookies()
             page.reload()
             page.locator("#logout").wait_for(state="attached")

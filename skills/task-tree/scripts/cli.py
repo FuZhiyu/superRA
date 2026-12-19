@@ -197,6 +197,8 @@ def _run_dashboard(args: argparse.Namespace) -> None:
             argv.append("--keep-alive")
         if args.no_open:
             argv.append("--no-open")
+        if args.route:
+            argv.extend(["--route", args.route])
         if args.foreground:
             argv.append("--foreground")
         if args.doc_mode:
@@ -451,6 +453,7 @@ def build_parser() -> argparse.ArgumentParser:
     dashboard.add_argument("--local", action="store_true", help="Use only the local dashboard, without Tailscale Serve")
     dashboard.add_argument("--keep-alive", action="store_true", help="Disable the five-minute idle shutdown")
     dashboard.add_argument("--no-open", action="store_true", help="Skip auto-opening the browser")
+    dashboard.add_argument("--route", help="Open a dashboard fragment such as '#/01-sample' after pairing")
     dashboard.add_argument(
         "--foreground",
         action="store_true",

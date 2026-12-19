@@ -13,6 +13,7 @@ import sys
 import time
 from contextlib import nullcontext
 from pathlib import Path
+from urllib.parse import quote, urlsplit
 
 from _config import dashboard_mode
 
@@ -89,14 +90,20 @@ def announce(repo_id, pid, url, *, local=False, keep_alive=False, enabled=True, 
         elif record.get("origin") and not enabled:
             print("Local only: remote access disabled for this worktree", file=sys.stderr)
         elif record.get("origin"):
-            query = url[url.index("?"):] if "?" in url else ""
+            destination = urlsplit(url)
+            query = "?" + destination.query if destination.query else ""
+            route = destination.fragment
             if (launch and record.get("pair_links") and sys.stdin.isatty() and sys.stdout.isatty()):
                 token = _grants(record).pair()
-                print("Tailscale: " + record["origin"] + "/auth/link" + query + "#pair=" + token)
+                target = "&route=" + quote(route, safe="") if route else ""
+                print("Tailscale: " + record["origin"] + "/auth/link" + query + "#pair=" + token + target)
                 print("Private link · one use · expires in 5 minutes")
             else:
-                print("Tailscale: " + record["origin"] + "/" + query)
-                print("Pair a browser locally with superra dashboard pair")
+                print("Tailscale (paired browsers only): " + record["origin"] + "/" + query + ("#" + route if route else ""))
+                if record.get("pair_links"):
+                    print("For a one-use link, run superra dashboard --no-open in a private interactive terminal.")
+                else:
+                    print("Restart the dashboard after upgrading, or pair locally with superra dashboard pair.")
         elif record.get("reason"):
             print("Local only: " + record["reason"], file=sys.stderr)
         return 0

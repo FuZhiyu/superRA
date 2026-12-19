@@ -9,7 +9,7 @@ Before your first substantive response:
 - Check whether the CLI wrapper `./superRA/superra` exists; bootstrap it per `superRA:task-tree` §CLI Setup if not.
 - Run `./superRA/superra task tree` for the full status summary.
 - Run `./superRA/superra repro status .` and report the steps that are not `fresh`; "selects no steps" means the tree registers none, so there is nothing to report.
-- Start or reuse the [live dashboard](../../task-tree/SKILL.md#dashboard). Retain the worktree URL per §Surfacing the Live Dashboard.
+- Start or reuse the [live dashboard](../../task-tree/SKILL.md#dashboard) in the current worktree. Follow §Surfacing the Live Dashboard when sharing it.
 - **Branch check.** `git branch --show-current`; on `main`/`master`, recommend a topic branch before the first commit — the researcher declining is consent to proceed on the default branch.
 
 ## Workflow Map
@@ -36,11 +36,11 @@ Material tree change — a task added, removed, or restructured, or an objective
 
 ## Surfacing the Live Dashboard
 
-**Prefer Tailscale HTTPS** unless the researcher requests local access. In private chat, make the first dashboard link a fresh [pairing link](../../task-tree/SKILL.md#dashboard). Link **Open dashboard (one use, 5 minutes)** to the complete emitted `/auth/link` URL, including `#pair=`. Issue another when the researcher needs to pair again. Keep pairing links out of shared channels, task files and logs.
+**Send a fresh [Tailscale pairing link](../../task-tree/SKILL.md#dashboard) for every private dashboard handoff** unless the researcher requests local access or a bookmark. Send **Open dashboard (one use, 5 minutes)** with the complete emitted HTTPS destination, including `/auth/link`, `?wt=` and `#pair=`. Keep pairing links out of shared channels, task files and logs.
 
-**Link the affected task separately** after structural or material tree edits, stage completion, maturation or consolidation. Append `#/<task-path>` to the stable worktree URL, preserving the encoded `?wt=` selector. Use the `task read` locator (empty for the root).
+**Target the affected task** after structural or material tree edits, stage completion, maturation or consolidation. Use its `task read` locator in the same link. Combine related edits under one shared parent when a message covers several tasks on the same dashboard.
 
-**Local fallback.** Label local links as host-only. If a requested remote link is missing, report any launcher diagnostic and follow [dashboard troubleshooting](../../task-tree/SKILL.md#dashboard).
+**A bare HTTPS link is a bookmark for paired browsers.** If the launcher omits pairing, follow [dashboard troubleshooting](../../task-tree/SKILL.md#dashboard) and report any unresolved diagnostic. Label local links as host-only.
 
 ## Execution Modes
 

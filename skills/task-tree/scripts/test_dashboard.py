@@ -5730,9 +5730,9 @@ class TestBackgroundLaunch:
                 plan_a, port, str(common), open_browser=False
             ) == 0
             assert plan_dashboard.serve_background(
-                plan_b, port, str(common), open_browser=True
+                plan_b, port, str(common), open_browser=True, route="#/01-test"
             ) == 0
-            expected = plan_dashboard._dashboard_url(port, plan_b)
+            expected = plan_dashboard._dashboard_url(port, plan_b) + "#/01-test"
             assert opened == [expected]
         finally:
             plan_dashboard.stop_background(plan_a, str(common))
@@ -5748,6 +5748,14 @@ class TestBackgroundLaunch:
         assert plan_dashboard._dashboard_url(8123, plan_root) == (
             "http://localhost:8123/?wt=parent%20one%2Fshared%20name"
         )
+
+    def test_serve_route_is_only_a_dashboard_fragment(self):
+        route = "#/01-study?file=figures%2Fprice%20plot.pdf&anchor=panel"
+        assert plan_dashboard.parse_args(["serve", "--route", route]).route == route
+        for bad in ["https://example.org/", "#//example.org", "text", "#/a\nother", "#/a#extra"]:
+            with pytest.raises(SystemExit) as exc:
+                plan_dashboard.parse_args(["serve", "--route", bad])
+            assert exc.value.code == 2
 
     def test_stop_terminates_and_removes_pid(self, tmp_path):
         pytest.importorskip("uvicorn")

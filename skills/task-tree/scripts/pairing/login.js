@@ -5,9 +5,12 @@ const error = document.getElementById("error");
 
 async function prepare() {
   const link = location.pathname === "/auth/link";
-  const token = link ? new URLSearchParams(location.hash.slice(1)).get("pair") : null;
+  const params = link ? new URLSearchParams(location.hash.slice(1)) : null;
+  const token = params?.get("pair");
   if (link) {
-    history.replaceState(null, "", "/" + location.search);
+    const route = params.get("route");
+    const target = route?.startsWith("/") && !route.startsWith("//") ? "#" + route : "";
+    history.replaceState(null, "", "/" + location.search + target);
     if (!token) return location.reload();
     form.hidden = true;
     error.textContent = "Opening dashboard…";

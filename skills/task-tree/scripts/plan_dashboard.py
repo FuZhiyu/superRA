@@ -225,12 +225,19 @@ def _worktree_id_for_plan_root(plan_root: Path) -> str:
     return resolved.parent.name
 
 
+def _dashboard_route(value: str) -> str:
+    """Only a dashboard fragment may follow the launcher's worktree URL."""
+    if not re.fullmatch(r"#/(?!/)[^\s#\\\x00-\x1f\x7f]*", value):
+        raise argparse.ArgumentTypeError("Expected a dashboard fragment such as '#/01-sample'.")
+    return value
+
+
 def _dashboard_url(
-    port: int, plan_root: Path, host: str = "127.0.0.1"
+    port: int, plan_root: Path, host: str = "127.0.0.1", route: str = ""
 ) -> str:
     """Return the reachable live URL scoped to *plan_root*'s selector token."""
     wt_id = quote(_worktree_id_for_plan_root(plan_root), safe="")
-    return f"http://{_display_host(host)}:{port}/?wt={wt_id}"
+    return f"http://{_display_host(host)}:{port}/?wt={wt_id}{route}"
 
 
 def _build_worktree_state(wt_id: str, plan_root: Path) -> WorktreeState:
@@ -3740,6 +3747,7 @@ def serve_background(
     idle_timeout: float | None = None,
     doc_mode: bool = False,
     local: bool = False,
+    route: str = "",
 ) -> int:
     """Launch (or reuse) a detached background dashboard server for this repo.
 
@@ -3777,7 +3785,7 @@ def serve_background(
                                          enabled=dashboard_remote.allowed(plan_root), new=new)
 
     def _announce_reuse(reuse_pid: int, reuse_port: int, reuse_host: str) -> int:
-        reuse_url = _dashboard_url(reuse_port, plan_root, reuse_host)
+        reuse_url = _dashboard_url(reuse_port, plan_root, reuse_host, route)
         if host == "127.0.0.1" and reuse_host != host:
             print("Error: a non-local dashboard is running. Stop it before relaunching.", file=sys.stderr)
             return 1
@@ -3802,7 +3810,7 @@ def serve_background(
 
     def _spawn(target_port: int) -> int:
         """Spawn a detached server on *target_port*, wait for it, handle races."""
-        url = _dashboard_url(target_port, plan_root, host)
+        url = _dashboard_url(target_port, plan_root, host, route)
         # ``start_new_session`` puts the child in its own session so it outlives
         # the launching shell; stdio is redirected to the log file (no TTY).
         cmd = [
@@ -4037,6 +4045,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Skip auto-opening the browser",
     )
+    serve_p.add_argument("--route", type=_dashboard_route, default=None,
+                         help="Open a dashboard fragment such as '#/01-sample' after pairing")
     serve_p.add_argument(
         "--foreground",
         action="store_true",
@@ -4172,7 +4182,7 @@ def main(argv: list[str] | None = None) -> None:
         # the token the supervisor probes against; else derive it here.
         REPO_ID = args.repo_id or _repo_id(git_common_dir, PLAN_ROOT)
         port = args.port if args.port is not None else _default_port(PLAN_ROOT, git_common_dir)
-        url = _dashboard_url(port, PLAN_ROOT, args.host)
+        url = _dashboard_url(port, PLAN_ROOT, args.host, args.route or "")
 
         if args.foreground:
             # Blocking console mode: logs on stdout, Ctrl+C or idle self-exit.
@@ -4205,6 +4215,7 @@ def main(argv: list[str] | None = None) -> None:
                 idle_timeout=args.idle_timeout,
                 doc_mode=args.doc_mode,
                 local=args.local,
+                route=args.route or "",
             )
             sys.exit(rc)
 

@@ -614,6 +614,14 @@ def test_generated_wrapper_and_hook_are_valid_bash() -> None:
         assert result.returncode == 0, result.stderr
 
 
+def test_dashboard_forwards_the_quoted_reader_route(task_root, monkeypatch):
+    captured = []
+    monkeypatch.setattr(cli, "_module_main", lambda module, argv: captured.append((module, argv)))
+    route = "#/01-study?attachment=attachments%2Fsample.pdf"
+    cli.main(["dashboard", "--root", str(task_root), "--no-open", "--route", route])
+    assert captured == [("plan_dashboard", ["serve", "--root", str(task_root), "--no-open", "--route", route])]
+
+
 def test_dashboard_missing_web_stack_exits_one(
     task_root: Path,
     monkeypatch: pytest.MonkeyPatch,
