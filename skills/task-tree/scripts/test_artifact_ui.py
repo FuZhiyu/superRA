@@ -542,7 +542,7 @@ class TestAttachmentSurfaceBrowser:
                     "#active-node .artifact-markdown-preview a", "href"
                 )
                 image_src = page.get_attribute(
-                    "#active-node .artifact-markdown-preview img", "src"
+                    "#active-node .artifact-markdown-preview img[src]", "src"
                 )
                 assert report_href == "#/01-reader?attachment=attachments%2Fnotes%2Freport.md"
                 assert "path=attachments%2Fimages%2Ftiny.png" in image_src
@@ -1314,6 +1314,8 @@ class TestAttachmentSurfaceBrowser:
                 views = page.locator("#active-node inline-pdf")
                 keep = views.last
                 keep.scroll_into_view_if_needed()
+                expect(views.first.locator("canvas")).to_be_visible()
+                expect(keep).to_contain_text("Page 1 of 2")
                 keep.get_by_role("button", name="Next page").press("Enter")
                 expect(keep).to_contain_text("Page 2 of 2")
                 grid = page.locator("#active-node data-table-preview tbody")
@@ -1324,7 +1326,7 @@ class TestAttachmentSurfaceBrowser:
                 page.wait_for_function("window._sseOpened && document.querySelector('[data-embed-file]')._embedVersion")
                 offset = page.evaluate("""() => {
                     window.originalPage = document.querySelector('.active-node-body');
-                    window.unchanged = document.querySelectorAll('inline-pdf canvas')[1];
+                    window.unchanged = document.querySelector('inline-pdf[aria-label="Unchanged"] canvas');
                     const pane = document.getElementById('task-preview');
                     pane.scrollTop = 160;
                     return pane.scrollTop;
@@ -1368,7 +1370,7 @@ class TestAttachmentSurfaceBrowser:
                     Object.defineProperty(document, 'hidden', {configurable:true, value:true});
                     document.dispatchEvent(new Event('visibilitychange'));
                 }""")
-                assert page.evaluate("!embedStreams.length")
+                assert page.evaluate("!watchedEmbeds.length")
                 table.write_text("Code,Estimate\nA,82\n")
                 page.evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
                 expect(grid.first).to_contain_text("82")
@@ -1378,7 +1380,7 @@ class TestAttachmentSurfaceBrowser:
                 table.write_text("Code,Estimate\nA,99\n")
                 expect(grid.last).to_contain_text("99")
                 page.evaluate("setActive('')")
-                page.wait_for_function("document.querySelector('.active-node-body')?.dataset.path === '' && !embedStreams.length")
+                page.wait_for_function("document.querySelector('.active-node-body')?.dataset.path === '' && !watchedEmbeds.length")
                 deadline = time.monotonic() + 5
                 while not all(s.is_set() for s in stops) and time.monotonic() < deadline:
                     time.sleep(.02)
@@ -1902,11 +1904,11 @@ $\widehat{\beta}$ & 0.45\sym{***} & $0.29\sym{**}$ \\
                 # Identical embed paths in different worktrees get independent file watches.
                 page.evaluate("setActive('01-reader', 'attachments/notes/report.md')")
                 page.wait_for_function("document.querySelector('#active-node img[data-embed-file]')?._embedVersion")
-                page.evaluate("window.previousWatch = embedStreams[0]")
+                page.evaluate("window.previousWatch = _sseSource")
                 page.select_option("#worktree-select", "")
                 page.wait_for_function("""() => previousWatch.readyState === 2 &&
                     document.querySelector('#active-node img[data-embed-file]')?._embedVersion &&
-                    !!embedStreams[0] && !new URL(embedStreams[0].url).searchParams.has('wt')""")
+                    !!_sseSource && !new URL(_sseSource.url).searchParams.has('wt')""")
                 assert page.evaluate("previousWatch.url.includes('wt=wt-b')")
                 browser.close()
         finally:

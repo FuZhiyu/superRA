@@ -72,7 +72,7 @@ def https_dashboard(tmp_path, monkeypatch):
     task.mkdir(parents=True)
     (repo / "build.py").write_text("from pathlib import Path\nPath('built.txt').write_text('built through HTTPS')\n")
     _write_task_md(task / "task.md", "HTTPS task", "not-started", objective="Browser proxy fixture.",
-                   results='[Estimate](attachments/preview.pdf "embed")', reproduction=f"""steps:
+                   results='[Estimate](attachments/preview.pdf "embed")\n\n![Chart](../../chart.svg)', reproduction=f"""steps:
   - name: browser-build
     cmd: {shlex.quote(sys.executable)} build.py
     deps: [build.py]
@@ -90,6 +90,7 @@ def https_dashboard(tmp_path, monkeypatch):
     git("-c", "user.name=Dashboard Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "test fixture")
     worktree = tmp_path / "other-worktree"
     git("worktree", "add", "-qb", "other", str(worktree))
+    (worktree / "chart.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="125" height="24"/>')
     backend = _port()
     paths = []
     reject_origin = threading.Event()
@@ -333,6 +334,14 @@ def test_browser_https_full_access_reconnect_and_revocation(https_dashboard, mon
             assert inline.evaluate("""c => Array.from(c.getContext('2d').getImageData(
                 c.width / 2, c.height / 2, 1, 1).data)""") == [0, 0, 255, 255]
             assert page.locator("inline-pdf .pdf-pages").count() == 0
+            # The paired browser uses its authenticated stream for file updates.
+            chart = "document.querySelector('#active-node img[alt=Chart]')"
+            page.wait_for_function(f"{chart}?.naturalWidth === 125 && {chart}._embedVersion")
+            canvas_before = inline.element_handle()
+            figure = fixture["worktree"] / "chart.svg"
+            figure.write_text(figure.read_text().replace('125', '180'))
+            page.wait_for_function(f"{chart}.naturalWidth === 180")
+            assert canvas_before.evaluate("canvas => canvas.isConnected")
             # A successful PDF response can still leave a broken native frame.
             with page.expect_response(lambda response: "/api/artifact" in response.url
                                       and "preview.pdf" in response.url) as preview:

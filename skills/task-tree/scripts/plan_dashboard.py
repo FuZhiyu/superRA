@@ -402,17 +402,15 @@ async def _broadcast(event: str, data: str, wt: str) -> None:
     message = _sse_message(event, data)
     clients = _worktree_clients.get(wt, set())
     for q in clients:
-        try:
-            q.put_nowait(message)
-        except asyncio.QueueFull:
-            try:
-                q.get_nowait()
-            except asyncio.QueueEmpty:
-                pass
-            try:
-                q.put_nowait(_QUEUE_CLOSE)
-            except asyncio.QueueFull:
-                pass
+        _enqueue_event(q, message)
+
+
+def _enqueue_event(queue: asyncio.Queue, message: str) -> None:
+    try:
+        queue.put_nowait(message)
+    except asyncio.QueueFull:
+        queue.get_nowait()
+        queue.put_nowait(_QUEUE_CLOSE)
 
 
 # ---------------------------------------------------------------------------
@@ -1281,7 +1279,8 @@ async def index(request: Request):
 
 def _asset_bytes(directory, name: str) -> bytes:
     """One client for static responses, version hashes and offline exports."""
-    sources = ("dashboard-build.js", "dashboard-tables.js", "dashboard.js") if name == "dashboard.js" else (name,)
+    sources = (("dashboard-build.js", "dashboard-tables.js", "dashboard-stream.js", "dashboard.js")
+               if name == "dashboard.js" else (name,))
     return b"\n".join((directory / source).read_bytes() for source in sources)
 
 
@@ -1293,7 +1292,7 @@ def _asset_version() -> str:
     server relaunch on new source would otherwise not reach the page for an
     hour."""
     h = hashlib.sha256()
-    for name in ("dashboard.css", "dashboard.js", "dashboard-stream.js"):
+    for name in ("dashboard.css", "dashboard.js"):
         try:
             h.update(_asset_bytes(_TEMPLATES_DIR, name))
         except OSError:
@@ -1404,27 +1403,19 @@ async def sse_events(request: Request):
     wt = state.wt_id
     remote = request.scope.get("superra.remote")
 
-    paths = request.query_params.getlist("embed")
-    if len(paths) > 128:
-        raise HTTPException(status_code=400, detail="Too many embedded files.")
-    files = await asyncio.to_thread(_embed_files, state, paths) if paths else None
-
     async def event_generator() -> AsyncGenerator[str, None]:
-        queue: asyncio.Queue[str] = asyncio.Queue(maxsize=1 if paths else 256)
-        if paths:
-            stop = asyncio.Event()
-            watcher = asyncio.create_task(_watch_embeds(files, len(paths), stop, queue))
-        else:
-            # Register first so the queue cannot miss an early event.
-            _worktree_clients.setdefault(wt, set()).add(queue)
+        queue: asyncio.Queue[str] = asyncio.Queue(maxsize=256)
+        channel = os.urandom(16).hex()
+        subscription = _embed_channels[wt, channel] = _EmbedChannel(queue)
+        # Register before ensuring the watcher so the queue cannot miss an early
+        # event (watcher-init race).
+        _worktree_clients.setdefault(wt, set()).add(queue)
         try:
-            if not paths:
-                await _ensure_watcher(wt)
-                # A worktree switch or reconnect reuses the header from the old page.
-                yield ": heartbeat\n\n" + _sse_message("summary-updated", _render_summary(state.root_task))
+            await _ensure_watcher(wt)
+            # A worktree switch or reconnect reuses the header from the old page.
+            yield (": heartbeat\n\n" + _sse_message("summary-updated", _render_summary(state.root_task))
+                   + _sse_message("embed-channel", channel))
             while True:
-                if paths and watcher.done():
-                    return
                 try:
                     # Wait up to HEARTBEAT_INTERVAL for an event; if none
                     # arrives, send a periodic heartbeat.  Writing to a dead
@@ -1447,15 +1438,19 @@ async def sse_events(request: Request):
                     return
                 yield message
         finally:
-            if paths:
-                await _finish_watcher(watcher, stop)
-            else:
-                clients = _worktree_clients.get(wt)
-                if clients is not None:
-                    clients.discard(queue)
-                    if not clients:
-                        _worktree_clients.pop(wt, None)
-                        await _stop_watcher(wt)
+            _embed_channels.pop((wt, channel), None)
+            clients = _worktree_clients.get(wt)
+            if clients is not None:
+                clients.discard(queue)
+                if not clients:
+                    _worktree_clients.pop(wt, None)
+            if subscription.stop:
+                subscription.stop.set()
+            try:
+                if not clients:
+                    await _stop_watcher(wt)
+            finally:
+                await _finish_watcher(subscription.task, subscription.stop)
 
     return StreamingResponse(
         event_generator(),
@@ -1897,17 +1892,53 @@ async def file_peek(request: Request, path: str = ""):
     return await asyncio.to_thread(_file_peek, resolved, path)
 
 
+@dataclass
+class _EmbedChannel:
+    queue: asyncio.Queue
+    revision: int = 0
+    task: asyncio.Task | None = None
+    stop: asyncio.Event | None = None
+
+
+# One subscription per existing worktree stream. A shared worker combines its
+# tabs' active files, so reader count never increases the HTTP connection count.
+_embed_channels: dict[tuple[str, str], _EmbedChannel] = {}
+
+
+@app.post("/api/embeds")
+async def subscribe_embeds(request: Request):
+    body = await _same_origin_json(request, _is_trusted_authority)
+    state = await resolve_worktree(request)
+    key, revision, paths = body.get("channel"), body.get("revision"), body.get("paths")
+    if (not isinstance(key, str) or type(revision) is not int or revision < 1
+            or not isinstance(paths, list) or len(paths) > 4096
+            or not all(isinstance(p, str) and p and not os.path.isabs(p) for p in paths)):
+        raise HTTPException(status_code=400, detail="Expected relative embedded file paths.")
+    channel = _embed_channels.get((state.wt_id, key))
+    if channel is None:
+        raise HTTPException(status_code=404, detail="Stream closed.")
+    if revision > channel.revision:
+        # A slower request for an earlier page must never replace a later one.
+        previous = channel.task, channel.stop
+        channel.revision = revision
+        channel.task = channel.stop = None
+        if paths:
+            channel.stop = asyncio.Event()
+            channel.task = asyncio.create_task(
+                _watch_embeds(state, paths, revision, channel.stop, channel.queue))
+        await _finish_watcher(*previous)
+    return Response(status_code=204)
+
+
 def _embed_files(state: WorktreeState, paths: list[str]) -> dict[Path, list[int]]:
-    """Resolve once per subscription. Never pass a directory to the native watcher."""
     files: dict[Path, list[int]] = {}
     for i, path in enumerate(paths):
-        if not path or os.path.isabs(path):
-            raise HTTPException(status_code=400, detail="Expected relative file paths.")
         try:
-            target = _project_path(state, path)
+            _project_path(state, path)
         except (HTTPException, OSError, RuntimeError):
             continue
-        files.setdefault(target, []).append(i)
+        # Retain the name the reader used. A symlink may acquire a new target.
+        files.setdefault(Path(state.project_root) / path, []).append(i)
     return files
 
 
@@ -1918,48 +1949,64 @@ def _embed_version(path: Path):
         return None
     if not stat.S_ISREG(info.st_mode):
         return None
-    return (info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size,
+    return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size,
             _online_only.is_online_only(path, info))
 
 
-async def _watch_embeds(files, count, stop, queue):
-    """Send snapshots on file events, rearming after atomic replacement."""
+def _embed_snapshot(files):
+    versions, targets, indirect = {}, set(), set()
+    for path in files:
+        try:
+            target = path.resolve()
+            version = _embed_version(target)
+        except (OSError, RuntimeError):
+            version = None
+        versions[path] = version
+        if version is not None:
+            targets.add(target)
+        # A native watch cannot follow a missing file or a reassigned symlink.
+        if version is None or path != target:
+            indirect.add(path)
+    return versions, targets, indirect
+
+
+async def _watch_embeds(state, paths, revision, stop, queue):
+    """Rearm individual native file watches after replacement or retargeting."""
     import watchfiles
 
-    versions = {}
+    files = await asyncio.to_thread(_embed_files, state, paths)
+    versions = None
     while not stop.is_set():
-        current = await asyncio.to_thread(lambda: {p: _embed_version(p) for p in files})
+        current, targets, indirect = await asyncio.to_thread(_embed_snapshot, files)
+        if stop.is_set():
+            return
         if current != versions:
-            stamps = [None] * count
+            stamps = [None] * len(paths)
             for path, version in current.items():
                 if version is not None:
                     stamp = "online" if version[-1] else "-".join(map(str, version[:-1]))
                     for index in files[path]:
                         stamps[index] = stamp
-            if queue.full():
-                queue.get_nowait()
-            queue.put_nowait(_sse_message("embeds", json.dumps(stamps)))
+            payload = json.dumps({"revision": revision, "stamps": stamps})
+            _enqueue_event(queue, _sse_message("embeds", payload))
             versions = current
-        present = [p for p in files if versions[p] is not None]
-        missing = [p for p in files if versions[p] is None]
-        if not present:
-            # A missing path cannot be watched directly. Retry only that path.
+        if not targets:
             try:
                 await asyncio.wait_for(stop.wait(), timeout=1)
             except asyncio.TimeoutError:
                 pass
             continue
-        watcher = watchfiles.awatch(*present, recursive=False, watch_filter=None,
+        watcher = watchfiles.awatch(*targets, recursive=False, watch_filter=None,
                                     debounce=150, stop_event=stop, rust_timeout=1000,
                                     yield_on_timeout=True)
         try:
             # Catch a write between the snapshot and native registration once.
             armed = False
             async for changes in watcher:
-                check = present if changes or not armed else []
+                check = files if changes or not armed else indirect
                 armed = True
-                if (check or missing) and await asyncio.to_thread(
-                        lambda: any(_embed_version(p) != versions[p] for p in check + missing)):
+                if check and await asyncio.to_thread(
+                        lambda: any(_embed_version(p) != versions[p] for p in check)):
                     break
         except FileNotFoundError:
             # A producer can remove an output just before registration.

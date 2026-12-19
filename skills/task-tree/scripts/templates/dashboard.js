@@ -126,6 +126,7 @@ if (!window.STANDALONE && !window.REMOTE_DASHBOARD && window.SharedWorker && win
       if (!pending.length) queueMicrotask(function() { port.postMessage(pending); pending = []; });
       pending.push(name);
     };
+    source.setEmbedFiles = files => port.postMessage({files});
     source.close = function() {
       if (source.readyState === EventSource.CLOSED) return;
       source.readyState = EventSource.CLOSED;
@@ -144,7 +145,8 @@ if (!window.STANDALONE && !window.REMOTE_DASHBOARD && window.SharedWorker && win
         if (msg.state === EventSource.CLOSED) source.close();
         else source.readyState = msg.state;
         source.onerror(e);
-      } else source.dispatchEvent(new MessageEvent(msg.type, {data:msg.data}));
+      } else if (msg.type === 'embed-versions') receiveEmbedVersions(source, new Map(msg.data));
+      else source.dispatchEvent(new MessageEvent(msg.type, {data:msg.data}));
     };
     worker.onerror = function(e) {
       if (source.readyState === EventSource.CLOSED) return;
@@ -470,6 +472,10 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
         if (imagePath && !imagePath.startsWith('/')) img.dataset.embedFile = imagePath;
         var hash = src.indexOf('#');
         img.setAttribute('src', wtUrl('/files/' + repoPathPrefix + (hash < 0 ? src : src.slice(0, hash))) + (hash < 0 ? '' : src.slice(hash)));
+      }
+      if (img.dataset.embedFile && window.htmx) {
+        img.dataset.embedSrc = img.getAttribute('src');
+        img.removeAttribute('src');
       }
     }
   });
@@ -4663,8 +4669,8 @@ function pdfControls(card, count, render) {
   var prev = nav.firstChild, next = nav.lastChild;
   prev.onclick = function() { if (current > 1) render(current - 1); };
   next.onclick = function() { if (current < count) render(current + 1); };
-  card.querySelector('.reader-preview-head').appendChild(nav);
   return function(number) {
+    if (!nav.isConnected) card.querySelector('.reader-preview-head').appendChild(nav);
     current = number;
     nav.querySelector('span').textContent = 'Page ' + number + ' of ' + count;
     prev.setAttribute('aria-disabled', String(number === 1));
@@ -6709,13 +6715,12 @@ function placeEmbed(a, taskPath, artifactPath, container) {
   return slot;
 }
 
-/* The task stream already updates attachment documents. Only subscribe to
-   loose images and project embeds while their reader is on screen. */
-var embedStreams = [], watchedEmbeds = [], embedFrame;
+/* Compare only the files in the current reader. The task stream already
+   refreshes attachment documents through their owning manifest. */
+var watchedEmbeds = [], embedFrame;
 function stopEmbedWatch() {
   cancelAnimationFrame(embedFrame);
-  embedStreams.forEach(stream => stream.close());
-  embedStreams = [];
+  if (watchedEmbeds.length) _sseSource?.setEmbedFiles?.([]);
   watchedEmbeds = [];
 }
 
@@ -6727,63 +6732,67 @@ function scheduleEmbedWatch() {
 }
 
 function watchEmbedFiles() {
-  var files = new Map(), slots = [];
-  document.querySelectorAll('#active-node [data-embed-file]').forEach(function(slot) {
-    if (!slot.getClientRects().length || slot.closest('.section-content:not(.open)')) return;
+  if (!_sseSource?.setEmbedFiles) return;
+  var slots = [...document.querySelectorAll('#active-node [data-embed-file]')].filter(slot => {
+    if (!slot.getClientRects().length || slot.closest('.section-content:not(.open)')) return false;
     var deferred = slot.querySelector(':scope > :is(inline-pdf, data-table-preview)');
-    if (deferred && !deferred._abort && slot._embedVersion === undefined) return;
-    slots.push(slot);
-    var path = slot.dataset.embedFile;
-    if (!files.has(path)) files.set(path, []);
-    files.get(path).push(slot);
+    return !deferred || deferred._abort || slot._embedVersion !== undefined;
   });
   if (slots.length === watchedEmbeds.length && slots.every((slot, i) => slot === watchedEmbeds[i])) return;
-  stopEmbedWatch();
   watchedEmbeds = slots;
-  var batches = [], url = '/events?', paths = [];
-  for (var path of files.keys()) {
-    var param = 'embed=' + encodeURIComponent(path);
-    if (paths.length && (paths.length === 128 || url.length + param.length > 12000)) {
-      batches.push({url, paths});
-      url = '/events?';
-      paths = [];
-    }
-    url += (paths.length ? '&' : '') + param;
-    paths.push(path);
+  _sseSource.setEmbedFiles([...new Set(slots.map(slot => slot.dataset.embedFile))]);
+}
+
+/* Take the baseline before fetching. If the stream is slow, show the file
+   anyway and revalidate it once when the first snapshot finally arrives. */
+function startEmbeddedFile(slot, start) {
+  if (!slot.dataset.embedFile || slot._embedVersion !== undefined) return start();
+  var timer = setTimeout(begin, 500);
+  function begin() {
+    clearTimeout(timer);
+    if (slot._beginEmbed !== begin) return;
+    delete slot._beginEmbed;
+    if (slot.isConnected) start();
   }
-  if (paths.length) batches.push({url, paths});
-  batches.forEach(function(batch) {
-    var stream = new EventSource(wtUrl(batch.url));
-    embedStreams.push(stream);
-    stream.addEventListener('embeds', function(event) {
-      if (document.hidden || !embedStreams.includes(stream)) return;
-      var versions = JSON.parse(event.data);
-      batch.paths.forEach(function(path, i) {
-        files.get(path).forEach(function(slot) {
-          if (!slot.isConnected) return;
-          var before = slot._embedVersion, version = versions[i];
-          slot._embedVersion = version;
-          if (before === undefined || before === version) return;
-          if (slot.tagName === 'IMG') {
-            if (!slot._embedUrl) slot._embedUrl = new URL(slot.src);
-            if (!version || version === 'online') return slot.removeAttribute('src');
-            slot._embedUrl.searchParams.set('v', version);
-            slot.src = slot._embedUrl.href;
-          } else hydrateFileEmbed(slot);
-        });
-      });
-    });
-  });
+  slot._beginEmbed = begin;
+  scheduleEmbedWatch();
+}
+
+function loadEmbeddedImage(img) {
+  var version = img._embedVersion;
+  if (version === null || version === 'online') return img.removeAttribute('src');
+  var url = new URL(img.dataset.embedSrc, document.baseURI);
+  if (version) url.searchParams.set('v', version);
+  img.src = url.href;
+}
+
+function receiveEmbedVersions(source, versions) {
+  if (document.hidden || source !== _sseSource) return;
+  for (var slot of watchedEmbeds) {
+    var path = slot.dataset.embedFile;
+    if (!slot.isConnected || !versions.has(path)) continue;
+    var version = versions.get(path);
+    if (slot._embedVersion === version) continue;
+    slot._embedVersion = version;
+    if (slot._beginEmbed) slot._beginEmbed();
+    else if (slot.tagName === 'IMG') loadEmbeddedImage(slot);
+    else hydrateFileEmbed(slot);
+  }
 }
 
 if (!window.STANDALONE) {
   document.addEventListener('visibilitychange', scheduleEmbedWatch);
   window.addEventListener('pagehide', stopEmbedWatch);
   window.addEventListener('pageshow', scheduleEmbedWatch);
-  new ResizeObserver(scheduleEmbedWatch).observe(document.getElementById('active-node'));
+  const reader = document.getElementById('active-node');
+  new ResizeObserver(scheduleEmbedWatch).observe(reader);
+  new MutationObserver(scheduleEmbedWatch).observe(reader, {childList:true});
 }
 
 function hydrateEmbeds(root) {
+  root.querySelectorAll('img[data-embed-file][data-embed-src]').forEach(img => {
+    startEmbeddedFile(img, () => loadEmbeddedImage(img));
+  });
   root.querySelectorAll('.artifact-embed:not([data-embed-state])').forEach(function(slot) {
     var path = slot.dataset.tableSource || slot.dataset.pdfSource;
     if (!path) return hydrateHtmlEmbed(slot);
@@ -8718,7 +8727,15 @@ if (fullReloadEl) {
    reloads by itself. */
 var _sseOpened = false, _sseSource = null;
 document.body.addEventListener('htmx:sseOpen', function(e) {
-  if (e.detail && e.detail.source) _sseSource = e.detail.source;
+  var source = e.detail?.source;
+  if (source && source !== _sseSource) {
+    _sseSource = source;
+    if (!source.setEmbedFiles) {
+      source.setEmbedFiles = bindEmbedChannel(source, versions => receiveEmbedVersions(source, versions));
+    }
+    watchedEmbeds = [];
+    scheduleEmbedWatch();
+  }
   if (_sseOpened) onFullReload();
   _sseOpened = true;
 });

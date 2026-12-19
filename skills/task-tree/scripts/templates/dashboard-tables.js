@@ -123,9 +123,10 @@ class DeferredFilePreview extends HTMLElement {
       if (!this.isConnected || !entries.some(entry => entry.isIntersecting)) return;
       this.observer.disconnect();
       this._abort = new AbortController();
-      if (this.parentElement.dataset.embedFile) scheduleEmbedWatch();
       var signal = this._abort.signal, type = this.constructor;
-      type.queue = (type.queue || Promise.resolve()).then(() => this.load(signal));
+      startEmbeddedFile(this.parentElement, () => {
+        type.queue = (type.queue || Promise.resolve()).then(() => this.load(signal));
+      });
     }, {rootMargin:'240px'});
     this.observer.observe(this);
   }
@@ -189,6 +190,10 @@ function queueTableEmbed(slot) {
     return;
   }
   slot.replaceChildren(loading);
+  startEmbeddedFile(slot, () => loadTableSource(slot, loading));
+}
+
+function loadTableSource(slot, loading) {
   tableQueue = tableQueue.then(async function() {
     if (!loading.isConnected) return;
     try {
