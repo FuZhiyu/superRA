@@ -792,6 +792,41 @@ def test_tree_row_menu_by_mouse_and_keyboard(browser, workspace):
     page.close()
 
 
+def test_phone_divider_resizes_by_touch_and_keyboard_without_changing_the_desktop_height(browser, workspace):
+    page = browser.new_page(viewport={'width': 390, 'height': 744}, has_touch=True, is_mobile=True)
+    page.add_init_script("""if (!localStorage.getItem('dashboard-dag-preview'))
+      localStorage.setItem('dashboard-dag-preview', JSON.stringify({bottom:310}))""")
+    enter(page, workspace['url'], {'layout': 'graph', 'expanded': ['analysis-0']})
+    page.locator('#repro-node-step-0-0').tap()
+    page.wait_for_selector('#repro-detail[data-step="step-0-0"]')
+    grip = page.locator('#dag-preview-resizer')
+    grip.wait_for()
+    low, high = [int(grip.get_attribute('aria-value' + key)) for key in ('min', 'max')]
+    assert high - low >= 200
+    grip.press('Home')
+    assert int(grip.get_attribute('aria-valuenow')) == low
+    zoom = page.evaluate('_reproViewport.zoom')
+    url = page.url
+    # Start outside the thin visible handle, within its touch target.
+    rect = grip.bounding_box()
+    x, y = round(rect['x'] + rect['width'] / 2), round(rect['y'] + rect['height'] / 2) - 14
+    cdp = page.context.new_cdp_session(page)
+    for action, dy in [('Start', 0), ('Move', 60), ('Move', 140), ('End', None)]:
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touch' + action,
+                                             'touchPoints': [] if dy is None else [{'x': x, 'y': y - dy}]})
+    assert abs(int(grip.get_attribute('aria-valuenow')) - low - 140) <= 1
+    assert page.url == url and page.evaluate('_reproViewport.zoom') == zoom
+    grip.press('End')
+    assert int(grip.get_attribute('aria-valuenow')) == high
+    assert page.locator('#view-reproduction .repro-canvas').bounding_box()['height'] >= 99
+    assert page.evaluate("JSON.parse(localStorage.getItem('dashboard-dag-preview')).bottom") == 310
+    page.reload()
+    page.wait_for_selector('#repro-detail[data-step="step-0-0"]')
+    grip.wait_for()
+    assert abs(int(grip.get_attribute('aria-valuenow')) - high) <= 1
+    page.close()
+
+
 def test_graph_pinch_pan_and_rotate(browser, workspace):
     page = browser.new_page(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True)
     enter(page, workspace['url'])

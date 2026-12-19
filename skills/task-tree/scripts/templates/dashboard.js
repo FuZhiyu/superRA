@@ -3486,11 +3486,25 @@ function reproReaderChoice(value) {
   }
   return reproPhone.matches?_reproPhoneReader:_reproReaderPreference;
 }
-var _reproReaderPreference=null, _reproReaderSizes={side:420,bottom:300}, _reproReaderPlacement='side', _reproReaderCompact=false;
+var _reproPhoneShare=null, _reproReaderPreference=null, _reproReaderSizes={side:420,bottom:300}, _reproReaderPlacement='side', _reproReaderCompact=false;
 function reproPaneBounds(){
   var ws=document.getElementById('workspace'),width=ws.clientWidth,height=ws.clientHeight,side=width>=1100;
-  var split=side?height>=320:height>=(width<=620?620:570);
+  var phone=width<=620 && window.matchMedia('(orientation: portrait)').matches;
+  var split=side?height>=320:height>=(phone?500:width<=620?620:570);
   var fileSplit=!side && (split || window.matchMedia('(orientation: portrait)').matches) && !!(_reproFile || _fileOverview?.focus);
+  if (phone && (split || fileSplit)) {
+    var view=document.getElementById('view-reproduction'), stage=view.querySelector('.repro-stage');
+    var grip=document.getElementById('dag-preview-resizer');
+    var usable=height-(grip.offsetHeight || parseFloat(getComputedStyle(grip).flexBasis) || 20);
+    var tools=stage && stage.offsetHeight ? Math.round(stage.getBoundingClientRect().top - view.getBoundingClientRect().top + view.scrollTop + parseFloat(getComputedStyle(view).paddingBottom)) : 120;
+    // The normal opening leaves room for the file rows. Manual resizing
+    // needs only the controls and a usable portion of the pannable canvas.
+    var low=fileSplit?Math.min(210,Math.max(150,Math.round(usable*.33))):120;
+    var high=usable-tools-100;
+    var initial=height>=620?Math.min(300,height-400):Math.round(usable*.5);
+    return {placement:'bottom',split:split && high>=low,fileSplit:fileSplit && high>=low,automatic:false,
+      min:low,max:Math.max(low,high),phone:usable,size:_reproPhoneShare==null?initial:Math.round(usable*_reproPhoneShare)};
+  }
   var min=side?300:Math.min(220,Math.max(160,height*.3));
   var mapMin=width<=620?390:340;
   var boxes=_reproLayoutCache?.layout.railBoxes;
@@ -3509,7 +3523,7 @@ function reproPaneBounds(){
   return {placement:side?'side':'bottom',split:split,fileSplit:fileSplit,automatic:side?height>=420:height>=650,
     min:Math.round(min),max:Math.round(Math.max(min,max))};
 }
-function reproPersistReader(){try{localStorage.setItem('dashboard-dag-preview',JSON.stringify({visible:_reproReaderPreference,side:_reproReaderSizes.side,bottom:_reproReaderSizes.bottom}));}catch(e){}}
+function reproPersistReader(){try{localStorage.setItem('dashboard-dag-preview',JSON.stringify({visible:_reproReaderPreference,side:_reproReaderSizes.side,bottom:_reproReaderSizes.bottom,phoneShare:_reproPhoneShare}));}catch(e){}}
 function reproSizeWorkspace() {
   var workspace=document.getElementById('workspace');
   if(currentView!=='reproduction'||!workspace)return;
@@ -3520,7 +3534,7 @@ function reproSizeWorkspace() {
   workspace.classList.toggle('dag-full-reader',_reproReaderCompact);
   workspace.classList.toggle('dag-reader-bottom',bounds.placement==='bottom');
   workspace.classList.toggle('dag-reader-closed',_reproReaderClosed);
-  var size=Math.max(bounds.min,Math.min(bounds.max,_reproReaderSizes[bounds.placement]));
+  var size=Math.max(bounds.min,Math.min(bounds.max,bounds.size ?? _reproReaderSizes[bounds.placement]));
   workspace.style.setProperty('--dag-preview-size',size+'px');
   var divider=document.getElementById('dag-preview-resizer');
   if(divider){divider.setAttribute('aria-orientation',bounds.placement==='side'?'vertical':'horizontal');divider.setAttribute('aria-label',bounds.placement==='side'?'Resize task preview width':'Resize task preview height');divider.setAttribute('aria-valuemin',String(bounds.min));divider.setAttribute('aria-valuemax',String(bounds.max));divider.setAttribute('aria-valuenow',String(Math.round(size)));}
@@ -3528,13 +3542,39 @@ function reproSizeWorkspace() {
   if(wasCompact && !_reproReaderCompact && (_reproViewNext==='open'||_reproViewNext==='step'))reproOpen();
 }
 function initReproReader(){
-  try{var saved=JSON.parse(localStorage.getItem('dashboard-dag-preview'));if(saved){if(typeof saved.visible==='boolean')_reproReaderPreference=saved.visible;['side','bottom'].forEach(function(key){if(Number.isFinite(saved[key])&&saved[key]>=120)_reproReaderSizes[key]=saved[key];});}}catch(e){}
+  try{var saved=JSON.parse(localStorage.getItem('dashboard-dag-preview'));if(saved){if(Number.isFinite(saved.phoneShare) && saved.phoneShare>0 && saved.phoneShare<1)_reproPhoneShare=saved.phoneShare;if(typeof saved.visible==='boolean')_reproReaderPreference=saved.visible;['side','bottom'].forEach(function(key){if(Number.isFinite(saved[key])&&saved[key]>=120)_reproReaderSizes[key]=saved[key];});}}catch(e){}
   var divider=document.getElementById('dag-preview-resizer'),ws=document.getElementById('workspace'),drag=null;
   if(!divider)return;
-  function update(value){var bounds=reproPaneBounds();_reproReaderSizes[bounds.placement]=Math.max(bounds.min,Math.min(bounds.max,Math.round(value)));reproSizeWorkspace();}
+  function visibleSelection(){
+    if(!reproPhone.matches)return;
+    var canvas=ws.querySelector('#view-reproduction .repro-canvas');
+    if(!canvas || !canvas.clientHeight)return;
+    var area=canvas.getBoundingClientRect();
+    var active=_reproFile?Array.from(canvas.querySelectorAll('.rp-map-ports [data-rp-action=file-open]')).filter(b=>b.dataset.value===_reproFile):[];
+    return active.concat(reproSelectionCards(canvas).map(node=>node.querySelector('.rp-task-title,.repro-node-name')||node)).find(function(node){
+      var r=node.getBoundingClientRect();
+      return r.top>=area.top-1 && r.bottom<=area.bottom+1 && r.right>area.left && r.left<area.right;
+    });
+  }
+  function keepVisible(node){
+    if(!node?.isConnected)return;
+    var canvas=node.closest('.repro-canvas');
+    if(!canvas || !canvas.clientHeight)return;
+    var area=canvas.getBoundingClientRect(),r=node.getBoundingClientRect();
+    var dy=Math.min(0,area.bottom-8-r.bottom);
+    if(dy<0){_reproViewport.y+=Math.max(dy,area.top+6-r.top);reproTransform();}
+  }
+  function update(value){
+    var bounds=reproPaneBounds(),size=Math.max(bounds.min,Math.min(bounds.max,Math.round(value)));
+    var keep=(!drag && bounds.phone) ? visibleSelection() : null;
+    if(bounds.phone) _reproPhoneShare=size/bounds.phone;
+    else _reproReaderSizes[bounds.placement]=size;
+    reproSizeWorkspace();
+    keepVisible(keep);
+  }
   function move(e){if(!drag||e.pointerId!==drag.id)return;if(reproPaneBounds().placement!==drag.placement){finish(e);return;}update(drag.size+(drag.placement==='side'?drag.x-e.clientX:drag.y-e.clientY));}
-  function finish(e){if(!drag)return;drag=null;ws.classList.remove('dag-resizing');try{divider.releasePointerCapture(e.pointerId);}catch(error){}window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',finish);window.removeEventListener('pointercancel',finish);reproPersistReader();}
-  divider.addEventListener('pointerdown',function(e){if(e.button!==0)return;e.preventDefault();divider.focus({preventScroll:true});drag={id:e.pointerId,x:e.clientX,y:e.clientY,size:Number(divider.getAttribute('aria-valuenow')),placement:_reproReaderPlacement};ws.classList.add('dag-resizing');try{divider.setPointerCapture(e.pointerId);}catch(error){}window.addEventListener('pointermove',move);window.addEventListener('pointerup',finish);window.addEventListener('pointercancel',finish);});
+  function finish(e){if(!drag||e.pointerId!==drag.id)return;var keep=drag.keep;drag=null;ws.classList.remove('dag-resizing');keepVisible(keep);try{divider.releasePointerCapture(e.pointerId);}catch(error){}window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',finish);window.removeEventListener('pointercancel',finish);reproPersistReader();}
+  divider.addEventListener('pointerdown',function(e){if(e.button!==0)return;e.preventDefault();if(e.pointerType!=='touch')divider.focus({preventScroll:true});drag={id:e.pointerId,x:e.clientX,y:e.clientY,keep:visibleSelection(),size:Number(divider.getAttribute('aria-valuenow')),placement:_reproReaderPlacement};ws.classList.add('dag-resizing');try{divider.setPointerCapture(e.pointerId);}catch(error){}window.addEventListener('pointermove',move);window.addEventListener('pointerup',finish);window.addEventListener('pointercancel',finish);});
   divider.addEventListener('keydown',function(e){var bounds=reproPaneBounds(),step=e.shiftKey?48:16,value=Number(divider.getAttribute('aria-valuenow')),increase=bounds.placement==='side'?'ArrowLeft':'ArrowUp',decrease=bounds.placement==='side'?'ArrowRight':'ArrowDown';if(e.key===increase)value+=step;else if(e.key===decrease)value-=step;else if(e.key==='Home')value=bounds.min;else if(e.key==='End')value=bounds.max;else return;e.preventDefault();update(value);reproPersistReader();});
 }
 new ResizeObserver(reproSizeWorkspace).observe(document.getElementById('workspace'));

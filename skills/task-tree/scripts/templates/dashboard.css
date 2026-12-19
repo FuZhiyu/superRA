@@ -2695,3 +2695,15 @@ button[data-peek] { -webkit-touch-callout:none; -webkit-user-select:none; user-s
 .file-peek.is-touch-peek { pointer-events:auto;overscroll-behavior:auto;max-width:calc(100vw - 24px);max-height:min(var(--touch-room,70vh),460px); }
 .file-peek.is-touch-peek .rp-float-head { overflow-wrap:anywhere; }
 .file-peek.is-touch-peek .file-peek-body img {max-height:min(300px, max(56px, var(--touch-room) - 136px));object-fit:contain;}
+
+@media (max-width:620px) and (pointer:coarse) and (orientation:portrait) {
+  .dag-reader-bottom > .dag-preview-resizer { overflow:visible; }
+  .dag-reader-bottom > .dag-preview-resizer::before { box-sizing:content-box;top:50%;left:50%;transform:translate(-50%,-50%);border:17px solid transparent;border-inline-width:26px;background-clip:padding-box;border-radius:20px; }
+}
+@media(max-height:660px) and (max-width:620px) and (orientation:portrait) {
+  .dag-reader-bottom #view-reproduction:not(.hidden) { padding-top:4px; }
+  .dag-reader-bottom .repro-head { margin-bottom:0; }
+  .dag-reader-bottom #repro-step-count { flex-basis:0; }
+  .dag-reader-bottom:not(.dag-full-reader) .reader-topline { padding-top:5px;margin-bottom:5px; }
+  .dag-reader-bottom:not(.dag-full-reader) .compact-figure .file-peek-body { margin-top:3px; }
+}
