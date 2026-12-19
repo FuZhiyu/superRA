@@ -2044,8 +2044,10 @@ class TestFileTracingBrowser:
             query = "repro=" + quote(json.dumps(state)) if shared else "step=compare"
             page.goto(export.as_uri() + "#/compare?" + query)
             back = page.get_by_role("button", name="Back to graph")
+            page.locator('#repro-detail[data-step="compare"]').wait_for()
             if height < 700:
-                back.tap()
+                close = back if height < width else page.get_by_role("button", name="Hide details")
+                close.tap()
             # Check before tapping a file control, since the browser can scroll it into view.
             step = page.locator("#repro-node-compare")
             expect(step).to_be_in_viewport(ratio=0.999)
@@ -2063,7 +2065,7 @@ class TestFileTracingBrowser:
                 canvas.press("-")
                 moved = page.evaluate("_reproViewport")
                 page.get_by_role("button", name="Show details").tap()
-                back.tap()
+                close.tap()
                 assert page.evaluate("_reproViewport") == moved
             browser.close()
 
@@ -2113,7 +2115,8 @@ class TestFileTracingBrowser:
             assert page.locator('.is-file-end').count() == 3
             assert page.locator('.fn-in .fn-step code').all_text_contents() == ['make-data']
             assert page.locator('.fn-out .fn-step code').all_text_contents() == ['use-a', 'use-b']
-            assert page.locator('.fn-out .repro-related small .ref-name').first.inner_text() == 'Build'
+            assert page.locator('.fn-out .record-task .record-title').all_inner_texts() == ['Build']
+            assert page.locator('.fn-out .record-step').count() == 2
             page.locator('.fn-step[data-value="use-a"]').click()
             inputs = page.locator('#repro-detail [data-detail-section=inputs]')
             assert inputs.get_attribute('open') is not None

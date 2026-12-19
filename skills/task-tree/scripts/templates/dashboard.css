@@ -2149,7 +2149,6 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
   :is(#dag-reader-controls,#reader-back) .hc-btn,.rp-dep-evidence > summary { min-height:40px; }
   /* Chips that stand as their own row; chips inside sentences keep the line height. */
   .rp-dep-task > .ref,.rp-dep-file,.repro-related > .ref { min-height:40px;line-height:40px; }
-  .fn-group summary .ref-task { min-height:40px;line-height:40px; }
 }
 
 /* A background casing makes geometric crossings read as crossings, not joins. */
@@ -2454,11 +2453,11 @@ html[data-doc-mode] .active-node-actions:not(:has(> :not(.open-btn,.share-btn)))
 #task-preview .reader-count { margin-left:6px;font:400 var(--fs-meta)/1.35 var(--font-text);color:var(--text-mute); }
 #task-preview .repro-steps > .reader-section-title { margin:2px 0 8px; }
 /* One disclosure chevron wherever a reader section or list collapses. */
-:is(#task-preview,.rp-map-ports) :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.fn-group > summary,.rp-dep-evidence > summary) { display:block;list-style:none;cursor:pointer; }
-:is(#task-preview,.rp-map-ports) :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.fn-group > summary,.rp-dep-evidence > summary)::-webkit-details-marker { display:none; }
-:is(#task-preview,.rp-map-ports) :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.fn-group > summary,.rp-dep-evidence > summary)::before {
+:is(#task-preview,.rp-map-ports) :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.rp-dep-evidence > summary) { display:block;list-style:none;cursor:pointer; }
+:is(#task-preview,.rp-map-ports) :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.rp-dep-evidence > summary)::-webkit-details-marker { display:none; }
+:is(#task-preview,.rp-map-ports) :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.rp-dep-evidence > summary)::before {
   content:'';display:inline-block;width:.38em;height:.38em;margin:0 .6em .15em .1em;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s ease;vertical-align:middle; }
-:is(#task-preview,.rp-map-ports) details[open] > :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.fn-group > summary,.rp-dep-evidence > summary)::before { transform:rotate(45deg); }
+:is(#task-preview,.rp-map-ports) details[open] > :is(summary.reader-section-title,summary.reader-disclosure,.rp-causes-more > summary,.rp-dep-evidence > summary)::before { transform:rotate(45deg); }
 /* The task page's own sections take the same chevron in place of the ▸ glyph. */
 #task-preview .section-icon { font-size:0;color:var(--text-mid);transform:none;transition:none; }
 #task-preview .section-icon::before { content:'';display:inline-block;font-size:var(--fs-emph);width:.38em;height:.38em;margin-bottom:.15em;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s ease;vertical-align:middle; }
@@ -2514,7 +2513,6 @@ html[data-doc-mode] .active-node-actions:not(:has(> :not(.open-btn,.share-btn)))
 .fn-row .repro-hint { margin:0;min-width:0;max-width:100%; }
 .fn-evidence { font-size:var(--fs-meta);color:var(--text-mid); }
 .fn-causes { flex-basis:100%;min-width:0; }
-.fn-group summary .fn-task { max-width:calc(100% - 54px); }
 
 /* Reader cards. Geometry and interaction rules live in docs/dashboard-cards.md. */
 .record-card {

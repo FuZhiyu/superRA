@@ -330,7 +330,8 @@ def test_reason_file_freshness_writer_loop_and_back(browser, site, layout):
     at_file(page, 'Data/survey.csv')
     fresh = page.locator('#repro-detail .repro-freshness')
     assert not causes(fresh)  # The reader rows already state each comparison.
-    assert texts(fresh.locator('.fn-out .fn-group > summary'))[0] == 'Clean the survey 1'
+    assert texts(fresh.locator('.fn-out .record-task .record-title'))[0] == 'Clean the survey'
+    assert texts(fresh.locator('.fn-out .fn-group > summary'))[0] == '1 step'
     fresh.locator('.fn-group').first.locator('summary').click()
     fresh.locator('.fn-step[data-value=clean]').click()
     at_step(page, 'clean')
@@ -393,7 +394,8 @@ def test_freshness_lists_every_reader_with_build_menus(browser, site):
     at_file(page, 'Data/survey.csv')
     fresh = page.locator('#repro-detail .repro-freshness')
     assert fresh.locator('.fn-out h4').inner_text() == 'Used in'
-    assert texts(fresh.locator('.fn-out .fn-group > summary')) == ['Clean the survey 1', 'Read the survey widely 8']
+    assert texts(fresh.locator('.fn-out .record-task .record-title')) == ['Clean the survey', 'Read the survey widely']
+    assert texts(fresh.locator('.fn-out .fn-group > summary')) == ['1 step', '8 steps']
     fresh.locator('.fn-group').nth(1).locator('summary').click()
     rows = fresh.locator('.fn-group').nth(1).locator('.fn-row')
     assert rows.locator('.fn-step').evaluate_all('els => els.map(e => e.dataset.value)') == [f'wide-{i}' for i in range(1, 9)]

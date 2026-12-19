@@ -7155,7 +7155,7 @@ def _run_repro_render_node(harness_body):
         "REPRO_STATES", "REPRO_GLYPHS", "REPRO_CLOUD",
         "reproStatusIndex", "reproStateOf", "reproChannels", "reproUnverifiedCause", "reproAbsentExternal", "reproRollup", "reproTaskTitle", "reproHeadHTML",
         "reproProject", "reproWithin", "reproButton", "workspaceGraph", "workspaceTaskMatches", "workspaceLineage",
-        "workspaceFilterCount", "workspaceStepIndex", "workspaceStepMatches", "workspaceFiltersForHash", "reproScopeHTML",
+        "workspaceFilterCount", "workspaceStepIndex", "workspaceStepMatches", "workspaceFiltersForHash", "reproScopeHTML", "workspaceStepLabel", "reproStepMark", "reproStepLink",
         "reproTasks", "reproStronglyConnected", "reproCycleMembers", "reproHierarchy",
         "reproHierarchyLayout", "reproGraphHTML", "reproEdgeLabel", "reproLogicalOnly", "parentPath",
         "reproLegendHTML", "reproFindingsHTML", "reproNodeId", "reproDuration",

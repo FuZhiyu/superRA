@@ -346,9 +346,10 @@ def test_one_reader_grouped_file_names_its_tasks_as_links(browser, tmp_path):
         assert page.locator('.fn-group').count() == 3
         page.evaluate("document.querySelectorAll('#task-preview details').forEach(d => d.open = true)")
         assert page.evaluate(UNLINKED_NAMES) == [], layout
-        group = page.locator('.fn-group', has=page.locator('[data-value="consumer-1"]'))
-        group.evaluate('d => d.open = false')
-        group.locator('summary .fn-task').click()
+        group = page.locator('.record-group', has=page.locator('[data-value="consumer-1"]'))
+        group.locator('summary').press('Enter')
+        assert group.locator('.fn-step:visible').count() == 0
+        group.locator('.fn-task').click()
         page.wait_for_function(READER_AT, arg='consumer-1')
         assert page.locator('#btn-workspace' if layout == 'tree' else '#btn-reproduction').get_attribute('class').endswith('active')
         page.close()
@@ -427,6 +428,45 @@ def test_task_title_and_step_keep_files_reachable_on_a_short_phone(browser, work
     assert page.locator('.repro-detail-title').inner_text() == 'Step 1 0'
     page.get_by_role('button', name='Back to graph').click()
     assert step.is_visible()
+    page.close()
+
+
+def test_graph_task_chip_opens_a_closed_reader(browser, workspace):
+    page = browser.new_page(viewport={'width': 390, 'height': 744}, has_touch=True, is_mobile=True)
+    enter(page, workspace['url'], {'layout': 'graph', 'expanded': ['analysis-0']})
+    task = page.locator('#repro-step-count .ref-task[data-value="analysis-0"]')
+    task.wait_for()
+    assert page.locator('#task-preview').is_hidden()
+    task.tap()
+    page.wait_for_selector('#task-preview .active-node-body[data-path="analysis-0"]')
+    page.locator('#navigation-toggle').tap()
+    assert page.locator('#task-preview').is_hidden()
+    task.press('Enter')
+    page.wait_for_selector('#task-preview .active-node-body[data-path="analysis-0"]')
+    page.close()
+
+
+def test_graph_refresh_updates_a_task_outside_the_loaded_sidebar(browser, workspace):
+    page = browser.new_page()
+    path = 'analysis-0/phase-a/leaf'
+    page.goto(workspace['url'] + '/#/analysis-2')
+    page.wait_for_selector('#active-node .repro-steps')
+    # The fixture fits in the initial tree. Leave this branch to be fetched on demand.
+    page.evaluate('path => document.getElementById(navNodeId(path))?.remove()', path)
+    page.evaluate("inspectFile('out/analysis-0-phase-a-leaf.txt', true)")
+    card = page.locator('#repro-detail .fn-in .record-task')
+    card.wait_for()
+    assert page.evaluate('path => !document.getElementById(navNodeId(path))', path)
+    assert card.locator('.record-title').inner_text() == path
+    assert card.locator('.badge').inner_text() == 'in-progress'
+    graph = page.evaluate('_reproData.graph')
+    changed = next(t for t in graph['dependencies']['tasks'] if t['path'] == path)
+    changed.update(title='Check both samples', status='revise')
+    page.route('**/api/repro/graph*', lambda route: route.fulfill(json=graph))
+    page.evaluate('onReproUpdated()')
+    page.locator('#repro-detail .fn-in .record-task .badge-revise').wait_for(timeout=5000)
+    assert card.locator('.record-title').inner_text() == 'Check both samples'
+    assert card.get_attribute('data-value') == path
     page.close()
 
 

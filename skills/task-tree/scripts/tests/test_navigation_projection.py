@@ -139,7 +139,7 @@ FILTER_DEFS = ['reproWithin', 'reproTasks', 'reproLineageKey', 'reproLineage', '
     'reproStatusIndex', 'reproStateOf', 'reproChannels', 'reproUnverifiedCause', 'reproAbsentExternal', 'reproTaskTitle', 'WORKSPACE_STATUSES', 'emptyWorkspaceFilters',
     'workspaceStrings', 'workspaceScopeRoots', 'workspaceScopeFromSelection', 'normalizeWorkspaceFilters', 'workspaceAnchorKey',
     'normalizeLineageFilter', 'workspaceFilterCount', 'workspaceFiltersForHash', 'workspaceLineage', 'workspaceStepIndex',
-    'lineageAnchorLabel', 'workspaceTaskTitle', 'workspaceScopeAdd', 'workspaceTaskIndex', 'workspaceTasks', 'workspaceStepMatches',
+    'lineageAnchorLabel', 'workspaceStepLabel', 'workspaceTaskTitle', 'workspaceScopeAdd', 'workspaceTaskIndex', 'workspaceTasks', 'workspaceStepMatches',
     'workspaceTaskMatches', 'workspaceVisibility', 'workspaceFacetCounts', 'workspaceResultCount', 'workspaceGraph',
     'REPRO_FILE_TYPES', 'REPRO_TYPE_OF', 'reproLeaf', 'reproFileType', '_reproFilesMemo', 'reproFiles', 'reproEdgeCarries',
     'LINEAGE_DIRECTIONS', 'lineageAnchorLead', 'reproFileTypeTag']
@@ -331,7 +331,7 @@ renderWorkspaceFilterBar();
 assert(!host.hidden&&host.innerHTML.includes('graph unavailable')&&host.innerHTML.includes('Downstream of'));
 assert(host.innerHTML.includes('<b>9</b> of 9 tasks')&&!host.innerHTML.includes('steps'));
 """, extra_defs=['LINEAGE_DIRECTIONS', 'LINEAGE_ARROWS', 'workspaceSummarize', 'workspaceGlyphHTML', 'workspaceStateHTML',
-                 'workspaceChipHTML', 'renderWorkspaceFilterBar'])
+                 'workspaceChipHTML', 'reproStepMark', 'renderWorkspaceFilterBar'])
 
 
 def test_anchor_sets_are_built_once_across_visibility_calls():

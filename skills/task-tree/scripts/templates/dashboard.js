@@ -354,7 +354,7 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
         a.setAttribute('href', '#/' + internal);
         a.removeAttribute('target');
         a.classList.add('task-link');
-        proseRecordRef(a, 'task', internal);
+        if (!window.DOC_MODE) proseRecordRef(a, 'task', internal);
       } else {
         var attachment = projectDir == null
           ? resolveArtifactRelativePath(artifactPath || '', href) : '';
@@ -565,7 +565,8 @@ function setProseFileState(a) {
   a.insertAdjacentHTML('beforeend', reproFileTags(state));
 }
 function refreshProseRefs() {
-  document.querySelectorAll('a.ref-step[data-ref-step],a.ref-task[data-ref-task]').forEach(updateProseRecord);
+  document.querySelectorAll('a.ref-step[data-ref-step]').forEach(updateProseRecord);
+  refreshTaskReferences();
   document.querySelectorAll('a[data-ref-path]').forEach(setProseFileState);
 }
 
@@ -733,8 +734,7 @@ function workspaceStepLabel(name) { return workspaceStepIndex()?.byName[name]?.t
 function lineageAnchorLabel(anchor) { return anchor.file?reproLeaf(anchor.file):anchor.step?workspaceStepLabel(anchor.step):workspaceTaskTitle(anchor.task); }
 function lineageAnchorLead(anchor) { return LINEAGE_DIRECTIONS[anchor.direction]; }
 function workspaceTaskTitle(path) {
-  var task=workspaceTaskIndex().searchByPath[path];
-  return pathTitles[path] || task?.title || reproTaskTitle(path);
+  return workspaceTaskIndex().byPath[path]?.title || reproTaskTitle(path);
 }
 /* Adds an anchor, or sets the direction of one already present. */
 function addLineageAnchor(anchor, direction) {
@@ -1051,7 +1051,7 @@ function workspaceAddView(q) {
     WORKSPACE_STATUSES.filter(function(v){return v.includes(q);}).forEach(function(v){add('Task status','<span class="wf-grow">Status is <span class="badge badge-'+v+'">'+v+'</span></span><span class="wf-cnt">'+(statusCounts[v]||0)+'</span>',function(){var s=_workspaceFilters.status;_workspaceFilters.status=s.neg?{neg:false,values:[v]}:{neg:false,values:workspaceStrings(s.values.concat([v]))};done();});});
     REPRO_STATES.filter(function(s){return s.key.includes(q);}).forEach(function(s){add('Step state','<span class="wf-grow">Steps are '+workspaceStateHTML(s.key)+'</span><span class="wf-cnt">'+(stepCounts?stepCounts[s.key]||0:'…')+'</span>',function(){_workspaceFilters.steps=workspaceStrings(_workspaceFilters.steps.concat([s.key]));done();});});
     workspaceTasks().map(function(t){return {t:t,score:scoreSearchRecord({title:t.title||'',slug:t.path},q)};}).filter(function(x){return x.score>0;}).sort(function(a,b){return b.score-a.score;}).slice(0,6).forEach(function(x){var p=x.t.path;
-      add('Tasks','<span class="wf-grow wf-label">'+escapeHtml(x.t.title||p||'Project root')+'<small>'+escapeHtml(p||'Project root')+'</small></span>'+workspaceActsHTML('task',p,true),function(){workspaceScopeAdd(p,'in');done();},p?function(){workspacePopClose(true);addLineageAnchor({task:p});}:null);});
+      add('Tasks',reproTaskMark(reproTaskStatus(p))+'<span class="wf-grow wf-label">'+escapeHtml(x.t.title||p||'Project root')+'<small>'+escapeHtml(p||'Project root')+'</small></span>'+workspaceActsHTML('task',p,true),function(){workspaceScopeAdd(p,'in');done();},p?function(){workspacePopClose(true);addLineageAnchor({task:p});}:null);});
     if(index)(_reproData.graph.steps||[]).map(function(s){return {s:s,score:scoreSearchRecord(stepSearchRecord(s),q)};}).filter(function(x){return x.score>0;}).sort(function(a,b){return b.score-a.score;}).slice(0,6).forEach(function(x){var n=x.s.name;
       add('Steps',workspaceGlyphHTML(index.state[n])+'<span class="wf-grow wf-label is-step">'+escapeHtml(workspaceStepLabel(n))+'<small>'+escapeHtml((x.s.title?n+' · ':'')+workspaceTaskTitle(x.s.task))+'</small></span>'+workspaceActsHTML('step',n,false),function(){workspacePopClose(true);addLineageAnchor({step:n});});});
     if(index)workspaceFileMatches(q).slice(0,6).forEach(function(f){add('Files',workspaceFileRowHTML(f),function(){workspacePopClose(true);addLineageAnchor({file:f.logical});});});
@@ -1744,15 +1744,14 @@ function reproFileLink(path, action, value, label, o) {
     attrs: filePeekAttrs(files[path]) + (o.current ? ' aria-current="true"' : ''),
     tail: (o.tail ? ' ' + o.tail : '') + (o.rowEvidence ? '' : reproFileTags(s, o.noTag)) });
 }
-/* A task's workflow status: its sidebar row, else the search index. */
+/* The graph refreshes even when the linked task's sidebar branch is closed. */
 function reproTaskStatus(path) {
-  var task = workspaceTaskIndex().searchByPath[path];
-  return navRowStatus(path) || (task && task.status) || '';
+  return workspaceTaskIndex().byPath[path]?.status || navRowStatus(path) || '';
 }
-function reproTaskLink(path, title, cls) {
-  var status = reproTaskStatus(path);
-  title = title || workspaceTaskTitle(path);
-  return reproRef('task', 'task', path, reproTaskMark(status), title, { status: status, title: title + (status ? ' · ' + status : ''), cls: cls });
+function reproTaskLink(path) {
+  var status = reproTaskStatus(path), title = workspaceTaskTitle(path);
+  return reproRef('task', 'task', path, reproTaskMark(status), title,
+    { status: status, title: title + (status ? ' · ' + status : '') });
 }
 /* A comparison says which versions differ, not which is newer. Keep link
    targets separate from text so cards and readers use the same evidence. */
@@ -3173,13 +3172,20 @@ function fileNeighborhoodSide(names, steps, query, side, state, evidence, status
   function row(name){
     var inOrigin=name===origin||(taskSide&&reproWithin(steps.get(name).task,context.originTask));
     var ch=reproChannels(statuses[name]);
-    return '<div class="fn-row">'+stepCardButton(steps.get(name),ch,!!inOrigin)
+    return '<div class="fn-row">'+stepCardButton(steps.get(name), ch, {grouped:true, selected:!!inOrigin})
       +(side==='out'&&evidence[name]?' <span class="fn-evidence">'+escapeHtml(evidence[name])+'</span>':'')
       +(ch.state==='fresh'?'':reproChipHTML(reproStepTarget(steps.get(name)),'▶ Build','reader-btn rp-build-chip-reader',name))
       +(side==='in'&&(ch.state!=='fresh'||statuses[name]?.acceptance)?'<div class="fn-causes">'+reproCausesHTML(statuses[name],false,statuses)+'</div>':'')+'</div>';
   }
-  function taskCard(path,items){
-    return '<div class="record-card record-group">'+taskCardButton(path,true)+items.map(row).join('')+'</div>';
+  function taskCard(path, items, fold) {
+    var rows = items.map(row).join('');
+    if (fold) {
+      var key = side + '|' + path, count = items.length + (items.length === 1 ? ' step' : ' steps');
+      rows = '<details class="fn-group" data-group="' + escapeAttr(key) + '"' + (query || state.open.includes(key) ? ' open' : '') + '>'
+        + '<summary class="reader-disclosure" aria-label="' + escapeAttr(count + ' in ' + workspaceTaskTitle(path)) + '">' + count + '</summary>'
+        + rows + '</details>';
+    }
+    return '<div class="record-card record-group">' + taskCardButton(path, true) + rows + '</div>';
   }
   var body=Array.from(priority, name=>taskCard(steps.get(name).task,[name])).join('');
   if(!matches.length&&shown&&query)body='<p class="repro-hint">No matching steps.</p>';
@@ -3188,9 +3194,7 @@ function fileNeighborhoodSide(names, steps, query, side, state, evidence, status
   }else{
     var limit=state.all[side]?paths.length:FILE_NEIGHBOR_CAP;
     paths.slice(0,limit).forEach(function(path){
-      var items=groups.get(path), key=side+'|'+path;
-      body+='<details class="repro-disclosure fn-group" data-group="'+escapeAttr(key)+'"'+(query||state.open.includes(key)?' open':'')+'><summary>'+reproTaskLink(path,null,'fn-task')+' <span>'+items.length+'</span></summary>'
-        +'<div class="record-card record-group">'+items.map(row).join('')+'</div></details>';
+      body += taskCard(path, groups.get(path), true);
     });
     if(paths.length>limit)body+='<button type="button" class="hc-btn reader-btn" data-fn-all="'+side+'">View all '+paths.length+' tasks</button>';
   }
@@ -3499,8 +3503,8 @@ function reproPaneBounds(){
     var tools=stage && stage.offsetHeight ? Math.round(stage.getBoundingClientRect().top - view.getBoundingClientRect().top + view.scrollTop + parseFloat(getComputedStyle(view).paddingBottom)) : 120;
     // The normal opening leaves room for the file rows. Manual resizing
     // needs only the controls and a usable portion of the pannable canvas.
-    var low=fileSplit?Math.min(210,Math.max(150,Math.round(usable*.33))):120;
-    var high=usable-tools-100;
+    var low=fileSplit?Math.min(210,Math.max(120,Math.round(usable/3))):120;
+    var high=usable-tools-Math.min(100,Math.max(72,Math.round(usable/4)));
     var initial=height>=620?Math.min(300,height-400):Math.round(usable*.5);
     return {placement:'bottom',split:split && high>=low,fileSplit:fileSplit && high>=low,automatic:false,
       min:low,max:Math.max(low,high),phone:usable,size:_reproPhoneShare==null?initial:Math.round(usable*_reproPhoneShare)};
@@ -3896,7 +3900,7 @@ function onReproClick(event) {
     if(control.closest('#rp-explain-card')&&action==='file-open')reproCloseExplain(true);
     if(action==='task'){
       reproCloseExplain(true);
-      if(!control.closest('.repro-plot')){reproFollowTask(value);return;}
+      if(!control.closest('.repro-plot, #repro-step-count')){reproFollowTask(value);return;}
       reproSelectTask(value);
       if(currentView==='reproduction'&&_reproReaderClosed&&(reproPhone.matches||reproPaneBounds().split))reproSetReader(true);
       reproRevealPortRows();
@@ -5211,20 +5215,20 @@ function stepCardFiles(step, side, entry, folders) {
 }
 /* Compact cards share the same two rows, whether alone or grouped.
    Record identifiers stay on the action. Only the label is for display. */
-function taskCardButton(path, grouped) {
+function taskCardButton(path, grouped = false) {
   var status = reproTaskStatus(path), title = workspaceTaskTitle(path);
   var cls = grouped ? 'fn-task' : 'rp-subtask record-card';
   return '<button type="button" class="record-row record-task ' + cls + '" data-rp-action="task" data-value="' + escapeAttr(path) + '" data-status="' + escapeAttr(status) + '">'
     + (grouped ? '<span class="record-kind">Task</span>' : '') + reproTaskMark(status)
-    + '<span class="record-title rp-subtask-title">' + escapeHtml(title) + '</span>'
+    + '<span class="record-title">' + escapeHtml(title) + '</span>'
     + (status ? '<span class="badge badge-' + escapeAttr(status) + '">' + escapeHtml(status) + '</span>' : '') + '</button>';
 }
-function stepCardButton(step, ch, origin) {
-  var grouped = origin != null, name = escapeAttr(step.name), check = step.kind === 'check';
+function stepCardButton(step, ch, {grouped = false, selected = false} = {}) {
+  var name = escapeAttr(step.name), check = step.kind === 'check';
   var label = step.title ? '<span class="record-title step-title">' + escapeHtml(step.title) + '</span>'
     : '<code class="record-title ref-name">' + escapeHtml(step.name) + '</code>';
   return '<button type="button" class="record-row record-step repro-step-name ref-step' + (grouped ? ' fn-step' : '') + '"'
-    + (grouped ? ' data-rp-action="file-step" aria-pressed="' + origin + '"' : ' data-rp-action="related" data-step="' + name + '"')
+    + (grouped ? ' data-rp-action="file-step" aria-pressed="' + selected + '"' : ' data-rp-action="related" data-step="' + name + '"')
     + ' data-value="' + name + '" data-state="' + ch.state + '" title="' + name + ' · ' + escapeAttr(ch.label) + '">'
     + (grouped ? '<span class="record-kind">Step</span>' : '') + reproStepMark(ch.state) + label
     + (!grouped && (check || !step.title) ? '<span class="step-kind">' + (check ? 'Check step' : 'Build step') + '</span>' : '')
@@ -5444,7 +5448,7 @@ customElements.define('task-graph-view', class extends HTMLElement {
     var step = name && workspaceStepIndex().byName[name], files = reproFiles();
     var owner = step ? {ins:(step.deps || []).map(d => d.logical), outs:(step.outs || []).map(o => o.path.logical)}
       : reproBoundaryFiles(this.graph.steps, this.path);
-    var heading = step ? reproStepLink(name, 'show-card', name, {label:'Show step card for ' + workspaceStepLabel(name), title:'Show step card · ' + name})
+    var heading = step ? reproStepLink(name) + readerButton('Show step card','show-card',name)
       + readerButton('Clear','clear') : '';
     this.evidence.innerHTML = heading + ['ins','outs'].map(side => {
       var list = owner[side];
@@ -5484,6 +5488,7 @@ customElements.define('task-graph-view', class extends HTMLElement {
     } else {
       if (this.dialog.open) this.dialog.close();
       if (action === 'show-card') showStepCard(workspaceStepIndex().byName[value]);
+      else if (action === 'related') revealReproStep(value);
       else if (action === 'file-open') inspectFile(value, false);
       else if (action === 'task' || action === 'finding') reproFollowTask(value);
     }
@@ -7370,15 +7375,14 @@ function patchTabTitleWhenReady(path, token) {
 var readerSubtasks = document.getElementById('task-subtasks');
 function refreshTaskReferences() {
   document.querySelectorAll('a.ref-task[data-ref-task]').forEach(updateProseRecord);
-  document.querySelectorAll('#task-preview button[data-rp-action=task]').forEach(function(button) {
+  document.querySelectorAll('button.record-task,button.ref-task').forEach(function(button) {
     var path = button.dataset.value, status = reproTaskStatus(path), title = workspaceTaskTitle(path);
     var label = button.querySelector('.record-title,.ref-name');
-    if (!label || (label.textContent === title && button.dataset.status === status)) return;
-    var replacement = document.createElement('template');
-    replacement.innerHTML = button.classList.contains('record-task')
-      ? taskCardButton(path, button.classList.contains('fn-task'))
-      : reproTaskLink(path, title, button.classList.contains('fn-task') ? 'fn-task' : '');
-    var next = replacement.content.firstElementChild;
+    if (label.textContent === title && button.dataset.status === status) return;
+    var template = document.createElement('template');
+    template.innerHTML = button.classList.contains('record-task')
+      ? taskCardButton(path, button.classList.contains('fn-task')) : reproTaskLink(path);
+    var next = template.content.firstElementChild;
     button.dataset.status = status;
     if (next.title) button.title = next.title;
     button.replaceChildren(...next.childNodes);
