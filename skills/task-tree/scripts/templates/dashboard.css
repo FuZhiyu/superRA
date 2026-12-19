@@ -2481,6 +2481,9 @@ html[data-doc-mode] .active-node-actions:not(:has(> :not(.open-btn,.share-btn)))
 .reader-preview-head { display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px; }
 .reader-preview-meta { font:var(--fs-meta)/1.4 var(--font-text);color:var(--text-mute); }
 .reader-preview .file-peek-body { margin-top:10px; }
+.artifact-embed inline-pdf { display:block;padding:0; }
+.artifact-embed inline-pdf .pdf-pages { margin-inline:auto; }
+.artifact-embed inline-pdf .reader-preview-head:empty + .file-peek-body { margin-top:0; }
 .reader-preview.artifact-pdf-preview { padding:0; }
 .artifact-pdf-preview .reader-preview-head { align-items:center; }
 .artifact-pdf-preview .attachment-active-meta { margin:0;overflow-wrap:anywhere; }

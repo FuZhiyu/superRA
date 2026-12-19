@@ -28,6 +28,18 @@ from _worktree_discovery import WorktreeInfo
 from conftest import REF_TEXT, _write_task_md, _write_tiny_png
 
 
+def _sample_pdf(browser, pages="1-2"):
+    book = browser.new_page()
+    book.set_content("""
+        <style>@page { size: 240px 160px; margin:0 } body { margin:0 }
+        div { height:160px; break-after:page; background:blue }
+        div + div { background:red }</style><div>Sample A</div><div>Sample B</div>
+    """)
+    pdf = book.pdf(prefer_css_page_size=True, print_background=True, page_ranges=pages)
+    book.close()
+    return pdf
+
+
 def _attachment_tree(tmp_path: Path, *, label: str = "A") -> Path:
     root = tmp_path / "superRA"
     root.mkdir(parents=True)
@@ -759,6 +771,8 @@ class TestAttachmentSurfaceBrowser:
         from playwright.sync_api import expect, sync_playwright
 
         root = _attachment_tree(tmp_path)
+        _write_task_md(root / "01-reader/task.md", "Limited export", "in-progress",
+                       results='[Chart](attachments/paper.pdf "embed")')
         monkeypatch.setattr(_artifacts, "DEFAULT_ARTIFACT_LIMITS",
                             _artifacts.ArtifactLimits(max_export_total_bytes=0))
         export = plan_dashboard.generate_dashboard(root, tmp_path / "limited.html")
@@ -766,7 +780,9 @@ class TestAttachmentSurfaceBrowser:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             page = browser.new_page(offline=True)
-            page.goto(export.as_uri() + "#/01-reader?attachment=attachments%2Fpaper.pdf")
+            page.goto(export.as_uri() + "#/01-reader")
+            expect(page.locator("inline-pdf")).to_contain_text("total size limit")
+            page.get_by_role("link", name="Chart").click()
             expect(page.locator(".attachment-active-body")).to_contain_text("total size limit")
             assert not page.locator(".artifact-pdf-preview").count()
             browser.close()
@@ -790,14 +806,7 @@ class TestAttachmentSurfaceBrowser:
             )
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
-            book = browser.new_page()
-            book.set_content("""
-                <style>@page { size: 240px 160px; margin:0 } body { margin:0 }
-                div { height:160px; break-after:page; background:blue }
-                div + div { background:red }</style><div>Sample A</div><div>Sample B</div>
-            """)
-            pdf = book.pdf(prefer_css_page_size=True, print_background=True)
-            book.close()
+            pdf = _sample_pdf(browser)
             (task / "attachments/paper.pdf").write_bytes(pdf)
             if offline:
                 url = plan_dashboard.generate_dashboard(
@@ -1177,6 +1186,155 @@ class TestAttachmentSurfaceBrowser:
             assert "exceeds the preview limit" in page.inner_text("#active-node")
             assert page.locator("#active-node iframe").count() == 0
             browser.close()
+
+    @pytest.mark.parametrize("offline", [False, True])
+    def test_pdf_embeds(self, tmp_path, offline):
+        """Inline pages and the full reader have independent controls and lifetimes."""
+        from playwright.sync_api import expect, sync_playwright
+
+        root = _attachment_tree(tmp_path)
+        task = root / "01-reader"
+        files = task / "attachments"
+        _write_task_md(
+            task / "task.md", "Sample comparisons", "in-progress",
+            results='See [Both samples](attachments/paper.pdf "embed") and [source](attachments/paper.pdf).\n\n'
+                    '[Page](attachments/paper.pdf#page=2 "embed") and [web](https://example.org/sample.pdf "embed").',
+        )
+        (files / "notes/report.md").write_text('[Single page](../chart%20one.PDF "embed")')
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            book = files / "paper.pdf"
+            book.write_bytes(_sample_pdf(browser))
+            single = _sample_pdf(browser, "2")
+            (files / "chart one.PDF").write_bytes(single)
+            if offline:
+                url = plan_dashboard.generate_dashboard(root, tmp_path / "task.html", root="01-reader").as_uri() + "#/"
+            else:
+                port, server, loop, thread = _start_server(root)
+                url = f"http://127.0.0.1:{port}/#/01-reader"
+            try:
+                page = browser.new_page(offline=offline, has_touch=offline,
+                                        viewport={"width": 390 if offline else 1280, "height": 800})
+                page.set_default_timeout(7000)
+                requests = []
+                page.on("request", lambda r: requests.append(r.url) if r.url.startswith("http")
+                        and r.resource_type not in {"font", "stylesheet"} else None)
+                page.goto(url, wait_until="domcontentloaded")
+                slot = page.locator("#active-node .artifact-embed")
+                expect(slot).to_have_count(1)
+                link = page.get_by_role("link", name="Both samples")
+                assert link.get_attribute("href") == page.get_by_role("link", name="source", exact=True).get_attribute("href")
+
+                def painted(color):
+                    canvas = slot.locator("canvas")
+                    expect(canvas).to_be_visible()
+                    assert canvas.evaluate("""c => Array.from(c.getContext('2d').getImageData(
+                        c.width / 2, c.height / 2, 1, 1).data)""") == color
+                    assert canvas.evaluate("""c => c.clientWidth <= c.closest('.artifact-embed').clientWidth
+                        && c.clientHeight <= c.closest('#task-preview').clientHeight""")
+
+                painted([0, 0, 255, 255])
+                nav = slot.get_by_role("group", name="PDF pages")
+                expect(nav).to_contain_text("Page 1 of 2")
+                advance = nav.get_by_role("button", name="Next page")
+                advance.tap() if offline else advance.press("Enter")
+                expect(nav).to_contain_text("Page 2 of 2")
+                painted([255, 0, 0, 255])
+                previous = nav.get_by_role("button", name="Previous page")
+                previous.tap() if offline else previous.press("Space")
+                expect(nav).to_contain_text("Page 1 of 2")
+                painted([0, 0, 255, 255])
+                advance.tap() if offline else advance.press("Enter")
+                expect(nav).to_contain_text("Page 2 of 2")
+                if not offline:
+                    page.wait_for_function("window._sseOpened")
+                    (files / "unrelated.txt").write_text("Unrelated")
+                    _broadcast_manifest(loop, "01-reader")
+                    page.locator('[data-artifact-path="attachments/unrelated.txt"]').first.wait_for(state="attached")
+                    expect(advance).to_be_focused()
+                    expect(nav).to_contain_text("Page 2 of 2")
+                    book.write_bytes(single)
+                    _broadcast_manifest(loop, "01-reader")
+                    expect(nav).to_have_count(0)
+                    painted([255, 0, 0, 255])
+                link.tap() if offline else link.press("Enter")
+                expect(page.locator(".artifact-pdf-preview canvas")).to_be_visible()
+                expect(slot).to_have_count(0)
+                page.goto(url + "?attachment=attachments%2Fnotes%2Freport.md")
+                painted([255, 0, 0, 255])
+                expect(nav).to_have_count(0)
+                if offline:
+                    assert not requests
+            finally:
+                browser.close()
+                if not offline:
+                    _stop_server(server, thread)
+
+    @pytest.mark.parametrize("offline", [False, True])
+    def test_pdf_embeds_project_files_and_fallbacks(self, tmp_path, offline, monkeypatch):
+        from playwright.sync_api import expect, sync_playwright
+
+        root = _attachment_tree(tmp_path)
+        task = root / "01-reader"
+        _write_task_md(
+            task / "task.md", "Figure availability", "in-progress",
+            results=(
+                'Paragraph.\n\n' * 45
+                + '[Project plot](../../figures/plot%20A.pdf "embed")\n\n'
+                '[Missing](attachments/absent.pdf "embed")\n\n'
+                '[Invalid](attachments/paper.pdf "embed")\n\n'
+                '[Large](attachments/large.pdf "embed")\n\n'
+                '[Cloud](../../figures/cloud.pdf "embed")\n\n'
+                '[Ordinary](attachments/ordinary.pdf)'
+            ),
+        )
+        (task / "attachments/large.pdf").write_bytes(b"x" * (_artifacts.DEFAULT_ARTIFACT_LIMITS.max_preview_bytes + 1))
+        (tmp_path / "figures").mkdir()
+        (tmp_path / "figures/cloud.pdf").write_bytes(b"cloud")
+        monkeypatch.setattr(plan_dashboard._online_only, "is_online_only", lambda path, *args: path.name == "cloud.pdf")
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            plot = tmp_path / "figures/plot A.pdf"
+            plot.write_bytes(_sample_pdf(browser))
+            if offline:
+                url = plan_dashboard.generate_dashboard(root, tmp_path / "files.html").as_uri()
+            else:
+                port, server, _, thread = _start_server(root)
+                url = f"http://127.0.0.1:{port}/"
+            try:
+                page = browser.new_page(offline=offline, viewport={"width": 1060, "height": 740})
+                requests = []
+                page.on("request", lambda r: requests.append(unquote(r.url)))
+                page.goto(url + "#/01-reader", wait_until="domcontentloaded")
+                pdfs = page.locator("#active-node inline-pdf")
+                expect(pdfs).to_have_count(5)
+                assert not any("plot A.pdf" in url or "pdf.min.mjs" in url for url in requests)
+                chart = pdfs.first
+                chart.scroll_into_view_if_needed()
+                if offline:
+                    expect(chart).to_contain_text("outside the export")
+                else:
+                    expect(chart.locator("canvas")).to_be_visible()
+                    chart.get_by_role("button", name="Next page").click()
+                    expect(chart).to_contain_text("Page 2 of 2")
+                    plot.write_bytes(_sample_pdf(browser, "1"))
+                    page.evaluate("onReproUpdated(true)")
+                    expect(chart.locator(".pdf-pages")).to_have_count(0)
+                    expect(chart.locator("canvas")).to_be_visible()
+                reasons = ["unavailable", "PDF preview failed", "preview limit",
+                           "outside the export" if offline else "Online-only"]
+                for pdf, reason in zip(pdfs.all()[1:], reasons):
+                    pdf.scroll_into_view_if_needed()
+                    expect(pdf).to_contain_text(reason)
+                    expect(pdf.locator("canvas, .pdf-pages")).to_have_count(0)
+                reads = [url for url in requests if "/files/" in url or "/api/artifact?" in url]
+                assert not any(name in url for url in reads for name in ("absent", "large", "cloud", "ordinary"))
+                if offline:
+                    assert not reads
+            finally:
+                browser.close()
+                if not offline:
+                    _stop_server(server, thread)
 
     @pytest.mark.parametrize("offline", [False, True])
     def test_latex_table_embeds(self, tmp_path, offline, monkeypatch):

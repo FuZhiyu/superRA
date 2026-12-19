@@ -369,7 +369,9 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
           var graphRoot = window.STANDALONE && RESOLVED_ROOT.startsWith(PROJECT_ROOT + '/')
             ? RESOLVED_ROOT.slice(PROJECT_ROOT.length + 1) + '/' : rootRel;
           a.dataset.refPath = normalizeProjectPath(graphRoot + contentDirRel + decodePathHref(href));
-          if (a.title === 'embed' && (/\.tex$/i.test(a.dataset.refPath) || readerTableType(a.dataset.refPath))) {
+          if (a.title === 'embed' && /\.pdf$/i.test(a.dataset.refPath)) {
+            placeEmbed(a, taskPath, attachment, container).dataset.pdfSource = a.dataset.refPath;
+          } else if (a.title === 'embed' && (/\.tex$/i.test(a.dataset.refPath) || readerTableType(a.dataset.refPath))) {
             var slot = placeEmbed(a, taskPath, attachment, container);
             slot.dataset.tableSource = a.dataset.refPath;
             if (attachment) {
@@ -4169,17 +4171,22 @@ function readerPeekStamp(peek){return [peek.exists,peek.online_only,peek.size,pe
    In a short split pane leave enough room to read it by scrolling the header away. */
 function fitReaderPreview(slot, file) {
   var pane = document.getElementById('task-preview'), body = slot.lastChild;
+  var inline = slot.localName === 'inline-pdf', topline = pane.querySelector('.reader-topline');
   function fit() {
     if (!slot.isConnected || !pane.clientHeight) return;
     var shallow = pane.clientHeight < 480 || !!pane.closest('.dag-reader-bottom:not(.dag-full-reader)');
     if (file) slot.parentElement.classList.toggle('compact-figure', shallow && file.type === 'figure');
-    var top = body.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop;
+    // An inline figure may sit several screens down. Only the sticky bar and
+    // its own page controls reduce the usable space once it scrolls into view.
+    var top = inline ? (topline?.offsetHeight || 0) + slot.firstChild.offsetHeight + 12
+      : body.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop;
     var room = Math.max(pane.clientHeight / 3, pane.clientHeight - top - 12);
+    if (inline) room = Math.min(room, pane.clientHeight * .75);
     slot.style.setProperty('--preview-room', Math.floor(room) + 'px');
   }
   fit();
   var observer = slot._fitObserver = new ResizeObserver(fit);
-  [pane, pane.querySelector('.reader-topline'), slot.parentElement.querySelector('.reader-head'),
+  [pane, topline, slot.parentElement.querySelector('.reader-head'),
     slot.parentElement.querySelector('.reader-title'), slot.previousElementSibling,
     slot.firstChild, slot.closest('.active-node')?.querySelector('.attachment-active-head')].forEach(function(el) { if (el) observer.observe(el); });
 }
@@ -5393,6 +5400,7 @@ function refreshReproCards() {
    showing them. */
 function onReproUpdated(fromBuild) {
   if (!fromBuild && reproActionsOn()) reproPollBuild();
+  if (!window.STANDALONE) document.querySelectorAll('inline-pdf').forEach(view => view.refresh());
   _reproData = null;
   _reproExplainCache = {};
   if (currentView === 'reproduction') renderReproView(true);
@@ -6513,10 +6521,75 @@ function placeEmbed(a, taskPath, artifactPath, container) {
 
 function hydrateEmbeds(root) {
   root.querySelectorAll('.artifact-embed:not([data-embed-state])').forEach(function(slot) {
-    if (slot.dataset.tableSource) queueTableEmbed(slot);
+    if (slot.dataset.tableSource || slot.dataset.pdfSource) hydrateFileEmbed(slot);
     else hydrateHtmlEmbed(slot);
   });
 }
+
+async function embedAttachment(slot) {
+  var owner = slot.dataset.artifactOwner, path = slot.dataset.artifactPath;
+  if (path) {
+    await fetchAttachmentManifest(owner);
+    var entry = artifactManifestEntry(owner, path);
+    if (!entry) throw new Error('This attachment is unavailable.');
+    slot.dataset.mtime = entry.mtime_ns;
+    return entry;
+  }
+  if (window.STANDALONE) throw new Error('This project file is outside the export.');
+}
+
+function hydrateFileEmbed(slot) {
+  if (slot.dataset.tableSource) return queueTableEmbed(slot);
+  slot.dataset.embedState = 'pending';
+  var preview = document.createElement('inline-pdf');
+  preview.className = 'reader-preview';
+  preview.dataset.logical = slot.dataset.label;
+  preview.setAttribute('role', 'group');
+  preview.setAttribute('aria-label', slot.dataset.label);
+  preview.innerHTML = '<div class="reader-preview-head"></div><div class="file-peek-body">'
+    + '<p class="repro-hint preview-loading" role="status">Loading PDF…</p></div>';
+  slot.replaceChildren(preview);
+}
+
+customElements.define('inline-pdf', class extends DeferredFilePreview {
+  // Recheck project outputs after a build. Attachments get their own manifest event.
+  async refresh() {
+    var slot = this.parentElement;
+    if (slot.dataset.artifactPath || !this._abort) return;
+    var signal = this._abort.signal;
+    try {
+      var peek = await readerPeek(slot.dataset.pdfSource, signal);
+      if (!signal.aborted && this.stamp !== readerPeekStamp(peek)) hydrateFileEmbed(slot);
+    } catch (error) {
+      if (!signal.aborted) hydrateFileEmbed(slot);
+    }
+  }
+  async load(signal) {
+    if (signal.aborted) return;
+    var slot = this.parentElement, file = slot.dataset.pdfSource;
+    try {
+      var entry = await embedAttachment(slot);
+      if (signal.aborted) return;
+      var meta = window.STANDALONE ? entry : await readerPeek(file, signal);
+      if (signal.aborted) return;
+      this.stamp = readerPeekStamp(meta);
+      if (meta.online_only) throw new Error(onlineOnlyNote(meta));
+      if (meta.kind !== 'pdf') throw new Error('PDF unavailable.');
+      if (!meta.previewable) throw new Error(artifactUnavailableReason(meta));
+      var url = entry ? artifactResourceUrl(slot.dataset.artifactOwner, entry.path)
+        : projectFileUrl(file, meta.mtime_ns);
+      if (window.STANDALONE && !url.startsWith('data:')) throw new Error(standaloneOmittedReason(entry));
+      this.lastChild.replaceChildren();
+      fitReaderPreview(this);
+      await filePeekPdf(this, this.lastChild, url);
+      if (!signal.aborted) slot.dataset.embedState = this.querySelector('canvas') ? 'shown' : 'failed';
+    } catch (error) {
+      if (signal.aborted) return;
+      slot.dataset.embedState = 'failed';
+      this.replaceChildren(artifactStateNote(error.message));
+    }
+  }
+});
 
 /* Each HTML embed becomes a frame under HTML_FRAME's policy
    once the owner's manifest names a previewable page: live from
@@ -6605,9 +6678,9 @@ function refreshEmbeds(taskPath) {
     if (slot.dataset.artifactOwner !== taskPath) return;
     var entry = artifactManifestEntry(taskPath, slot.dataset.artifactPath);
     var state = slot.dataset.embedState;
-    if (slot.dataset.tableSource) {
+    if (slot.dataset.tableSource || slot.dataset.pdfSource) {
       if (slot.dataset.artifactPath && (state === 'failed' || !entry ||
-          String(entry.mtime_ns) !== slot.dataset.mtime)) queueTableEmbed(slot);
+          String(entry.mtime_ns) !== slot.dataset.mtime)) hydrateFileEmbed(slot);
       return;
     }
     if (state === 'failed') {

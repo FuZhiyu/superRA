@@ -86,6 +86,7 @@ The [step contract](../skills/task-tree/references/task-file-contract.md#reprodu
 | Cite a step | `[Check the estimates](#step-check-estimates)` | Step chip with the author’s words |
 | Cite a declared file | `[monthly estimates](../../out/estimates.csv)` | File chip with the author’s words |
 | Show a figure in the text | `![Monthly estimates](attachments/estimates.png)` | Inline image |
+| Show a PDF inline | `[Monthly estimates](attachments/estimates.pdf "embed")` | Keep the source link and show one page at a time below the paragraph |
 | Read a PDF | `[Monthly estimates](attachments/estimates.pdf)` | Open the document in the reader with controls for multiple pages |
 | Show an interactive figure | `[Explore returns](attachments/returns.html "embed")` | Source link and a sandboxed view |
 | Show a LaTeX table | `[Joint test](attachments/models.tex "embed")` | Source link followed by the rendered table |
@@ -96,6 +97,12 @@ The [step contract](../skills/task-tree/references/task-file-contract.md#reprodu
 The `"embed"` title asks the dashboard to show content inline. Other Markdown readers keep a clickable source link. Image syntax asks those readers to decode the file as an image.
 
 Resolve relative file links from the document’s directory. Match a declared path or an unambiguous resolved path. Open ordinary project files and attachments in the reader. Keep heading and line references in the URL. Reserve the local application for explicit **Open** actions. A modified click follows the link destination. Keep external URLs, offline fallbacks and sandboxed HTML handling intact.
+
+## Inline PDFs
+
+Use the link title `"embed"` to place the figure after its paragraph or list item. Select the link to open the full reader. A single page needs no controls. For a longer PDF, keep **Previous page**, **Page 1 of 2** and **Next page** above the figure. Each document has its own page position.
+
+Live dashboards can read relative project files. Put the PDF in the task’s `attachments/` directory for offline use. A file outside the preview or export limits keeps its link and displays a short explanation.
 
 ## Inline LaTeX tables
 

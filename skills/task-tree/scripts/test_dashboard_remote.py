@@ -71,7 +71,8 @@ def https_dashboard(tmp_path, monkeypatch):
     task = root / "01-a"
     task.mkdir(parents=True)
     (repo / "build.py").write_text("from pathlib import Path\nPath('built.txt').write_text('built through HTTPS')\n")
-    _write_task_md(task / "task.md", "HTTPS task", "not-started", objective="Browser proxy fixture.", reproduction=f"""steps:
+    _write_task_md(task / "task.md", "HTTPS task", "not-started", objective="Browser proxy fixture.",
+                   results='[Estimate](attachments/preview.pdf "embed")', reproduction=f"""steps:
   - name: browser-build
     cmd: {shlex.quote(sys.executable)} build.py
     deps: [build.py]
@@ -317,6 +318,12 @@ def test_browser_https_full_access_reconnect_and_revocation(https_dashboard, mon
                 page.evaluate("""url => {const a=document.createElement('a');a.href=url;document.body.append(a);a.click();a.remove();}""",
                     origin + "/api/artifact" + query + "&task=01-a&path=attachments/download.txt&download=true")
             assert Path(download.value.path()).read_text() == "private download"
+            page.evaluate("setActive('01-a')")
+            inline = page.locator("#active-node inline-pdf canvas")
+            inline.wait_for()
+            assert inline.evaluate("""c => Array.from(c.getContext('2d').getImageData(
+                c.width / 2, c.height / 2, 1, 1).data)""") == [0, 0, 255, 255]
+            assert page.locator("inline-pdf .pdf-pages").count() == 0
             # A successful PDF response can still leave a broken native frame.
             with page.expect_response(lambda response: "/api/artifact" in response.url
                                       and "preview.pdf" in response.url) as preview:

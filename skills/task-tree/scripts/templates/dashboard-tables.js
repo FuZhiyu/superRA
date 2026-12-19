@@ -101,20 +101,8 @@ function cleanTable(result, label) {
   return output;
 }
 
-async function tableAttachment(slot) {
-  var owner = slot.dataset.artifactOwner, path = slot.dataset.artifactPath;
-  if (path) {
-    await fetchAttachmentManifest(owner);
-    var entry = artifactManifestEntry(owner, path);
-    if (!entry) throw new Error('Table attachment unavailable.');
-    slot.dataset.mtime = entry.mtime_ns;
-    return entry;
-  }
-  if (window.STANDALONE) throw new Error('This project file is outside the export.');
-}
-
 async function tableSource(slot) {
-  var entry = await tableAttachment(slot);
+  var entry = await embedAttachment(slot);
   var file = slot.dataset.tableSource;
   var meta = window.STANDALONE ? entry : await readerPeek(file);
   if (meta.online_only) throw new Error(onlineOnlyNote(meta));
@@ -127,29 +115,31 @@ async function tableSource(slot) {
   return response.text();
 }
 
-/* One native decoder at a time. Defer offscreen samples and release the
-   server's reader slot when navigation or a file edit removes the embed. */
-var sampleQueue = Promise.resolve();
-customElements.define('data-table-preview', class extends HTMLElement {
+/* Defer offscreen figures and data samples. Each kind has its own queue,
+   so decoding one PDF never blocks an unrelated table. */
+class DeferredFilePreview extends HTMLElement {
   connectedCallback() {
     this.observer = new IntersectionObserver(entries => {
       if (!this.isConnected || !entries.some(entry => entry.isIntersecting)) return;
       this.observer.disconnect();
-      this.request = new AbortController();
-      var signal = this.request.signal;
-      sampleQueue = sampleQueue.then(() => this.load(signal));
+      this._abort = new AbortController();
+      var signal = this._abort.signal, type = this.constructor;
+      type.queue = (type.queue || Promise.resolve()).then(() => this.load(signal));
     }, {rootMargin:'240px'});
     this.observer.observe(this);
   }
   disconnectedCallback() {
     this.observer.disconnect();
-    if (this.request) this.request.abort();
+    releaseReaderPreview(this);
   }
+}
+
+customElements.define('data-table-preview', class extends DeferredFilePreview {
   async load(signal) {
     if (signal.aborted) return;
     var slot = this.parentElement, file = slot.dataset.tableSource;
     try {
-      var entry = await tableAttachment(slot);
+      var entry = await embedAttachment(slot);
       if (signal.aborted) return;
       var data;
       if (window.STANDALONE) {
