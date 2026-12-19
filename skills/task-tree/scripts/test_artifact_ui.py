@@ -1309,6 +1309,8 @@ class TestAttachmentSurfaceBrowser:
                 pdfs = page.locator("#active-node inline-pdf")
                 expect(pdfs).to_have_count(5)
                 assert not any("plot A.pdf" in url or "pdf.min.mjs" in url for url in requests)
+                # Scroll the reader once Results has finished expanding and no longer clips its children.
+                page.locator('#active-node [data-section="Results"] .section-content.uncapped').wait_for()
                 chart = pdfs.first
                 chart.scroll_into_view_if_needed()
                 if offline:
