@@ -499,12 +499,21 @@ def test_stop_waits_for_the_exit_before_reporting_interruption(browser, states):
 def test_unconfirmed_start_retries_only_the_status_read(browser, states):
     page = build_page(browser, states)
     host = page.locator('#repro-build-status')
+    old = dict(JOB, id='yesterday', alive=False, returncode=0, summary='yesterday')
+    page.evaluate("() => { onReproUpdated(); }")
+    reply(page, 1, {'running': False, 'job': old})
+    page.wait_for_function("_reproBuild.job?.id === 'yesterday'")
     page.locator('#repro-detail .rp-build-chip').click()
     page.locator('#rp-build-menu [data-mode=only]').click()
-    reply(page, 1, None)
+    reply(page, 2, None)
     expect(host).to_contain_text('Checking again')
     page.evaluate("reproStartBuild('02-panel-model#merge', 'only')")
-    reply(page, 2, {'running': False, 'job': dict(JOB, alive=False, returncode=0, summary='yesterday')})
+    reply(page, 3, {'running': False, 'job': old})
     expect(host).to_have_text('The start request could not be confirmed. No build is running.')
-    assert page.evaluate('sent.map(s => s[0])') == ['GET', 'POST', 'GET']
+    assert page.evaluate('sent.map(s => s[0])') == ['GET', 'GET', 'POST', 'GET']
+    # A lost reply to a build that ends before the first status read still shows its result.
+    page.evaluate("() => { reproStartBuild('02-panel-model#merge', 'only'); }")
+    reply(page, 4, None)
+    reply(page, 5, {'running': False, 'job': dict(JOB, alive=False, returncode=0, summary='fast result')})
+    expect(host).to_contain_text('Build complete · fast result')
     page.close()

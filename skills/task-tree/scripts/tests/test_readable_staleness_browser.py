@@ -544,6 +544,13 @@ def test_reader_comparisons_keep_their_files_and_baselines(browser, comparisons,
                         ('interactive', 'differs from the reviewed version')]:
         row = detail.locator('.fn-row', has=page.locator(f'.fn-step[data-value="{name}"]'))
         expect(row.locator('.fn-evidence')).to_have_text(words)
+    page.evaluate("inspectFile('b.csv', true)")
+    at_file(page, 'b.csv')
+    for name, words in [('reviewed', 'differs from the saved run but matches the reviewed version'),
+                        ('reader', 'used a different version')]:
+        row = detail.locator('.fn-row', has=page.locator(f'.fn-step[data-value="{name}"]'))
+        expect(row.locator('.fn-evidence')).to_have_text(words)
+    expect(detail.locator('.repro-freshness')).not_to_contain_text('differs from the version used by each step')
     page.evaluate("inspectFile('kept.csv', true)")
     at_file(page, 'kept.csv')
     expect(detail.locator('.fn-in .fn-causes')).to_contain_text('accepted after review')

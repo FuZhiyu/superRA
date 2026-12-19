@@ -4385,6 +4385,7 @@ function reproFileReaderGroups(f, statuses) {
     else if(f.sidecar && (outcome==='changed'||change?.change==='changed')) key='verification';
     else if(change?.change==='changed' && entry.review_changed && change.kind!=='boundary')
       key=outcome==='matches'?'reviewMatch':'reviewDiff';
+    else if(outcome==='changed' && entry.review_changed && !change) key='reviewSame';
     else if(outcome==='changed') key=entry.acceptance?'accepted':'changed';
     else if(change?.change==='changed') key='different';
     else if(outcome==='matches') key=f.sidecar?'verified':'unchanged';
@@ -4405,6 +4406,7 @@ var REPRO_FILE_EVIDENCE = {
   reviewed: 'result accepted without a new run',
   reviewMatch: 'matches the saved run but differs from the reviewed version',
   reviewDiff: 'differs from the reviewed version',
+  reviewSame: 'differs from the saved run but matches the reviewed version',
   different: 'differs from the recorded comparison',
   verification: 'has a different verification record',
   verificationMissing: 'file or verification record missing',
@@ -6734,7 +6736,8 @@ function scheduleEmbedWatch() {
 function watchEmbedFiles() {
   if (!_sseSource?.setEmbedFiles) return;
   var slots = [...document.querySelectorAll('#active-node [data-embed-file]')].filter(slot => {
-    if (!slot.getClientRects().length || slot.closest('.section-content:not(.open)')) return false;
+    var shown = slot.hidden ? slot.nextElementSibling : slot;
+    if (!shown?.getClientRects().length || slot.closest('.section-content:not(.open)')) return false;
     var deferred = slot.querySelector(':scope > :is(inline-pdf, data-table-preview)');
     return !deferred || deferred._abort || slot._embedVersion !== undefined;
   });
@@ -6758,8 +6761,20 @@ function startEmbeddedFile(slot, start) {
   scheduleEmbedWatch();
 }
 
+/* An online-only image shows the reader's note in its place, unread. */
 function loadEmbeddedImage(img) {
-  var version = img._embedVersion;
+  var version = img._embedVersion, note = img.nextElementSibling;
+  if (!note?.classList.contains('embed-online-note')) note = null;
+  img.hidden = version === 'online';
+  if (version === 'online') {
+    if (!note) {
+      note = document.createElement('span');
+      note.className = 'repro-hint embed-online-note';
+      note.setAttribute('role', 'note');
+      img.after(note);
+    }
+    note.textContent = (img.alt ? img.alt + ': ' : '') + onlineOnlyNote({});
+  } else note?.remove();
   if (version === null || version === 'online') return img.removeAttribute('src');
   var url = new URL(img.dataset.embedSrc, document.baseURI);
   if (version) url.searchParams.set('v', version);

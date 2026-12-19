@@ -158,7 +158,7 @@ function reproBuildSession(next) {
 }
 async function reproStartBuild(target, mode) {
   if (!reproActionsOn() || reproBuildBusy()) return;
-  var build = reproBuildSession({pending:'start'});
+  var seen = _reproBuilds.get(ACTIVE_WT), build = reproBuildSession({pending:'start'});
   try {
     var job = await reproBuildRequest('/api/repro/build', {target:target, only:mode==='only', force:mode==='force'});
     if (!job.id) throw new Error('Missing build identifier');
@@ -169,9 +169,11 @@ async function reproStartBuild(target, mode) {
       build.error = 'Build not started. ' + e.message;
       build.startFailed = true;
     } else {
-      // The launch may have reached the server. Only the status read is safe to retry.
+      // The launch may have reached the server. Only the status read is safe to retry,
+      // and only the job seen before the start is someone else's.
       build.unknown = true;
       build.unconfirmed = true;
+      if (typeof seen?.running === 'boolean') build.ignoreId = seen.job?.id ?? seen.ignoreId;
     }
   }
   build.pending = '';

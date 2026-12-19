@@ -235,7 +235,7 @@ def test_local_and_remote_are_separate(https_dashboard):
         assert client.get(local).status_code == 200
 
 
-def _launch_link(fixture, monkeypatch, *, interactive=True, new=False, route="", stdin=True):
+def _launch_link(fixture, monkeypatch, *, interactive=True, new=False, route="", stdin=True, hint=False):
     # Keep disposable pairing links in memory, including on assertion failures.
     repo_id, pid = fixture["descriptor"].stem.split("-")
     target = pd._dashboard_url(8080, fixture["worktree"] / "superRA", route=route)
@@ -247,9 +247,9 @@ def _launch_link(fixture, monkeypatch, *, interactive=True, new=False, route="",
         ctx.setattr(sys.stdin, "isatty", lambda: stdin)
         ctx.setattr(output, "isatty", lambda: interactive)
         assert remote.announce(repo_id, int(pid), target, new=new) == 0
-    heading, _, destination = output.getvalue().splitlines()[0].partition(": ")
+    heading, _, destination = (lines := output.getvalue().splitlines())[0].partition(": ")
     assert heading == ("Tailscale" if interactive and stdin else "Tailscale (paired browsers only)")
-    return destination
+    return (destination, lines[1]) if hint else destination
 
 
 def test_browser_https_full_access_reconnect_and_revocation(https_dashboard, monkeypatch):
@@ -264,7 +264,7 @@ def test_browser_https_full_access_reconnect_and_revocation(https_dashboard, mon
     wt = fixture["worktree"].name
     query = "?wt=" + quote(wt, safe="")
     assert _launch_link(fixture, monkeypatch, interactive=False) == origin + "/" + query
-    assert _launch_link(fixture, monkeypatch, stdin=False, route=route) == origin + "/" + query + route
+    assert _launch_link(fixture, monkeypatch, stdin=False, route=route, hint=True) == (origin + "/" + query + route, f"For a one-use link, run superra dashboard --no-open --route '{route}' in a private interactive terminal.")
     assert token not in fixture["descriptor"].read_text()
     with sync_playwright() as playwright:
         kind = os.environ.get("SUPERRA_HTTPS_BROWSER", "chromium")

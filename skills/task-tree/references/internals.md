@@ -359,7 +359,7 @@ Repo-access-gated by GitHub Actions artifact permissions, but not a hosted webpa
 
 **On-demand export.** A static `dashboard.html` comes only from an explicit `superra dashboard export` (including the workflow above) — neither the mutation scripts nor the PostToolUse hook write it. The live SSE server renders on demand without writing a file.
 
-**Inline PDFs.** [PDF links](../../communicate/references/markdown.md#file-references) reuse the reader’s PDF.js renderer after checking the attachment manifest and live file availability. Each visible PDF draws one page. Unmounting cancels the request and releases its worker. The dashboard checks project files after a build and attachments on manifest changes. Offline rendering uses only bundled bytes.
+**Inline PDFs.** [PDF links](../../communicate/references/markdown.md#file-references) reuse the reader’s PDF.js renderer after checking the attachment manifest and live file availability. Each visible PDF draws one page. Unmounting cancels the request and releases its worker. **Embedded files** covers live refresh. Offline rendering uses only bundled bytes.
 
 **Data table embeds.** A [Markdown embed](../../communicate/references/markdown.md#inline-small-tables-link-large-ones) loads the file reader’s sample within 240 px of the viewport. A separate queue serializes data requests. Removing the card aborts the request and releases the native reader. Exports sample direct Markdown links in tasks and Markdown attachments by looking up packed bytes. They reserve up to 2 MiB of sample JSON across 20 attempts. Project files outside attachments stay links offline.
 

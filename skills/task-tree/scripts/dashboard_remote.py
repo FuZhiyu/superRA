@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import secrets
+import shlex
 import socket
 import stat
 import subprocess
@@ -101,7 +102,8 @@ def announce(repo_id, pid, url, *, local=False, keep_alive=False, enabled=True, 
             else:
                 print("Tailscale (paired browsers only): " + record["origin"] + "/" + query + ("#" + route if route else ""))
                 if record.get("pair_links"):
-                    print("For a one-use link, run superra dashboard --no-open in a private interactive terminal.")
+                    hint = " --route " + shlex.quote("#" + route) if route else ""
+                    print(f"For a one-use link, run superra dashboard --no-open{hint} in a private interactive terminal.")
                 else:
                     print("Restart the dashboard after upgrading, or pair locally with superra dashboard pair.")
         elif record.get("reason"):

@@ -1383,6 +1383,19 @@ class TestAttachmentSurfaceBrowser:
                 expect(page.locator("data-table-preview").first).to_contain_text("unavailable")
                 table.write_text("Code,Estimate\nA,99\n")
                 expect(grid.last).to_contain_text("99")
+                # An online-only image shows the reader's note in its place until it is local again.
+                cloud, local = [True], plan_dashboard._online_only.is_online_only
+                monkeypatch.setattr(plan_dashboard._online_only, "is_online_only",
+                                    lambda path, *args: (cloud[0] and path.name == plot.name) or local(path, *args))
+                chart, note = page.locator("img[alt=Chart]"), page.locator("#active-node .embed-online-note")
+                plot.write_text(plot.read_text())
+                expect(note).to_contain_text("Chart: ")
+                expect(note).to_contain_text("Online-only here. Preview unavailable until downloaded.")
+                expect(chart).to_be_hidden()
+                cloud[0] = False
+                plot.write_text(plot.read_text().replace("154", "160"))
+                page.wait_for_function("document.querySelector('img[alt=Chart]').naturalWidth === 160")
+                expect(note).to_have_count(0)
                 page.evaluate("setActive('')")
                 page.wait_for_function("document.querySelector('.active-node-body')?.dataset.path === '' && !watchedEmbeds.length")
                 deadline = time.monotonic() + 5
