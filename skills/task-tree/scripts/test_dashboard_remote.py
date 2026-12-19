@@ -235,7 +235,7 @@ def test_local_and_remote_are_separate(https_dashboard):
         assert client.get(local).status_code == 200
 
 
-def _launch_link(fixture, monkeypatch, *, interactive=True, new=False, route="", stdin=True, hint=False):
+def _launch_link(fixture, monkeypatch, *, interactive=True, new=False, route="", stdin=True, hint=False, link=False):
     # Keep disposable pairing links in memory, including on assertion failures.
     repo_id, pid = fixture["descriptor"].stem.split("-")
     target = pd._dashboard_url(8080, fixture["worktree"] / "superRA", route=route)
@@ -246,10 +246,43 @@ def _launch_link(fixture, monkeypatch, *, interactive=True, new=False, route="",
         ctx.setattr(sys, "stdin", io.StringIO())
         ctx.setattr(sys.stdin, "isatty", lambda: stdin)
         ctx.setattr(output, "isatty", lambda: interactive)
-        assert remote.announce(repo_id, int(pid), target, new=new) == 0
+        assert remote.announce(repo_id, int(pid), target, new=new, link=link) == 0
     heading, _, destination = (lines := output.getvalue().splitlines())[0].partition(": ")
-    assert heading == ("Tailscale" if interactive and stdin else "Tailscale (paired browsers only)")
+    assert heading == ("Tailscale" if link or (interactive and stdin) else "Tailscale (paired browsers only)")
     return (destination, lines[1]) if hint else destination
+
+
+def test_requested_link_needs_no_terminal(https_dashboard, monkeypatch):
+    fixture = https_dashboard
+    grants, route = fixture["grants"], "#/01-a"
+    advice = "For a one-use link, run superra dashboard --no-open --link --route '#/01-a' where the output stays private."
+    plain, hint = _launch_link(fixture, monkeypatch, interactive=False, stdin=False, route=route, hint=True)
+    assert "#pair=" not in plain and hint == advice
+    link = _launch_link(fixture, monkeypatch, interactive=False, stdin=False, route=route, link=True)
+    token = parse_qs(urlsplit(link).fragment)["pair"][0]
+    assert link.startswith(fixture["origin"] + "/auth/link?wt=")
+    assert token not in fixture["descriptor"].read_text()
+
+    # The real launcher with piped output, as an agent harness runs it.
+    root = fixture["worktree"].parent / "project/superRA"
+    env = {key: value for key, value in os.environ.items() if key != "SUPERRA_DASHBOARD_LOCAL"}
+
+    def launch(*extra):
+        call = subprocess.run([sys.executable, str(Path(pd.__file__).resolve()), "dashboard", "--root", str(root),
+                               "--port", str(fixture["backend"]), "--no-open", "--route", route, *extra],
+                              cwd=root.parent, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, timeout=60)
+        assert call.returncode == 0, call.stderr
+        return call.stdout.splitlines()
+
+    piped = launch()
+    assert advice in piped and not any("#pair=" in line for line in piped)
+    requested = [line.partition(": ")[2] for line in launch("--link") if line.startswith("Tailscale: ")]
+    issued = len(requested) == 1 and parse_qs(urlsplit(requested[0]).fragment)["pair"][0]
+    assert issued
+    superseded = grants.redeem(token) is None
+    assert superseded
+    assert grants.redeem(issued) and grants.redeem(issued) is None
 
 
 def test_browser_https_full_access_reconnect_and_revocation(https_dashboard, monkeypatch):
@@ -264,7 +297,7 @@ def test_browser_https_full_access_reconnect_and_revocation(https_dashboard, mon
     wt = fixture["worktree"].name
     query = "?wt=" + quote(wt, safe="")
     assert _launch_link(fixture, monkeypatch, interactive=False) == origin + "/" + query
-    assert _launch_link(fixture, monkeypatch, stdin=False, route=route, hint=True) == (origin + "/" + query + route, f"For a one-use link, run superra dashboard --no-open --route '{route}' in a private interactive terminal.")
+    assert _launch_link(fixture, monkeypatch, stdin=False, route=route, hint=True) == (origin + "/" + query + route, f"For a one-use link, run superra dashboard --no-open --link --route '{route}' where the output stays private.")
     assert token not in fixture["descriptor"].read_text()
     with sync_playwright() as playwright:
         kind = os.environ.get("SUPERRA_HTTPS_BROWSER", "chromium")

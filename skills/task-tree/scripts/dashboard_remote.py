@@ -65,8 +65,8 @@ def _grants(record):
     return Grants(repo_id=record["scope"], **{k: record[k] for k in ("origin", "owner", "node_id", "run_id")})
 
 
-def announce(repo_id, pid, url, *, local=False, keep_alive=False, enabled=True, new=False, launch=True):
-    """Only an interactive launch can issue a link for the winning server."""
+def announce(repo_id, pid, url, *, local=False, keep_alive=False, enabled=True, new=False, launch=True, link=False):
+    """A launch gets a link at a terminal or on request. The server's own output never does."""
     if os.name != "posix" or os.environ.get("SUPERRA_DASHBOARD_LOCAL") == "1":
         return 0
     try:
@@ -94,7 +94,7 @@ def announce(repo_id, pid, url, *, local=False, keep_alive=False, enabled=True, 
             destination = urlsplit(url)
             query = "?" + destination.query if destination.query else ""
             route = destination.fragment
-            if (launch and record.get("pair_links") and sys.stdin.isatty() and sys.stdout.isatty()):
+            if launch and record.get("pair_links") and (link or (sys.stdin.isatty() and sys.stdout.isatty())):
                 token = _grants(record).pair()
                 target = "&route=" + quote(route, safe="") if route else ""
                 print("Tailscale: " + record["origin"] + "/auth/link" + query + "#pair=" + token + target)
@@ -103,7 +103,7 @@ def announce(repo_id, pid, url, *, local=False, keep_alive=False, enabled=True, 
                 print("Tailscale (paired browsers only): " + record["origin"] + "/" + query + ("#" + route if route else ""))
                 if record.get("pair_links"):
                     hint = " --route " + shlex.quote("#" + route) if route else ""
-                    print(f"For a one-use link, run superra dashboard --no-open{hint} in a private interactive terminal.")
+                    print(f"For a one-use link, run superra dashboard --no-open --link{hint} where the output stays private.")
                 else:
                     print("Restart the dashboard after upgrading, or pair locally with superra dashboard pair.")
         elif record.get("reason"):

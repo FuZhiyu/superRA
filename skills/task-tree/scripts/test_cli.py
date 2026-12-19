@@ -622,6 +622,13 @@ def test_dashboard_forwards_the_quoted_reader_route(task_root, monkeypatch):
     assert captured == [("plan_dashboard", ["serve", "--root", str(task_root), "--no-open", "--route", route])]
 
 
+def test_dashboard_forwards_the_link_request(task_root, monkeypatch):
+    captured = []
+    monkeypatch.setattr(cli, "_module_main", lambda module, argv: captured.append((module, argv)))
+    cli.main(["dashboard", "--root", str(task_root), "--no-open", "--link"])
+    assert captured == [("plan_dashboard", ["serve", "--root", str(task_root), "--no-open", "--link"])]
+
+
 def test_dashboard_missing_web_stack_exits_one(
     task_root: Path,
     monkeypatch: pytest.MonkeyPatch,

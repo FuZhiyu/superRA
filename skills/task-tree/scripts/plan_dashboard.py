@@ -3795,6 +3795,7 @@ def serve_background(
     doc_mode: bool = False,
     local: bool = False,
     route: str = "",
+    link: bool = False,
 ) -> int:
     """Launch (or reuse) a detached background dashboard server for this repo.
 
@@ -3829,7 +3830,7 @@ def serve_background(
         if doc_mode or bound_host != "127.0.0.1":
             return 0
         return dashboard_remote.announce(repo_id, pid, url, local=local, keep_alive=idle_timeout == 0,
-                                         enabled=dashboard_remote.allowed(plan_root), new=new)
+                                         enabled=dashboard_remote.allowed(plan_root), new=new, link=link)
 
     def _announce_reuse(reuse_pid: int, reuse_port: int, reuse_host: str) -> int:
         reuse_url = _dashboard_url(reuse_port, plan_root, reuse_host, route)
@@ -4094,6 +4095,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     serve_p.add_argument("--route", type=_dashboard_route, default=None,
                          help="Open a dashboard fragment such as '#/01-sample' after pairing")
+    serve_p.add_argument("--link", action="store_true",
+                         help="Print the one-use pairing link even when output is not a terminal; "
+                              "use only where the output stays private")
     serve_p.add_argument(
         "--foreground",
         action="store_true",
@@ -4192,7 +4196,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
              "being rebased to --repo-file-base. Repeatable.",
     )
 
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if getattr(args, "link", False) and args.foreground:
+        # A foreground server shares its output with its logs.
+        parser.error("--link is for the default background launch, not --foreground")
+    return args
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -4263,6 +4271,7 @@ def main(argv: list[str] | None = None) -> None:
                 doc_mode=args.doc_mode,
                 local=args.local,
                 route=args.route or "",
+                link=args.link,
             )
             sys.exit(rc)
 

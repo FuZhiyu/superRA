@@ -39,9 +39,7 @@ Run the committed `./superRA/superra` wrapper created above — contributors ins
 
 **Start or reuse** the dashboard in the background with `./superRA/superra dashboard --no-open </dev/null`. Keep the listener on loopback and respect project restrictions on Tailscale Serve.
 
-**For a [private handoff](../using-superra/references/main-agent.md#surfacing-the-live-dashboard), run `./superRA/superra dashboard --no-open` in a private interactive terminal just before sending.** Add `--route '#/<task-path>'` for a task or pass the dashboard’s complete `#/…` fragment for a selection. Each new pairing link cancels the previous unused one.
-
-**No `#pair=` in the HTTPS URL?** Retry with both stdin and stdout attached to a TTY. If the harness has no TTY, have the researcher run the command in a private host terminal.
+**For a [private handoff](../using-superra/references/main-agent.md#surfacing-the-live-dashboard), run `./superRA/superra dashboard --no-open --link` just before sending.** Add `--route '#/<task-path>'` for a task or pass the dashboard’s complete `#/…` fragment for a selection. Each new pairing link cancels the previous unused one.
 
 **Missing Tailscale URL?** Check `./superRA/superra dashboard --help` for `pair`. A project plugin can override the user version. Check `dashboard.tailscale` and whether the server started with `--local`.
 

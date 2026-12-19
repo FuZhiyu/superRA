@@ -5752,6 +5752,13 @@ class TestBackgroundLaunch:
                 plan_dashboard.parse_args(["serve", "--route", bad])
             assert exc.value.code == 2
 
+    def test_serve_link_is_refused_for_a_foreground_server(self):
+        assert plan_dashboard.parse_args(["serve", "--link"]).link is True
+        assert plan_dashboard.parse_args(["serve"]).link is False
+        with pytest.raises(SystemExit) as exc:
+            plan_dashboard.parse_args(["serve", "--link", "--foreground"])
+        assert exc.value.code == 2
+
     def test_stop_terminates_and_removes_pid(self, tmp_path):
         pytest.importorskip("uvicorn")
         plan_root = _serve_plan(tmp_path)
@@ -6300,6 +6307,43 @@ class TestServeBindHost:
         )
         cmd = captured["cmd"]
         assert "--host" in cmd and cmd[cmd.index("--host") + 1] == "0.0.0.0"
+
+    def test_background_spawn_keeps_the_link_request_from_the_server(self, tmp_path, monkeypatch):
+        """The launch announces a requested link itself. The detached child writes
+        to the log file, so the request must never reach it."""
+        pytest.importorskip("uvicorn")
+        plan_root = _serve_plan(tmp_path)
+        common = tmp_path / "common.git"
+        common.mkdir()
+        captured = {}
+
+        class _FakeProc:
+            pid = 999999
+
+            def poll(self):
+                return None
+
+        def _fake_popen(cmd, **kw):
+            captured["cmd"] = cmd
+            return _FakeProc()
+
+        def _announce(*args, **kwargs):
+            captured["announce"] = kwargs
+            return 0
+
+        monkeypatch.setattr(plan_dashboard, "_discovered_worktree_map", lambda: {})
+        monkeypatch.setattr(plan_dashboard.subprocess, "Popen", _fake_popen)
+        monkeypatch.setattr(plan_dashboard, "_running_pid", lambda *a, **k: None)
+        monkeypatch.setattr(plan_dashboard, "_probe_dashboard", lambda *a, **k: None)
+        monkeypatch.setattr(
+            plan_dashboard, "_wait_for_dashboard", lambda *a, **k: (999999, False, None)
+        )
+        monkeypatch.setattr(plan_dashboard.dashboard_remote, "announce", _announce)
+        assert plan_dashboard.serve_background(
+            plan_root, 23456, str(common), open_browser=False, link=True
+        ) == 0
+        assert "--link" not in captured["cmd"]
+        assert captured["announce"]["link"] is True
 
     def test_serve_cli_default_host_is_loopback(self):
         """The CLI surface defaults --host to loopback (string assertion on the

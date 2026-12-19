@@ -38,7 +38,6 @@ Claude-oriented tool names appearing in these skills map to:
 |------------|---------------------|
 | `AskUserQuestion` | `request_user_input` when available; plain-text question otherwise |
 | `Skill` | load the named skill |
-| [Dashboard pairing link](../../task-tree/SKILL.md#dashboard) | Use `exec_command` with `tty: true` and unredirected stdin and stdout in a private session. |
 | `TodoWrite` | `update_plan` |
 | `Agent` | `spawn_agent(model=<selected model>, reasoning_effort=<selected effort>, fork_turns="none")` |
 | `SendMessage` | `send_input` |
