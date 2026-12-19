@@ -2690,3 +2690,8 @@ task-graph-view { display:block;min-height:216px; }
 @media (pointer:coarse) {
   .repro-file-rows :is(.rp-port-fold,.rp-port-more-steps,.ref-step), :is(.rp-dep-rest,.rp-edge-files) .rp-port { min-height:40px; }
 }
+
+button[data-peek] { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+.file-peek.is-touch-peek { pointer-events:auto;overscroll-behavior:auto;max-width:calc(100vw - 24px);max-height:min(var(--touch-room,70vh),460px); }
+.file-peek.is-touch-peek .rp-float-head { overflow-wrap:anywhere; }
+.file-peek.is-touch-peek .file-peek-body img {max-height:min(300px, max(56px, var(--touch-room) - 136px));object-fit:contain;}

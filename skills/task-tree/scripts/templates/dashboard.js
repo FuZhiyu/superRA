@@ -4473,16 +4473,28 @@ function filePeekClose() {
 function filePeekPlace(card, anchor) {
   var a = anchor.getBoundingClientRect(), w = window.innerWidth, h = window.innerHeight;
   var left = Math.min(Math.max(8, a.left), Math.max(8, w - card.offsetWidth - 8)), top = a.bottom + 6;
-  if (top + card.offsetHeight > h - 8 && a.top - card.offsetHeight - 6 >= 8) top = a.top - card.offsetHeight - 6;
+  if (card.classList.contains('is-touch-peek')) {
+    var above = a.top - 22, below = h - a.bottom - 22;
+    var room = Math.max(above, below), width = card.offsetWidth;
+    var side = room < 340 && Math.max(a.left, w - a.right) >= width + 24;
+    card.style.setProperty('--touch-room', (side ? h - 24 : room) + 'px');
+    if (side) {
+      left = a.left > w - a.right ? a.left - width - 12 : a.right + 12;
+      top = (a.top + a.bottom - card.offsetHeight) / 2;
+    } else {
+      left = w <= 480 ? (w - width) / 2 : Math.max(12, Math.min(w - width - 12, (a.left + a.right - width) / 2));
+      top = above >= card.offsetHeight || above >= below ? a.top - card.offsetHeight - 10 : a.bottom + 10;
+    }
+  } else if (top + card.offsetHeight > h - 8 && a.top - card.offsetHeight - 6 >= 8) top = a.top - card.offsetHeight - 6;
   card.style.left = left + 'px';
   card.style.top = Math.max(8, Math.min(top, h - card.offsetHeight - 8)) + 'px';
 }
-function filePeekShow(anchor) {
+function filePeekShow(anchor, touch) {
   filePeekClose();
   var path = anchor.dataset.peek;
   var card = document.createElement('div');
   card.id = 'file-peek';
-  card.className = 'rp-menu-body file-peek';
+  card.className = 'rp-menu-body file-peek' + (touch ? ' is-touch-peek' : '');
   card.setAttribute('role', 'tooltip');
   card._anchor = anchor;
   card._abort = new AbortController();
@@ -4798,6 +4810,57 @@ function renderDataPreview(body, status, data, hover, format) {
   scroll.appendChild(table);
   body.appendChild(scroll);
 }
+/* Keep a tap as the direct path into the reader. On file buttons only,
+   a still finger gets the desktop preview and can lift to read it. */
+(function() {
+  var pending, held;
+  function cancel() {
+    if (pending) clearTimeout(pending.timer);
+    pending = null;
+  }
+  function dismiss() {
+    cancel();
+    if (document.querySelector('#file-peek.is-touch-peek')) filePeekClose();
+  }
+  document.addEventListener('pointerdown', function(e) {
+    cancel();
+    held = null;
+    if (e.target.closest('#file-peek.is-touch-peek')) return;
+    dismiss();
+    if (e.pointerType !== 'touch' || !e.isPrimary || e.button !== 0) return;
+    var anchor = e.target.closest('button[data-peek]:enabled');
+    if (!anchor) return;
+    filePeekClose();
+    pending = {id:e.pointerId, anchor:anchor, x:e.clientX, y:e.clientY, timer:setTimeout(function() {
+      pending = null;
+      if (!anchor.isConnected || !anchor.getClientRects().length) return;
+      held = anchor;
+      filePeekShow(anchor, true);
+    }, 500)};
+  }, {capture:true, passive:true});
+  document.addEventListener('pointermove', function(e) {
+    if (pending && pending.id === e.pointerId && Math.hypot(e.clientX - pending.x, e.clientY - pending.y) > 10) cancel();
+  }, {capture:true, passive:true});
+  document.addEventListener('pointerup', cancel, true);
+  document.addEventListener('pointercancel', dismiss, true);
+  document.addEventListener('scroll', cancel, {capture:true, passive:true});
+  window.addEventListener('blur', dismiss);
+  window.addEventListener('resize', dismiss);
+  document.addEventListener('keydown', cancel, true);
+  document.addEventListener('contextmenu', function(e) {
+    var anchor = e.target.closest('button[data-peek]');
+    if (anchor && (pending && pending.anchor === anchor || held === anchor && e.pointerType === 'touch')) e.preventDefault();
+  }, true);
+  document.addEventListener('click', function(e) {
+    var onPreview = e.target.closest('#file-peek.is-touch-peek');
+    if (!onPreview && !(held && held.contains(e.target) && e.detail)) return;
+    if (onPreview) dismiss();
+    held = null;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+})();
+
 document.addEventListener('pointerover', function(e) {
   var anchor = e.pointerType !== 'touch' && e.target.closest && e.target.closest('[data-peek]');
   if (anchor && !(e.relatedTarget && anchor.contains(e.relatedTarget))) filePeekSchedule(anchor);

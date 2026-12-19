@@ -562,6 +562,40 @@ def test_prose_record_chips_preserve_authored_labels_and_follow_title_changes(br
     page.close()
 
 
+def test_press_and_hold_previews_a_file_and_tap_still_opens_it(browser, site):
+    page = open_page(browser, site['url'], '06-figure', 'dark', 'narrow', touch=True)
+    chip = page.locator('#step-plot button[data-peek="Data/guide.pdf"]')
+    chip.wait_for()
+    page.evaluate('document.fonts.ready')
+    chip.scroll_into_view_if_needed()
+    box = chip.bounding_box()
+    point = {'x': box['x'] + box['width'] / 2, 'y': box['y'] + box['height'] / 2}
+    cdp = page.context.new_cdp_session(page)
+
+    def finger(action, *points):
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touch' + action, 'touchPoints': list(points)})
+
+    url = page.url
+    finger('Start', point)
+    finger('Cancel')
+    page.wait_for_timeout(550)
+    assert not page.locator('#file-peek').count()
+    finger('Start', point)
+    preview = page.locator('#file-peek')
+    preview.wait_for(timeout=3000)
+    finger('End')
+    preview.locator('img[src^="data:image/png"]').wait_for()
+    rect = preview.bounding_box()
+    assert rect['y'] + rect['height'] <= box['y'] or rect['y'] >= box['y'] + box['height']
+    assert 0 <= rect['x'] and rect['x'] + rect['width'] <= page.viewport_size['width']
+    assert page.url == url
+    preview.tap()
+    assert preview.count() == 0 and page.url == url
+    chip.tap()
+    at_file(page, 'Data/guide.pdf')
+    page.close()
+
+
 def test_prose_and_card_open_the_same_file(browser, site, tmp_path):
     page = open_page(browser, site['url'], '02-model')
     link = page.locator('#active-node a.ref-file[data-ref-file="out/clean.csv"][data-state=stale]')
