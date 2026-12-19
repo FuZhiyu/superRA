@@ -734,6 +734,8 @@ function workspaceStepLabel(name) { return workspaceStepIndex()?.byName[name]?.t
 function lineageAnchorLabel(anchor) { return anchor.file?reproLeaf(anchor.file):anchor.step?workspaceStepLabel(anchor.step):workspaceTaskTitle(anchor.task); }
 function lineageAnchorLead(anchor) { return LINEAGE_DIRECTIONS[anchor.direction]; }
 function workspaceTaskTitle(path) {
+  // A live sidebar edit can arrive before the graph or search index refreshes.
+  if (pathTitles[path] && navRowStatus(path)) return pathTitles[path];
   return workspaceTaskIndex().byPath[path]?.title || reproTaskTitle(path);
 }
 /* Adds an anchor, or sets the direction of one already present. */
@@ -1746,7 +1748,7 @@ function reproFileLink(path, action, value, label, o) {
 }
 /* The graph refreshes even when the linked task's sidebar branch is closed. */
 function reproTaskStatus(path) {
-  return workspaceTaskIndex().byPath[path]?.status || navRowStatus(path) || '';
+  return navRowStatus(path) || workspaceTaskIndex().byPath[path]?.status || '';
 }
 function reproTaskLink(path) {
   var status = reproTaskStatus(path), title = workspaceTaskTitle(path);
