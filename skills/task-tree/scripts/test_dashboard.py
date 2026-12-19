@@ -2939,13 +2939,9 @@ class TestFileLinkConsistency:
         # The old hardcoded prefixes are gone from the builders.
         assert "'superRA/' + path + '/task.md'" not in BASE_HTML
         assert "pathPrefix = taskPath ? 'superRA/'" not in BASE_HTML
-        # Forward guard: the surviving server-mode image rewrite must use the
-        # resolved-root basis (repoPathPrefix), not the deleted `pathPrefix`.
-        # Without this, the def-deletion check above guards the regression
-        # backwards and a dangling `pathPrefix` reference ships green
-        # (TestRenderMarkdownImageRewrite executes it; this pins the source).
-        assert "wtUrl('/files/' + repoPathPrefix + src)" in BASE_HTML
-        assert "'/files/' + pathPrefix + src" not in BASE_HTML
+        # A fragment may be split off before wtUrl adds the worktree query.
+        assert "wtUrl('/files/' + repoPathPrefix + " in BASE_HTML
+        assert "'/files/' + pathPrefix + " not in BASE_HTML
 
     # --- Forest render / route / link -------------------------------------
 
@@ -3713,13 +3709,12 @@ console.log(JSON.stringify([
     def test_plain_left_click_only(self):
         """Modifier and middle clicks fall through to the href so the browser's own
         open-elsewhere gestures survive."""
-        m = re.search(
-            r"document\.addEventListener\('click', function\(e\) \{.*?\n\}\);",
+        # The touch preview has a separate capture listener.
+        listeners = re.findall(
+            r"document\.addEventListener\('click', function\(e\) \{.*?\n *\}(?:, true)?\);",
             BASE_HTML, re.S,
         )
-        assert m
-        handler = m.group(0)
-        assert "closest('[data-open-path]')" in handler
+        [handler] = [fn for fn in listeners if "closest('[data-open-path]')" in fn]
         assert "e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey" in handler
         assert "e.preventDefault();" in handler
 
