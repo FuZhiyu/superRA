@@ -456,14 +456,20 @@ def test_step_titles_disclosures_and_original_declaration(browser, site):
     card = page.locator('#step-plot')
     assert card.locator('.step-title').inner_text() == 'Plot A & B'
     assert card.locator('.step-description').inner_text() == 'Show <both> series.'
+    assert card.locator('.step-command').is_hidden()
+    assert page.locator('.repro-source').is_hidden()
+    card.locator('.step-run > summary').press('Enter')
     assert card.locator('.step-command').inner_text() == 'cp Data/plot.png out/plot.png'
+    assert card.locator('.step-run .ref-name').count() == 0
+    card.locator('.step-run > summary').press('Space')
     assert page.locator('#repro-node-plot .repro-node-name').inner_text() == 'Plot A & B'
     for query in ['plot a & b', 'both', 'plot']:
         assert page.evaluate("q => runSearch(q).some(r => r.kind === 'Step' && r.step === 'plot')", query)
     check = page.locator('#step-verify-plot.is-check')
-    assert check.locator('.step-files-label').all_inner_texts() == ['Inputs 4']
+    assert check.locator('.step-files-label').all_inner_texts() == ['Inputs']
     assert check.locator('.file-type-label').all_inner_texts() == ['Data', 'Figure']
-    assert check.locator('summary').count() == 0
+    assert check.locator('.step-list summary').count() == 0
+    assert check.locator('.step-list .file-target:not(.ref-file)').count() == 0
     assert check.locator('.file-target:visible').evaluate_all('rows=>rows.map(r=>r.dataset.value)') == [
         'Data/panel.arrow', 'out/plot.png', 'Data/guide.pdf', 'Data/plot.png']
     assert card.locator('.file-type-label').count() == 0
@@ -476,6 +482,83 @@ def test_step_titles_disclosures_and_original_declaration(browser, site):
     page.locator('#repro-detail [data-rp-action=declaration]').click()
     source.wait_for()
     assert 'name: plot' in source.inner_text()
+    page.close()
+
+
+@pytest.mark.parametrize('theme,viewport', [('light', 'wide'), ('dark', 'narrow')])
+def test_file_source_uses_the_same_task_and_step_rows(browser, site, theme, viewport):
+    """The parent has workflow status. Only the producing step reports freshness."""
+    phone = viewport == 'narrow'
+    page = open_page(browser, site['url'], '06-figure', theme, viewport, touch=phone)
+    step = page.locator('#step-plot .record-step')
+    step.wait_for()
+    page.evaluate("document.fonts.ready")
+    title_style = """el => {
+      const s = getComputedStyle(el.querySelector('.record-title'));
+      return [s.fontSize, s.fontWeight, s.fontFamily, s.color];
+    }"""
+    declaration = step.evaluate(title_style)
+    source_file = page.locator('#step-plot .ref-file[data-value="out/plot.png"]')
+    source_file.tap() if phone else source_file.press('Enter')
+    at_file(page, 'out/plot.png')
+    source = page.locator('#repro-detail .fn-in .record-card')
+    parent = source.locator('.record-task')
+    producer = source.locator('.record-step')
+    assert source.locator('.record-kind').all_inner_texts() == ['Task', 'Step']
+    assert parent.locator('.record-title').inner_text() == 'Draw the figure'
+    assert parent.locator('.badge').inner_text() == 'in-progress'
+    assert parent.locator('.repro-step-state').count() == 0
+    assert producer.locator('.record-title').inner_text() == 'Plot A & B'
+    assert producer.locator('.repro-step-state').inner_text() == 'fresh'
+    assert parent.get_attribute('data-value') == '06-figure'
+    assert producer.get_attribute('data-value') == 'plot'
+    assert page.locator('#repro-detail .rp-file-context').count() == 0
+    assert producer.evaluate(title_style) == declaration
+    assert source.evaluate("""el => {
+      const [task, step] = el.querySelectorAll('.record-title');
+      const badges = [...el.querySelectorAll('.badge,.repro-step-state')].map(e => {
+        const s = getComputedStyle(e);
+        return [s.font, s.padding, s.borderRadius, e.offsetHeight].join('|');
+      });
+      return parseFloat(getComputedStyle(task).fontSize) > parseFloat(getComputedStyle(step).fontSize)
+        && badges.length === 2 && badges[0] === badges[1] && el.scrollWidth <= el.clientWidth;
+    }""")
+    if phone:
+        assert min(b.bounding_box()['height'] for b in (parent, producer)) >= 40
+        producer.tap()
+    else:
+        producer.press('Enter')
+    at_step(page, 'plot')
+    page.locator('#reader-back [data-rp-action]').first.click()
+    at_file(page, 'out/plot.png')
+    parent.press('Enter')
+    page.wait_for_selector('.active-node-body[data-path="06-figure"]')
+    page.close()
+
+
+def test_prose_record_chips_preserve_authored_labels_and_follow_title_changes(browser, site):
+    page = open_page(browser, site['url'], '06-figure')
+    page.locator('#step-plot').wait_for()
+    page.evaluate("""() => {
+      const box = document.createElement('div');
+      box.id = 'citations';
+      box.innerHTML = renderMarkdown('[06-figure](task.md) [the *figure*](task.md) '
+        + '[plot](#step-plot) [our results](#step-plot)', 'Objective', '06-figure');
+      document.getElementById('active-node').append(box);
+    }""")
+    box = page.locator('#citations')
+    assert box.locator('a.ref-task .ref-name').all_inner_texts() == ['Draw the figure', 'the figure']
+    assert box.locator('a.ref-task em').inner_text() == 'figure'
+    assert box.locator('a.ref-task .ref-status[data-status=in-progress]').count() == 2
+    assert box.locator('a.ref-step .ref-name').all_inner_texts() == ['Plot A & B', 'our results']
+    page.evaluate("""() => {
+      workspaceStepIndex().byName.plot.title = 'A revised figure';
+      refreshProseRefs();
+    }""")
+    assert box.locator('a.ref-step .ref-name').all_inner_texts() == ['A revised figure', 'our results']
+    assert box.locator('a.ref-step').first.get_attribute('href') == '#/06-figure?step=plot'
+    box.locator('a.ref-step').last.press('Enter')
+    at_step(page, 'plot')
     page.close()
 
 

@@ -550,11 +550,14 @@ def test_selection_traces_dependencies_and_the_filter_keeps_them(browser, worksp
     page.locator('#repro-node-step-1-3').dispatch_event('click')
     assert faded(page, '.has-lineage .repro-node.in-lineage') == ['step-1-2', 'step-1-3', 'step-3-0']
     assert faded(page, '.has-lineage .rp-task:not(.in-lineage)') == ['analysis-0', 'analysis-2']
-    assert page.locator('#repro-step-count').text_content() == 'step-1-3 · 3 of 19 steps'
+    scope = page.locator('#repro-step-count')
+    assert scope.locator('.ref-step .ref-name').inner_text() == 'step-1-3'
+    assert scope.text_content().endswith('step-1-3 · 3 of 19 steps')
     page.locator('.rp-task-title[data-value="analysis-1"]').dispatch_event('click')
     assert faded(page, '.has-lineage .repro-node.in-lineage') == [f'step-1-{j}' for j in range(4)] + ['step-3-0']
     assert faded(page, '.has-lineage .rp-task:not(.in-lineage)') == ['analysis-0']
-    assert '5 of 19 steps' in page.locator('#repro-step-count').inner_text()
+    assert scope.locator('.ref-task').get_attribute('data-value') == 'analysis-1'
+    assert '5 of 19 steps' in scope.inner_text()
     assert page.evaluate('window._layouts') <= 2, 'only the changed selection needs a new port footprint'
     page.locator('.rp-legend-menu summary').hover()
     assert page.locator('.rp-legend-menu .repro-legend-item.rp-missing .repro-count').inner_text() == '5'

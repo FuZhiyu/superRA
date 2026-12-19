@@ -342,7 +342,7 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
     var stepMatch=href&&href.match(/#step-([A-Za-z0-9][A-Za-z0-9._-]*)$/);
     if(stepMatch&&isRelativeResource(href)&&projectDir==null){
       var owner=href.startsWith('#')&&!artifactPath?taskPath:resolveInternalTaskPath(href,taskPath,contentBaseDir);
-      if(owner!==null){a.setAttribute('href','#/'+owner+'?step='+encodeURIComponent(stepMatch[1]));a.classList.add('task-link');a.removeAttribute('target');proseStepRef(a,stepMatch[1]);proseSteps=true;return;}
+      if(owner!==null){a.setAttribute('href','#/'+owner+'?step='+encodeURIComponent(stepMatch[1]));a.classList.add('task-link');a.removeAttribute('target');proseRecordRef(a,'step',stepMatch[1]);proseSteps=true;return;}
     }
     if (sourceFile && href && href.startsWith('#') && !href.startsWith('#/')) {
       linkReaderFile(a, taskPath, sourceFile, href);
@@ -354,6 +354,7 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
         a.setAttribute('href', '#/' + internal);
         a.removeAttribute('target');
         a.classList.add('task-link');
+        proseRecordRef(a, 'task', internal);
       } else {
         var attachment = projectDir == null
           ? resolveArtifactRelativePath(artifactPath || '', href) : '';
@@ -497,24 +498,44 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
   if(proseSteps&&!_reproData)loadReproData(false).then(refreshProseRefs).catch(function(){});
   return container.innerHTML;
 }
-/* A step citation in task prose (`task.md#step-<name>`) as a step chip: the
-   author's link text after the step's state glyph. */
+/* Keep authored link text and formatting. A bare identifier follows the
+   record title through live changes, without changing the link target. */
 function proseRefLabel(a) {
   var label=document.createElement('span');label.className='ref-name';
   while(a.firstChild)label.appendChild(a.firstChild);
   return label;
 }
-function proseStepRef(a, name) {
-  var label=proseRefLabel(a);
-  a.classList.add('ref','ref-step');a.dataset.refStep=name;
-  a.insertAdjacentHTML('afterbegin',reproStepMark('unknown')+' ');a.appendChild(label);
-  setProseStepState(a);
+function proseRecordRef(a, kind, key) {
+  if (a.querySelector('img')) return;
+  var label = proseRefLabel(a), text = label.textContent.trim();
+  if (text === key || kind === 'task' && text === key.split('/').pop()) label.dataset.autoTitle = '';
+  a.classList.add('ref', 'ref-' + kind);
+  if (kind === 'step') {
+    a.dataset.refStep = key;
+    a.innerHTML = reproStepMark('unknown') + ' ';
+  } else {
+    a.dataset.refTask = key;
+    a.innerHTML = reproTaskMark('') + ' ';
+  }
+  a.appendChild(label);
+  updateProseRecord(a);
 }
-function setProseStepState(a) {
-  var index=workspaceStepIndex(),state=index&&index.state[a.dataset.refStep]||'unknown',mark=a.querySelector('.ref-glyph');
-  var step=index&&index.byName[a.dataset.refStep];
-  a.dataset.state=state;a.title=[step&&step.title,a.dataset.refStep,state,step&&step.description].filter(Boolean).join(' · ');
-  if(mark){mark.dataset.state=state;mark.textContent=REPRO_GLYPHS[state]||'?';}
+function updateProseRecord(a) {
+  var mark = a.querySelector('.ref-mark'), label = a.querySelector('.ref-name[data-auto-title]');
+  if (a.dataset.refStep) {
+    var name = a.dataset.refStep, index = workspaceStepIndex(), step = index?.byName[name];
+    var state = index?.state[name] || 'unknown';
+    a.dataset.state = mark.dataset.state = state;
+    mark.textContent = REPRO_GLYPHS[state] || '?';
+    a.title = [step?.title, name, state, step?.description].filter(Boolean).join(' · ');
+    if (label) label.textContent = workspaceStepLabel(name);
+    a.classList.toggle('has-title', !!(label && step?.title));
+  } else {
+    var path = a.dataset.refTask, status = reproTaskStatus(path), title = workspaceTaskTitle(path);
+    a.dataset.status = mark.dataset.status = status;
+    a.title = [title, status].filter(Boolean).join(' · ');
+    if (label) label.textContent = title;
+  }
 }
 /* A relative Markdown link can name a resolved file behind a logical
    variable. Ambiguous aliases keep the ordinary link. */
@@ -544,7 +565,7 @@ function setProseFileState(a) {
   a.insertAdjacentHTML('beforeend', reproFileTags(state));
 }
 function refreshProseRefs() {
-  document.querySelectorAll('a.ref-step[data-ref-step]').forEach(setProseStepState);
+  document.querySelectorAll('a.ref-step[data-ref-step],a.ref-task[data-ref-task]').forEach(updateProseRecord);
   document.querySelectorAll('a[data-ref-path]').forEach(setProseFileState);
 }
 
@@ -708,11 +729,12 @@ function workspaceStepIndex() {
   }
   return _workspaceStepMemo;
 }
-function lineageAnchorLabel(anchor) { return anchor.file?reproLeaf(anchor.file):anchor.step?anchor.step:workspaceTaskTitle(anchor.task); }
+function workspaceStepLabel(name) { return workspaceStepIndex()?.byName[name]?.title || name; }
+function lineageAnchorLabel(anchor) { return anchor.file?reproLeaf(anchor.file):anchor.step?workspaceStepLabel(anchor.step):workspaceTaskTitle(anchor.task); }
 function lineageAnchorLead(anchor) { return LINEAGE_DIRECTIONS[anchor.direction]; }
 function workspaceTaskTitle(path) {
   var task=workspaceTaskIndex().searchByPath[path];
-  return task&&task.title||reproTaskTitle(path);
+  return pathTitles[path] || task?.title || reproTaskTitle(path);
 }
 /* Adds an anchor, or sets the direction of one already present. */
 function addLineageAnchor(anchor, direction) {
@@ -835,7 +857,7 @@ function applyWorkspaceFilters(changed) {
   }
 }
 function workspaceSummarize(list, max) { return list.length<=max?list.join(', '):list.slice(0,max).join(', ')+' +'+(list.length-max); }
-function workspaceGlyphHTML(state) { return '<span class="wf-glyph" data-state="'+state+'" aria-hidden="true">'+(REPRO_GLYPHS[state]||'?')+'</span>'; }
+function workspaceGlyphHTML(state) { return '<span class="wf-glyph">' + reproStepMark(state) + '</span>'; }
 function workspaceStateHTML(state) { return workspaceGlyphHTML(state)+state; }
 function workspaceChipHTML(key, inner, label) {
   return '<span class="wf-chip"><button type="button" class="wf-chip-edit" data-wf-edit="'+key+'" data-wf-key="edit:'+key+'" aria-haspopup="dialog" aria-label="Edit '+escapeAttr(label)+'">'+inner+'</button>'
@@ -856,7 +878,7 @@ function renderWorkspaceFilterBar(visibility) {
     chips+=workspaceChipHTML('scope-'+list[0],'<span class="wf-k">'+list[1]+'</span><span class="wf-v">'+escapeHtml(titles)+'</span>',list[1]+' '+titles);
   });
   f.lineage.forEach(function(a,i){
-    var label=lineageAnchorLead(a)+' '+lineageAnchorLabel(a),index=a.step&&workspaceStepIndex(),glyph=a.file?reproFileTypeTag(reproFileType(a.file)):a.step?workspaceGlyphHTML(index&&index.state[a.step]||'unknown'):'';
+    var label=lineageAnchorLead(a)+' '+lineageAnchorLabel(a),index=a.step&&workspaceStepIndex(),glyph=a.file?reproFileTypeTag(reproFileType(a.file)):a.step?workspaceGlyphHTML(index&&index.state[a.step]||'unknown'):reproTaskMark(reproTaskStatus(a.task))+' ';
     var directions=[['up','Upstream'],['both','Both'],['down','Downstream']].map(function(option){
       return '<button type="button" data-wf-dir="'+option[0]+'" data-wf-key="dir:'+i+':'+option[0]+'" aria-pressed="'+(a.direction===option[0])+'">'+option[1]+'</button>';
     }).join('');
@@ -980,7 +1002,7 @@ function workspaceScopeView(q) {
   var list=_wfScopeList,paths=_workspaceFilters.scope[list],counts=workspaceFacetCounts('scope-'+list),rows=workspaceTaskOrder().filter(function(r){return !q||workspaceTaskText(r.task).includes(q);});
   return {label:'Task subtree',head:'<strong>Task subtree</strong>'+workspaceSegHTML('data-wf-scope-list',[['in','under'],['out','not under']],list),
     body:rows.map(function(r){var p=r.task.path,covered=paths.some(function(root){return root!==p&&reproWithin(p,root);});
-      return '<div class="wf-row'+(counts[p]?'':' is-zero')+'" style="--wf-depth:'+(q?0:r.depth)+'"><label class="wf-grow"><input type="checkbox" data-wf-scope="'+escapeAttr(p)+'" data-wf-key="scope:'+escapeAttr(p)+'"'+(covered||paths.includes(p)?' checked':'')+(covered?' disabled':'')+'><span class="wf-label">'+escapeHtml(r.task.title||p||'Project root')+'<small>'+escapeHtml(p||'Project root')+'</small></span></label>'
+      return '<div class="wf-row'+(counts[p]?'':' is-zero')+'" style="--wf-depth:'+(q?0:r.depth)+'"><label class="wf-grow"><input type="checkbox" data-wf-scope="'+escapeAttr(p)+'" data-wf-key="scope:'+escapeAttr(p)+'"'+(covered||paths.includes(p)?' checked':'')+(covered?' disabled':'')+'><span class="wf-label">'+reproTaskMark(reproTaskStatus(p))+' '+escapeHtml(r.task.title||p||'Project root')+'<small>'+escapeHtml(p||'Project root')+'</small></span></label>'
         +workspaceActsHTML('task',p,false)+'<span class="wf-cnt">'+(counts[p]||0)+'</span></div>';}).join('')||'<p class="wf-empty">No tasks match.</p>',
     foot:'Check a task to '+(list==='out'?'exclude':'include')+' its whole subtree.'};
 }
@@ -989,8 +1011,8 @@ function workspaceDepsView(q) {
   workspaceTaskOrder().forEach(function(r){
     var t=r.task,hit=!q||workspaceTaskText(t).includes(q),steps=(index&&index.byTask[t.path]||[]).filter(function(n){return hit||scoreSearchRecord(stepSearchRecord(index.byName[n]),q)>0;}),depth=q?0:r.depth;
     if(!hit&&!steps.length)return;
-    if(t.path)out+='<button type="button" class="wf-row wf-pick" style="--wf-depth:'+depth+'" data-wf-pick="task|'+escapeAttr(t.path)+'" data-wf-key="pick:task|'+escapeAttr(t.path)+'"><span class="wf-label">'+(anchors.has('task:'+t.path)?'✓ ':'')+escapeHtml(t.title||t.path)+'<small>'+escapeHtml(t.path)+'</small></span></button>';
-    steps.forEach(function(n){out+='<button type="button" class="wf-row wf-pick is-step" style="--wf-depth:'+(depth+(t.path?1:0))+'" data-wf-pick="step|'+escapeAttr(n)+'" data-wf-key="pick:step|'+escapeAttr(n)+'">'+workspaceGlyphHTML(index.state[n])+'<span class="wf-label">'+(anchors.has('step:'+n)?'✓ ':'')+escapeHtml(index.byName[n].title||n)+(index.byName[n].title?'<small>'+escapeHtml(n)+'</small>':'')+'</span></button>';});
+    if(t.path)out+='<button type="button" class="wf-row wf-pick" style="--wf-depth:'+depth+'" data-wf-pick="task|'+escapeAttr(t.path)+'" data-wf-key="pick:task|'+escapeAttr(t.path)+'"><span class="wf-label">'+(anchors.has('task:'+t.path)?'✓ ':'')+reproTaskMark(reproTaskStatus(t.path))+' '+escapeHtml(workspaceTaskTitle(t.path))+'<small>'+escapeHtml(t.path)+'</small></span></button>';
+    steps.forEach(function(n){out+='<button type="button" class="wf-row wf-pick is-step" style="--wf-depth:'+(depth+(t.path?1:0))+'" data-wf-pick="step|'+escapeAttr(n)+'" data-wf-key="pick:step|'+escapeAttr(n)+'">'+workspaceGlyphHTML(index.state[n])+'<span class="wf-label">'+(anchors.has('step:'+n)?'✓ ':'')+escapeHtml(workspaceStepLabel(n))+(index.byName[n].title?'<small>'+escapeHtml(n)+'</small>':'')+'</span></button>';});
   });
   return {label:'Dependencies of a task or step',head:'<strong>Dependencies of…</strong>'+workspaceSegHTML('data-wf-depdir',[['up','⇡ Up'],['down','⇣ Down'],['both','⇅ Both']],_wfDepDirection),
     body:out||'<p class="wf-empty">'+(index||q?'Nothing matches.':'Loading steps…')+'</p>',foot:'Pick a task (its whole subtree) or a single step.'};
@@ -1031,7 +1053,7 @@ function workspaceAddView(q) {
     workspaceTasks().map(function(t){return {t:t,score:scoreSearchRecord({title:t.title||'',slug:t.path},q)};}).filter(function(x){return x.score>0;}).sort(function(a,b){return b.score-a.score;}).slice(0,6).forEach(function(x){var p=x.t.path;
       add('Tasks','<span class="wf-grow wf-label">'+escapeHtml(x.t.title||p||'Project root')+'<small>'+escapeHtml(p||'Project root')+'</small></span>'+workspaceActsHTML('task',p,true),function(){workspaceScopeAdd(p,'in');done();},p?function(){workspacePopClose(true);addLineageAnchor({task:p});}:null);});
     if(index)(_reproData.graph.steps||[]).map(function(s){return {s:s,score:scoreSearchRecord(stepSearchRecord(s),q)};}).filter(function(x){return x.score>0;}).sort(function(a,b){return b.score-a.score;}).slice(0,6).forEach(function(x){var n=x.s.name;
-      add('Steps',workspaceGlyphHTML(index.state[n])+'<span class="wf-grow wf-label is-step">'+escapeHtml(x.s.title||n)+'<small>'+escapeHtml((x.s.title?n+' · ':'')+workspaceTaskTitle(x.s.task))+'</small></span>'+workspaceActsHTML('step',n,false),function(){workspacePopClose(true);addLineageAnchor({step:n});});});
+      add('Steps',workspaceGlyphHTML(index.state[n])+'<span class="wf-grow wf-label is-step">'+escapeHtml(workspaceStepLabel(n))+'<small>'+escapeHtml((x.s.title?n+' · ':'')+workspaceTaskTitle(x.s.task))+'</small></span>'+workspaceActsHTML('step',n,false),function(){workspacePopClose(true);addLineageAnchor({step:n});});});
     if(index)workspaceFileMatches(q).slice(0,6).forEach(function(f){add('Files',workspaceFileRowHTML(f),function(){workspacePopClose(true);addLineageAnchor({file:f.logical});});});
     if(!items.length)sections.push('<p class="wf-empty">Nothing matches “'+escapeHtml(q)+'”.</p>');
   }
@@ -1187,7 +1209,7 @@ function initRowMenu() {
   },true);
 }
 function stepSearchRecord(s) {
-  return {kind:'Step',step:s.name,path:s.task,title:s.title||s.name,slug:s.name,text:s.description||''};
+  return {kind:'Step',step:s.name,path:s.task,title:workspaceStepLabel(s.name),slug:s.name,text:s.description||''};
 }
 function workspaceSearchRecords() {
   var records=(SEARCH_INDEX||[]).slice();
@@ -1511,6 +1533,7 @@ async function refreshSearchIndex() {
     var entries = await resp.json();
     if (wt !== ACTIVE_WT || seq !== refreshSearchIndex.seq) return;
     SEARCH_INDEX = entries;
+    refreshTaskReferences();
     if (document.getElementById('search-palette').classList.contains('open')) onSearchPaletteInput();
   } catch (e) {
     if (seq === refreshSearchIndex.seq) searchNeedsRefresh = true;
@@ -1660,10 +1683,12 @@ var REPRO_CAUSE_CAP = 4, REPRO_CHANGE_TAGS = { changed: 'changed', missing: 'mis
    with the same markers (reproStepMark, reproFileTypeTag, reproTaskMark). */
 function reproRef(kind, action, value, mark, name, o) {
   o = o || {};
-  return '<button type="button" class="ref ref-' + kind + (o.cls ? ' ' + o.cls : '') + '" data-rp-action="' + action + '" data-value="' + escapeAttr(value || '') + '"'
+  var face = 'ref ref-' + kind, nameHTML = mark + ' <span class="ref-name">' + escapeHtml(name) + '</span>' + (o.tail || '');
+  var cls = face + (o.cls ? ' ' + o.cls : '');
+  return '<button type="button" class="' + cls + '" data-rp-action="' + action + '" data-value="' + escapeAttr(value || '') + '"'
     + (o.state ? ' data-state="' + o.state + '"' : '') + (o.status != null ? ' data-status="' + escapeAttr(o.status) + '"' : '')
-    + (o.label ? ' aria-label="' + escapeAttr(o.label) + '"' : '') + ' title="' + escapeAttr(o.title || name) + '"' + (o.attrs || '') + '>'
-    + mark + ' <span class="ref-name">' + escapeHtml(name) + '</span>' + (o.tail || '') + '</button>';
+    + (o.label ? ' aria-label="' + escapeAttr(o.label) + '"' : '') + (o.noTooltip ? '' : ' title="' + escapeAttr(o.title || name) + '"') + (o.attrs || '') + '>'
+    + nameHTML + '</button>';
 }
 function reproStepMark(state) { return '<span class="ref-mark ref-glyph" data-state="' + state + '" aria-hidden="true">' + (REPRO_GLYPHS[state] || '?') + '</span>'; }
 function reproTaskMark(status) { return '<span class="ref-mark ref-status" data-status="' + escapeAttr(status) + '" aria-hidden="true"></span>'; }
@@ -1671,8 +1696,9 @@ function reproTaskMark(status) { return '<span class="ref-mark ref-status" data-
 function reproStepLink(name, action, value, o) {
   var index = workspaceStepIndex();
   if (!index || !Object.prototype.hasOwnProperty.call(index.state, name)) return '<code>' + escapeHtml(name) + '</code>';
-  var state = index.state[name];
-  return reproRef('step', action || 'related', value != null ? value : name, reproStepMark(state), name, Object.assign({ state: state, title: name + ' · ' + state }, o));
+  var state = index.state[name], title = index.byName[name].title;
+  return reproRef('step', action || 'related', value != null ? value : name, reproStepMark(state), workspaceStepLabel(name),
+    Object.assign({ state: state, title: name + ' · ' + state, cls: title ? 'has-title' : '' }, o));
 }
 /* A declared file's state: whether a build would redo it. An output takes its
    writer's state when that state rewrites it (`stale`, `missing`, `failed`);
@@ -1714,8 +1740,9 @@ function reproFileLink(path, action, value, label, o) {
   o = o || {};
   return reproRef('file', action || 'file-open', value != null ? value : path, reproFileTypeTag(files[path].type, s.state, 'ref-mark', s.cloud), reproLeaf(path) || path, {
     state: s.state, label: label || 'Show ' + path, title: path, cls: o.cls,
-    attrs: filePeekAttrs(files[path]),
-    tail: (o.tail ? ' ' + o.tail : '') + reproFileTags(s, o.noTag) });
+    noTooltip:o.rowEvidence && !!filePeekAttrs(files[path]),
+    attrs: filePeekAttrs(files[path]) + (o.current ? ' aria-current="true"' : ''),
+    tail: (o.tail ? ' ' + o.tail : '') + (o.rowEvidence ? '' : reproFileTags(s, o.noTag)) });
 }
 /* A task's workflow status: its sidebar row, else the search index. */
 function reproTaskStatus(path) {
@@ -2679,7 +2706,7 @@ function reproHierarchyLayout(model) {
     model: model};
 }
 function reproEdgeLabel(lay,e){
-  function name(id){var n=lay.model.nodes.find(function(n){return n.id===id;});return n&&n.type==='task'?(n.title||reproTaskTitle(n.task)):id;}
+  function name(id){var n=lay.model.nodes.find(function(n){return n.id===id;});return n&&n.type==='task'?(n.title||reproTaskTitle(n.task)):workspaceStepLabel(id);}
   return name(e.from)+' → '+name(e.to)+(reproLogicalOnly(e)?' · depends_on':'')+(e.cycle?' · '+e.cycleKind:'');
 }
 function reproLogicalOnly(e){return e.evidence.every(function(r){return r.kind==='logical';});}
@@ -2719,10 +2746,10 @@ function reproFileList(items, pathOf, row, options) {
     return o.group ? o.group(group.type,label,html) : '<div class="file-type-label">'+label+'</div>'+html;
   }).join('');
 }
-function readerFileButton(f, info, compact) {
+function readerFileButton(f, info, compact, folders) {
   var path = f.logical, state = reproFileState(path), peek = filePeekAttrs(f);
   var dir = path.slice(0, path.lastIndexOf('/') + 1);
-  var note = [dir, !info.change && !info.online && reproAbsentExternal(path) ? 'Missing here' : ''].filter(Boolean).join(' · ');
+  var note = [folders ? (folders.get(path) || '') : dir, !info.change && !info.online && reproAbsentExternal(path) ? 'Missing here' : ''].filter(Boolean).join(' · ');
   var cloud = info.online, tag = info.change;
   var tags = (tag ? '<span class="rp-change-tag">' + escapeHtml(tag) + '</span> ' : '')
     + (cloud ? '<span class="repro-cloud-tag">' + REPRO_CLOUD_HTML + ' online-only'
@@ -2730,6 +2757,10 @@ function readerFileButton(f, info, compact) {
   var status = state.state !== 'none' && reproFileStateLabel(f, state);
   var label = [reproFileSummary(f), REPRO_TYPE_LABEL[f.type], status,
     tag !== status && tag, cloud && 'online-only', info.note].filter(Boolean).join(' · ');
+  if (folders) return reproFileLink(path, 'file-open', path, label, {
+    cls:'file-target', current:path === _reproFile, rowEvidence:true,
+    tail:note || tags ? '<span class="rp-port-note">' + tags + escapeHtml(note) + '</span>' : ''
+  });
   return '<button type="button" class="file-target ' + (compact ? 'record-card' : 'rp-port')
     + '" data-rp-action="file-open" data-value="' + escapeAttr(path) + '" aria-label="' + escapeAttr(label) + '"'
     + (peek || ' title="' + escapeAttr(path) + '"')
@@ -2759,12 +2790,12 @@ function reproFileFolders(paths) {
 }
 function reproPortHTML(f,side,nested,info,folders){
   var open=!nested&&!!(_reproPortsOpen.folders||{})[f.logical],value=escapeAttr(f.logical);
-  var meta=side==='in'?(f.producers.length>1?f.producers.length+' steps':f.producers[0]||'external'):(f.readers.length?'→ '+f.readers.length:'final');
+  var meta=side==='in'?(f.producers.length>1?f.producers.length+' steps':f.producers.length?workspaceStepLabel(f.producers[0]):'external'):(f.readers.length?'→ '+f.readers.length:'final');
   if(info){
     /* The reader names the connected step as a link, the rest behind the file's Open. */
     var list=side==='in'?f.producers:f.readers,step=list.length&&workspaceStepIndex().byName[list[0]];
     meta=list.length?(side==='in'?'':'→ ')+reproStepLink(list[0])+(step&&!workspaceTaskMatches(step.task)?'<span class="repro-hint">Hidden from navigation</span>':'')
-      +(list.length>1?' <button type="button" class="rp-port-more-steps" data-rp-action="file-open" data-value="'+value+'" title="'+escapeAttr(list.slice(1).join(', '))+'">+'+(list.length-1)+'</button>':''):escapeHtml(meta);
+      +(list.length>1?' <button type="button" class="rp-port-more-steps" data-rp-action="file-open" data-value="'+value+'" title="'+escapeAttr(list.slice(1).map(workspaceStepLabel).join(', '))+'">+'+(list.length-1)+'</button>':''):escapeHtml(meta);
   }
   var peek=filePeekAttrs(f),state=reproFileState(f.logical);
   var name = (folders?.get(f.logical) || '') + reproLeaf(f.logical);
@@ -2777,7 +2808,7 @@ function reproPortHTML(f,side,nested,info,folders){
     +(open?'<div class="rp-port-members">'+reproFileList(f.members, p=>p, p=>reproPortHTML(reproFiles()[p],side,true,info&&{},members))+'</div>':'');
 }
 function reproFileSummary(f){
-  return f.logical+' · '+(f.producers.length>1?'written by '+f.producers.length+' steps':f.producers.length?'written by '+f.producers[0]:'external input')+' · '+(f.readers.length?'read by '+f.readers.length+' step'+(f.readers.length===1?'':'s'):'no step reads it');
+  return f.logical+' · '+(f.producers.length>1?'written by '+f.producers.length+' steps':f.producers.length?'written by '+workspaceStepLabel(f.producers[0]):'external input')+' · '+(f.readers.length?'read by '+f.readers.length+' step'+(f.readers.length===1?'':'s'):'no step reads it');
 }
 /* The files the selection reads and writes. A step has its declared inputs
    and outputs. A task has its subtree's: an input is a file no step inside
@@ -2961,7 +2992,7 @@ function reproGraphHTML(lay,statuses,local) {
   html+=lay.bands.filter(function(b){return b.label;}).map(function(b){return '<div class="rp-component-label" role="heading" aria-level="3" data-component-parent="'+escapeAttr(b.parent||'')+'" data-component-kind="'+(b.isolated?'isolated':'connected')+'" style="left:'+b.x+'px;top:'+b.y+'px;width:'+b.width+'px">'+escapeHtml(b.label)+'</div>';}).join('');
   html+=lay.model.nodes.map(function(n){var p=lay.pos[n.id],style='left:'+p.x+'px;top:'+p.y+'px;width:'+p.width+'px;height:'+p.height+'px';
     if(n.type==='step') {var entry=statuses[n.id],ch=reproChannels(entry),st=ch.state,code=reproStepCode(n.step),base=ch.label+(n.cycle?' · '+n.cycleKind:'')+(n.step.kind==='check'?' · check':''),target=reproStepTarget(n.step);
-      return '<button class="repro-node '+ch.cls+(code.length?' has-code':'')+(n.step.kind==='check'?' is-check':'')+(n.cycle?' is-cycle':'')+(reproIsRunning(n.id,entry)?' is-running':'')+'" data-rp-action="select" aria-controls="'+(local?'local-step-files':'task-preview')+'" data-value="'+escapeAttr(n.id)+'" data-node-id="'+escapeAttr(n.id)+'" data-step="'+escapeAttr(n.id)+'"'+(!local&&reproExplainable(st)?' data-rp-explain="'+escapeAttr(target)+'"':'')+' id="'+prefix+reproNodeId(n.id)+'" style="'+style+'"><span class="repro-node-name'+(n.step.title?' has-title':'')+'" title="'+escapeAttr([n.step.title,n.id,n.step.description].filter(Boolean).join(' · '))+'">'+escapeHtml(n.step.title||n.id)+(ch.cloud?'<span class="repro-cloud-tag" title="Online-only here">'+REPRO_CLOUD_HTML+' online-only</span>':'')+'</span>'+(code.length?'<span class="repro-node-code" title="'+escapeAttr(code.map(function(d){return d.logical;}).join('\n'))+'">'+reproFileTypeTag('code', '', '', reproFileState(code[0].logical).cloud)+escapeHtml(reproLeaf(code[0].logical))+(code.length>1?' +'+(code.length-1):'')+'</span>':'')+'<span class="repro-node-state"><span class="repro-glyph">'+ch.glyph+'</span> <span class="repro-node-label" data-base="'+escapeAttr(base)+'">'+escapeHtml(base+reproNodeMeta(n.id,entry))+'</span></span></button>'
+      return '<button class="repro-node '+ch.cls+(code.length?' has-code':'')+(n.step.kind==='check'?' is-check':'')+(n.cycle?' is-cycle':'')+(reproIsRunning(n.id,entry)?' is-running':'')+'" data-rp-action="select" aria-controls="'+(local?'local-step-files':'task-preview')+'" data-value="'+escapeAttr(n.id)+'" data-node-id="'+escapeAttr(n.id)+'" data-step="'+escapeAttr(n.id)+'"'+(!local&&reproExplainable(st)?' data-rp-explain="'+escapeAttr(target)+'"':'')+' id="'+prefix+reproNodeId(n.id)+'" style="'+style+'"><span class="repro-node-name'+(n.step.title?' has-title':'')+'" title="'+escapeAttr([n.step.title,n.id,n.step.description].filter(Boolean).join(' · '))+'">'+escapeHtml(workspaceStepLabel(n.id))+(ch.cloud?'<span class="repro-cloud-tag" title="Online-only here">'+REPRO_CLOUD_HTML+' online-only</span>':'')+'</span>'+(code.length?'<span class="repro-node-code" title="'+escapeAttr(code.map(function(d){return d.logical;}).join('\n'))+'">'+reproFileTypeTag('code', '', '', reproFileState(code[0].logical).cloud)+escapeHtml(reproLeaf(code[0].logical))+(code.length>1?' +'+(code.length-1):'')+'</span>':'')+'<span class="repro-node-state"><span class="repro-glyph">'+ch.glyph+'</span> <span class="repro-node-label" data-base="'+escapeAttr(base)+'">'+escapeHtml(base+reproNodeMeta(n.id,entry))+'</span></span></button>'
         +(local?'':reproChipHTML(target,'▶','rp-build-chip-step',n.id,'left:'+(p.x+p.width-26)+'px;top:'+(p.y+4)+'px'));}
     var total=0,explain=false;n.steps.forEach(function(s){var e=statuses[s.name];if(e&&e.duration!=null)total+=e.duration;if(reproExplainable(reproStateOf(e)))explain=true;});
     var containsSelected=!n.expanded&&n.steps.some(function(s){return s.name===selected;}),rollup=reproRollup(n.steps,statuses);
@@ -3058,7 +3089,7 @@ function readerSectionKey(section){
 function readerPosition(){
   var pane=document.getElementById('task-preview'), sections={};
   pane.querySelectorAll('details[data-reader-section],details[data-detail-section]').forEach(function(section){
-    if(section.getClientRects().length)sections[readerSectionKey(section)]=section.open;
+    if(section.getClientRects().length || section.querySelector(':scope > summary')?.getClientRects().length)sections[readerSectionKey(section)]=section.open;
   });
   return {top:pane.scrollTop,sections:sections};
 }
@@ -3117,7 +3148,7 @@ function fileNeighborhoodSide(names, steps, query, side, state, evidence, status
     if(!steps.has(name))return false;
     shown++;
     var path=steps.get(name).task;
-    return !query || [name,path,workspaceTaskTitle(path)].join(' ').toLowerCase().includes(query);
+    return !query || [name,steps.get(name).title,path,workspaceTaskTitle(path)].join(' ').toLowerCase().includes(query);
   });
   // Give exceptional uses their own rows before the ordinary task groups.
   // A single difference should never require expanding a long task.
@@ -3139,26 +3170,27 @@ function fileNeighborhoodSide(names, steps, query, side, state, evidence, status
   var origin=side==='in'?(context.originSide==='out'&&context.originStep):((context.originSide==='in'&&context.originStep)||context.routeReader);
   var taskSide=context.originTask&&context.originSide===(side==='in'?'out':'in');
   /* Each step once, with its state and, when not fresh, a Build menu; the writer also says why. */
-  function row(name, withOwner){
+  function row(name){
     var inOrigin=name===origin||(taskSide&&reproWithin(steps.get(name).task,context.originTask));
-    var ch=reproChannels(statuses[name]),state=ch.state;
-    return '<div class="repro-related fn-row record-card"><button type="button" class="fn-step" data-rp-action="file-step" data-value="'+escapeAttr(name)+'" data-state="'+state+'" aria-pressed="'+!!inOrigin+'" title="'+escapeAttr(name+' · '+state)+'">'+reproStepMark(state)+'<code>'+escapeHtml(name)+'</code></button>'
-      +' <span class="repro-step-state '+ch.cls+'">'+escapeHtml(ch.label)+'</span>'
+    var ch=reproChannels(statuses[name]);
+    return '<div class="fn-row">'+stepCardButton(steps.get(name),ch,!!inOrigin)
       +(side==='out'&&evidence[name]?' <span class="fn-evidence">'+escapeHtml(evidence[name])+'</span>':'')
-      +(withOwner?' <small class="repro-hint">'+reproTaskLink(steps.get(name).task,null,'fn-task')+'</small>':'')
       +(ch.state==='fresh'?'':reproChipHTML(reproStepTarget(steps.get(name)),'▶ Build','reader-btn rp-build-chip-reader',name))
       +(side==='in'&&(ch.state!=='fresh'||statuses[name]?.acceptance)?'<div class="fn-causes">'+reproCausesHTML(statuses[name],false,statuses)+'</div>':'')+'</div>';
   }
-  var body=Array.from(priority, name=>row(name,true)).join('');
+  function taskCard(path,items){
+    return '<div class="record-card record-group">'+taskCardButton(path,true)+items.map(row).join('')+'</div>';
+  }
+  var body=Array.from(priority, name=>taskCard(steps.get(name).task,[name])).join('');
   if(!matches.length&&shown&&query)body='<p class="repro-hint">No matching steps.</p>';
   else if(!grouped){
-    paths.forEach(function(path){body+=groups.get(path).map(function(n){return row(n,true);}).join('');});
+    paths.forEach(function(path){body+=taskCard(path,groups.get(path));});
   }else{
     var limit=state.all[side]?paths.length:FILE_NEIGHBOR_CAP;
     paths.slice(0,limit).forEach(function(path){
       var items=groups.get(path), key=side+'|'+path;
       body+='<details class="repro-disclosure fn-group" data-group="'+escapeAttr(key)+'"'+(query||state.open.includes(key)?' open':'')+'><summary>'+reproTaskLink(path,null,'fn-task')+' <span>'+items.length+'</span></summary>'
-        +items.map(function(n){return row(n,false);}).join('')+'</details>';
+        +'<div class="record-card record-group">'+items.map(row).join('')+'</div></details>';
     });
     if(paths.length>limit)body+='<button type="button" class="hc-btn reader-btn" data-fn-all="'+side+'">View all '+paths.length+' tasks</button>';
   }
@@ -3357,7 +3389,7 @@ function reproDrawConnections(owner){
     var folders = reproFileFolders(list.concat(Array.from(connected)));
     var label=side==='in'?'Upstream':'Downstream',other=side==='in'?'Inputs':'Outputs';
     return '<section class="rp-dep-group" data-side="'+side+'"><h3>'+label+'</h3>'
-      +group.map(function(e){var end=side==='in'?e.from:e.to;return '<div class="rp-dep-task">'+reproTaskLink(end,reproTaskTitle(end))+reproDependencyEvidence(e,folders)+'</div>';}).join('')
+      +group.map(function(e){var end=side==='in'?e.from:e.to;return '<div class="rp-dep-task">'+reproTaskLink(end)+reproDependencyEvidence(e,folders)+'</div>';}).join('')
       +(rest.length?'<details class="rp-dep-evidence rp-dep-rest" data-reader-section="rest-'+side+'"'+(group.length?'':' open')+'><summary>'+(group.length?'Other '+other.toLowerCase():other)+' · '+rest.length+'</summary>'+reproPortsHTML({name:owner.name,ins:rest,outs:rest},side,null,folders)+'</details>':'')
       +'</section>';
   }).join('');
@@ -4018,8 +4050,8 @@ function reproApplySelection() {
   var filePath=_reproFile||(_fileOverview&&_fileOverview.focus),file=filePath&&reproFiles()[filePath];
   var anchor=_reproSelected?{step:_reproSelected}:activePath?{task:activePath}:null;
   var set=!file&&anchor?reproDirectContext(drawn.graph,anchor):null,lit=new Set(),plot=container.querySelector('.repro-plot');
-  var scope=file?reproScopeHTML(drawn,file.logical,{steps:new Set(file.producers.concat(file.readers)),file:file})
-    :reproScopeHTML(drawn,anchor&&(anchor.step||reproTaskTitle(anchor.task)),set);
+  var scope=file?reproScopeHTML(drawn,null,{steps:new Set(file.producers.concat(file.readers)),file:file})
+    :reproScopeHTML(drawn,anchor,set);
   if(set)set.tasks.forEach(function(p){lit.add(p);while(p){p=parentPath(p);lit.add(p);}});
   if(plot)plot.classList.toggle('has-lineage',!!set);
   container.querySelectorAll('.repro-node').forEach(function(n){n.classList.toggle('is-selected',n.dataset.step===_reproSelected);n.classList.toggle('in-lineage',!!set&&set.steps.has(n.dataset.step));});
@@ -4033,14 +4065,19 @@ function reproApplySelection() {
   reproDrawPorts(container);reproSelectionNotice(container,_reproLayoutCache.layout.model);
 }
 /* The summary count and Status key body over the visible steps in *set*, or over every visible step without one. */
-function reproScopeHTML(drawn,label,set) {
+function reproScopeHTML(drawn,anchor,set) {
   var members=set?drawn.steps.filter(s=>set.steps.has(s.name)):drawn.steps;
   var n=members.length, total=drawn.steps.length, file=set&&set.file;
   var count=n+(n===1?' step':' steps');
-  var peek=file&&filePeekAttrs(file);
-  var attrs=peek ? peek+' tabindex="0" data-ref-file="'+escapeAttr(file.logical)+'" aria-description="'+escapeAttr(file.logical)+'"'
-    : ' title="'+escapeAttr(label||'')+'"';
-  var name=set?'<b class="repro-scope-name"'+attrs+'>'+escapeHtml(file?reproLeaf(label)||label:label)+'</b>':count;
+  var name = count;
+  if (file) {
+    var peek = filePeekAttrs(file);
+    var attrs = peek ? peek + ' tabindex="0" data-ref-file="' + escapeAttr(file.logical) + '" aria-description="' + escapeAttr(file.logical) + '"'
+      : ' title="' + escapeAttr(file.logical) + '"';
+    name = '<b class="repro-scope-name"' + attrs + '>' + escapeHtml(reproLeaf(file.logical) || file.logical) + '</b>';
+  } else if (set && anchor) {
+    name = anchor.step ? reproStepLink(anchor.step) : reproTaskLink(anchor.task);
+  }
   var subset=set&&n<total?' · '+n+' of '+total+' steps':'';
   return {legend:reproLegendHTML(members,drawn.statuses,drawn.status,count+(set?' highlighted':' in view')),
     count:name+subset};
@@ -4106,7 +4143,7 @@ function renderReproFile(host) {
   var origin=reproFileOriginSteps(f,_fileOverview).length&&(_fileOverview.originStep||reproTaskTitle(_fileOverview.originTask));
   var role=_fileOverview&&_fileOverview.originSide==='out'?'Output of':'Input to';
   var reader=_fileOverview&&_fileOverview.routeReader;
-  var route=(origin?role+' '+(_fileOverview.originStep?reproStepLink(origin):reproTaskLink(_fileOverview.originTask,origin)):'')
+  var route=(origin?role+' '+(_fileOverview.originStep?reproStepLink(origin):reproTaskLink(_fileOverview.originTask)):'')
     +(reader&&reader!==origin?(origin?' · ':'')+'Used in '+reproStepLink(reader):'');
   host.innerHTML='<article class="repro-detail repro-file-detail">'
     +readerHeadHTML('File',reproLeaf(f.logical)||f.logical,f.logical,readerFileState(f),{file:f,cls:'repro-detail-head',titleCls:'repro-detail-title',slugCls:'repro-detail-name',after:route?'<p class="rp-file-context">'+route+'</p>':''})
@@ -4118,6 +4155,16 @@ function renderReproFile(host) {
   if (focus && focus.isConnected) focus.focus({preventScroll:true});
   if (sample && sample.isConnected) sample.scrollTo(offsets[0], offsets[1]);
   renderFileConnections(host.querySelector('.repro-file-connections'),f,anchor?anchor.direction:'both',groups,statuses);
+  // A single, visible connection already names both records. Preserve
+  // the route when it distinguishes a specific reader, parent or filter.
+  if (origin && !reader) {
+    var output=_fileOverview.originSide==='out', endpoints=output?f.producers:f.readers;
+    var section=host.querySelector(output?'.fn-in':'.fn-out');
+    var target=section?.querySelector(_fileOverview.originStep?'.fn-step':'.fn-task');
+    if (endpoints.length===1 && target && target.dataset.value===(_fileOverview.originStep||_fileOverview.originTask)) {
+      host.querySelector('.rp-file-context')?.remove();
+    }
+  }
   if(window.STANDALONE)return;
   var details=host.querySelector('[data-detail-section="file-evidence"]');
   function showEvidence(){
@@ -5047,33 +5094,55 @@ function revealReproStep(name, owner) {
 
 /* A step's file list is local to its declaration, unlike task Connections
    which counts only files crossing the subtree boundary. */
-function stepCardFiles(step, side, entry) {
+function stepCardFiles(step, side, entry, folders) {
   var inputs = side === 'inputs', list = (inputs ? step.deps : step.outs) || [];
   if (!list.length) return '';
   function path(item) { return (inputs ? item : item.path).logical; }
-  var info=reproRowInfo(entry,inputs?'dependency':'output');
+  var info = reproRowInfo(entry, inputs ? 'dependency' : 'output');
   return '<div class="step-files"><div class="step-files-label">' + (inputs ? 'Inputs' : 'Outputs')
-    + ' <span class="reader-count">' + list.length + '</span></div>'
-    + reproFileList(list, path, item => readerFileButton(reproFiles()[path(item)], info(item), true),
-      {limit:3, section:step.name+'-'+side, keep:(item,p) => reproKeepFile(p,info(item))}) + '</div>';
+    + '</div><div class="step-list">'
+    + reproFileList(list, path, item => readerFileButton(reproFiles()[path(item)], info(item), true, folders),
+      {limit:3, section:step.name+'-'+side, keep:(item,p) => reproKeepFile(p,info(item)),
+       group: (type,label,html) => '<div class="step-group"><div class="file-type-label">'+label+'</div><div class="step-items">'+html+'</div></div>'})
+    + '</div></div>';
+}
+/* Compact cards share the same two rows, whether alone or grouped.
+   Record identifiers stay on the action. Only the label is for display. */
+function taskCardButton(path, grouped) {
+  var status = reproTaskStatus(path), title = workspaceTaskTitle(path);
+  var cls = grouped ? 'fn-task' : 'rp-subtask record-card';
+  return '<button type="button" class="record-row record-task ' + cls + '" data-rp-action="task" data-value="' + escapeAttr(path) + '" data-status="' + escapeAttr(status) + '">'
+    + (grouped ? '<span class="record-kind">Task</span>' : '') + reproTaskMark(status)
+    + '<span class="record-title rp-subtask-title">' + escapeHtml(title) + '</span>'
+    + (status ? '<span class="badge badge-' + escapeAttr(status) + '">' + escapeHtml(status) + '</span>' : '') + '</button>';
+}
+function stepCardButton(step, ch, origin) {
+  var grouped = origin != null, name = escapeAttr(step.name), check = step.kind === 'check';
+  var label = step.title ? '<span class="record-title step-title">' + escapeHtml(step.title) + '</span>'
+    : '<code class="record-title ref-name">' + escapeHtml(step.name) + '</code>';
+  return '<button type="button" class="record-row record-step repro-step-name ref-step' + (grouped ? ' fn-step' : '') + '"'
+    + (grouped ? ' data-rp-action="file-step" aria-pressed="' + origin + '"' : ' data-rp-action="related" data-step="' + name + '"')
+    + ' data-value="' + name + '" data-state="' + ch.state + '" title="' + name + ' · ' + escapeAttr(ch.label) + '">'
+    + (grouped ? '<span class="record-kind">Step</span>' : '') + reproStepMark(ch.state) + label
+    + (!grouped && (check || !step.title) ? '<span class="step-kind">' + (check ? 'Check step' : 'Build step') + '</span>' : '')
+    + '<span class="repro-step-state ' + ch.cls + '">' + escapeHtml(ch.label) + '</span></button>';
 }
 function stepCardHTML(step, statuses) {
   var entry = statuses[step.name], ch = reproChannels(entry), check = step.kind === 'check';
   var name = escapeAttr(step.name), command = step.cmd_logical || step.cmd;
-  var files = stepCardFiles(step, 'inputs', entry) + stepCardFiles(step, 'outputs', entry);
+  var inputs = (step.deps || []).length, outputs = (step.outs || []).length;
+  var room = inputs > outputs * 1.5 ? 'inputs' : outputs > inputs * 1.5 ? 'outputs' : 'even';
+  var folders = reproFileFolders((step.deps || []).map(f => f.logical).concat((step.outs || []).map(f => f.path.logical)));
+  var files = stepCardFiles(step, 'inputs', entry, folders) + stepCardFiles(step, 'outputs', entry, folders);
   return '<article class="record-card step-card' + (check ? ' is-check' : '') + '" id="step-' + name + '">'
-    + '<button type="button" class="repro-step-name ref-step" data-step="' + name + '" data-rp-action="related" data-value="' + name + '" title="Open ' + name + '">'
-    + reproStepMark(ch.state) + '<span class="step-identity">'
-    + (step.title ? '<span class="step-title">' + escapeHtml(step.title) + '</span>' : '')
-    + '<span class="step-meta"><span class="ref-name">' + escapeHtml(step.name) + '</span>'
-    + '<span class="step-kind">' + (check ? 'Check step' : 'Build step') + '</span></span></span>'
-    + '<span class="repro-step-state ' + ch.cls + '">' + escapeHtml(ch.label) + '</span></button>'
+    + '<div class="step-lead">' + stepCardButton(step, ch)
+    + (command ? '<details class="step-run" data-reader-section="command-' + name + '"><summary class="reader-btn">Command</summary>'
+        + '<pre class="step-command"><code>' + escapeHtml(command) + '</code></pre></details>' : '')
+    + readerButton('Show in graph', 'locate-step', step.name, 'Show ' + workspaceStepLabel(step.name) + ' in task graph') + '</div>'
     + '<div class="step-card-body">' + stepDescription(step)
     + (entry && entry.status === 'fresh' && !entry.running && !entry.acceptance && entry.reason === 'up to date'
       ? '' : reproCausesHTML(entry, false, statuses))
-    + (command ? '<pre class="step-command"><code>' + escapeHtml(command) + '</code></pre>' : '')
-    + (files ? '<div class="step-io">' + files + '</div>' : '')
-    + readerButton('Show in graph', 'locate-step', step.name, 'Show ' + step.name + ' in task graph') + '</div></article>';
+    + (files ? '<div class="step-io" data-room="' + room + '">' + files + '</div>' : '') + '</div></article>';
 }
 /* The reader owns a single graph. Restrict the projection before grouping or
    laying anything out, keeping the original file index for boundary evidence. */
@@ -5272,7 +5341,7 @@ customElements.define('task-graph-view', class extends HTMLElement {
     var step = name && workspaceStepIndex().byName[name], files = reproFiles();
     var owner = step ? {ins:(step.deps || []).map(d => d.logical), outs:(step.outs || []).map(o => o.path.logical)}
       : reproBoundaryFiles(this.graph.steps, this.path);
-    var heading = step ? '<strong>' + escapeHtml(step.title || name) + '</strong>' + readerButton('Show step card','show-card',name)
+    var heading = step ? reproStepLink(name, 'show-card', name, {label:'Show step card for ' + workspaceStepLabel(name), title:'Show step card · ' + name})
       + readerButton('Clear','clear') : '';
     this.evidence.innerHTML = heading + ['ins','outs'].map(side => {
       var list = owner[side];
@@ -5348,6 +5417,7 @@ function renderReproCards(renderedMd, taskPath) {
     var source = block.closest('.repro-source');
     if (!matches.length) {
       if (source) {
+        source.classList.remove('has-step-cards');
         source.open = true;
         if (source.previousElementSibling?.matches('.repro-steps')) source.previousElementSibling.remove();
       }
@@ -5362,6 +5432,7 @@ function renderReproCards(renderedMd, taskPath) {
       source.append(block);
       source.open = !!block.querySelector('.comment-thread, .comment-form');
     }
+    source.classList.toggle('has-step-cards', !error);
     if (error) source.open = true;
     var host = source.previousElementSibling;
     if (!host || !host.matches('.repro-steps')) {
@@ -7194,6 +7265,22 @@ function patchTabTitleWhenReady(path, token) {
    status, read off its sidebar rows, which SSE swaps keep current. Archived
    children are left out. */
 var readerSubtasks = document.getElementById('task-subtasks');
+function refreshTaskReferences() {
+  document.querySelectorAll('a.ref-task[data-ref-task]').forEach(updateProseRecord);
+  document.querySelectorAll('#task-preview button[data-rp-action=task]').forEach(function(button) {
+    var path = button.dataset.value, status = reproTaskStatus(path), title = workspaceTaskTitle(path);
+    var label = button.querySelector('.record-title,.ref-name');
+    if (!label || (label.textContent === title && button.dataset.status === status)) return;
+    var replacement = document.createElement('template');
+    replacement.innerHTML = button.classList.contains('record-task')
+      ? taskCardButton(path, button.classList.contains('fn-task'))
+      : reproTaskLink(path, title, button.classList.contains('fn-task') ? 'fn-task' : '');
+    var next = replacement.content.firstElementChild;
+    button.dataset.status = status;
+    if (next.title) button.title = next.title;
+    button.replaceChildren(...next.childNodes);
+  });
+}
 function renderSubtasks() {
   var host = readerSubtasks;
   if (!host) return;
@@ -7201,10 +7288,7 @@ function renderSubtasks() {
   var box = node ? node.querySelector(':scope > .task-children') : (activePath ? null : document.getElementById('nav-tree'));
   var rows = box ? Array.from(box.querySelectorAll(':scope > .task-node')).filter(function(n) { return n.dataset.status !== 'archived'; }) : [];
   var html = rows.map(function(n) {
-    var status = n.dataset.status || '', title = n.querySelector(':scope > .task-row .task-title-text');
-    return '<li><button type="button" class="rp-subtask record-card" data-rp-action="task" data-value="' + escapeAttr(n.dataset.path) + '">' + reproTaskMark(status)
-      + '<span class="rp-subtask-title">' + escapeHtml(title ? title.textContent : n.dataset.path.split('/').pop()) + '</span>'
-      + '<span class="badge badge-' + escapeAttr(status) + '">' + escapeHtml(status) + '</span></button></li>';
+    return '<li>' + taskCardButton(n.dataset.path) + '</li>';
   }).join('');
   host.hidden = !rows.length;
   host.querySelector('summary').innerHTML = 'Subtasks <span class="reader-count">' + rows.length + '</span>';
@@ -8048,6 +8132,7 @@ function onTaskUpdate(path) {
     if (!node.isConnected || wt !== ACTIVE_WT) return;
     if (reproWithin(activePath, path)) highlightSidebar(document.getElementById(navNodeId(activePath)));
     updateBreadcrumb(activePath, activeArtifactPath);
+    refreshTaskReferences();
     if (reproWithin(activePath, path) && !activeArtifactPath) loadActiveNode(activePath);
     if (path !== activePath && parentPath(path) === activePath) renderSubtasks();
   }, 0);

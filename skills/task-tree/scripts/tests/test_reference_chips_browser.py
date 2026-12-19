@@ -90,7 +90,8 @@ def audit(page, names=True):
     assert page.locator('#task-preview .hc-btn[data-rp-action=task]:not(#reader-back *)').count() == 0
     assert page.evaluate("""() => [...document.querySelectorAll('#task-preview button.ref')].filter(b =>
       !['related', 'file-open', 'task', 'back-to-file'].includes(b.dataset.rpAction)
-      || b.classList.contains('ref-step') && b.dataset.rpAction === 'related' && b.dataset.value !== b.querySelector('.ref-name').textContent).length""") == 0
+      || b.classList.contains('ref-step') && b.dataset.rpAction === 'related'
+         && (workspaceStepIndex().byName[b.dataset.value].title || b.dataset.value) !== b.querySelector('.ref-name').textContent).length""") == 0
     assert not names or page.evaluate(UNLINKED_NAMES) == []
     return rows
 
