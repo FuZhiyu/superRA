@@ -130,7 +130,7 @@ Load as the card approaches the viewport. Use the file reader’s limits and sho
 
 Selecting a file or following its link loads the preview automatically in Tree and Graph. Keep keyboard focus in place. Show the preview under the actions, with type and size beside **Preview**. In a short reader or below the map, put the figure directly below its filename and keep the file actions within reach underneath. An unavailable file needs only a short explanation.
 
-Center the whole image or the current PDF page. Fit it to the reader width and the space below the controls, keeping its proportions. Keep small raster images at their original size. Recalculate when the pane changes size. Scrolling leaves the figure steady. Short text and tables take their natural height. Long samples scroll inside the preview.
+Center the whole image or the current PDF page. Fit it to the reader width and the space below the controls, keeping its proportions. Keep small raster images at their original size. Recalculate when the pane changes size. Scrolling leaves the figure steady. Short text and tables take their natural height. Long samples scroll inside the preview. A selected or hovered `.tex` file renders as a table through the [inline LaTeX table](#inline-latex-tables) renderer and falls back to its source text.
 
 For a PDF, show page one immediately. Only a document with more than one page gets previous and next buttons. Keep the page in view across unrelated updates. An offline export can display a PDF included as a task attachment. A regular Markdown link to the PDF opens that reader. Use image syntax for raster images or SVG.
 
