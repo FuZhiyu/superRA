@@ -375,7 +375,7 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
           a.dataset.refPath = normalizeProjectPath(graphRoot + contentDirRel + decodePathHref(href));
           if (a.title === 'embed' && /\.pdf$/i.test(a.dataset.refPath)) {
             placeEmbed(a, taskPath, attachment, container).dataset.pdfSource = a.dataset.refPath;
-          } else if (a.title === 'embed' && (/\.tex$/i.test(a.dataset.refPath) || readerTableType(a.dataset.refPath))) {
+          } else if (a.title === 'embed' && (isTexFile(a.dataset.refPath) || readerTableType(a.dataset.refPath))) {
             var slot = placeEmbed(a, taskPath, attachment, container);
             slot.dataset.tableSource = a.dataset.refPath;
             if (attachment) {
@@ -4615,9 +4615,8 @@ function filePeekRender(card, path, peek) {
     return;
   }
   if (peek.head != null) {
-    var pre = renderArtifactCode(peek.head + (peek.truncated ? '\n…' : ''), FILE_PEEK_LANGUAGES[path.slice(path.lastIndexOf('.') + 1).toLowerCase()]);
-    pre.className = 'repro-log file-peek-text';
-    body.appendChild(pre);
+    var language = FILE_PEEK_LANGUAGES[path.slice(path.lastIndexOf('.') + 1).toLowerCase()];
+    body.appendChild(textFilePreview(path, peek, peek.head + (peek.truncated ? '\n…' : ''), language, card));
   } else if ((peek.kind === 'image' || peek.kind === 'pdf') && !peek.previewable) {
     note(artifactUnavailableReason(peek));
   } else if (peek.kind === 'image') {
@@ -6608,7 +6607,7 @@ function renderActiveArtifactBody(taskPath, entry, body, token) {
     } else if (entry.kind === 'notebook') {
       body.appendChild(renderNotebookPreview(text, taskPath, contentBase));
     } else {
-      body.appendChild(renderArtifactCode(text, languages[entry.kind] || ''));
+      body.appendChild(textFilePreview(entry.path, entry, text, languages[entry.kind]));
     }
     hydrateEmbeds(body);
     if (activeArtifactAnchor) revealArtifactAnchor(body, activeArtifactAnchor, focusAnchor);

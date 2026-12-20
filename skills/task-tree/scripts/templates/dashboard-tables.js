@@ -1,5 +1,8 @@
 /* LaTeX table fragments. HaTeX parses in a disposable worker, never on the
    reader thread. Only the sanitized table, caption and notes reach the page. */
+var TEX_TABLE_LIMIT = 128 * 1024;
+function isTexFile(path) { return /\.tex$/i.test(path); }
+
 function parseTableMessage(event) {
   try {
     var source = event.data.replace(/\\sym\s*\{(\*{1,4})\}/g, '\\textsuperscript{$1}');
@@ -96,7 +99,7 @@ function cleanTable(result, label) {
   /* Each file is parsed independently. Its local table number is meaningless. */
   output.querySelectorAll('.latex-cap-label').forEach(function(el) { el.remove(); });
   if (result.warning) {
-    output.appendChild(artifactStateNote('Some LaTeX may be incomplete. Check the source above.'));
+    output.appendChild(artifactStateNote('Some LaTeX may be incomplete. Check the source file.'));
   }
   return output;
 }
@@ -107,12 +110,34 @@ async function tableSource(slot) {
   var meta = window.STANDALONE ? entry : await readerPeek(file);
   if (meta.online_only) throw new Error(onlineOnlyNote(meta));
   if (!meta.previewable || meta.kind !== 'text') throw new Error('Table source unavailable.');
-  if (meta.size > 128 * 1024) throw new Error('Table source exceeds the 128 KiB preview limit.');
+  if (meta.size > TEX_TABLE_LIMIT) throw new Error('Table source exceeds the 128 KiB preview limit.');
   if (entry) return readArtifactText(slot.dataset.artifactOwner, entry);
+  return projectTableSource(file, meta);
+}
+
+async function projectTableSource(file, meta, signal) {
   if (meta.head != null && !meta.truncated) return meta.head;
-  var response = await fetch(projectFileUrl(file, meta.mtime_ns));
+  var response = await fetch(projectFileUrl(file, meta.mtime_ns), {signal:signal});
   if (!response.ok) throw new Error('Table source unavailable.');
   return response.text();
+}
+
+/* A file preview already has the source or its first 4 KiB. Keep the original
+   text preview as the fallback for manuscripts and unsupported fragments. */
+function textFilePreview(path, meta, text, language, card) {
+  var pre = renderArtifactCode(text, language);
+  if (card) pre.className = 'repro-log file-peek-text';
+  if (!isTexFile(path) || meta.kind !== 'text' || !meta.previewable || meta.size > TEX_TABLE_LIMIT) return pre;
+  var hover = card && card._anchor ? card : null;
+  var slot = document.createElement('div');
+  slot.className = 'rendered-md artifact-embed';
+  slot.dataset.tableSource = path;
+  slot.dataset.label = path.split('/').pop();
+  queueTableEmbed(slot, {
+    read: () => card ? projectTableSource(path, meta, card._abort?.signal) : text,
+    fallback: pre, hover: hover
+  });
+  return slot;
 }
 
 /* Defer offscreen figures and data samples. Each kind has its own queue,
@@ -177,7 +202,7 @@ customElements.define('data-table-preview', class extends DeferredFilePreview {
 
 /* Serialize TeX conversions separately from data samples. */
 var tableQueue = Promise.resolve();
-function queueTableEmbed(slot) {
+function queueTableEmbed(slot, preview) {
   var loading = document.createElement('p');
   loading.className = 'artifact-state preview-loading';
   loading.setAttribute('role', 'status');
@@ -190,24 +215,29 @@ function queueTableEmbed(slot) {
     return;
   }
   slot.replaceChildren(loading);
-  startEmbeddedFile(slot, () => loadTableSource(slot, loading));
+  startEmbeddedFile(slot, () => loadTableSource(slot, loading, preview));
 }
 
-function loadTableSource(slot, loading) {
+function loadTableSource(slot, loading, preview) {
   tableQueue = tableQueue.then(async function() {
     if (!loading.isConnected) return;
     try {
-      var source = await tableSource(slot);
+      var source = await (preview ? preview.read() : tableSource(slot));
       if (!loading.isConnected) return;
       var result = await parseTableSource(source);
       if (!loading.isConnected) return;
       slot.replaceChildren(cleanTable(result, slot.dataset.label));
-      slot.tabIndex = 0;
+      if (preview?.hover) preview.hover.classList.add('table-peek');
+      else slot.tabIndex = 0;
       slot.dataset.embedState = 'shown';
     } catch (error) {
       if (!loading.isConnected) return;
-      slot.replaceChildren(artifactStateNote(error.message));
-      slot.dataset.embedState = 'failed';
+      if (preview) slot.replaceWith(preview.fallback);
+      else {
+        slot.replaceChildren(artifactStateNote(error.message));
+        slot.dataset.embedState = 'failed';
+      }
     }
+    if (preview?.hover) filePeekPlace(preview.hover, preview.hover._anchor);
   });
 }

@@ -1,9 +1,9 @@
 {
   "basis": "reviewed",
   "boundary_inputs": [],
-  "id": "c935df576c6dec01eabbe004eab4a29ef48a1e109fdc8d307b61236c8bb8bea8",
+  "id": "63f7857deb2acd9756360dfd6a3c352188d8c127fb432a27dad207c25f095aa3",
   "lock": "c6b5a21c4fd0b93264183ae796cc89aa72046d56a0732f493c83e8df253e5f10",
-  "reason": "plan_dashboard.py changed only in launch-argument plumbing for the pairing link (a --link flag passed to the announce call); no rendering or template code changed, so the screenshots cannot move",
+  "reason": "The sync with origin/dev changed dashboard.js, dashboard-tables.js and dashboard.css only to render .tex file previews as LaTeX tables (a new rule scoped to .file-peek-body .artifact-embed[data-table-source], and isTexFile replacing an equivalent regex); neither screenshot fixture contains a .tex file, so no retained screenshot can change",
   "reviews": {},
   "state": {
     "deps": {
@@ -21,8 +21,8 @@
       "skills/task-tree/scripts/repro_run.py": "d6db11cd140b943c77015a9ae499ed8270220ea86f6eb06ca2edc4e3fdcb1119",
       "skills/task-tree/scripts/templates/base.html": "3e8468f9e4105b3a19dc054ad8403c1cef43d50e0d33d3e5d67cac6a7fc7e09c",
       "skills/task-tree/scripts/templates/dashboard-build.js": "94a97ab560419f06b38c7f0f4bdcdf7b7e34a7747391efbec4ad478c6b016625",
-      "skills/task-tree/scripts/templates/dashboard.css": "4425a5e091180a5d6a7707f2dd56d86d57a34396d787d13d099952e0847d1731",
-      "skills/task-tree/scripts/templates/dashboard.js": "314fac6eac0a57781fca860268165b108554e27c4915d9ffa0dfde84c2f990d7",
+      "skills/task-tree/scripts/templates/dashboard.css": "eb79aa42aceea0588de9cef22f18713888a2edd680489632e766c1110ef0a2e7",
+      "skills/task-tree/scripts/templates/dashboard.js": "fc8a7ae629131dbbba565a507c92ce6f1ce880cd62f5bbc115cbabe5265f1caf",
       "skills/task-tree/scripts/tests/test_dag_workspace_browser.py": "66b616f65cc800b91f073903ad5126ef3ab1294d3e48d80522993653bf393463",
       "skills/task-tree/scripts/tests/test_readable_staleness_browser.py": "f1836e288833a6e0314400d5ac288fe431a21796e6be2c7917aba83b493f9908",
       "skills/task-tree/scripts/tests/test_reader_anatomy_browser.py": "06bfb075dda4ba7fe7b6883f0e23948d9699951761a7e531ebdc843a99e44e3f",

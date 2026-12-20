@@ -2498,6 +2498,7 @@ html[data-doc-mode] .active-node-actions:not(:has(> :not(.open-btn,.share-btn)))
 .reader-preview .file-peek-text { margin:0;padding:12px;font-size:var(--fs-meta); }
 .reader-preview .data-preview-scroll { background:var(--bg-card); }
 .reader-preview .data-preview-scroll:focus-visible { outline:2px solid var(--accent);outline-offset:2px; }
+.file-peek-body .artifact-embed[data-table-source] { min-height:0;margin:0; }
 /* In short readers put the chart just below the filename. The full path,
    state and actions follow it in the same scroll pane. */
 .compact-figure { display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px; }
