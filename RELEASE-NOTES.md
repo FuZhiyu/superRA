@@ -8,8 +8,21 @@
 - **Reproduction cards** show each step’s command, state, inputs and outputs. Select a file card or a Markdown link to a declared file to inspect its connections. The [card design spec](docs/dashboard-cards.md) covers each display.
 - **Steps accept optional `title` and `description` fields.** Keep `name` as the stable ID. Upgrade all coauthors before adding the fields because older parsers reject unknown keys.
 
-- **A normal dashboard launch automatically tries Tailscale Serve.** The local URL stays available. With verified HTTPS, the host owner's Tailscale account can [pair a browser](docs/site/03-utility-skills/01-task-tree/task.md#open-the-dashboard-from-another-device) using a private, single-use link valid for five minutes. That browser can read files, comment and run builds across enabled worktrees for seven days. Use `dashboard --local` to keep the server local or `dashboard revoke all` to cancel access.
+- **A normal dashboard launch automatically tries Tailscale Serve.** The local URL stays available. With verified HTTPS, the host owner's Tailscale account can [pair a browser](docs/site/03-utility-skills/01-task-tree/task.md#open-the-dashboard-from-another-device) using a private, single-use link valid for five minutes. A launch from a terminal prints the link, and an agent requests it with `dashboard --link`. That browser can read files, comment and run builds across enabled worktrees for seven days. Use `dashboard --local` to keep the server local or `dashboard revoke all` to cancel access.
 - **Set dashboard and reproduction defaults across projects** in `~/.config/superra/config.yaml`. [Project settings](docs/site/03-utility-skills/01-task-tree/task.md#set-user-defaults-and-project-overrides) take precedence, so a project can enable automatic serving even when your default is `off`.
+- **Embed a PDF in task text** with the Markdown link title `"embed"`, as in `[Monthly estimates](attachments/estimates.pdf "embed")`. The dashboard keeps the source link and shows one page below the paragraph, with page controls only for a multi-page document. See [Inline PDFs](docs/dashboard-cards.md#inline-pdfs).
+- **Embedded files refresh in place.** Saving an embedded figure, PDF, table or HTML attachment updates that item on the open page. Other embeds, the scroll position and the current PDF page stay put.
+
+### Changed
+
+- **The dashboard reader is easier to scan.**
+  - **Subtasks** follows Results.
+  - Selecting a file loads its preview without a click on **Preview**. Hover, keyboard focus or a half-second touch hold gives a quick look.
+  - Mixed file lists group files by type. A changed file names the affected file and saved run when known.
+  - The header and sidebar drop approval counts. The Status key opens on hover or focus.
+  - On phones, Graph opens with the map filling the screen.
+  - Build progress and results show in Tree and Graph alike. A lost status check retries without starting a second build.
+  - Task and step references use the same [cards](docs/dashboard-cards.md) everywhere: a task shows its review status and its steps show freshness.
 
 ## [0.6.0] - 2026-12-02
 

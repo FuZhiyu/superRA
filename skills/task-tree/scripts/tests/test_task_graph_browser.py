@@ -72,6 +72,25 @@ steps:
     task('study/sub', '```repro\nname: child\ncmd: cp copy.txt final.txt\ndeps: [copy.txt]\nouts: [final.txt]\n```')
     task('study-peer', '```repro\nname: peer\nkind: check\ncmd: test -s final.txt\ndeps: [final.txt]\n```')
     task('invalid', '```repro\nname: broken\nbad: true\n```')
+    task('comparison', 'Read it in this order.\n\n## Results\n\nReview the totals.\n\n## Appendix\n\nNotes.')
+    for i in range(16):
+        task(f'comparison/part-{i:02}', 'Supporting calculation.')
+    task('comparison/part-15/fit', '```repro\nname: fit\nkind: check\ncmd: "true"\n```')
+    task('bundle', '')
+    (root / 'bundle/task.md').write_text('---\ntitle: Bundle\nstatus: in-progress\n---\n')
+    task('bundle/leaf', 'Estimate the totals.')
+    task('long-lists', """```repro
+name: compare-samples
+cmd: julia Code/compare.jl
+deps: [Code/compare.jl, A/x.csv, B/x.csv, A/y.csv, A/control.csv, A/dates.csv, Data/vendor.csv, inputs]
+outs: [out/main.csv, out/main.pdf, out/alt.csv, out/subset.csv, out/extra.csv, out/late.csv, out/end.csv]
+```
+""")
+    for path in ('Code/compare.jl', 'A/x.csv', 'B/x.csv', 'A/y.csv', 'A/control.csv', 'A/dates.csv',
+                 'out/main.csv', 'out/main.pdf', 'out/alt.csv', 'out/subset.csv', 'out/extra.csv', 'out/end.csv'):
+        (base / path).parent.mkdir(exist_ok=True)
+        (base / path).touch()
+    (base / 'inputs').mkdir()
     yield from serve(base, root)
 
 
@@ -81,6 +100,68 @@ def visit(page, url, layout='tree', path='study'):
     page.goto(url + '#/' + path + '?repro=' + quote(json.dumps(nav)))
     page.wait_for_selector('#active-node .active-node-body')
     page.wait_for_function('!!_reproData')
+
+
+def test_task_order_and_direct_child_navigation(browser, site):
+    page = browser.new_page()
+    visit(page, site['url'], path='comparison')
+    order = '.active-node-body > [data-section=Objective] + .task-graph + [data-section=Details] + [data-section=Results] + #task-subtasks[open] + [data-section=Appendix]'
+    page.wait_for_selector(order)
+    assert page.locator('#task-subtasks .rp-subtask').count() == 16
+    assert page.locator('.task-progress, #stat-approved').count() == 0
+    page.locator('#task-subtasks summary').focus()
+    page.keyboard.press('Tab')
+    assert page.locator('#task-subtasks .rp-subtask').first.evaluate('e => e === document.activeElement')
+    page.keyboard.press('Enter')
+    page.wait_for_selector('.active-node-body[data-path="comparison/part-00"]')
+    assert page.locator('#task-subtasks').is_hidden()
+    page.go_back()
+    page.wait_for_selector(order)
+    page.locator('#nav-tree [data-path="comparison/part-01"] > .task-row .task-title-text').click()
+    page.wait_for_selector('.active-node-body[data-path="comparison/part-01"]')
+    visit(page, site['url'], path='study')
+    page.wait_for_selector('.active-node-body > [data-section=Reproduction] + #task-subtasks[open]:last-child')
+    visit(page, site['url'], path='bundle')
+    page.wait_for_selector('.active-node-body > #task-subtasks[open]:first-child .rp-subtask')
+    page.close()
+
+
+@pytest.mark.parametrize('offline', [False, True])
+def test_grouped_lists_preserve_paths_late_exceptions_and_disclosures(browser, site, tmp_path, offline):
+    page = browser.new_page(viewport={'width': 1360, 'height': 900})
+    url = dashboard.generate_dashboard(site['root'], tmp_path / 'lists.html').as_uri() if offline else site['url']
+    visit(page, url, path='long-lists')
+    card = page.locator('#step-compare-samples')
+    card.locator('.step-files').first.wait_for()
+    inputs, outputs = card.locator('.step-files').all()
+    paths = lambda box: box.locator('.file-target:visible').evaluate_all('rows=>rows.map(r=>r.dataset.value)')
+    assert inputs.locator('.file-type-label').all_inner_texts() == ['Data', 'Code', 'Folder']
+    assert paths(inputs) == ['A/x.csv', 'B/x.csv', 'A/y.csv', 'Data/vendor.csv', 'Code/compare.jl', 'inputs']
+    assert inputs.locator('.rp-port-note').all_inner_texts()[:2] == ['A/', 'B/']
+    compact = ['out/main.csv', 'out/alt.csv', 'out/subset.csv', 'out/late.csv', 'out/main.pdf']
+    assert paths(outputs) == compact
+    assert outputs.locator('[data-value="out/late.csv"] .rp-change-tag').inner_text() == 'missing'
+    inputs.locator('summary').press('Enter')
+    page.evaluate('refreshReproCards()')
+    assert paths(inputs)[3:6] == ['A/control.csv', 'A/dates.csv', 'Data/vendor.csv']
+    assert len(paths(outputs)) == 5
+    card.locator('.repro-step-name').click()
+    pane = page.locator('#repro-detail')
+    pane.locator('[data-outputs]').wait_for()
+    assert paths(pane.locator('[data-outputs]')) == compact
+    assert pane.locator('[data-value="Data/vendor.csv"].file-target').is_visible()
+    pane.locator('[data-outputs] summary').first.press('Enter')
+    assert paths(pane.locator('[data-outputs]'))[3:5] == ['out/extra.csv', 'out/late.csv']
+    page.locator('#btn-reproduction').click()
+    page.wait_for_selector('.rp-map-ports')
+    assert page.locator('.rp-map-ports.rp-ports-out .rp-port-row').count() == 5
+    assert page.locator('.rp-map-ports [data-value="out/late.csv"]').is_visible()
+    page.locator('.rp-map-ports.rp-ports-out [data-rp-action=port-reader]').click()
+    assert paths(pane.locator('[data-outputs]')) == [
+        'out/main.csv', 'out/alt.csv', 'out/subset.csv', 'out/extra.csv', 'out/late.csv', 'out/end.csv', 'out/main.pdf']
+    pane.locator('[data-value="B/x.csv"].file-target').click()
+    assert page.locator('#repro-detail[data-file="B/x.csv"]').is_visible()
+    page.close()
 
 
 def test_mixed_cards_and_source(browser, site):
@@ -119,8 +200,8 @@ def test_simultaneous_graphs(browser, site):
     assert local.locator('.rp-task').count() == 1
     for graph in (local, project):
         child = graph.locator('.rp-task[data-task="study/sub"]')
-        assert child.locator('.rp-task-summary').inner_text().startswith('1 step · ')
-        assert child.locator('.rp-task-freshness').get_attribute('title').startswith('1 step · ')
+        assert child.locator('.rp-task-summary').inner_text() == '○ missing'
+        assert child.locator('.rp-task-freshness').get_attribute('title') == '○ missing'
     assert local.locator('.rp-task-fold').get_attribute('aria-expanded') == 'false'
     assert page.evaluate("""() => [...document.querySelectorAll('.task-graph [id]')].every(
         n => document.querySelectorAll('#' + CSS.escape(n.id)).length === 1)""")

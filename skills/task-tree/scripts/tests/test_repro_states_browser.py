@@ -185,15 +185,15 @@ def test_tree_rows_count_states_beside_the_status_badge(browser, states):
 
 def test_panel_names_the_own_evidence_the_origin_and_each_online_only_file(browser, states):
     page = open_view(browser, states, '02-panel-model', layout='tree', selected='vendor-join')
-    page.wait_for_selector('#repro-detail .repro-own-line')
-    own = page.locator('#repro-detail .repro-own-line')
-    assert own.inner_text() == ("Own evidence: unverified. A build runs it only if a producer's rerun changes its inputs, "
-                                'and then needs its online-only files here.')
+    page.wait_for_selector('#repro-detail[data-step="vendor-join"] .repro-status-line')
+    assert page.locator('#repro-detail .repro-own-line').count() == 0
     causes = page.locator('#repro-detail .repro-status-line .rp-causes li').evaluate_all(f'els => els.map({REF_TEXT})')
-    assert causes == ['Stale because upstream step clean is stale.', 'vendor.csv is online-only here (2.3 MiB).']
+    assert causes == ['survey.csv differs from the version used by clean.', 'vendor.csv is online-only here (2.3 MiB).']
     assert page.locator('#repro-detail .repro-status-line [data-rp-action=related] .ref-name').inner_text() == 'clean'
     summary = page.locator('#repro-detail .repro-online-summary').inner_text()
     assert '1 file online-only here (2.3 MiB).' in summary
+    assert 'online-only-files.md' not in page.locator('#repro-detail').inner_text()
+    assert 'online-only-files.md' in page.locator('[data-detail-section=evidence]').text_content()
     online = page.locator('#repro-detail .rp-port-row.is-online-only')
     assert online.count() == 1
     assert '2.3 MiB' in page.locator('#repro-detail .rp-port-note .repro-cloud-tag').inner_text()
@@ -209,8 +209,7 @@ def test_panel_names_the_own_evidence_the_origin_and_each_online_only_file(brows
     page.mouse.move(2, 2)
     page.evaluate("revealReproStep('merge')")
     page.wait_for_selector('#repro-detail[data-step="merge"] .repro-own-line')
-    assert page.locator('#repro-detail .repro-own-line').inner_text().startswith(
-        "Own evidence: fresh. A build reruns it only if a producer's rerun changes its inputs.")
+    assert page.locator('#repro-detail .repro-own-line').inner_text() == "This step still matches its saved run."
     assert page.locator('#repro-detail .repro-online-summary').count() == 0
     page.close()
 
@@ -269,11 +268,252 @@ def test_build_menu_sends_only_and_shows_a_gated_builds_files(browser, states):
     expect(menu.locator('[data-mode=force] .rp-build-est')).to_contain_text(
         '1 blocked: 1 file not on this machine (2.3 MiB): Data/vendor.csv')
     menu.locator('[data-mode=only]').click()
-    page.wait_for_function('() => _reproBuild.error')
+    expect(page.locator('#repro-build-status')).to_contain_text('Build not started. refused in test')
     assert sent == [{'target': '02-panel-model', 'only': True, 'force': False}]
     detail = page.evaluate("""() => { _reproBuild.error = ''; _reproBuild.wt = ACTIVE_WT;
       _reproBuild.job = {ended_at: Date.now() / 1000, returncode: 1, summary: '2 step(s): 1 unchanged, 1 blocked',
         detail: ['⊘ 1 step(s) cannot run here: 1 file(s) they read are not on this machine.', '  Data/vendor.csv  2.3 MB  online-only here  (read by vendor-join)'], log_tail: ''};
       reproPaintBuild(); return document.querySelector('.rp-build-detail').textContent; }""")
     assert 'Data/vendor.csv' in detail and 'online-only here' in detail
+    page.close()
+
+
+JOB = {'id': 'trial', 'target': '02-panel-model#merge', 'started_at': 50,
+       'command': 'superra repro build 02-panel-model#merge --force'}
+
+
+def build_page(browser, states, layout='tree', width=1440):
+    """Hold build responses so a test can deliver them out of order."""
+    page = browser.new_page(viewport={'width': width, 'height': 900}, has_touch=width < 600)
+    page.set_default_timeout(6000)
+    page.route('**/api/repro/build**', lambda route: route.abort())
+    page.add_init_script("""{
+      const original = window.fetch;
+      window.sent = [];
+      window.replies = [];
+      window.fetch = (url, options = {}) => {
+        const u = new URL(url, location.href);
+        if (!u.pathname.startsWith('/api/repro/build')) return original(url, options);
+        sent.push([options.method || 'GET', u.pathname, u.searchParams.get('wt'), JSON.parse(options.body || 'null')]);
+        return new Promise((resolve, reject) => {
+          replies.push(data => data === null ? reject(new Error('offline')) : resolve(Response.json(data)));
+        });
+      };
+    }""")
+    nav = {'layout': layout, 'expanded': list(TASKS), 'selected': 'merge'}
+    page.goto(f'{states}/#/02-panel-model?repro=' + quote(json.dumps(nav)))
+    reply(page, 0, {'running': False, 'job': None})
+    page.wait_for_selector('#repro-detail[data-step="merge"] .rp-build-chip')
+    expect(page.locator('#repro-build-status')).to_be_hidden()
+    return page
+
+
+def reply(page, index, payload):
+    page.wait_for_function('i => replies.length > i', arg=index)
+    page.evaluate('([i, data]) => replies[i](data)', [index, payload])
+
+
+@pytest.mark.parametrize('layout,width', [('tree', 1440), ('graph', 1440), ('tree', 390)])
+def test_build_feedback_tracks_one_job_through_lost_status_and_stop(browser, states, layout, width):
+    page = build_page(browser, states, layout, width)
+    host = page.locator('#repro-build-status')
+    page.evaluate('REPRO_BUILD_POLL_MS = 40')
+    page.locator('#repro-detail .rp-build-chip').click()
+    menu = page.locator('#rp-build-menu')
+    before = page.evaluate('[_reproViewport, _workspaceFilters, _reproSelected, location.hash]')
+    menu.locator('[data-mode=force]').click()
+    expect(host).to_contain_text('Starting build')
+    page.evaluate("reproStartBuild('02-panel-model#merge', 'force')")
+    reply(page, 1, JOB)
+    assert page.evaluate('sent[1][3]') == {'target': JOB['target'], 'only': False, 'force': True}
+    reply(page, 2, None)
+    expect(host).to_contain_text('Build status unavailable')
+    expect(host.get_by_role('button')).to_have_count(0)
+    reply(page, 3, {'running': False, 'job': dict(JOB, id='old', started_at=10, returncode=0, summary='earlier')})
+    page.wait_for_function('replies.length === 5')
+    expect(host).to_contain_text('Checking again')
+    assert 'earlier' not in host.inner_text()
+    running = {'running': True, 'job': dict(JOB, alive=True, log_tail='working'), 'steps': [{'name': 'merge'}]}
+    reply(page, 4, running)
+    expect(host).to_contain_text('Building · Merge')
+    assert 'superra repro build' not in host.inner_text()
+    assert page.evaluate('[_reproViewport, _workspaceFilters, _reproSelected, location.hash]') == before
+    sizes = host.locator('button, summary').evaluate_all("""els => els.map(e =>
+        [e.offsetHeight, e.getBoundingClientRect().top, getComputedStyle(e).font])""")
+    assert sizes[0] == sizes[1] and sizes[0][0] == (40 if width == 390 else 30)
+    if width == 390:
+        host.locator('summary').tap()
+    else:
+        host.locator('summary').press('Enter')
+    expect(host.locator('code')).to_have_text(JOB['command'])
+    expect(host.locator('pre')).to_have_text('working')
+    reply(page, 5, dict(running, job=dict(JOB, alive=True, log_tail='writing')))
+    expect(host.locator('pre')).to_have_text('writing')
+    expect(host.locator('pre')).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(host.locator('pre')).to_be_hidden()
+    page.locator('#btn-' + ('workspace' if layout == 'graph' else 'reproduction')).click()
+    # A poll may already be pending when Stop is pressed.
+    host.get_by_role('button', name='Stop').click()
+    expect(host).to_contain_text('Stopping build')
+    stop = page.evaluate("sent.findIndex(s => s[1].endsWith('/stop'))")
+    assert page.evaluate("i => sent[i][3]", stop) == {'id': JOB['id']}
+    if stop > 6:
+        reply(page, 6, running)
+        expect(host).to_contain_text('Stopping build')
+    reply(page, stop, {'status': 'stopping'})
+    reply(page, stop + 1, {'running': False, 'job': dict(JOB, interrupted=True, returncode=1, summary='cancelled')})
+    expect(host).to_contain_text('Build stopped')
+    expect(host.get_by_role('button')).to_have_count(0)
+    assert page.evaluate("sent.filter(s => s[0] === 'POST').map(s => s[1])") == ['/api/repro/build', '/api/repro/build/stop']
+    page.close()
+
+
+def test_external_run_never_offers_stop_or_claims_a_previous_result(browser, states):
+    page = build_page(browser, states)
+    host = page.locator('#repro-build-status')
+    previous = dict(JOB, alive=False, returncode=0, summary='yesterday')
+    page.evaluate('REPRO_BUILD_POLL_MS = 50; onReproUpdated()')
+    reply(page, 1, {'running': True, 'job': previous})
+    expect(host).to_contain_text('outside the dashboard')
+    expect(host.get_by_role('button')).to_have_count(0)
+    page.locator('#repro-detail .rp-build-chip').click()
+    menu = page.locator('#rp-build-menu')
+    expect(menu.locator('[data-mode=only]')).to_be_disabled()
+    reply(page, 2, {'running': False, 'job': previous})
+    expect(host).to_be_hidden()
+    page.wait_for_function('!!_reproData')
+    page.evaluate('onReproUpdated()')
+    reply(page, 3, {'running': False, 'job': previous})
+    expect(host).to_be_hidden()
+    assert page.evaluate("sent.every(s => s[0] === 'GET')")
+    page.close()
+
+
+def test_delayed_start_cannot_replace_the_new_worktrees_result(browser, states):
+    page = build_page(browser, states)
+    host = page.locator('#repro-build-status')
+    page.locator('#repro-detail .rp-build-chip').click()
+    page.locator('#rp-build-menu [data-mode=only]').click()
+    expect(host).to_contain_text('Starting build')
+    # Freeze unrelated navigation at the first async boundary. Visit A, B, then A again.
+    page.evaluate("""() => {
+      reconnectSse = refreshSearchIndex = fetchWorktrees = () => {};
+      loadNavTree = () => new Promise(() => {});
+      applyWorktree('other', '');
+    }""")
+    reply(page, 2, {'running': False, 'job': dict(JOB, id='other', returncode=0, summary='accepted')})
+    expect(host).to_contain_text('Build complete')
+    assert page.evaluate('sent[2][2]') == 'other'
+    reply(page, 1, JOB)
+    expect(host.locator('.rp-build-done')).to_have_text('Build complete · accepted')
+    page.evaluate("() => { applyWorktree('', ''); }")
+    reply(page, 3, {'running': False, 'job': dict(JOB, id='latest', started_at=60, returncode=1, summary='failed check')})
+    expect(host.locator('.rp-build-done')).to_have_text('Build failed · failed check')
+    assert page.evaluate('sent.length') == 4
+    page.close()
+
+
+def test_pending_start_survives_return_to_the_same_worktree(browser, states):
+    page = build_page(browser, states)
+    host = page.locator('#repro-build-status')
+    chip = page.locator('#repro-detail .rp-build-chip')
+    chip.click()
+    page.locator('#rp-build-menu [data-mode=only]').click()
+    page.evaluate("() => { reconnectSse = () => {}; switchWorktree('other'); switchWorktree(''); }")
+    reply(page, 2, {'running': False, 'job': None})
+    expect(host).to_contain_text('Starting build')
+    chip.click()
+    expect(page.locator('#rp-build-menu [data-mode=only]')).to_be_disabled()
+    # An idle refresh cannot clear a launch before its POST replies.
+    page.evaluate("() => { reproPollBuild(); reproStartBuild('02-panel-model#merge', 'only'); }")
+    assert page.evaluate("sent.map(s => s[0])") == ['GET', 'POST', 'GET']
+    reply(page, 1, JOB)
+    reply(page, 3, {'running': True, 'job': dict(JOB, alive=True)})
+    expect(host).to_contain_text('Building · Merge')
+    assert page.evaluate("sent.filter(s => s[0] === 'POST').length") == 1
+    page.close()
+
+
+def test_return_keeps_the_tracked_job_and_retires_an_earlier_poll(browser, states):
+    page = build_page(browser, states)
+    host = page.locator('#repro-build-status')
+    page.locator('#repro-detail .rp-build-chip').click()
+    page.locator('#rp-build-menu [data-mode=only]').click()
+    reply(page, 1, JOB)
+    page.wait_for_function("sent.length === 3")
+    page.evaluate("() => { reconnectSse = () => {}; switchWorktree('other'); switchWorktree(''); }")
+    reply(page, 3, {'running': False, 'job': None})
+    reply(page, 2, {'running': False, 'job': dict(JOB, returncode=0, summary='retired poll')})
+    reply(page, 4, {'running': False, 'job': dict(JOB, id='old', started_at=10, returncode=0, summary='old result')})
+    expect(host).to_contain_text('Checking again')
+    expect(host.locator('button')).to_have_count(0)
+    assert 'Build complete' not in host.inner_text()
+    reply(page, 5, {'running': False, 'job': dict(JOB, returncode=0, summary='current result')})
+    expect(host).to_contain_text('Build complete · current result')
+    page.close()
+
+
+def test_refusal_hides_previous_success_until_a_new_build(browser, states):
+    page = build_page(browser, states)
+    host = page.locator('#repro-build-status')
+    page.evaluate("""() => {
+      const read = window.fetch;
+      window.fetch = (url, options) => options?.method === 'POST'
+        ? Promise.resolve(Response.json({detail:'refused'}, {status:409})) : read(url, options);
+    }""")
+    page.locator('#repro-detail .rp-build-chip').click()
+    page.locator('#rp-build-menu [data-mode=only]').click()
+    expect(host).to_have_text('Build not started. refused')
+    for index in (1, 2):
+        page.evaluate("() => { onReproUpdated(); }")
+        reply(page, index, {'running': False, 'job': dict(JOB, id='old', returncode=0, summary='old result')})
+        expect(host).to_have_text('Build not started. refused')
+    page.evaluate("() => { onReproUpdated(); }")
+    reply(page, 3, {'running': True, 'job': dict(JOB, alive=True)})
+    expect(host).to_contain_text('Building · Merge')
+    expect(host).not_to_contain_text('refused')
+    page.close()
+
+
+def test_stop_waits_for_the_exit_before_reporting_interruption(browser, states):
+    page = build_page(browser, states)
+    host = page.locator('#repro-build-status')
+    page.evaluate('REPRO_BUILD_POLL_MS = 250')
+    page.locator('#repro-detail .rp-build-chip').click()
+    page.locator('#rp-build-menu [data-mode=only]').click()
+    reply(page, 1, JOB)
+    reply(page, 2, {'running': True, 'job': dict(JOB, alive=True)})
+    host.get_by_role('button', name='Stop').click()
+    stop = page.evaluate("sent.findIndex(s => s[1].endsWith('/stop'))")
+    reply(page, stop, {'status': 'stopping'})
+    reply(page, stop + 1, {'running': False, 'job': dict(JOB, alive=False, summary='Build result unavailable.')})
+    expect(host).to_contain_text('Stopping build')
+    reply(page, stop + 2, {'running': False, 'job': dict(
+        JOB, alive=False, interrupted=True, returncode=-15, summary='Stopped before a result was recorded.')})
+    expect(host).to_contain_text('Build stopped')
+    expect(host).not_to_contain_text('Build failed')
+    page.close()
+
+
+def test_unconfirmed_start_retries_only_the_status_read(browser, states):
+    page = build_page(browser, states)
+    host = page.locator('#repro-build-status')
+    old = dict(JOB, id='yesterday', alive=False, returncode=0, summary='yesterday')
+    page.evaluate("() => { onReproUpdated(); }")
+    reply(page, 1, {'running': False, 'job': old})
+    page.wait_for_function("_reproBuild.job?.id === 'yesterday'")
+    page.locator('#repro-detail .rp-build-chip').click()
+    page.locator('#rp-build-menu [data-mode=only]').click()
+    reply(page, 2, None)
+    expect(host).to_contain_text('Checking again')
+    page.evaluate("reproStartBuild('02-panel-model#merge', 'only')")
+    reply(page, 3, {'running': False, 'job': old})
+    expect(host).to_have_text('The start request could not be confirmed. No build is running.')
+    assert page.evaluate('sent.map(s => s[0])') == ['GET', 'GET', 'POST', 'GET']
+    # A lost reply to a build that ends before the first status read still shows its result.
+    page.evaluate("() => { reproStartBuild('02-panel-model#merge', 'only'); }")
+    reply(page, 4, None)
+    reply(page, 5, {'running': False, 'job': dict(JOB, alive=False, returncode=0, summary='fast result')})
+    expect(host).to_contain_text('Build complete · fast result')
     page.close()

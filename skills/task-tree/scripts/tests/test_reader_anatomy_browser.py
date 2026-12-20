@@ -8,7 +8,6 @@ set, also saves screenshots of the three readers and the hover card.
 """
 import json
 import os
-import re
 import struct
 import sys
 import zlib
@@ -43,7 +42,10 @@ def site(tmp_path_factory):
     base = tmp_path_factory.mktemp('reader-anatomy')
     root = build_fixture(base)
     write_png(base / 'Data/plot.png')
-    (base / 'Data/guide.pdf').write_bytes(_tiny_pdf())
+    chart = (b'0.5 G 0.6 w 15 90 m 15 12 l 190 12 l S '
+             b'0.10 0.44 0.49 RG 1.6 w 15 30 m 47 37 l 75 28 l 101 63 l 135 45 l 164 56 l 190 82 l S '
+             b'0.72 0.34 0.19 RG 15 55 m 47 63 l 75 46 l 101 51 l 135 36 l 164 45 l 190 31 l S')
+    (base / 'Data/guide.pdf').write_bytes(_tiny_pdf(chart))
     panel = Path(__file__).resolve().parents[4] / 'tests/fixtures/data-preview/panel.arrow'
     (base / 'Data/panel.arrow').write_bytes(panel.read_bytes())
     (root / '06-figure').mkdir()
@@ -56,12 +58,14 @@ def site(tmp_path_factory):
         repro_run.main(['--plan-root', str(root), 'build', '--only', '06-figure#plot'])
     except SystemExit as exc:
         assert not exc.code
+    # This output exists even though its step has no saved run.
+    (base / 'out/appendix.txt').write_text('Sample rules\n')
     yield from serve(base, root)
 
 
-def open_page(browser, url, path='', theme='light', viewport='wide', **nav):
+def open_page(browser, url, path='', theme='light', viewport='wide', touch=False, **nav):
     width, height = VIEWPORTS[viewport]
-    page = browser.new_page(viewport={'width': width, 'height': height})
+    page = browser.new_page(viewport={'width': width, 'height': height}, has_touch=touch)
     page.add_init_script(f"localStorage.setItem('dashboard-theme', '{theme}')")
     nav = {'layout': 'tree', 'expanded': EXPANDED, **nav}
     page.goto(f'{url}/#/{path}?repro=' + quote(json.dumps(nav)))
@@ -69,12 +73,11 @@ def open_page(browser, url, path='', theme='light', viewport='wide', **nav):
 
 
 def load_preview(page):
-    """Click the file page's Preview button when it has one, and wait for the slot to fill."""
-    button = page.locator('#repro-detail [data-rp-action=file-preview]')
-    if button.count():
-        button.click()
-    page.wait_for_function("() => { const s = document.querySelector('#repro-detail .repro-file-preview');"
-                           " return s && !/Loading/.test(s.textContent) && ![...s.querySelectorAll('img')].some(i => !i.complete); }")
+    page.wait_for_function("""() => {
+      const slot = document.querySelector('#repro-detail .repro-file-preview[data-stamp]');
+      return slot && !slot.dataset.pending && !slot.querySelector('.preview-loading')
+        && [...slot.querySelectorAll('img')].every(i => i.complete);
+    }""")
 
 
 SHOTS = os.environ.get('READER_ANATOMY_SHOTS')
@@ -95,19 +98,18 @@ def test_screenshots(browser, site, theme, viewport, layout):
     at_step(page, 'vendor-join')
     page.wait_for_timeout(300)
     page.screenshot(path=str(out / f'step-reader-{suffix}.png'))
-    for name, path in (('table', 'Data/survey.csv'), ('image', 'out/plot.png')):
+    for name, path in [('table', 'Data/survey.csv'), ('table-preview', 'Data/panel.arrow'),
+                       ('image', 'out/plot.png'), ('image-preview', 'Data/guide.pdf')]:
         page.evaluate('p => inspectFile(p, true)', path)
         at_file(page, path)
-        page.wait_for_selector('#repro-detail .rp-fresh-evidence p:not(.repro-hint), #repro-detail .rp-fresh-evidence .rp-fresh-recorded')
+        load_preview(page)
+        assert page.locator('#repro-detail .rp-fresh-evidence').is_hidden()
         page.wait_for_timeout(300)
         page.screenshot(path=str(out / f'file-reader-{name}-{suffix}.png'))
-        load_preview(page)
-        page.wait_for_timeout(300)
-        page.screenshot(path=str(out / f'file-reader-{name}-preview-{suffix}.png'))
     # An output's Freshness: the writer and each reader once, with its own evidence.
     page.evaluate("inspectFile('out/clean.csv', true)")
     at_file(page, 'out/clean.csv')
-    page.wait_for_selector('#repro-detail .rp-fresh-evidence p:not(.repro-hint), #repro-detail .rp-fresh-evidence .rp-fresh-recorded')
+    assert page.locator('#repro-detail .rp-fresh-evidence').is_hidden()
     page.evaluate("document.querySelector('#repro-detail .repro-freshness').scrollIntoView({block: 'start'})")
     page.wait_for_timeout(300)
     page.screenshot(path=str(out / f'file-reader-freshness-{suffix}.png'))
@@ -147,6 +149,10 @@ def one(rows):
 @pytest.mark.parametrize('viewport', list(VIEWPORTS))
 def test_readers_share_one_header_action_row_and_section_style(browser, site, layout, viewport):
     page = open_page(browser, site['url'], '02-model', viewport=viewport, layout=layout)
+    if layout == 'graph' and viewport == 'narrow':
+        page.wait_for_selector('.repro-canvas')
+        assert page.locator('#task-preview').is_hidden()
+        page.locator('#navigation-toggle').click()
     page.wait_for_selector('#active-node .repro-steps .reader-section-title')
     page.wait_for_selector('#active-node .reader-actions .rp-build-chip')
     page.evaluate("document.getElementById('dag-task-relations').open = true")
@@ -190,8 +196,6 @@ FRESHNESS_NAMES = r"""() => [...document.querySelectorAll('#repro-detail .repro-
 
 def test_file_page_states_each_fact_once(browser, site):
     """Header, actions, Preview, Freshness; the writer and every reader listed once, inside Freshness."""
-    evidence = {'out/clean.csv': {'merge': 'unchanged since it last ran', 'vendor-join': 'unchanged since it last ran'},
-                'Data/survey.csv': {'clean': 'changed since it last ran', 'wide-8': 'changed since it last ran'}}
     page = open_page(browser, site['url'], '02-model')
     page.wait_for_selector('#active-node .repro-steps')
     for path, writers, readers in [('out/clean.csv', ['clean'], ['merge', 'vendor-join']),
@@ -207,70 +211,144 @@ def test_file_page_states_each_fact_once(browser, site):
         assert page.locator('#repro-detail .fn-in .fn-step').evaluate_all('els => els.map(e => e.dataset.value)') == writers
         assert page.locator('#repro-detail .repro-freshness .fn-step').count() == len(steps)
         assert page.locator('#repro-detail .rp-fresh-readers, #repro-detail > article > .fn-in, #repro-detail > article > .fn-out').count() == 0
-        # Freshness names each step once: the summary counts, and each row carries its own evidence.
         named = page.evaluate(FRESHNESS_NAMES)
         assert len(named) == len(set(named)) and sorted(named) == sorted(writers + readers), named
-        summary = page.locator('#repro-detail .repro-freshness > .rp-causes').inner_text()
-        assert not [n for n in writers + readers if re.search(rf'\b{re.escape(n)}\b', summary)], summary
-        for name, said in evidence[path].items():
-            row = page.locator('#repro-detail .fn-row', has=page.locator(f'.fn-step[data-value="{name}"]'))
-            assert row.locator('.fn-evidence').inner_text() == said, (path, name)
+        assert not page.locator('#repro-detail .repro-freshness > .rp-causes').count()
+        notes = page.locator('#repro-detail .fn-evidence').all_text_contents()
+        assert not notes
+        assert page.locator('#repro-detail .repro-freshness > p').count() == (0 if writers else 1)
     page.close()
 
 
 PREVIEW_REQUESTS = ('/api/file-peek', '/api/data-preview')
-SLOT = "() => { const r = document.querySelector('#repro-detail .repro-file-preview').getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; }"
+
 
 
 @pytest.mark.parametrize('viewport', list(VIEWPORTS))
-def test_preview_loads_on_click_into_a_fixed_slot(browser, site, viewport):
+def test_file_preview_suits_the_content_without_a_click(browser, site, viewport):
     page = open_page(browser, site['url'], '02-model', viewport=viewport)
     requests = []
-    page.on('request', lambda r: requests.append(r.url))
+    page.on('request', lambda r: requests.append(r.url) if any(p in r.url for p in PREVIEW_REQUESTS) else None)
     page.wait_for_selector('#active-node .repro-steps')
+    slot = page.locator('#repro-detail .repro-file-preview')
+    sizes = {}
     for path, kind, loaded in [('out/report.txt', 'Text', '.file-peek-text'), ('out/plot.png', 'Figure', 'img'),
                                ('Data/survey.csv', 'Data', '.data-preview-scroll tbody tr')]:
+        requests.clear()
         page.evaluate('p => inspectFile(p, true)', path)
         at_file(page, path)
-        page.wait_for_timeout(300)
-        assert not [u for u in requests if any(p in u for p in PREVIEW_REQUESTS)], path
-        slot = page.locator('#repro-detail .repro-file-preview')
+        load_preview(page)
+        assert slot.locator(loaded).first.is_visible(), path
         assert slot.locator('.reader-preview-meta').inner_text().startswith(kind + ' · '), path
-        before = page.evaluate(SLOT)
-        scroll = page.evaluate("document.getElementById('task-preview').scrollTop")
-        slot.get_by_role('button').click()
-        slot.locator(loaded).first.wait_for()
+        assert slot.get_by_role('button').count() == 0
+        assert sum('/api/file-peek' in u for u in requests) == 1
+        assert page.evaluate("document.getElementById('task-preview').scrollTop") == 0
+        assert not page.evaluate("!!document.activeElement.closest('.repro-file-preview')")
+        sizes[kind] = slot.bounding_box()['height']
         if kind == 'Figure':
-            page.wait_for_function("() => document.querySelector('#repro-detail .repro-file-preview img').complete")
-        assert page.evaluate(SLOT) == before, path
-        assert page.evaluate("document.getElementById('task-preview').scrollTop") == scroll
-        assert any('/api/file-peek' in u for u in requests)
-        # Keyboard focus moves into the slot the button filled.
-        assert page.evaluate("document.activeElement.closest('#repro-detail .repro-file-preview') !== null"), path
-        requests.clear()
-    # An online-only file shows its note in place of the button, and reads nothing.
+            assert slot.locator('img').evaluate('e => [e.clientWidth, e.clientHeight]') == [240, 150]
+        if kind == 'Data':
+            assert slot.locator('.data-preview-scroll').evaluate('e => e.scrollHeight === e.clientHeight')
+    assert sizes['Text'] < sizes['Figure'] and sizes['Data'] < sizes['Figure']
+    requests.clear()
     page.evaluate("inspectFile('Data/vendor.csv', true)")
     at_file(page, 'Data/vendor.csv')
-    slot = page.locator('#repro-detail .repro-file-preview')
     assert 'Online-only here (2.3 MiB)' in slot.inner_text() and slot.get_by_role('button').count() == 0
+    assert slot.bounding_box()['height'] < sizes['Figure']
+    assert not requests
     page.close()
-    assert not [u for u in requests if any(p in u for p in PREVIEW_REQUESTS)]
+
+
+@pytest.mark.parametrize('layout', ['tree', 'graph'])
+def test_selected_pdf_fits_the_reader_and_resizes_in_place(browser, site, layout):
+    if layout == 'graph':
+        page = open_page(browser, site['url'], '06-figure', layout=layout, file='Data/guide.pdf')
+    else:
+        page = open_page(browser, site['url'], '06-figure', layout=layout)
+        link = page.locator('#step-plot [data-peek="Data/guide.pdf"]').first
+        link.hover()
+        page.wait_for_selector('#file-peek img[src^="data:image/png"]')
+        link.click()
+    at_file(page, 'Data/guide.pdf')
+    load_preview(page)
+    canvas = page.locator('.repro-file-preview canvas')
+    assert canvas.get_attribute('aria-label') == 'First page of Data/guide.pdf'
+    page.evaluate("window.firstPage = document.querySelector('.repro-file-preview canvas')")
+    for width, height in [(1400, 900), (1250, 550), (1400, 900)]:
+        page.set_viewport_size({'width': width, 'height': height})
+        page.wait_for_function("""() => {
+          const pane = document.getElementById('task-preview').getBoundingClientRect();
+          const chart = firstPage.getBoundingClientRect();
+          return firstPage.isConnected && chart.width > 0 && chart.bottom <= pane.bottom
+            && Math.abs(chart.width - 2 * chart.height) < 2
+            && Math.abs(chart.left + chart.right - pane.left - pane.right) < 5;
+        }""")
+        if height == 900:
+            page.wait_for_function('() => firstPage.clientWidth === firstPage.parentElement.clientWidth')
+            assert canvas.evaluate('e => e.width >= e.clientWidth')
+    if layout == 'tree':
+        assert canvas.bounding_box()['width'] > 600
+        page.set_viewport_size({'width': 720, 'height': 400})
+        page.wait_for_function('() => firstPage.clientWidth > 360 && firstPage.getBoundingClientRect().bottom <= innerHeight')
+        page.set_viewport_size({'width': 390, 'height': 844})
+        page.wait_for_function('() => firstPage.isConnected && firstPage.clientWidth < 390 && firstPage.clientWidth > 300')
+    page.close()
+
+
+@pytest.mark.skipif(not SHOTS, reason='READER_ANATOMY_SHOTS names no directory')
+@pytest.mark.parametrize('layout,width,height', [('graph', 390, 844), ('tree', 720, 400)])
+def test_compact_figure_screenshots(browser, site, layout, width, height):
+    page = open_page(browser, site['url'], '06-figure', viewport='narrow', touch=True, layout=layout, file='Data/guide.pdf')
+    page.set_viewport_size({'width': width, 'height': height})
+    page.wait_for_selector('#repro-detail .compact-figure canvas')
+    page.evaluate('document.fonts.ready')
+    page.wait_for_timeout(300)
+    page.screenshot(path=str(Path(SHOTS) / f'file-reader-image-preview-{layout}-light-{width}.png'))
+    page.close()
+
+
+def test_graph_bottom_pane_keeps_the_filename_and_figure_in_view(browser, site):
+    page = open_page(browser, site['url'], '06-figure', viewport='narrow', touch=True, layout='graph', file='Data/guide.pdf')
+    load_preview(page)
+    chart = page.locator('.repro-file-preview canvas')
+    chart.wait_for()
+    divider = page.locator('#dag-preview-resizer')
+    page.evaluate("window.firstPage = document.querySelector('.repro-file-preview canvas')")
+    for width, height in [(320, 568), (780, 405), (390, 844)]:
+        page.set_viewport_size({'width': width, 'height': height})
+        page.wait_for_function("""() => {
+          const panel = document.querySelector('#task-preview').getBoundingClientRect();
+          const r = firstPage.getBoundingClientRect();
+          return firstPage.isConnected && r.width >= 180 && r.bottom <= panel.bottom
+            && r.top >= panel.top && r.right <= panel.right;
+        }""")
+    assert page.evaluate('_reproReaderPreference') is None
+    for key in ['Home', 'End']:
+        divider.press(key)
+        page.wait_for_function("""() => {
+          const pane = document.getElementById('task-preview');
+          const title = pane.querySelector('.repro-detail-title').getBoundingClientRect();
+          const r = firstPage.getBoundingClientRect();
+          return firstPage.isConnected && pane.scrollTop === 0 && r.width > 0
+            && title.top >= pane.getBoundingClientRect().top && title.bottom <= r.top
+            && r.bottom <= pane.getBoundingClientRect().bottom && pane.scrollWidth === pane.clientWidth;
+        }""")
+    page.wait_for_function('() => firstPage.clientWidth > 300')
+    page.close()
 
 
 def test_closing_a_hover_does_not_cancel_the_reader_pdf(browser, site):
     page = open_page(browser, site['url'], '06-figure')
     page.wait_for_selector('#active-node .repro-steps')
-    page.evaluate("inspectFile('Data/guide.pdf', true)")
-    at_file(page, 'Data/guide.pdf')
-    # Dismiss the tooltip while the reader is still importing PDF.js.
+
     def dismiss_hover(route):
         page.keyboard.press('Escape')
         route.continue_()
 
     page.route('**/static/pdf.min.mjs', dismiss_hover)
-    slot = page.locator('#repro-detail .repro-file-preview')
-    slot.get_by_role('button').click()
-    slot.locator('img[src^="data:image/png"]').wait_for(timeout=5000)
+    page.evaluate("inspectFile('Data/guide.pdf', true)")
+    at_file(page, 'Data/guide.pdf')
+    page.locator('#repro-detail .repro-file-preview canvas').wait_for(timeout=5000)
     page.close()
 
 
@@ -281,18 +359,48 @@ def test_live_refresh_keeps_a_preview_until_the_file_changes(browser, site):
     at_file(page, 'out/report.txt')
     load_preview(page)
     loaded = '#repro-detail .repro-file-preview .file-peek-text'
-    page.evaluate('renderReproView(true)')
-    page.wait_for_timeout(500)
-    assert page.locator(loaded).count() == 1
+    page.locator(loaded).evaluate('e => window.originalPreview = e')
+    with page.expect_response('**/api/file-peek?*'):
+        page.evaluate('renderReproView(true)')
+    load_preview(page)
+    assert page.locator(loaded).evaluate('e => e === originalPreview')
     path = site['root'].parent / 'out/report.txt'
     stat = path.stat()
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
     try:
         page.evaluate('renderReproView(true)')
-        page.wait_for_selector('#repro-detail .repro-file-preview [data-rp-action=file-preview]')
-        assert page.locator(loaded).count() == 0
+        page.wait_for_function('() => !originalPreview.isConnected')
+        load_preview(page)
+        assert page.locator(loaded).count() == 1
     finally:
         os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    page.close()
+
+
+def test_switching_files_discards_pending_preview_and_offers_retry_on_error(browser, site):
+    page = open_page(browser, site['url'], '06-figure')
+    page.wait_for_selector('#active-node .repro-steps')
+    page.evaluate("""() => {
+      const peek = readerPeek;
+      readerPeek = (path, signal) => {
+        if (path === 'out/plot.png') {
+          window.pending = signal;
+          return new Promise(resolve => window.finishPeek = resolve);
+        }
+        readerPeek = peek;
+        return Promise.reject(new Error('Preview unavailable.'));
+      };
+      inspectFile('out/plot.png', true);
+    }""")
+    page.locator('.repro-file-preview .preview-loading').wait_for()
+    page.evaluate("inspectFile('out/report.txt', true)")
+    slot = page.locator('.repro-file-preview')
+    slot.get_by_role('button', name='Retry').click()
+    load_preview(page)
+    assert page.evaluate('pending.aborted')
+    page.evaluate("finishPeek({exists:true, kind:'text', head:'Discard this'})")
+    assert slot.locator('.file-peek-text').is_visible() and 'Discard this' not in slot.inner_text()
+    assert not slot.get_by_role('button').count()
     page.close()
 
 
@@ -303,7 +411,8 @@ def test_standalone_export_says_no_preview_offline(browser, site, tmp_path):
     at_file(page, 'Data/survey.csv')
     slot = page.locator('#repro-detail .repro-file-preview')
     assert 'No preview is available in the offline export.' in slot.inner_text() and slot.get_by_role('button').count() == 0
-    assert page.locator('#active-node .reader-actions .rp-build-chip, #repro-detail .rp-build-chip').count() == 0
+    assert page.locator('#repro-build-status, .rp-build-chip').count() == 0
+    assert not page.evaluate('reproActionsOn()')
     page.close()
 
 
@@ -347,16 +456,23 @@ def test_step_titles_disclosures_and_original_declaration(browser, site):
     card = page.locator('#step-plot')
     assert card.locator('.step-title').inner_text() == 'Plot A & B'
     assert card.locator('.step-description').inner_text() == 'Show <both> series.'
+    assert card.locator('.step-command').is_hidden()
+    assert page.locator('.repro-source').is_hidden()
+    card.locator('.step-run > summary').press('Enter')
     assert card.locator('.step-command').inner_text() == 'cp Data/plot.png out/plot.png'
+    assert card.locator('.step-run .ref-name').count() == 0
+    card.locator('.step-run > summary').press('Space')
     assert page.locator('#repro-node-plot .repro-node-name').inner_text() == 'Plot A & B'
     for query in ['plot a & b', 'both', 'plot']:
         assert page.evaluate("q => runSearch(q).some(r => r.kind === 'Step' && r.step === 'plot')", query)
     check = page.locator('#step-verify-plot.is-check')
-    assert check.locator('.step-files-label').all_inner_texts() == ['Inputs 4']
-    assert check.locator('.file-target:visible').count() == 3
-    check.locator('summary').click()
-    page.evaluate('refreshReproCards()')
-    assert check.locator('.file-target:visible').count() == 4
+    assert check.locator('.step-files-label').all_inner_texts() == ['Inputs']
+    assert check.locator('.file-type-label').all_inner_texts() == ['Data', 'Figure']
+    assert check.locator('.step-list summary').count() == 0
+    assert check.locator('.step-list .file-target:not(.ref-file)').count() == 0
+    assert check.locator('.file-target:visible').evaluate_all('rows=>rows.map(r=>r.dataset.value)') == [
+        'Data/panel.arrow', 'out/plot.png', 'Data/guide.pdf', 'Data/plot.png']
+    assert card.locator('.file-type-label').count() == 0
     source = page.locator('.repro-source .commentable-block[data-block="0"] pre')
     assert source.count() == 1 and not source.is_visible()
     card.locator('.repro-step-name').press('Enter')
@@ -366,6 +482,117 @@ def test_step_titles_disclosures_and_original_declaration(browser, site):
     page.locator('#repro-detail [data-rp-action=declaration]').click()
     source.wait_for()
     assert 'name: plot' in source.inner_text()
+    page.close()
+
+
+@pytest.mark.parametrize('theme,viewport', [('light', 'wide'), ('dark', 'narrow')])
+def test_file_source_uses_the_same_task_and_step_rows(browser, site, theme, viewport):
+    """The parent has workflow status. Only the producing step reports freshness."""
+    phone = viewport == 'narrow'
+    page = open_page(browser, site['url'], '06-figure', theme, viewport, touch=phone)
+    step = page.locator('#step-plot .record-step')
+    step.wait_for()
+    page.evaluate("document.fonts.ready")
+    title_style = """el => {
+      const s = getComputedStyle(el.querySelector('.record-title'));
+      return [s.fontSize, s.fontWeight, s.fontFamily, s.color];
+    }"""
+    declaration = step.evaluate(title_style)
+    source_file = page.locator('#step-plot .ref-file[data-value="out/plot.png"]')
+    source_file.tap() if phone else source_file.press('Enter')
+    at_file(page, 'out/plot.png')
+    source = page.locator('#repro-detail .fn-in .record-card')
+    parent = source.locator('.record-task')
+    producer = source.locator('.record-step')
+    assert source.locator('.record-kind').all_inner_texts() == ['Task', 'Step']
+    assert parent.locator('.record-title').inner_text() == 'Draw the figure'
+    assert parent.locator('.badge').inner_text() == 'in-progress'
+    assert parent.locator('.repro-step-state').count() == 0
+    assert producer.locator('.record-title').inner_text() == 'Plot A & B'
+    assert producer.locator('.repro-step-state').inner_text() == 'fresh'
+    assert parent.get_attribute('data-value') == '06-figure'
+    assert producer.get_attribute('data-value') == 'plot'
+    assert page.locator('#repro-detail .rp-file-context').count() == 0
+    assert producer.evaluate(title_style) == declaration
+    assert source.evaluate("""el => {
+      const [task, step] = el.querySelectorAll('.record-title');
+      const badges = [...el.querySelectorAll('.badge,.repro-step-state')].map(e => {
+        const s = getComputedStyle(e);
+        return [s.font, s.padding, s.borderRadius, e.offsetHeight].join('|');
+      });
+      return parseFloat(getComputedStyle(task).fontSize) > parseFloat(getComputedStyle(step).fontSize)
+        && badges.length === 2 && badges[0] === badges[1] && el.scrollWidth <= el.clientWidth;
+    }""")
+    if phone:
+        assert min(b.bounding_box()['height'] for b in (parent, producer)) >= 40
+        producer.tap()
+    else:
+        producer.press('Enter')
+    at_step(page, 'plot')
+    page.locator('#reader-back [data-rp-action]').first.click()
+    at_file(page, 'out/plot.png')
+    parent.press('Enter')
+    page.wait_for_selector('.active-node-body[data-path="06-figure"]')
+    page.close()
+
+
+def test_prose_record_chips_preserve_authored_labels_and_follow_title_changes(browser, site):
+    page = open_page(browser, site['url'], '06-figure')
+    page.locator('#step-plot').wait_for()
+    page.evaluate("""() => {
+      const box = document.createElement('div');
+      box.id = 'citations';
+      box.innerHTML = renderMarkdown('[06-figure](task.md) [the *figure*](task.md) '
+        + '[plot](#step-plot) [our results](#step-plot)', 'Objective', '06-figure');
+      document.getElementById('active-node').append(box);
+    }""")
+    box = page.locator('#citations')
+    assert box.locator('a.ref-task .ref-name').all_inner_texts() == ['Draw the figure', 'the figure']
+    assert box.locator('a.ref-task em').inner_text() == 'figure'
+    assert box.locator('a.ref-task .ref-status[data-status=in-progress]').count() == 2
+    assert box.locator('a.ref-step .ref-name').all_inner_texts() == ['Plot A & B', 'our results']
+    page.evaluate("""() => {
+      workspaceStepIndex().byName.plot.title = 'A revised figure';
+      refreshProseRefs();
+    }""")
+    assert box.locator('a.ref-step .ref-name').all_inner_texts() == ['A revised figure', 'our results']
+    assert box.locator('a.ref-step').first.get_attribute('href') == '#/06-figure?step=plot'
+    box.locator('a.ref-step').last.press('Enter')
+    at_step(page, 'plot')
+    page.close()
+
+
+def test_press_and_hold_previews_a_file_and_tap_still_opens_it(browser, site):
+    page = open_page(browser, site['url'], '06-figure', 'dark', 'narrow', touch=True)
+    chip = page.locator('#step-plot button[data-peek="Data/guide.pdf"]')
+    chip.wait_for()
+    page.evaluate('document.fonts.ready')
+    chip.scroll_into_view_if_needed()
+    box = chip.bounding_box()
+    point = {'x': box['x'] + box['width'] / 2, 'y': box['y'] + box['height'] / 2}
+    cdp = page.context.new_cdp_session(page)
+
+    def finger(action, *points):
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touch' + action, 'touchPoints': list(points)})
+
+    url = page.url
+    finger('Start', point)
+    finger('Cancel')
+    page.wait_for_timeout(550)
+    assert not page.locator('#file-peek').count()
+    finger('Start', point)
+    preview = page.locator('#file-peek')
+    preview.wait_for(timeout=3000)
+    finger('End')
+    preview.locator('img[src^="data:image/png"]').wait_for()
+    rect = preview.bounding_box()
+    assert rect['y'] + rect['height'] <= box['y'] or rect['y'] >= box['y'] + box['height']
+    assert 0 <= rect['x'] and rect['x'] + rect['width'] <= page.viewport_size['width']
+    assert page.url == url
+    preview.tap()
+    assert preview.count() == 0 and page.url == url
+    chip.tap()
+    at_file(page, 'Data/guide.pdf')
     page.close()
 
 
@@ -448,12 +675,20 @@ def test_arrow_link_aligns_and_caches_a_small_hover_sample(browser, site):
         os.utime(panel, ns=(stat.st_atime_ns, stat.st_mtime_ns))
     link.click()
     at_file(page, 'Data/panel.arrow')
-    assert len(requests) == 2
     load_preview(page)
     table = page.locator('#repro-detail .data-preview-scroll')
     table.wait_for(timeout=10000)
     assert len(requests) == 3 and table.locator('tbody tr').count() == 50
     assert table.locator('thead tr').first.inner_text().split() == ['id', 'label', 'items']
+    table.focus()
+    table.evaluate("el => el.addEventListener('scrollend', () => window.sampleTop = el.scrollTop, {once:true})")
+    table.press('PageDown')
+    page.wait_for_function('() => window.sampleTop > 0')
+    with page.expect_response('**/api/file-peek?*'):
+        page.evaluate('renderReproView(true)')
+    load_preview(page)
+    assert table.evaluate('el => el === document.activeElement && el.scrollTop === window.sampleTop')
+    assert len(requests) == 3
     page.close()
 
 
@@ -523,4 +758,16 @@ def test_hover_cache_evicts_by_recency_and_size(browser, site):
       for (let i=0; i<8; i++) rememberPeek(peekKey(i), '', {rows:[['a'.repeat(800000)]]});
       return result.concat([_peekTables.size, _peekBytes <= 5*1024*1024]);
     }""") == [20, True, False, 6, True]
+    page.close()
+
+
+def test_file_badge_distinguishes_an_absent_file_from_an_unsaved_run(browser, site):
+    page = open_page(browser, site['url'], '03-archive', selected='tables')
+    at_step(page, 'tables')
+    for name, label in [('out/tables.txt', 'missing'), ('out/appendix.txt', 'no saved run')]:
+        page.evaluate("p => inspectFile(p, true)", name)
+        at_file(page, name)
+        badge = page.locator('#repro-detail .reader-head .reader-state')
+        assert badge.inner_text().strip() == label
+        assert 'rp-missing' in badge.get_attribute('class')
     page.close()

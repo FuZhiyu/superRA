@@ -2312,7 +2312,8 @@ class TestTouchPolishRendered:
                     page.locator(".drawer-close").tap()
                     assert menu.get_attribute("aria-expanded") == "false"
                 page.locator("#project-toggle").tap()
-                assert page.locator("#summary-bar").is_visible()
+                assert page.locator("#project-info .project-title").is_visible()
+                assert page.locator("#summary-bar, .task-progress").count() == 0
                 page.locator("#btn-find").tap()
                 assert page.locator("#project-info").is_hidden()
                 assert page.locator("#search-palette-input").evaluate("e => parseFloat(getComputedStyle(e).fontSize)") >= 16
@@ -2625,7 +2626,7 @@ function makeEl(tag) {
       while ((im = ire.exec(html))) {
         (function (val) {
           self._imgs.push({
-            _src: val,
+            _src: val, dataset: {},
             getAttribute: function (n) { return n === 'src' ? this._src : null; },
             setAttribute: function (n, v) { if (n === 'src') this._src = v; },
           });
@@ -2663,7 +2664,7 @@ var DOMPurify = { sanitize: function (html) { return html; } };
 def _render_markdown_image_src(
     root_prefix, task_path, src, active_wt="", repo_file_base=""
 ):
-    defs = _extract_js_defs(["wtUrl", "isRelativeResource", "renderMarkdown"])
+    defs = _extract_js_defs(["wtUrl", "isRelativeResource", "decodePathHref", "normalizeProjectPath", "renderMarkdown"])
     harness = (
         _RENDER_MD_SHIM
         + "var ACTIVE_WT = " + json.dumps(active_wt) + ";\n"
@@ -2713,6 +2714,10 @@ class TestRenderMarkdownImageRewrite:
         root prefix: /files/<ROOT_PREFIX>/<src>."""
         out = self._run("superRA", "", "fig.png")
         assert out["src"] == "/files/superRA/fig.png"
+
+    def test_server_image_src_keeps_the_worktree_before_the_fragment(self):
+        out = self._run("tasks", "sample", "chart.svg#price", "second")
+        assert out["src"] == "/files/tasks/sample/chart.svg?wt=second#price"
 
     def test_server_image_src_preserves_existing_query_string(self):
         out = self._run(
@@ -2934,13 +2939,9 @@ class TestFileLinkConsistency:
         # The old hardcoded prefixes are gone from the builders.
         assert "'superRA/' + path + '/task.md'" not in BASE_HTML
         assert "pathPrefix = taskPath ? 'superRA/'" not in BASE_HTML
-        # Forward guard: the surviving server-mode image rewrite must use the
-        # resolved-root basis (repoPathPrefix), not the deleted `pathPrefix`.
-        # Without this, the def-deletion check above guards the regression
-        # backwards and a dangling `pathPrefix` reference ships green
-        # (TestRenderMarkdownImageRewrite executes it; this pins the source).
-        assert "wtUrl('/files/' + repoPathPrefix + src)" in BASE_HTML
-        assert "'/files/' + pathPrefix + src" not in BASE_HTML
+        # A fragment may be split off before wtUrl adds the worktree query.
+        assert "wtUrl('/files/' + repoPathPrefix + " in BASE_HTML
+        assert "'/files/' + pathPrefix + " not in BASE_HTML
 
     # --- Forest render / route / link -------------------------------------
 
@@ -3137,7 +3138,7 @@ class TestWorktreeOpenButton:
     def test_href_repoints_on_navigation(self):
         """setActive re-points the button, so it follows the researcher through the
         tree instead of freezing on the task that was active at page load."""
-        fn = re.search(r"function setActive\(path, artifactPath\)\s*\{.*?\n\}",
+        fn = re.search(r"function setActive\(path, artifactPath, anchor\)\s*\{.*?\n\}",
                        BASE_HTML, re.S)
         assert fn and "updateWorktreeOpenHref();" in fn.group(0)
 
@@ -3314,15 +3315,15 @@ class TestTabTitleWiring:
         """An attachment takes over the same reading pane, so it is the page the
         tab names; a manifest/entry failure clears it like the card error paths."""
         fn = re.search(
-            r"function loadActiveArtifact\(taskPath, artifactPath\)\s*\{.*?\n\}",
+            r"function loadActiveArtifact\([^)]*\)\s*\{.*?\n\}",
             BASE_HTML, re.S,
         )
         assert fn
         body = fn.group(0)
-        assert "buildArtifactPageHead(taskPath, entry.name)" in body
+        assert "buildArtifactPageHead(taskPath, entry)" in body
         assert "showArtifactLoadError(region, token, error)" in body
-        head = re.search(r"function buildArtifactPageHead\(taskPath, name\)\s*\{.*?\n\}", BASE_HTML, re.S)
-        assert head and "setTabTitle(name);" in head.group(0)
+        head = re.search(r"function buildArtifactPageHead\(taskPath, entry\)\s*\{.*?\n\}", BASE_HTML, re.S)
+        assert head and "setTabTitle(entry.name);" in head.group(0)
         error = re.search(r"function showArtifactLoadError\(region, token, error\)\s*\{.*?\n\}", BASE_HTML, re.S)
         assert error and "setTabTitle('');" in error.group(0)
 
@@ -3652,17 +3653,6 @@ class TestLocalOpen:
         assert "return taskRelOpenPath(path, 'task.md');" in BASE_HTML
         assert "taskRelOpenPath(taskPath, entry.path)" in BASE_HTML
 
-    def test_body_links_carry_open_path_beside_the_vscode_href(self):
-        """A body file link keeps its vscode:// href (modifier/middle click, and it
-        carries the line anchor) and gains the route address for a plain click.
-        The address rides `contentDirRel`, the same base the vscode:// href uses,
-        so the two cannot drift: the task directory for a body link, the
-        attachment's own folder for an attachment link outside `attachments/`."""
-        assert (
-            "a.setAttribute('data-open-path', normalizeProjectPath(rootRel + contentDirRel + decodePathHref(relHref.replace(/[?#].*$/, ''))));"
-            in BASE_HTML
-        )
-
     @pytest.mark.skipif(_NODE is None, reason="node not available")
     def test_open_path_collapses_dotdot_inside_the_project(self):
         """`/api/open` refuses a written-out `..`, so a body link such as
@@ -3680,31 +3670,23 @@ console.log(JSON.stringify([
             "superRA/output/fig.png", "superRA/a/c.md", "superRA/../../etc/hosts",
         ]
 
-    def test_attachment_links_carry_open_path(self):
-        """A link between attachments in a rendered companion also opens on the
-        host; the raw /api/artifact href stays for modifier/middle clicks."""
-        assert (
-            "a.setAttribute('data-open-path', taskRelOpenPath(taskPath, artifactTarget));"
-            in BASE_HTML
-        )
-
     def test_artifact_pane_open_matches_the_task_file_button(self):
         """The artifact pane's Open carries the same pair the card head's task.md
         button does — a route address for the plain click, the /api/artifact href
         for modifier/middle clicks — so no surface offers a browser-only open the
         task file itself does not."""
         fn = re.search(
-            r"function buildArtifactActions\(taskPath, entry\)\s*\{.*?\n\}",
+            r"function addArtifactOpen\(row, taskPath, entry\)\s*\{.*?\n\}",
             BASE_HTML,
             re.S,
         )
         assert fn
         body = fn.group(0)
-        assert "open.textContent = entry.kind === 'html' && !window.STANDALONE ? 'Open in new tab' : 'Open';" in body
+        assert "var label = entry.kind === 'html' && !window.STANDALONE ? 'Open in new tab' : 'Open';" in body
         assert "Open raw" not in BASE_HTML
-        assert "open.href = openHref;" in body
+        assert "addArtifactAction(row, label, href)" in body
         assert (
-            "open.setAttribute('data-open-path', taskRelOpenPath(taskPath, entry.path));"
+            "open.setAttribute('data-open-path', entry.url ? entry.path.slice(1) : taskRelOpenPath(taskPath, entry.path));"
             in body
         )
         # Gated: a doc-mode / standalone / off-loopback page keeps the href alone,
@@ -3714,10 +3696,10 @@ console.log(JSON.stringify([
             body, re.S,
         )
 
-    def test_body_link_open_path_is_percent_decoded(self):
+    def test_body_link_path_is_percent_decoded(self):
         """markdown-it encodes a link href (`my file.md` -> `my%20file.md`), and the
         route takes a real filesystem path, so the client decodes before sending.
-        The vscode:// href keeps the encoded form — VS Code decodes the URI."""
+        The standalone editor fallback keeps the encoded form."""
         fn = re.search(r"function decodePathHref\(path\)\s*\{.*?\n\}", BASE_HTML, re.S)
         assert fn
         body = fn.group(0)
@@ -3727,13 +3709,12 @@ console.log(JSON.stringify([
     def test_plain_left_click_only(self):
         """Modifier and middle clicks fall through to the href so the browser's own
         open-elsewhere gestures survive."""
-        m = re.search(
-            r"document\.addEventListener\('click', function\(e\) \{.*?\n\}\);",
+        # The touch preview has a separate capture listener.
+        listeners = re.findall(
+            r"document\.addEventListener\('click', function\(e\) \{.*?\n *\}(?:, true)?\);",
             BASE_HTML, re.S,
         )
-        assert m
-        handler = m.group(0)
-        assert "closest('[data-open-path]')" in handler
+        [handler] = [fn for fn in listeners if "closest('[data-open-path]')" in fn]
         assert "e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey" in handler
         assert "e.preventDefault();" in handler
 
@@ -4410,14 +4391,13 @@ class TestDocMode:
 
     def test_doc_mode_suppresses_chrome_via_css(self, tmp_path):
         """Doc-mode output carries the chrome-suppression rules keyed off
-        html[data-doc-mode] (badges, progress, summary bar, kanban toggle, DAG)."""
+        html[data-doc-mode] (badges and subtasks)."""
         plan = _docs_plan(tmp_path)
         out = plan / "doc.html"
         plan_dashboard.generate_dashboard(plan, out, doc_mode=True)
         html = out.read_text("utf-8")
         for selector in (
             "html[data-doc-mode] .badge",
-            "html[data-doc-mode] #summary-bar",
             "html[data-doc-mode] #task-subtasks",
         ):
             assert selector in html, f"missing doc-mode rule: {selector}"
@@ -5267,7 +5247,9 @@ class TestIdleShutdownLifespan:
             stream_cm = client.stream("GET", f"{url}/events")
             resp = stream_cm.__enter__()
             assert resp.status_code == 200
-            next(resp.iter_lines())  # establish, registering the queue
+            # Keep the iterator alive until the explicit disconnect below.
+            lines = resp.iter_lines()
+            next(lines)
 
             # The connection is registered server-side.
             deadline = time.monotonic() + 3.0
@@ -5743,9 +5725,9 @@ class TestBackgroundLaunch:
                 plan_a, port, str(common), open_browser=False
             ) == 0
             assert plan_dashboard.serve_background(
-                plan_b, port, str(common), open_browser=True
+                plan_b, port, str(common), open_browser=True, route="#/01-test"
             ) == 0
-            expected = plan_dashboard._dashboard_url(port, plan_b)
+            expected = plan_dashboard._dashboard_url(port, plan_b) + "#/01-test"
             assert opened == [expected]
         finally:
             plan_dashboard.stop_background(plan_a, str(common))
@@ -5761,6 +5743,21 @@ class TestBackgroundLaunch:
         assert plan_dashboard._dashboard_url(8123, plan_root) == (
             "http://localhost:8123/?wt=parent%20one%2Fshared%20name"
         )
+
+    def test_serve_route_is_only_a_dashboard_fragment(self):
+        route = "#/01-study?file=figures%2Fprice%20plot.pdf&anchor=panel"
+        assert plan_dashboard.parse_args(["serve", "--route", route]).route == route
+        for bad in ["https://example.org/", "#//example.org", "text", "#/a\nother", "#/a#extra"]:
+            with pytest.raises(SystemExit) as exc:
+                plan_dashboard.parse_args(["serve", "--route", bad])
+            assert exc.value.code == 2
+
+    def test_serve_link_is_refused_for_a_foreground_server(self):
+        assert plan_dashboard.parse_args(["serve", "--link"]).link is True
+        assert plan_dashboard.parse_args(["serve"]).link is False
+        with pytest.raises(SystemExit) as exc:
+            plan_dashboard.parse_args(["serve", "--link", "--foreground"])
+        assert exc.value.code == 2
 
     def test_stop_terminates_and_removes_pid(self, tmp_path):
         pytest.importorskip("uvicorn")
@@ -6311,6 +6308,43 @@ class TestServeBindHost:
         cmd = captured["cmd"]
         assert "--host" in cmd and cmd[cmd.index("--host") + 1] == "0.0.0.0"
 
+    def test_background_spawn_keeps_the_link_request_from_the_server(self, tmp_path, monkeypatch):
+        """The launch announces a requested link itself. The detached child writes
+        to the log file, so the request must never reach it."""
+        pytest.importorskip("uvicorn")
+        plan_root = _serve_plan(tmp_path)
+        common = tmp_path / "common.git"
+        common.mkdir()
+        captured = {}
+
+        class _FakeProc:
+            pid = 999999
+
+            def poll(self):
+                return None
+
+        def _fake_popen(cmd, **kw):
+            captured["cmd"] = cmd
+            return _FakeProc()
+
+        def _announce(*args, **kwargs):
+            captured["announce"] = kwargs
+            return 0
+
+        monkeypatch.setattr(plan_dashboard, "_discovered_worktree_map", lambda: {})
+        monkeypatch.setattr(plan_dashboard.subprocess, "Popen", _fake_popen)
+        monkeypatch.setattr(plan_dashboard, "_running_pid", lambda *a, **k: None)
+        monkeypatch.setattr(plan_dashboard, "_probe_dashboard", lambda *a, **k: None)
+        monkeypatch.setattr(
+            plan_dashboard, "_wait_for_dashboard", lambda *a, **k: (999999, False, None)
+        )
+        monkeypatch.setattr(plan_dashboard.dashboard_remote, "announce", _announce)
+        assert plan_dashboard.serve_background(
+            plan_root, 23456, str(common), open_browser=False, link=True
+        ) == 0
+        assert "--link" not in captured["cmd"]
+        assert captured["announce"]["link"] is True
+
     def test_serve_cli_default_host_is_loopback(self):
         """The CLI surface defaults --host to loopback (string assertion on the
         argparse default, mirroring the help text)."""
@@ -6733,7 +6767,9 @@ class TestReproBuildRoutes:
             (paths.logs_dir / jobs.BUILD_LOG_FILENAME).write_text("1 step(s): 1 executed\n")
             after = c.get("/api/repro/build").json()["job"]
             assert after["summary"] == job["summary"] and after["detail"] == job["detail"]
-            jobs._write_job(paths, dict(jobs._read_job(paths), id="next"))
+            # Simulate a new job under the same lock as the previous job's reaper.
+            with jobs._build_start_lock:
+                jobs._write_job(paths, dict(jobs._read_job(paths), id="next"))
             assert "unavailable" in c.get("/api/repro/build").json()["job"]["summary"]
 
     def test_job_diagnostics_are_bounded(self, tmp_path, monkeypatch):
@@ -6761,7 +6797,10 @@ class TestReproBuildRoutes:
             second = c.post("/api/repro/build", json={"target": "02-panel"})
             assert second.status_code == 409
             assert "another reproduction build" in second.json()["detail"]
-            assert c.post("/api/repro/build/stop", json={}).status_code == 200
+            late = c.post("/api/repro/build/stop", json={"id": "earlier"})
+            assert late.status_code == 409 and "different build" in late.json()["detail"]
+            assert c.get("/api/repro/build").json()["job"]["alive"]
+            assert c.post("/api/repro/build/stop", json={"id": state["job"]["id"]}).status_code == 200
             state = self._finish(c)
             entry = {e["name"]: e for e in c.get("/api/repro/status").json()["steps"]}["fetch-crsp"]
         assert state["job"]["returncode"] != 0
@@ -6769,6 +6808,26 @@ class TestReproBuildRoutes:
         assert entry["status"] == "failed"
         with self._client(plan) as c:
             assert c.post("/api/repro/build/stop", json={}).status_code == 409
+
+    def test_stop_before_the_runner_installs_its_handler(self, plan, monkeypatch):
+        from types import SimpleNamespace
+
+        jobs = plan_dashboard.dashboard_jobs
+        paths = jobs.runner_paths(plan.parent, plan)
+        jobs.ensure_state_dir(paths)
+        job = {"id": "starting", "pid": 123, "target": "01-ingest"}
+        jobs._write_job(paths, job)
+        signals = []
+        monkeypatch.setattr(jobs, "_job_alive", lambda current, holder: "returncode" not in current)
+        monkeypatch.setattr(jobs.os, "killpg", lambda pid, sig: signals.append((pid, sig)))
+        with self._client(plan) as c:
+            assert c.post("/api/repro/build/stop", json={"id": job["id"]}).status_code == 200
+            assert signals == [(job["pid"], jobs.signal.SIGTERM)]
+            jobs._reap_build(SimpleNamespace(wait=lambda: -jobs.signal.SIGTERM), paths, job)
+            state = c.get("/api/repro/build").json()
+        assert not state["running"] and not state["steps"]
+        assert state["job"]["interrupted"] is True
+        assert state["job"]["summary"] == "Stopped before a result was recorded."
 
     def test_a_build_outside_the_dashboard_refuses_the_page(self, plan):
         """A CLI build holds the lock: the page cannot start or stop one, and a
@@ -7147,7 +7206,7 @@ def _run_repro_render_node(harness_body):
         "REPRO_STATES", "REPRO_GLYPHS", "REPRO_CLOUD",
         "reproStatusIndex", "reproStateOf", "reproChannels", "reproUnverifiedCause", "reproAbsentExternal", "reproRollup", "reproTaskTitle", "reproHeadHTML",
         "reproProject", "reproWithin", "reproButton", "workspaceGraph", "workspaceTaskMatches", "workspaceLineage",
-        "workspaceFilterCount", "workspaceStepIndex", "workspaceStepMatches", "workspaceFiltersForHash", "reproScopeHTML",
+        "workspaceFilterCount", "workspaceStepIndex", "workspaceStepMatches", "workspaceFiltersForHash", "reproScopeHTML", "workspaceStepLabel", "reproStepMark", "reproStepLink",
         "reproTasks", "reproStronglyConnected", "reproCycleMembers", "reproHierarchy",
         "reproHierarchyLayout", "reproGraphHTML", "reproEdgeLabel", "reproLogicalOnly", "parentPath",
         "reproLegendHTML", "reproFindingsHTML", "reproNodeId", "reproDuration",
@@ -7409,10 +7468,11 @@ class TestReproStateChannels:
         out = _run_repro_render_node(
             "var box={innerHTML:'',querySelector:function(){return null;}};"
             "var steps=['clean','merge','join','rows','gate'].map(function(n){return {name:n,task:n==='rows'?'cloud':'est',kind:n==='gate'?'check':'build',deps:[],outs:[]};});"
+            "var cloud=[{node:'survey.csv',role:'dependency',outcome:'unknown',online_only:true}];"
             "var data={graph:{steps:steps,step_edges:[{from:'clean',to:'merge',via:'a'},{from:'clean',to:'join',via:'a'}],findings:[],"
             "  dependencies:{tasks:[{path:'est',title:'Est',status:'in-progress'},{path:'cloud',title:'Cloud',status:'in-progress'}],logical:[]}},"
             "  status:{steps:[{name:'clean',status:'stale'},{name:'merge',status:'stale',local_status:'fresh',origin:'clean'},"
-            "    {name:'join',status:'stale',local_status:'unverified',origin:'clean'},{name:'rows',status:'unverified'},{name:'gate',status:'fresh'}]}};"
+            "    {name:'join',status:'stale',local_status:'unverified',origin:'clean',files:cloud},{name:'rows',status:'unverified',files:cloud},{name:'gate',status:'fresh'}]}};"
             "_reproNav.expanded=['est','cloud'];drawReproView(box, data);"
             "console.log(JSON.stringify({html: box.innerHTML}));"
         )

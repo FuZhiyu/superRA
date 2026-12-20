@@ -83,14 +83,21 @@ def audit(page, names=True):
         assert row['tag'] is None or row['tag'] >= 4.5, row
         assert row['line'] is None or row['height'] <= row['line'] + .5, row
         assert row.get('baseline') is None or abs(row['baseline']) <= 1, row
-    assert page.locator('#task-preview .repro-step-name:not(.ref-step)').count() == 0
+    # Every reader reference must be an inline chip or a shared card row.
+    for kind, actions in [('task', ['task']), ('step', ['related', 'file-step'])]:
+        for action in actions:
+            buttons = page.locator(f'#task-preview [data-rp-action="{action}"]:not(#reader-back *,task-graph-view *)')
+            assert buttons.evaluate_all("""(nodes, kind) => nodes.every(b =>
+              b.matches('.ref.ref-' + kind + ',.record-row.record-' + kind)
+              && b.querySelector('.ref-mark') && b.querySelector('.ref-name,.record-title'))""", kind), action
     assert page.evaluate("[...document.querySelectorAll('#task-preview .rp-causes li')].filter(li => li.getClientRects().length && li.innerText.trim().includes('\\n')).length") == 0
     reference_buttons = ','.join(f'#task-preview .hc-btn[data-rp-action="{a}"]' for a in REFERENCE_ACTIONS)
     assert page.locator(reference_buttons).count() == 0
     assert page.locator('#task-preview .hc-btn[data-rp-action=task]:not(#reader-back *)').count() == 0
     assert page.evaluate("""() => [...document.querySelectorAll('#task-preview button.ref')].filter(b =>
       !['related', 'file-open', 'task', 'back-to-file'].includes(b.dataset.rpAction)
-      || b.classList.contains('ref-step') && b.dataset.rpAction === 'related' && b.dataset.value !== b.querySelector('.ref-name').textContent).length""") == 0
+      || b.classList.contains('ref-step') && b.dataset.rpAction === 'related'
+         && (workspaceStepIndex().byName[b.dataset.value].title || b.dataset.value) !== b.querySelector('.ref-name').textContent).length""") == 0
     assert not names or page.evaluate(UNLINKED_NAMES) == []
     return rows
 
@@ -202,8 +209,9 @@ def test_long_names_truncate_inside_a_narrow_reader(browser, site):
     page = open_page(browser, site['url'], '02-model', viewport='narrow')
     page.wait_for_selector('#active-node .repro-steps')
     got = page.evaluate("""() => { const host = document.createElement('p'); host.style.width = '160px';
-      host.innerHTML = 'Written by ' + reproTaskLink('02-model', 'A task title long enough to need an ellipsis in a narrow reader');
-      document.getElementById('task-preview').appendChild(host); const chip = host.querySelector('.ref'), name = chip.querySelector('.ref-name');
+      workspaceTaskIndex().byPath['sample'] = {status:'in-progress',title:'A task title long enough to need an ellipsis in a narrow reader'};
+      host.innerHTML = 'See ' + reproTaskLink('sample');
+      document.getElementById('task-preview').appendChild(host); const chip = host.querySelector('.ref');
       const r = [chip.getBoundingClientRect().width <= 160, chip.scrollWidth > chip.clientWidth, getComputedStyle(chip).textOverflow, chip.title];
       host.remove(); return r; }""")
     assert got == [True, True, 'ellipsis', 'A task title long enough to need an ellipsis in a narrow reader · in-progress']
@@ -227,7 +235,7 @@ def test_hover_card_and_exports_render_chips(browser, site, tmp_path):
         page.goto(export.as_uri() + '#/01-clean?repro=' + quote(json.dumps({'layout': 'tree', 'file': 'Data/survey.csv'})))
         at_file(page, 'Data/survey.csv')
         fresh = page.locator('#repro-detail .repro-freshness')
-        assert fresh.locator('.fn-group > summary .ref-task').count() == 2, doc_mode
+        assert fresh.locator('.record-group > .record-task + .fn-group').count() == 2, doc_mode
         assert fresh.locator('.hc-btn[data-rp-action=related]').count() == 0, doc_mode
         page.close()
 
@@ -253,7 +261,7 @@ def test_screenshots(browser, site, theme, viewport):
     page.screenshot(path=str(out / f'step-reader-{suffix}.png'))
     page.evaluate("inspectFile('Data/survey.csv', true)")
     at_file(page, 'Data/survey.csv')
-    page.wait_for_selector('#repro-detail .rp-fresh-evidence .rp-fresh-recorded li')
+    assert page.locator('#repro-detail .rp-fresh-evidence').is_hidden()
     page.wait_for_timeout(300)
     page.screenshot(path=str(out / f'file-reader-{suffix}.png'))
     page.close()

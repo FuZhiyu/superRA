@@ -114,8 +114,59 @@ def test_a_first_load_fetches_each_payload_once(browser, served):
     page.close()
 
 
+def _figure(root, width, name='chart.svg'):
+    path = root.parent / name
+    path.write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="32"/>')
+    return path
+
+
+def test_embed_saved_before_subscription_is_reconciled(browser, served):
+    server, root = served
+    _figure(root, 110)
+    _write_task_md(root / 'a/task.md', 'Survey', 'approved', objective='![Chart](../../chart.svg)')
+    page = browser.new_page()
+    page.add_init_script('window.SharedWorker = undefined')
+    pending = []
+    page.route('**/api/embeds*', lambda route: pending.append(route))
+    try:
+        page.goto(server.url + '/#/a', wait_until='domcontentloaded')
+        image = 'document.querySelector("img[alt=Chart]")'
+        page.wait_for_function(f'{image}?.naturalWidth === 110', timeout=5000)
+        _figure(root, 210)
+        assert len(pending) == 1
+        pending.pop().continue_()
+        page.wait_for_function(f'{image}.naturalWidth === 210', timeout=5000)
+        _figure(root, 310)
+        page.wait_for_function(f'{image}.naturalWidth === 310', timeout=5000)
+    finally:
+        page.close()
+
+
+def test_embed_follows_a_replaced_symlink(browser, served):
+    server, root = served
+    link = root.parent / 'chart.svg'
+    link.symlink_to(_figure(root, 110, 'first.svg'))
+    _write_task_md(root / 'a/task.md', 'Survey', 'approved', objective='![Chart](../../chart.svg)')
+    page = browser.new_page()
+    try:
+        page.goto(server.url + '/#/a', wait_until='domcontentloaded')
+        image = 'document.querySelector("img[alt=Chart]")'
+        page.wait_for_function(f'{image}?.naturalWidth === 110 && {image}._embedVersion', timeout=5000)
+        new = link.with_name('next.svg')
+        new.symlink_to(_figure(root, 215, 'second.svg'))
+        new.replace(link)
+        page.wait_for_function(f'{image}.naturalWidth === 215', timeout=5000)
+        _figure(root, 320, 'second.svg')
+        page.wait_for_function(f'{image}.naturalWidth === 320', timeout=5000)
+    finally:
+        page.close()
+
+
 def test_eight_tabs_share_updates_and_release_the_stream(browser, served):
     server, root = served
+    _figure(root, 110)
+    _write_task_md(root / 'a/task.md', 'Survey', 'approved', objective='![Chart](../../chart.svg)')
+    image = 'document.querySelector("img[alt=Chart]")'
     context = browser.new_context()
     try:
         pages = []
@@ -125,15 +176,35 @@ def test_eight_tabs_share_updates_and_release_the_stream(browser, served):
             page.goto(server.url + '/#/a', wait_until='domcontentloaded', timeout=8000)
             page.wait_for_selector('.active-node-body[data-path="a"] p', timeout=8000)
             page.wait_for_function(f'{STREAM} && {STREAM}.readyState === 1', timeout=8000)
+            page.wait_for_function(f'{image}?.naturalWidth === 110 && {image}._embedVersion', timeout=8000)
         wait_for(lambda: dashboard._open_connection_count() == 1)
         pages.pop(0).close()
+        _figure(root, 210)
+        for page in pages:
+            page.wait_for_function(f'{image}.naturalWidth === 210', timeout=5000)
         _write_task_md(root / 'a/task.md', 'Shared update', 'approved', objective='Shared content')
         for page in pages:
             page.wait_for_selector('#active-node p:text("Shared content")', timeout=8000)
-            assert '1/1' in page.locator('#stat-approved').text_content()
+            page.wait_for_selector('#active-node .active-node-head .badge-approved', timeout=8000)
+            assert page.locator('#stat-approved, .task-progress').count() == 0
     finally:
         context.close()
-    wait_for(lambda: not dashboard._worktree_clients)
+    wait_for(lambda: not dashboard._worktree_clients and not dashboard._embed_channels)
+
+
+def test_live_results_keep_subtasks_after_the_findings(browser, served):
+    server, root = served
+    page, _ = open_page(browser, server.url)
+    page.wait_for_selector('.active-node-body > [data-section="Objective"] + #task-subtasks[open]')
+    task = root / 'task.md'
+    task.write_text(task.read_text().replace('title: "Root"', 'title: "Survey"') +
+                    '\n## Results\n\nThe sample is balanced.\n\n## Details\n\nSee the appendix.\n')
+    page.wait_for_selector('.active-node-body > [data-section="Results"] + #task-subtasks[open] + [data-section="Details"]',
+                           timeout=8000)
+    page.wait_for_function("document.querySelector('#header-title').textContent === 'Survey'", timeout=8000)
+    assert page.locator('#task-subtasks').count() == 1
+    assert page.locator('#summary-bar, .task-progress').count() == 0
+    page.close()
 
 
 def test_one_structural_reload_updates_links_and_fetches_one_graph(browser, served):
@@ -148,7 +219,8 @@ def test_one_structural_reload_updates_links_and_fetches_one_graph(browser, serv
     page.wait_for_function("window._reproData?.graph.dependencies.tasks.some(t => t.path === 'b')", timeout=10000)
     assert page.evaluate("resolveInternalTaskPath('b/task.md', '')") == 'b'
     page.wait_for_selector('#nav-tree [data-path="b"]')
-    page.wait_for_function("document.querySelector('#stat-tasks strong').textContent === '2'")
+    page.wait_for_selector('#nav-tree [data-path="a"]')
+    assert page.locator('#stat-tasks, #stat-approved, .task-progress').count() == 0
     for path in ('/nav', '/api/repro/graph', '/api/repro/status'):
         assert paths.count(path) == 1, (path, paths)
     page.close()

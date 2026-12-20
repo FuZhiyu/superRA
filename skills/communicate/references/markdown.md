@@ -10,7 +10,8 @@ The edit hook suggests links for unambiguous backticked paths in task prose once
 |---|---|
 | Inspect a file (default) | `[monthly returns](../data/returns.csv)` |
 | Cite specific lines | `[model.jl:42](../code/model.jl#L42)` or `[model.jl:40–50](../code/model.jl#L40-L50)` |
-| Show a figure inline | `![Monthly returns](attachments/returns.png)` |
+| Show an image inline | `![Monthly returns](attachments/returns.png)` |
+| [Show a PDF inline](#figures) | `[Monthly returns](attachments/returns.pdf "embed")` |
 | [Embed a LaTeX or data table](#inline-small-tables-link-large-ones) | `[Monthly returns](../data/returns.csv "embed")` |
 
 Whole-file links to declared inputs and outputs become clickable dashboard chips with your label. Hover or focus for a live preview. Line anchors keep their source location. HTML attachments use [their own link and embed forms](html.md).
@@ -77,7 +78,7 @@ Task figures are written directly into the task's `attachments/` by the analysis
 mkdir -p "${ATTACH_DIR}"
 ```
 
-**PDF figures:** render the first page with Poppler's `pdftoppm`. Pass the output path stem and Poppler adds `.png`.
+**PDF figures.** The dashboard shows one page at a time. Other Markdown readers keep the source link. For an inline image outside the dashboard, render the first page with Poppler’s `pdftoppm`.
 
 ```bash
 pdftoppm -png -r 200 -singlefile path/to/figure.pdf "${ATTACH_DIR}/description"

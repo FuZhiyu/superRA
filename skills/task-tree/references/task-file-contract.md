@@ -78,7 +78,7 @@ Most results are a few lines under `## Results` with no subsections. Add one onl
 |---|---|
 | `### Key Findings` | more than one finding a researcher would quote or act on needs separating from the surrounding narrative |
 | `### Row Counts / Sample` | a downstream task or reviewer must reconcile against the sample the work produced |
-| `### Figures and Tables` | the task produced a figure or table a reader needs to see — embed as `![caption](attachments/fig_name.png)` |
+| `### Figures and Tables` | the task produced a [figure or table](../../communicate/references/markdown.md#file-references) a reader needs to see |
 | `### Notes` | a caveat, data quirk, or decision changes how the result is read |
 | `### Notation & Assumptions Ledger` | theory-modeling tasks — required by `theory-modeling/SKILL.md`; tasks introducing nothing record "None." |
 
@@ -92,7 +92,7 @@ Any `## Results` riding higher than the task that produced a finding — a paren
 
 ### Figure Embedding
 
-Commit figures to `attachments/` beside the task's `task.md` and embed relative to the task file — `![caption](attachments/fig_name.png)` — so moving a task moves its figures and the dashboard resolves them via `pathPrefix`. Full mechanics — PDF-to-PNG conversion, caption discipline, file-reference conventions — in `skills/communicate/references/markdown.md` §Figures.
+Commit figures to `attachments/` beside `task.md`. Follow [Figures](../../communicate/references/markdown.md#figures) for PDF and image links.
 
 ## Effective Dependencies
 

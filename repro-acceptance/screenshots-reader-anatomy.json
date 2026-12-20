@@ -1,0 +1,38 @@
+{
+  "basis": "reviewed",
+  "boundary_inputs": [],
+  "id": "63f7857deb2acd9756360dfd6a3c352188d8c127fb432a27dad207c25f095aa3",
+  "lock": "c6b5a21c4fd0b93264183ae796cc89aa72046d56a0732f493c83e8df253e5f10",
+  "reason": "The sync with origin/dev changed dashboard.js, dashboard-tables.js and dashboard.css only to render .tex file previews as LaTeX tables (a new rule scoped to .file-peek-body .artifact-embed[data-table-source], and isTexFile replacing an equivalent regex); neither screenshot fixture contains a .tex file, so no retained screenshot can change",
+  "reviews": {},
+  "state": {
+    "deps": {
+      "screenshots-reader-anatomy::spec": "28e66f296dbb02cb946976d8f3fad798613a0b9d42f70ead27e4baf1bae63140:fa63ffdfb1fdcd0e3edd4c418e4db68d1ac1d2c2487fd7559c0f7ae75bf43bc3",
+      "skills/task-tree/scripts/_data_preview.py": "00628c2c2cea037060863658df9447ed7a626e952f23639485fea5a7a80a0228",
+      "skills/task-tree/scripts/_online_only.py": "0727354900f9426ea1abd6d63ec4d0d01e0e47db1ebe2142a18ab5434cc9b760",
+      "skills/task-tree/scripts/_repro*.py": "glob:82118bc1619192ada6dab7ea0f565811d2690205f9967196a079cf7a98d39ab7",
+      "skills/task-tree/scripts/_task*.py": "glob:424f895f1f23c2d014fe2bad672e57e7204a71047be2be8632097ffb13420609",
+      "skills/task-tree/scripts/build_plan.py": "3bc1e12a8aee1c6a81faaa6b00551277d9f4f017960089cf7c49552f9f16f344",
+      "skills/task-tree/scripts/conftest.py": "7ffd0d09d398c9033006e47f5f08cbd09098ab91eab641c746e86bc277c1aaed",
+      "skills/task-tree/scripts/dashboard_jobs.py": "a11725b8f862fc72e3be1322bebefcb2df5f7cebb555824b10f081b430885e37",
+      "skills/task-tree/scripts/data_preview_arrow.py": "9ddac7def5318be4eef65dd931b58699aaf3dc23e85a5f2f11bfc2e667693e8f",
+      "skills/task-tree/scripts/data_preview_arrow.py.lock": "b4ae367c666ed9b82925246c02812327d634e0b818918f10e4ca43ef53d5ab8b",
+      "skills/task-tree/scripts/plan_dashboard.py": "5d0a81826e954a356df7bb851f1c7af9c1308179058c9dcfc8ddd4b6098f3c64",
+      "skills/task-tree/scripts/repro_run.py": "d6db11cd140b943c77015a9ae499ed8270220ea86f6eb06ca2edc4e3fdcb1119",
+      "skills/task-tree/scripts/templates/base.html": "3e8468f9e4105b3a19dc054ad8403c1cef43d50e0d33d3e5d67cac6a7fc7e09c",
+      "skills/task-tree/scripts/templates/dashboard-build.js": "94a97ab560419f06b38c7f0f4bdcdf7b7e34a7747391efbec4ad478c6b016625",
+      "skills/task-tree/scripts/templates/dashboard.css": "eb79aa42aceea0588de9cef22f18713888a2edd680489632e766c1110ef0a2e7",
+      "skills/task-tree/scripts/templates/dashboard.js": "fc8a7ae629131dbbba565a507c92ce6f1ce880cd62f5bbc115cbabe5265f1caf",
+      "skills/task-tree/scripts/tests/test_dag_workspace_browser.py": "66b616f65cc800b91f073903ad5126ef3ab1294d3e48d80522993653bf393463",
+      "skills/task-tree/scripts/tests/test_readable_staleness_browser.py": "f1836e288833a6e0314400d5ac288fe431a21796e6be2c7917aba83b493f9908",
+      "skills/task-tree/scripts/tests/test_reader_anatomy_browser.py": "06bfb075dda4ba7fe7b6883f0e23948d9699951761a7e531ebdc843a99e44e3f",
+      "skills/task-tree/scripts/vendor/*.mjs": "glob:88377ed7ebb97b4db21fdfc5abaef39b5b3e5874f034d07dc6059245b97f156d",
+      "tests/fixtures/data-preview/panel.arrow": "3ecff22fa16f80ae4dd0edc2aacc95e13122d37845d456d2a14df1938df35340",
+      "tests/run_tests.py": "ea12a8eadfddaf5c27cd4df937554167275b98ca69f12f54b6a6c32951f19127",
+      "tests/run_tests.py.lock": "1cf375f86172a70d62cc2a60500c99ea647f167984c89eba5763b337372f80cf"
+    },
+    "products": {
+      "superRA/reproducibility/04-dashboard-view/10-reader-anatomy/attachments/screenshots/after": "dir:3d44c5fd4b21d292035a4e86ee33fc8db8b34f955232d30c5a3f05cd0221685a"
+    }
+  }
+}

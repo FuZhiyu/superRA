@@ -34,6 +34,7 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -224,12 +225,19 @@ def _worktree_id_for_plan_root(plan_root: Path) -> str:
     return resolved.parent.name
 
 
+def _dashboard_route(value: str) -> str:
+    """Only a dashboard fragment may follow the launcher's worktree URL."""
+    if not re.fullmatch(r"#/(?!/)[^\s#\\\x00-\x1f\x7f]*", value):
+        raise argparse.ArgumentTypeError("Expected a dashboard fragment such as '#/01-sample'.")
+    return value
+
+
 def _dashboard_url(
-    port: int, plan_root: Path, host: str = "127.0.0.1"
+    port: int, plan_root: Path, host: str = "127.0.0.1", route: str = ""
 ) -> str:
     """Return the reachable live URL scoped to *plan_root*'s selector token."""
     wt_id = quote(_worktree_id_for_plan_root(plan_root), safe="")
-    return f"http://{_display_host(host)}:{port}/?wt={wt_id}"
+    return f"http://{_display_host(host)}:{port}/?wt={wt_id}{route}"
 
 
 def _build_worktree_state(wt_id: str, plan_root: Path) -> WorktreeState:
@@ -394,17 +402,15 @@ async def _broadcast(event: str, data: str, wt: str) -> None:
     message = _sse_message(event, data)
     clients = _worktree_clients.get(wt, set())
     for q in clients:
-        try:
-            q.put_nowait(message)
-        except asyncio.QueueFull:
-            try:
-                q.get_nowait()
-            except asyncio.QueueEmpty:
-                pass
-            try:
-                q.put_nowait(_QUEUE_CLOSE)
-            except asyncio.QueueFull:
-                pass
+        _enqueue_event(q, message)
+
+
+def _enqueue_event(queue: asyncio.Queue, message: str) -> None:
+    try:
+        queue.put_nowait(message)
+    except asyncio.QueueFull:
+        queue.get_nowait()
+        queue.put_nowait(_QUEUE_CLOSE)
 
 
 # ---------------------------------------------------------------------------
@@ -781,6 +787,10 @@ async def _stop_watcher(wt: str) -> None:
     async with _worktree_lock(wt):
         task = _worktree_watchers.pop(wt, None)
         stop_event = _worktree_stop_events.pop(wt, None)
+    await _finish_watcher(task, stop_event)
+
+
+async def _finish_watcher(task: asyncio.Task | None, stop_event: asyncio.Event | None) -> None:
     if task is not None:
         if stop_event is not None:
             stop_event.set()
@@ -1048,11 +1058,8 @@ def _render_node_body(task: Task, project_root: str) -> str:
 
 
 def _render_summary(root_task: Task | None) -> str:
-    """Render the summary_bar.html template for *root_task*'s tree."""
-    env = _get_jinja_env()
-    template = env.get_template("summary_bar.html")
-    all_tasks = collect_all_tasks(root_task) if root_task else []
-    return template.render(root_task=root_task, all_tasks=all_tasks)
+    """Update the project title without walking or counting the task tree."""
+    return _get_jinja_env().get_template("summary_bar.html").render(root_task=root_task)
 
 
 # ---------------------------------------------------------------------------
@@ -1272,7 +1279,8 @@ async def index(request: Request):
 
 def _asset_bytes(directory, name: str) -> bytes:
     """One client for static responses, version hashes and offline exports."""
-    sources = ("dashboard-build.js", "dashboard-tables.js", "dashboard.js") if name == "dashboard.js" else (name,)
+    sources = (("dashboard-build.js", "dashboard-tables.js", "dashboard-stream.js", "dashboard.js")
+               if name == "dashboard.js" else (name,))
     return b"\n".join((directory / source).read_bytes() for source in sources)
 
 
@@ -1284,7 +1292,7 @@ def _asset_version() -> str:
     server relaunch on new source would otherwise not reach the page for an
     hour."""
     h = hashlib.sha256()
-    for name in ("dashboard.css", "dashboard.js", "dashboard-stream.js"):
+    for name in ("dashboard.css", "dashboard.js"):
         try:
             h.update(_asset_bytes(_TEMPLATES_DIR, name))
         except OSError:
@@ -1397,13 +1405,16 @@ async def sse_events(request: Request):
 
     async def event_generator() -> AsyncGenerator[str, None]:
         queue: asyncio.Queue[str] = asyncio.Queue(maxsize=256)
+        channel = os.urandom(16).hex()
+        subscription = _embed_channels[wt, channel] = _EmbedChannel(queue)
         # Register before ensuring the watcher so the queue cannot miss an early
         # event (watcher-init race).
         _worktree_clients.setdefault(wt, set()).add(queue)
         try:
             await _ensure_watcher(wt)
             # A worktree switch or reconnect reuses the header from the old page.
-            yield ": heartbeat\n\n" + _sse_message("summary-updated", _render_summary(state.root_task))
+            yield (": heartbeat\n\n" + _sse_message("summary-updated", _render_summary(state.root_task))
+                   + _sse_message("embed-channel", channel))
             while True:
                 try:
                     # Wait up to HEARTBEAT_INTERVAL for an event; if none
@@ -1427,12 +1438,19 @@ async def sse_events(request: Request):
                     return
                 yield message
         finally:
+            _embed_channels.pop((wt, channel), None)
             clients = _worktree_clients.get(wt)
             if clients is not None:
                 clients.discard(queue)
                 if not clients:
                     _worktree_clients.pop(wt, None)
+            if subscription.stop:
+                subscription.stop.set()
+            try:
+                if not clients:
                     await _stop_watcher(wt)
+            finally:
+                await _finish_watcher(subscription.task, subscription.stop)
 
     return StreamingResponse(
         event_generator(),
@@ -1710,7 +1728,11 @@ def _repro_status_payload(state: WorktreeState, run: _StatusRun | None = None) -
         return {**_empty_status_payload(state), "unavailable": str(exc)}
     payload = report.to_dict()
     del payload["findings"]  # the graph payload carries them
-    for entry in payload["steps"]:
+    for entry, assessment in zip(payload["steps"], report.reported):
+        # After a review expires, changes compare with the review. The individual
+        # file outcomes still compare with the last successful run, if any.
+        if assessment.acceptance_invalid and entry["changes"]:
+            entry["review_changed"] = True
         # Address the log by step name rather than by the path the on-disk run
         # record carries, so nothing this route reads decides what it opens.
         entry["log_tail"] = _log_tail(
@@ -1868,6 +1890,129 @@ async def file_peek(request: Request, path: str = ""):
     state = await resolve_worktree(request)
     resolved = await asyncio.to_thread(_project_path, state, path)
     return await asyncio.to_thread(_file_peek, resolved, path)
+
+
+@dataclass
+class _EmbedChannel:
+    queue: asyncio.Queue
+    revision: int = 0
+    task: asyncio.Task | None = None
+    stop: asyncio.Event | None = None
+
+
+# One subscription per existing worktree stream. A shared worker combines its
+# tabs' active files, so reader count never increases the HTTP connection count.
+_embed_channels: dict[tuple[str, str], _EmbedChannel] = {}
+
+
+@app.post("/api/embeds")
+async def subscribe_embeds(request: Request):
+    body = await _same_origin_json(request, _is_trusted_authority)
+    state = await resolve_worktree(request)
+    key, revision, paths = body.get("channel"), body.get("revision"), body.get("paths")
+    if (not isinstance(key, str) or type(revision) is not int or revision < 1
+            or not isinstance(paths, list) or len(paths) > 4096
+            or not all(isinstance(p, str) and p and not os.path.isabs(p) for p in paths)):
+        raise HTTPException(status_code=400, detail="Expected relative embedded file paths.")
+    channel = _embed_channels.get((state.wt_id, key))
+    if channel is None:
+        raise HTTPException(status_code=404, detail="Stream closed.")
+    if revision > channel.revision:
+        # A slower request for an earlier page must never replace a later one.
+        previous = channel.task, channel.stop
+        channel.revision = revision
+        channel.task = channel.stop = None
+        if paths:
+            channel.stop = asyncio.Event()
+            channel.task = asyncio.create_task(
+                _watch_embeds(state, paths, revision, channel.stop, channel.queue))
+        await _finish_watcher(*previous)
+    return Response(status_code=204)
+
+
+def _embed_files(state: WorktreeState, paths: list[str]) -> dict[Path, list[int]]:
+    files: dict[Path, list[int]] = {}
+    for i, path in enumerate(paths):
+        try:
+            _project_path(state, path)
+        except (HTTPException, OSError, RuntimeError):
+            continue
+        # Retain the name the reader used. A symlink may acquire a new target.
+        files.setdefault(Path(state.project_root) / path, []).append(i)
+    return files
+
+
+def _embed_version(path: Path):
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size,
+            _online_only.is_online_only(path, info))
+
+
+def _embed_snapshot(files):
+    versions, targets, indirect = {}, set(), set()
+    for path in files:
+        try:
+            target = path.resolve()
+            version = _embed_version(target)
+        except (OSError, RuntimeError):
+            version = None
+        versions[path] = version
+        if version is not None:
+            targets.add(target)
+        # A native watch cannot follow a missing file or a reassigned symlink.
+        if version is None or path != target:
+            indirect.add(path)
+    return versions, targets, indirect
+
+
+async def _watch_embeds(state, paths, revision, stop, queue):
+    """Rearm individual native file watches after replacement or retargeting."""
+    import watchfiles
+
+    files = await asyncio.to_thread(_embed_files, state, paths)
+    versions = None
+    while not stop.is_set():
+        current, targets, indirect = await asyncio.to_thread(_embed_snapshot, files)
+        if stop.is_set():
+            return
+        if current != versions:
+            stamps = [None] * len(paths)
+            for path, version in current.items():
+                if version is not None:
+                    stamp = "online" if version[-1] else "-".join(map(str, version[:-1]))
+                    for index in files[path]:
+                        stamps[index] = stamp
+            payload = json.dumps({"revision": revision, "stamps": stamps})
+            _enqueue_event(queue, _sse_message("embeds", payload))
+            versions = current
+        if not targets:
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=1)
+            except asyncio.TimeoutError:
+                pass
+            continue
+        watcher = watchfiles.awatch(*targets, recursive=False, watch_filter=None,
+                                    debounce=150, stop_event=stop, rust_timeout=1000,
+                                    yield_on_timeout=True)
+        try:
+            # Catch a write between the snapshot and native registration once.
+            armed = False
+            async for changes in watcher:
+                check = files if changes or not armed else indirect
+                armed = True
+                if check and await asyncio.to_thread(
+                        lambda: any(_embed_version(p) != versions[p] for p in check)):
+                    break
+        except FileNotFoundError:
+            # A producer can remove an output just before registration.
+            pass
+        finally:
+            await watcher.aclose()
 
 
 def _preview_data_file(path: Path, extension: str, cancelled=None, *, hover=False):
@@ -2220,11 +2365,11 @@ async def repro_build_stop(request: Request):
     """Stop the build this page started; the runner records its stopped steps as failed."""
     if not _repro_actions_enabled():
         raise HTTPException(status_code=403, detail="Builds are disabled on this server")
-    await _same_origin_json(request, _is_trusted_authority)
+    body = await _same_origin_json(request, _is_trusted_authority)
     state = await resolve_worktree(request)
     _invalidate_repro_status(state.wt_id)
     try:
-        return await asyncio.to_thread(dashboard_jobs._stop_build_sync, state)
+        return await asyncio.to_thread(dashboard_jobs._stop_build_sync, state, body.get("id"))
     except ReproStateError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
 
@@ -3248,6 +3393,13 @@ def render_standalone_html(
     for task_path, manifest in standalone_artifacts["manifests"].items():
         fragments[f"/api/artifacts?task={task_path}"] = manifest
     _add_standalone_tables(scoped_root, standalone_artifacts["contents"])
+    # Only an export with a readable PDF needs the local renderer and worker.
+    standalone_pdf = {}
+    if any(entry["kind"] == "pdf" and entry["previewable"] and entry["export"]["status"] != "omitted"
+           for manifest in standalone_artifacts["manifests"].values() for entry in manifest["files"]):
+        for name in ("pdf.min.mjs", "pdf.worker.min.mjs"):
+            packed = gzip.compress(_asset_bytes(_VENDOR_DIR, name), mtime=0)
+            standalone_pdf[name] = base64.b64encode(packed).decode("ascii")
     # Render libraries: inlined JS/CSS read from the vendored files (font-inlined
     # KaTeX CSS), emitted in standalone mode instead of the CDN tags.
     standalone_assets = _build_standalone_assets(include_tables=any(
@@ -3275,6 +3427,7 @@ def render_standalone_html(
         standalone_plan_dir=standalone_plan_dir,
         standalone_images=standalone_images,
         standalone_artifacts=standalone_artifacts,
+        standalone_pdf=standalone_pdf,
         standalone_assets=standalone_assets,
         repo_file_base=repo_file_base.rstrip("/"),
         repo_root_prefix=repo_root_prefix.strip("/"),
@@ -3641,6 +3794,8 @@ def serve_background(
     idle_timeout: float | None = None,
     doc_mode: bool = False,
     local: bool = False,
+    route: str = "",
+    link: bool = False,
 ) -> int:
     """Launch (or reuse) a detached background dashboard server for this repo.
 
@@ -3675,10 +3830,10 @@ def serve_background(
         if doc_mode or bound_host != "127.0.0.1":
             return 0
         return dashboard_remote.announce(repo_id, pid, url, local=local, keep_alive=idle_timeout == 0,
-                                         enabled=dashboard_remote.allowed(plan_root), new=new)
+                                         enabled=dashboard_remote.allowed(plan_root), new=new, link=link)
 
     def _announce_reuse(reuse_pid: int, reuse_port: int, reuse_host: str) -> int:
-        reuse_url = _dashboard_url(reuse_port, plan_root, reuse_host)
+        reuse_url = _dashboard_url(reuse_port, plan_root, reuse_host, route)
         if host == "127.0.0.1" and reuse_host != host:
             print("Error: a non-local dashboard is running. Stop it before relaunching.", file=sys.stderr)
             return 1
@@ -3703,7 +3858,7 @@ def serve_background(
 
     def _spawn(target_port: int) -> int:
         """Spawn a detached server on *target_port*, wait for it, handle races."""
-        url = _dashboard_url(target_port, plan_root, host)
+        url = _dashboard_url(target_port, plan_root, host, route)
         # ``start_new_session`` puts the child in its own session so it outlives
         # the launching shell; stdio is redirected to the log file (no TTY).
         cmd = [
@@ -3938,6 +4093,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Skip auto-opening the browser",
     )
+    serve_p.add_argument("--route", type=_dashboard_route, default=None,
+                         help="Open a dashboard fragment such as '#/01-sample' after pairing")
+    serve_p.add_argument("--link", action="store_true",
+                         help="Print the one-use pairing link even when output is not a terminal; "
+                              "use only where the output stays private")
     serve_p.add_argument(
         "--foreground",
         action="store_true",
@@ -4036,7 +4196,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
              "being rebased to --repo-file-base. Repeatable.",
     )
 
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if getattr(args, "link", False) and args.foreground:
+        # A foreground server shares its output with its logs.
+        parser.error("--link is for the default background launch, not --foreground")
+    return args
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -4073,7 +4237,7 @@ def main(argv: list[str] | None = None) -> None:
         # the token the supervisor probes against; else derive it here.
         REPO_ID = args.repo_id or _repo_id(git_common_dir, PLAN_ROOT)
         port = args.port if args.port is not None else _default_port(PLAN_ROOT, git_common_dir)
-        url = _dashboard_url(port, PLAN_ROOT, args.host)
+        url = _dashboard_url(port, PLAN_ROOT, args.host, args.route or "")
 
         if args.foreground:
             # Blocking console mode: logs on stdout, Ctrl+C or idle self-exit.
@@ -4106,6 +4270,8 @@ def main(argv: list[str] | None = None) -> None:
                 idle_timeout=args.idle_timeout,
                 doc_mode=args.doc_mode,
                 local=args.local,
+                route=args.route or "",
+                link=args.link,
             )
             sys.exit(rc)
 

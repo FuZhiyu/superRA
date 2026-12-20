@@ -59,13 +59,13 @@
   <button class="nav-hamburger" id="nav-hamburger" type="button"
           aria-label="Open navigation" aria-controls="nav-tree" aria-expanded="false"
           onclick="toggleDrawer()">&#9776;</button>
-  {% set project_title = root_task.title or 'Plan Dashboard' %}
   <div class="project-name">
-    <span class="header-title" id="header-title" title="{{ project_title }}">{{ project_title }}</span>
+    {% include "summary_bar.html" %}
     <button id="project-toggle" type="button" aria-label="Project details" aria-controls="project-info" aria-expanded="false"></button>
   </div>
+  {% if standalone and not doc_mode %}<span class="offline-copy">Offline copy</span>{% endif %}
   <div id="project-info">
-    <strong class="project-title">{{ project_title }}</strong>
+    <strong class="project-title"></strong>
     {%- if not standalone %}
     <div class="worktree-selector" id="worktree-selector">
       <span class="wt-icon" title="Switch worktree">&#9095;</span>
@@ -79,9 +79,6 @@
     <a class="open-btn" id="worktree-open-btn" target="_blank"
        style="display:none"></a>
     {%- endif %}
-    <div class="header-stats" id="summary-bar">
-      {%- include "summary_bar.html" %}
-    </div>
     {%- if remote %}
     <button class="hc-btn" id="logout" type="button" onclick="fetch('/auth/logout', {method:'POST'}).then(r => { if (r.ok) location.reload(); })">Sign out</button>
     {%- endif %}
@@ -98,6 +95,10 @@
 </div>
 
 <div id="workspace-filter-bar" class="workspace-filter-bar" role="region" aria-label="Active filters" hidden></div>
+
+{% if repro_actions and not standalone %}
+<div id="repro-build-status" class="rp-build-status" role="status" onclick="onReproClick(event)"></div>
+{% endif %}
 
 {#- Full-text search palette: a centered command-palette overlay that searches
     node titles + body text over the embedded SEARCH_INDEX and navigates to the
@@ -119,7 +120,7 @@
 <!-- ── Content ── -->
 <div class="main-content"{% if not standalone %} hx-ext="sse" sse-connect="/events{% if wt_id %}?wt={{ wt_id | urlencode }}{% endif %}"{% endif %}>
   {% if not standalone %}
-  <div hidden sse-swap="summary-updated" hx-target="#summary-bar" hx-swap="innerHTML"></div>
+  <div hidden sse-swap="summary-updated" hx-target="#header-title" hx-swap="outerHTML"></div>
   {#- Hidden element to catch full-reload SSE events -#}
   <div id="sse-full-reload" sse-swap="full-reload" hx-swap="none" style="display:none;"></div>
   {#- A build rewrote the reproduction lock: refresh the freshness the
@@ -174,15 +175,16 @@
       </div>
       <section id="repro-edge-detail" aria-label="Connection details" onclick="onReproClick(event)"></section>
       <aside id="repro-detail" aria-label="Step details" onclick="onReproClick(event)"></aside>
-      <details id="dag-task-relations" data-reader-section="connections" onclick="onReproClick(event)" hidden>
-        <summary class="reader-section-title"></summary>
-        <div id="task-files"></div>
-      </details>
-      <details id="task-subtasks" data-reader-section="subtasks" onclick="onReproClick(event)" open hidden>
-        <summary class="reader-section-title"></summary>
-        <ul></ul>
-      </details>
-      <div id="active-node" class="active-node"></div>
+      <div id="active-node" class="active-node">
+        <details id="dag-task-relations" data-reader-section="connections" onclick="onReproClick(event)" hidden>
+          <summary class="reader-section-title"></summary>
+          <div id="task-files"></div>
+        </details>
+        <details id="task-subtasks" data-reader-section="subtasks" onclick="onReproClick(event)" open hidden>
+          <summary class="reader-section-title"></summary>
+          <ul></ul>
+        </details>
+      </div>
     </main>
     {#- Drawer backdrop (narrow screens): inside the workspace so the
         .sb-drawer-open mode class reaches it; fixed-position covers the page. -#}
@@ -216,6 +218,9 @@ var STANDALONE_IMAGES = {{ standalone_images | tojson }};
    by a named budget; a commit-pinned repo fallback is included when the export
    caller supplied REPO_FILE_BASE. #}
 var STANDALONE_ARTIFACTS = {{ standalone_artifacts | tojson }};
+{% if standalone_pdf %}
+window.STANDALONE_PDF = {{ standalone_pdf | tojson }};
+{% endif %}
 {% endif %}
 {# Doc-mode: render this tree as documentation rather than a task tracker; this
    flag gates the one piece built in JS — the active-node head badge. Strictly
@@ -227,9 +232,8 @@ window.DOC_MODE = {{ 'true' if doc_mode else 'false' }};
    the file in the reading pane instead. False for a standalone export. #}
 window.REMOTE_DASHBOARD = {{ 'true' if remote else 'false' }};
 window.LOCAL_OPEN = {{ 'true' if local_open else 'false' }};
-{# Reproduction actions: the Build menu on graph cards (POST /api/repro/build) and
-   the explain hover card. True for a live server outside doc-mode; false for a
-   standalone export, which has no server to run them. #}
+{# Live actions include builds and detailed comparisons. The summary on
+   hover uses the embedded evidence even in an offline export. #}
 window.REPRO_ACTIONS = {{ 'true' if repro_actions else 'false' }};
 {# Absolute path of the resolved task root (the dir the CLI/dashboard resolved
    via --root / auto-detect), and its basename. Every task-path -> file href is

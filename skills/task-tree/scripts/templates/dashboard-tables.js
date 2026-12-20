@@ -104,20 +104,8 @@ function cleanTable(result, label) {
   return output;
 }
 
-async function tableAttachment(slot) {
-  var owner = slot.dataset.artifactOwner, path = slot.dataset.artifactPath;
-  if (path) {
-    await fetchAttachmentManifest(owner);
-    var entry = artifactManifestEntry(owner, path);
-    if (!entry) throw new Error('Table attachment unavailable.');
-    slot.dataset.mtime = entry.mtime_ns;
-    return entry;
-  }
-  if (window.STANDALONE) throw new Error('This project file is outside the export.');
-}
-
 async function tableSource(slot) {
-  var entry = await tableAttachment(slot);
+  var entry = await embedAttachment(slot);
   var file = slot.dataset.tableSource;
   var meta = window.STANDALONE ? entry : await readerPeek(file);
   if (meta.online_only) throw new Error(onlineOnlyNote(meta));
@@ -146,35 +134,39 @@ function textFilePreview(path, meta, text, language, card) {
   slot.dataset.tableSource = path;
   slot.dataset.label = path.split('/').pop();
   queueTableEmbed(slot, {
-    read: () => card ? projectTableSource(path, meta, hover?._abort.signal) : text,
+    read: () => card ? projectTableSource(path, meta, card._abort?.signal) : text,
     fallback: pre, hover: hover
   });
   return slot;
 }
 
-/* One native decoder at a time. Defer offscreen samples and release the
-   server's reader slot when navigation or a file edit removes the embed. */
-var sampleQueue = Promise.resolve();
-customElements.define('data-table-preview', class extends HTMLElement {
+/* Defer offscreen figures and data samples. Each kind has its own queue,
+   so decoding one PDF never blocks an unrelated table. */
+class DeferredFilePreview extends HTMLElement {
   connectedCallback() {
     this.observer = new IntersectionObserver(entries => {
       if (!this.isConnected || !entries.some(entry => entry.isIntersecting)) return;
       this.observer.disconnect();
-      this.request = new AbortController();
-      var signal = this.request.signal;
-      sampleQueue = sampleQueue.then(() => this.load(signal));
+      this._abort = new AbortController();
+      var signal = this._abort.signal, type = this.constructor;
+      startEmbeddedFile(this.parentElement, () => {
+        type.queue = (type.queue || Promise.resolve()).then(() => this.load(signal));
+      });
     }, {rootMargin:'240px'});
     this.observer.observe(this);
   }
   disconnectedCallback() {
     this.observer.disconnect();
-    if (this.request) this.request.abort();
+    releaseReaderPreview(this);
   }
+}
+
+customElements.define('data-table-preview', class extends DeferredFilePreview {
   async load(signal) {
     if (signal.aborted) return;
     var slot = this.parentElement, file = slot.dataset.tableSource;
     try {
-      var entry = await tableAttachment(slot);
+      var entry = await embedAttachment(slot);
       if (signal.aborted) return;
       var data;
       if (window.STANDALONE) {
@@ -223,6 +215,10 @@ function queueTableEmbed(slot, preview) {
     return;
   }
   slot.replaceChildren(loading);
+  startEmbeddedFile(slot, () => loadTableSource(slot, loading, preview));
+}
+
+function loadTableSource(slot, loading, preview) {
   tableQueue = tableQueue.then(async function() {
     if (!loading.isConnected) return;
     try {

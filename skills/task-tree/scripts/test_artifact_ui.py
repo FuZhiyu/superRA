@@ -28,6 +28,18 @@ from _worktree_discovery import WorktreeInfo
 from conftest import REF_TEXT, _write_task_md, _write_tiny_png
 
 
+def _sample_pdf(browser, pages="1-2"):
+    book = browser.new_page()
+    book.set_content("""
+        <style>@page { size: 240px 160px; margin:0 } body { margin:0 }
+        div { height:160px; break-after:page; background:blue }
+        div + div { background:red }</style><div>Sample A</div><div>Sample B</div>
+    """)
+    pdf = book.pdf(prefer_css_page_size=True, print_background=True, page_ranges=pages)
+    book.close()
+    return pdf
+
+
 def _attachment_tree(tmp_path: Path, *, label: str = "A") -> Path:
     root = tmp_path / "superRA"
     root.mkdir(parents=True)
@@ -297,6 +309,8 @@ def _start_server(plan_root: Path):
     plan_dashboard.PLAN_ROOT = plan_root
     plan_dashboard._jinja_env = None
     plan_dashboard._worktree_cache.clear()
+    # Each test server uses its own event loop.
+    plan_dashboard._worktree_locks.clear()
     plan_dashboard.rebuild_tree()
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
@@ -528,9 +542,9 @@ class TestAttachmentSurfaceBrowser:
                     "#active-node .artifact-markdown-preview a", "href"
                 )
                 image_src = page.get_attribute(
-                    "#active-node .artifact-markdown-preview img", "src"
+                    "#active-node .artifact-markdown-preview img[src]", "src"
                 )
-                assert "path=attachments%2Fnotes%2Freport.md" in report_href
+                assert report_href == "#/01-reader?attachment=attachments%2Fnotes%2Freport.md"
                 assert "path=attachments%2Fimages%2Ftiny.png" in image_src
                 assert page.locator("#task-subtasks").is_hidden()
                 assert page.locator(
@@ -632,6 +646,72 @@ class TestAttachmentSurfaceBrowser:
         finally:
             _stop_server(server, thread)
 
+    @pytest.mark.parametrize("width,touch,filename", [
+        (1280, False, "note.md"), (390, True, "note.md"),
+        (320, True, "note.md"), (320, True, "explorer.html"),
+    ])
+    def test_file_action_preset(self, tmp_path, width, touch, filename):
+        """The button and the two links share the reader preset at every width."""
+        from playwright.sync_api import sync_playwright
+
+        root = _attachment_tree(tmp_path)
+        child = root / "01-reader" / "01-sample"
+        child.mkdir()
+        _write_task_md(child / "task.md", "Check sample coverage", "in-progress")
+        port, server, _, thread = _start_server(root)
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch()
+                page = browser.new_page(viewport={"width": width, "height": 780}, has_touch=touch)
+                page.goto(
+                    f"http://127.0.0.1:{port}/#/01-reader?attachment=attachments%2F{filename}",
+                    wait_until="domcontentloaded",
+                )
+                row = page.get_by_role("group", name="File actions", exact=True)
+                row.wait_for()
+                # The initial sidebar mode must be settled before the first file renders.
+                assert page.evaluate("""[...document.querySelectorAll('.sidebar-spacer, #sidebar')]
+                    .every(el => !el.getAnimations().length)""")
+                controls = row.locator(":scope > *")
+                assert len(set(controls.evaluate_all("els => els.map(el => el.offsetTop)"))) == 1
+                page.evaluate("document.fonts.ready")
+                # A direct file URL should show the same header as a click from the task.
+                assert page.locator("#task-subtasks").is_hidden()
+                assert page.locator("#dag-task-relations").is_hidden()
+                label = "Open in new tab" if filename.endswith(".html") else "Open"
+                assert controls.all_text_contents() == ["Back to task", label, "Download"]
+                for theme in ("light", "dark"):
+                    if theme == "dark":
+                        page.locator(".theme-toggle").click()
+                    assert page.locator("html").get_attribute("data-theme") == theme
+                    styles = controls.evaluate_all("""els => els.map(el => {
+                        const s = getComputedStyle(el);
+                        const r = el.getBoundingClientRect();
+                        return [r.height, r.top, s.font, s.padding, s.border, s.borderRadius,
+                                s.backgroundColor, s.color, r.left >= 0 && r.right <= innerWidth];
+                    })""")
+                    assert styles[0] == styles[1] == styles[2]
+                    assert styles[0][0] == (40 if touch else 30)
+                    assert styles[0][-1]
+                if not touch:
+                    title = page.locator(".attachment-active-head h2").bounding_box()
+                    assert styles[0][1] <= title["y"] < styles[0][1] + styles[0][0]
+                if touch:
+                    controls.first.tap()
+                else:
+                    controls.first.focus()
+                    for index in (1, 2):
+                        page.keyboard.press("Tab")
+                        assert controls.nth(index).evaluate(
+                            "el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'"
+                        )
+                    controls.first.press("Enter")
+                page.wait_for_url("**/#/01-reader")
+                page.locator("#task-subtasks").get_by_text("Check sample coverage").wait_for()
+                browser.close()
+        finally:
+            _stop_server(server, thread)
+
     def test_artifact_pane_open_hands_the_file_to_the_host(self, tmp_path, monkeypatch):
         """The pane's Open button behaves like the card head's task.md button: a
         plain click runs /api/open on the server's host and the page stays put,
@@ -687,10 +767,205 @@ class TestAttachmentSurfaceBrowser:
             (root / "01-reader" / "attachments" / "readme.txt").resolve()
         )
 
+    def test_pdf_export_respects_the_attachment_limit(self, tmp_path, monkeypatch):
+        from playwright.sync_api import expect, sync_playwright
+
+        root = _attachment_tree(tmp_path)
+        _write_task_md(root / "01-reader/task.md", "Limited export", "in-progress",
+                       results='[Chart](attachments/paper.pdf "embed")')
+        monkeypatch.setattr(_artifacts, "DEFAULT_ARTIFACT_LIMITS",
+                            _artifacts.ArtifactLimits(max_export_total_bytes=0))
+        export = plan_dashboard.generate_dashboard(root, tmp_path / "limited.html")
+        assert "window.STANDALONE_PDF =" not in export.read_text()
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(offline=True)
+            page.goto(export.as_uri() + "#/01-reader")
+            expect(page.locator("inline-pdf")).to_contain_text("total size limit")
+            page.get_by_role("link", name="Chart").click()
+            expect(page.locator(".attachment-active-body")).to_contain_text("total size limit")
+            assert not page.locator(".artifact-pdf-preview").count()
+            browser.close()
+
+    @pytest.mark.parametrize("offline, declared", [(False, False), (True, False), (True, True)])
+    def test_pdf_pages_in_reader_and_export(self, tmp_path, offline, declared):
+        """Compare painted pixels on both pages, including in a disconnected export."""
+        from playwright.sync_api import expect, sync_playwright
+
+        root = _attachment_tree(tmp_path)
+        task = root / "01-reader"
+        (task / "attachments/note.md").write_text(
+            "Closing prices in the sample.\n\n" * 45 + "[Two samples](paper.pdf)\n\n"
+        )
+        if declared:
+            # A declared output can also be a bundled attachment in a scoped export.
+            _write_task_md(
+                task / "task.md", "Read the results", "in-progress",
+                reproduction="steps:\n  - name: plot\n    cmd: python3 plot.py\n"
+                             "    deps: [plot.py]\n    outs: [superRA/01-reader/attachments/paper.pdf]",
+            )
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            pdf = _sample_pdf(browser)
+            (task / "attachments/paper.pdf").write_bytes(pdf)
+            if offline:
+                url = plan_dashboard.generate_dashboard(
+                    root, tmp_path / "offline.html", root="01-reader" if declared else None
+                ).as_uri()
+            else:
+                port, server, loop, thread = _start_server(root)
+                url = f"http://127.0.0.1:{port}/"
+            try:
+                page = browser.new_page(viewport={"width": 390 if offline else 1200, "height": 760},
+                                        offline=offline, has_touch=offline)
+                page.set_default_timeout(6000)
+                reads = []
+                page.on("request", lambda r: reads.append(r.url) if "paper.pdf" in r.url else None)
+                owner = "" if declared else "01-reader"
+                page.goto(url + f"#/{owner}?attachment=attachments%2Fnote.md", wait_until="domcontentloaded")
+                link = page.get_by_role("link", name="Two samples")
+                if declared:
+                    expect(link).to_have_attribute("data-ref-file", "superRA/01-reader/attachments/paper.pdf")
+                link.scroll_into_view_if_needed()
+                pane = page.locator("#task-preview")
+                origin = pane.evaluate("p => p.scrollTop")
+                assert origin > 100
+                link.tap() if offline else link.press("Enter")
+                slot = page.locator(".repro-file-preview" if declared else ".artifact-pdf-preview")
+                canvas = slot.locator("canvas")
+
+                def check_page(number, color):
+                    expect(slot.get_by_role("group", name="PDF pages")).to_contain_text(f"Page {number} of 2")
+                    assert canvas.evaluate("""c => Array.from(c.getContext('2d').getImageData(
+                        c.width / 2, c.height / 2, 1, 1).data)""") == color
+                    assert canvas.evaluate("""c => {
+                        const pane = c.closest('#task-preview');
+                        return pane.scrollTop === 0 && pane.scrollWidth <= pane.clientWidth
+                          && c.getBoundingClientRect().bottom <= pane.getBoundingClientRect().bottom + 1;
+                    }""")
+
+                prev = slot.get_by_role("button", name="Previous page")
+                next_page = slot.get_by_role("button", name="Next page")
+                check_page(1, [0, 0, 255, 255])
+                if declared:
+                    expect(page.locator("#repro-detail .reader-head .reader-state")).to_have_text("no saved run")
+                    expect(page.locator(".repro-file-connections")).to_contain_text("plot")
+                else:
+                    assert "paper.pdf" in page.title()
+                expect(prev).to_be_disabled()
+                next_page.tap() if offline else next_page.press("Enter")
+                check_page(2, [255, 0, 0, 255])
+                expect(next_page).to_be_disabled()
+                if not offline:
+                    page.wait_for_function("window._sseOpened")
+                    (task / "attachments/new.txt").write_text("Notes")
+                    _broadcast_manifest(loop, "01-reader")
+                    page.locator('[data-artifact-path="attachments/new.txt"]').first.wait_for(state="attached")
+                    check_page(2, [255, 0, 0, 255])
+                    expect(next_page).to_be_focused()
+                prev.tap() if offline else prev.press("Space")
+                check_page(1, [0, 0, 255, 255])
+                assert len(reads) == (0 if offline else 1)
+                if not offline:
+                    (task / "attachments/paper.pdf").write_bytes(b"invalid")
+                    _broadcast_manifest(loop, "01-reader")
+                    expect(slot).to_contain_text("PDF preview failed.")
+                    assert not canvas.count() and not next_page.count()
+                page.go_back()
+                expect(link).to_be_in_viewport()
+                assert abs(pane.evaluate("p => p.scrollTop") - origin) <= 1
+                assert not slot.count()
+            finally:
+                browser.close()
+                if not offline:
+                    _stop_server(server, thread)
+
+    @pytest.mark.parametrize("offline", [False, True])
+    def test_attachment_links_keep_section_in_reader(self, tmp_path, offline, monkeypatch):
+        """Reading a section works with the keyboard, touch, history and reload."""
+        from playwright.sync_api import sync_playwright
+
+        root = _attachment_tree(tmp_path)
+        task = root / "01-reader"
+        page_md = task / "task.md"
+        page_md.write_text(page_md.read_text(encoding="utf-8").replace(
+            "is interactive.", "is interactive. [Read the sample](attachments/field%20notes.md#sample-rules)"
+        ), encoding="utf-8")
+        (task / "attachments" / "field notes.md").write_text(
+            "# Survey\n\n" + "Price and volume for the monthly sample.\n\n" * 45
+            + "## Sample rules\n\n[Survey](#survey) · [Report](notes/report.md)\n\n"
+            + "The survey uses closing prices.\n\n" * 30,
+            encoding="utf-8",
+        )
+        source = "x = 1\n" * 100
+        (task / "attachments" / "model.py").write_text(source, encoding="utf-8")
+        (task / "attachments" / "notes" / "report.md").write_text(
+            "# Nested report\n\n[Estimate](../model.py#L60C2)\n", encoding="utf-8"
+        )
+        spawned = []
+        monkeypatch.setattr(plan_dashboard, "_spawn", spawned.append)
+        if offline:
+            export = tmp_path / "dashboard.html"
+            export.write_text(plan_dashboard.render_standalone_html(root), encoding="utf-8")
+            url = export.as_uri()
+        else:
+            port, server, _, thread = _start_server(root)
+            url = f"http://127.0.0.1:{port}/"
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch()
+                page = browser.new_page(
+                    viewport={"width": 390 if offline else 1200, "height": 760},
+                    has_touch=offline,
+                )
+                page.goto(url + "#/01-reader", wait_until="domcontentloaded")
+                link = page.get_by_role("link", name="Read the sample")
+                route = "#/01-reader?attachment=attachments%2Ffield%20notes.md&anchor=sample-rules"
+                assert link.get_attribute("href") == route
+                assert link.get_attribute("data-open-path") is None
+                if offline:
+                    link.tap()
+                else:
+                    link.focus()
+                    page.wait_for_selector("#file-peek")
+                    link.press("Enter")
+                heading = page.get_by_role("heading", name="Sample rules")
+                page.wait_for_function("document.activeElement.textContent === 'Sample rules'")
+                assert page.locator("#file-peek").count() == 0
+                assert page.url.endswith(route)
+                page.reload(wait_until="domcontentloaded")
+                heading.wait_for()
+                page.evaluate("document.fonts.ready")
+                page.wait_for_function("""() => {
+                    const h = document.querySelector('.artifact-markdown-preview h2');
+                    const bar = document.querySelector('.reader-topline');
+                    return h && h.getBoundingClientRect().top > bar.getBoundingClientRect().bottom
+                        && h.getBoundingClientRect().bottom < innerHeight;
+                }""")
+                page.get_by_role("link", name="Survey", exact=True).click()
+                page.wait_for_function("document.activeElement.textContent === 'Survey'")
+                assert page.url.endswith("&anchor=survey")
+                page.go_back()
+                heading.wait_for()
+                assert page.url.endswith(route)
+                page.get_by_role("link", name="Report", exact=True).click()
+                page.get_by_role("heading", name="Nested report").wait_for()
+                page.get_by_role("link", name="Estimate", exact=True).click()
+                page.wait_for_function("document.activeElement.getAttribute('aria-label') === 'Line 60'")
+                target = page.locator('code [aria-label="Line 60"]')
+                # A queued view switch must not restore the previous file's scroll.
+                page.evaluate("new Promise(resolve => requestAnimationFrame(resolve))")
+                assert 0 < target.bounding_box()["y"] < 760
+                assert page.locator(".attachment-active-body code").text_content() == source
+                assert len(page.context.pages) == 1
+                assert not spawned
+                browser.close()
+        finally:
+            if not offline:
+                _stop_server(server, thread)
+
     def test_dotdot_file_links_open_inside_the_project(self, tmp_path, monkeypatch):
-        """A `..` link that stays inside the project opens through /api/open:
-        from a task body (with a heading anchor), and from an attachment page
-        when the target lies outside attachments/."""
+        """Task and nested attachment paths open in the reader. Only Open launches the host."""
         from playwright.sync_api import sync_playwright
 
         root = _attachment_tree(tmp_path)
@@ -714,20 +989,27 @@ class TestAttachmentSurfaceBrowser:
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch()
                 page = browser.new_page(viewport={"width": 1200, "height": 800})
-                for hash_, selector in (
-                    ("#/01-reader", "#active-node a[data-open-path='data/raw.csv']"),
-                    ("#/01-reader?attachment=attachments%2Flinks.md",
-                     "#active-node .artifact-markdown-preview a[data-open-path='data/raw.csv']"),
-                ):
+                for hash_ in ("#/01-reader", "#/01-reader?attachment=attachments%2Flinks.md"):
                     page.goto(f"http://127.0.0.1:{port}/{hash_}", wait_until="domcontentloaded")
-                    page.wait_for_selector(selector)
+                    link = page.locator("#active-node a[data-file-page='data/raw.csv']")
+                    assert link.get_attribute("data-peek") == "data/raw.csv"
+                    assert link.get_attribute("data-open-path") is None
                     before = len(spawned)
-                    page.click(selector)
-                    for _ in range(100):
-                        if len(spawned) > before:
-                            break
-                        time.sleep(0.05)
-                    assert spawned and spawned[-1][-1] == target, hash_
+                    link.click()
+                    row = page.get_by_role("group", name="File actions", exact=True)
+                    row.wait_for()
+                    assert row.locator(".reader-btn").all_text_contents() == ["Back to task", "Open", "Download"]
+                    assert "file=data%2Fraw.csv" in page.url
+                    assert len(spawned) == before
+                    with page.expect_download() as download:
+                        row.get_by_text("Download").click()
+                    assert download.value.suggested_filename == "raw.csv"
+                    assert len(spawned) == before
+                    with page.expect_response(lambda r: "/api/open" in r.url):
+                        row.get_by_text("Open", exact=True).click()
+                    assert spawned[-1][-1] == target
+                    row.get_by_text("Back to task").click()
+                    page.wait_for_url("**/#/01-reader")
                 browser.close()
         finally:
             _stop_server(server, thread)
@@ -786,8 +1068,12 @@ class TestAttachmentSurfaceBrowser:
                                         "allow-popups-to-escape-sandbox", "allow-downloads"}
                 assert "/api/artifact-frame?" in frame_el.get_attribute("src")
                 page.wait_for_function("() => !document.querySelector('.sidebar-spacer').getAnimations().length")
-                pane = page.eval_on_selector("#active-node", "e => e.getBoundingClientRect().width")
-                assert frame_el.bounding_box()["width"] >= pane - 2
+                # A font swap can resize the 100ch reader between browser calls.
+                pane, width = frame_el.evaluate("""frame => [
+                    frame.closest('#active-node').getBoundingClientRect().width,
+                    frame.getBoundingClientRect().width,
+                ]""")
+                assert width >= pane - 2
                 frame = frame_el.element_handle().content_frame()
                 _assert_sandboxed(frame)
 
@@ -904,6 +1190,289 @@ class TestAttachmentSurfaceBrowser:
             assert "exceeds the preview limit" in page.inner_text("#active-node")
             assert page.locator("#active-node iframe").count() == 0
             browser.close()
+
+    @pytest.mark.parametrize("offline", [False, True])
+    def test_pdf_embeds(self, tmp_path, offline):
+        """Inline pages and the full reader have independent controls and lifetimes."""
+        from playwright.sync_api import expect, sync_playwright
+
+        root = _attachment_tree(tmp_path)
+        task = root / "01-reader"
+        files = task / "attachments"
+        _write_task_md(
+            task / "task.md", "Sample comparisons", "in-progress",
+            results='See [Both samples](attachments/paper.pdf "embed") and [source](attachments/paper.pdf).\n\n'
+                    '[Page](attachments/paper.pdf#page=2 "embed") and [web](https://example.org/sample.pdf "embed").',
+        )
+        (files / "notes/report.md").write_text('[Single page](../chart%20one.PDF "embed")')
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            book = files / "paper.pdf"
+            book.write_bytes(_sample_pdf(browser))
+            single = _sample_pdf(browser, "2")
+            (files / "chart one.PDF").write_bytes(single)
+            if offline:
+                url = plan_dashboard.generate_dashboard(root, tmp_path / "task.html", root="01-reader").as_uri() + "#/"
+            else:
+                port, server, loop, thread = _start_server(root)
+                url = f"http://127.0.0.1:{port}/#/01-reader"
+            try:
+                page = browser.new_page(offline=offline, has_touch=offline,
+                                        viewport={"width": 390 if offline else 1280, "height": 800})
+                page.set_default_timeout(7000)
+                requests = []
+                page.on("request", lambda r: requests.append(r.url) if r.url.startswith("http")
+                        and r.resource_type not in {"font", "stylesheet"} else None)
+                page.goto(url, wait_until="domcontentloaded")
+                slot = page.locator("#active-node .artifact-embed")
+                expect(slot).to_have_count(1)
+                link = page.get_by_role("link", name="Both samples")
+                assert link.get_attribute("href") == page.get_by_role("link", name="source", exact=True).get_attribute("href")
+
+                def painted(color):
+                    canvas = slot.locator("canvas")
+                    expect(canvas).to_be_visible()
+                    assert canvas.evaluate("""c => Array.from(c.getContext('2d').getImageData(
+                        c.width / 2, c.height / 2, 1, 1).data)""") == color
+                    assert canvas.evaluate("""c => c.clientWidth <= c.closest('.artifact-embed').clientWidth
+                        && c.clientHeight <= c.closest('#task-preview').clientHeight""")
+
+                painted([0, 0, 255, 255])
+                nav = slot.get_by_role("group", name="PDF pages")
+                expect(nav).to_contain_text("Page 1 of 2")
+                advance = nav.get_by_role("button", name="Next page")
+                advance.tap() if offline else advance.press("Enter")
+                expect(nav).to_contain_text("Page 2 of 2")
+                painted([255, 0, 0, 255])
+                previous = nav.get_by_role("button", name="Previous page")
+                previous.tap() if offline else previous.press("Space")
+                expect(nav).to_contain_text("Page 1 of 2")
+                painted([0, 0, 255, 255])
+                advance.tap() if offline else advance.press("Enter")
+                expect(nav).to_contain_text("Page 2 of 2")
+                if not offline:
+                    page.wait_for_function("window._sseOpened")
+                    (files / "unrelated.txt").write_text("Unrelated")
+                    _broadcast_manifest(loop, "01-reader")
+                    page.locator('[data-artifact-path="attachments/unrelated.txt"]').first.wait_for(state="attached")
+                    expect(advance).to_be_focused()
+                    expect(nav).to_contain_text("Page 2 of 2")
+                    book.write_bytes(single)
+                    _broadcast_manifest(loop, "01-reader")
+                    expect(nav).to_have_count(0)
+                    painted([255, 0, 0, 255])
+                link.tap() if offline else link.press("Enter")
+                expect(page.locator(".artifact-pdf-preview canvas")).to_be_visible()
+                expect(slot).to_have_count(0)
+                page.goto(url + "?attachment=attachments%2Fnotes%2Freport.md")
+                painted([255, 0, 0, 255])
+                expect(nav).to_have_count(0)
+                if offline:
+                    assert not requests
+            finally:
+                browser.close()
+                if not offline:
+                    _stop_server(server, thread)
+
+    def test_pdf_embeds_watch_only_active_files_and_refresh_in_place(self, tmp_path, monkeypatch):
+        from playwright.sync_api import expect, sync_playwright
+        import watchfiles
+
+        root = _attachment_tree(tmp_path)
+        task = root / "01-reader"
+        _write_task_md(task / "task.md", "Monthly samples", "in-progress", results=(
+            "Read the [method](../../notes.csv).\n\n"
+            "![Chart](../../sample%20plot.svg)\n\n"
+            '[Estimates](../../panel.csv "embed") and [second view](../../panel.csv "embed").\n\n'
+            '[Spread](../../sample.pdf "embed")\n\n'
+            '[Unchanged](attachments/guide.pdf "embed")\n\n'
+            '[Summary](../../summary.tex "embed")\n\n' + "Closing paragraph.\n\n" * 15))
+        plot, table, source = tmp_path / "sample plot.svg", tmp_path / "panel.csv", tmp_path / "summary.tex"
+        plot.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="125" height="30"/>')
+        table.write_text("Code,Estimate\nA,42\n")
+        source.write_text(r"\begin{tabular}{lr}Sample & 17 \\ \end{tabular}")
+        watched, stops = [], []
+        original = watchfiles.awatch
+
+        def trace(*paths, **kwargs):
+            if kwargs.get("recursive") is False:
+                watched.append(set(map(Path, paths)))
+                stops.append(kwargs["stop_event"])
+            return original(*paths, **kwargs)
+
+        monkeypatch.setattr(watchfiles, "awatch", trace)
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            pdf = tmp_path / "sample.pdf"
+            pdf.write_bytes(_sample_pdf(browser))
+            (task / "attachments/guide.pdf").write_bytes(pdf.read_bytes())
+            port, server, _, thread = _start_server(root)
+            try:
+                page = browser.new_page(viewport={"width": 1220, "height": 1080})
+                page.set_default_timeout(7000)
+                errors, requests = [], []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.on("request", lambda req: requests.append(req.url))
+                url = f"http://127.0.0.1:{port}/#/01-reader"
+                page.goto(url, wait_until="domcontentloaded")
+                views = page.locator("#active-node inline-pdf")
+                keep = views.last
+                keep.scroll_into_view_if_needed()
+                expect(views.first.locator("canvas")).to_be_visible()
+                expect(keep).to_contain_text("Page 1 of 2")
+                keep.get_by_role("button", name="Next page").press("Enter")
+                expect(keep).to_contain_text("Page 2 of 2")
+                grid = page.locator("#active-node data-table-preview tbody")
+                expect(grid).to_have_count(2)
+                expect(grid.first).to_contain_text("42")
+                latex = page.locator("#active-node .latex-table")
+                expect(latex).to_contain_text("17")
+                page.wait_for_function("window._sseOpened && document.querySelector('[data-embed-file]')._embedVersion")
+                offset = page.evaluate("""() => {
+                    window.originalPage = document.querySelector('.active-node-body');
+                    window.unchanged = document.querySelector('inline-pdf[aria-label="Unchanged"] canvas');
+                    const pane = document.getElementById('task-preview');
+                    pane.scrollTop = 160;
+                    return pane.scrollTop;
+                }""")
+                assert offset > 0
+                expected = {p.resolve() for p in (table, plot, source, pdf)}
+                assert watched and watched[-1] == expected
+                requests.clear()
+                # No task edit, build, explicit browser update or simulated event.
+                (tmp_path / "notes.csv").write_text("ordinary link")
+                source.write_text(source.read_text().replace("17", "29"))
+                plot.write_text(plot.read_text().replace("125", "154"))
+                for value in ("58", "71"):
+                    replacement = tmp_path / "new.csv"
+                    replacement.write_text(f"Code,Estimate\nA,{value}\n")
+                    replacement.replace(table)
+                    expect(grid.first).to_contain_text(value)
+                    expect(grid.last).to_contain_text(value)
+                expect(latex).to_contain_text("29")
+                page.wait_for_function("document.querySelector('img[alt=Chart]').naturalWidth === 154")
+                assert page.evaluate("document.getElementById('task-preview').scrollTop") == offset
+                assert not any("/node/" in req or "notes.csv" in req for req in requests)
+                assert not any("panel.csv" in req and "/events" in req for req in requests)
+                assert all(paths <= expected for paths in watched)
+                pdf.write_bytes(_sample_pdf(browser, "1"))
+                expect(views.first.locator(".pdf-pages")).to_have_count(0)
+                expect(views.first.locator("canvas")).to_be_visible()
+                expect(keep).to_contain_text("Page 2 of 2")
+                assert page.evaluate("originalPage.isConnected && unchanged.isConnected")
+                assert page.url == url
+                # A real attachment save updates the current page, even in a two-page PDF.
+                keep.scroll_into_view_if_needed()
+                guide = task / "attachments/guide.pdf"
+                guide.write_bytes(guide.read_bytes() + b"\n")
+                page.wait_for_function("!unchanged.isConnected")
+                expect(keep).to_contain_text("Page 2 of 2")
+                assert page.evaluate("originalPage.isConnected")
+                grid.first.scroll_into_view_if_needed()
+                # The tab may be hidden when the user switches devices or apps.
+                page.evaluate("""() => {
+                    Object.defineProperty(document, 'hidden', {configurable:true, value:true});
+                    document.dispatchEvent(new Event('visibilitychange'));
+                }""")
+                assert page.evaluate("!watchedEmbeds.length")
+                table.write_text("Code,Estimate\nA,82\n")
+                page.evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
+                expect(grid.first).to_contain_text("82")
+                expect(keep).to_contain_text("Page 2 of 2")
+                table.unlink()
+                expect(page.locator("data-table-preview").first).to_contain_text("unavailable")
+                table.write_text("Code,Estimate\nA,99\n")
+                expect(grid.last).to_contain_text("99")
+                # An online-only image shows the reader's note in its place until it is local again.
+                cloud, local = [True], plan_dashboard._online_only.is_online_only
+                monkeypatch.setattr(plan_dashboard._online_only, "is_online_only",
+                                    lambda path, *args: (cloud[0] and path.name == plot.name) or local(path, *args))
+                chart, note = page.locator("img[alt=Chart]"), page.locator("#active-node .embed-online-note")
+                plot.write_text(plot.read_text())
+                expect(note).to_contain_text("Chart: ")
+                expect(note).to_contain_text("Online-only here. Preview unavailable until downloaded.")
+                expect(chart).to_be_hidden()
+                cloud[0] = False
+                plot.write_text(plot.read_text().replace("154", "160"))
+                page.wait_for_function("document.querySelector('img[alt=Chart]').naturalWidth === 160")
+                expect(note).to_have_count(0)
+                page.evaluate("setActive('')")
+                page.wait_for_function("document.querySelector('.active-node-body')?.dataset.path === '' && !watchedEmbeds.length")
+                deadline = time.monotonic() + 5
+                while not all(s.is_set() for s in stops) and time.monotonic() < deadline:
+                    time.sleep(.02)
+                assert all(s.is_set() for s in stops) and not errors
+            finally:
+                browser.close()
+                _stop_server(server, thread)
+
+    @pytest.mark.parametrize("offline", [False, True])
+    def test_pdf_embeds_project_files_and_fallbacks(self, tmp_path, offline, monkeypatch):
+        from playwright.sync_api import expect, sync_playwright
+
+        root = _attachment_tree(tmp_path)
+        task = root / "01-reader"
+        _write_task_md(
+            task / "task.md", "Figure availability", "in-progress",
+            results=(
+                'Paragraph.\n\n' * 45
+                + '[Project plot](../../figures/plot%20A.pdf "embed")\n\n'
+                '[Missing](attachments/absent.pdf "embed")\n\n'
+                '[Invalid](attachments/paper.pdf "embed")\n\n'
+                '[Large](attachments/large.pdf "embed")\n\n'
+                '[Cloud](../../figures/cloud.pdf "embed")\n\n'
+                '[Ordinary](attachments/ordinary.pdf)'
+            ),
+        )
+        (task / "attachments/large.pdf").write_bytes(b"x" * (_artifacts.DEFAULT_ARTIFACT_LIMITS.max_preview_bytes + 1))
+        (tmp_path / "figures").mkdir()
+        (tmp_path / "figures/cloud.pdf").write_bytes(b"cloud")
+        monkeypatch.setattr(plan_dashboard._online_only, "is_online_only", lambda path, *args: path.name == "cloud.pdf")
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            plot = tmp_path / "figures/plot A.pdf"
+            plot.write_bytes(_sample_pdf(browser))
+            if offline:
+                url = plan_dashboard.generate_dashboard(root, tmp_path / "files.html").as_uri()
+            else:
+                port, server, _, thread = _start_server(root)
+                url = f"http://127.0.0.1:{port}/"
+            try:
+                page = browser.new_page(offline=offline, viewport={"width": 1060, "height": 740})
+                requests = []
+                page.on("request", lambda r: requests.append(unquote(r.url)))
+                page.goto(url + "#/01-reader", wait_until="domcontentloaded")
+                pdfs = page.locator("#active-node inline-pdf")
+                expect(pdfs).to_have_count(5)
+                assert not any("plot A.pdf" in url or "pdf.min.mjs" in url for url in requests)
+                # Scroll the reader once Results has finished expanding and no longer clips its children.
+                page.locator('#active-node [data-section="Results"] .section-content.uncapped').wait_for()
+                chart = pdfs.first
+                chart.scroll_into_view_if_needed()
+                if offline:
+                    expect(chart).to_contain_text("outside the export")
+                else:
+                    expect(chart.locator("canvas")).to_be_visible()
+                    chart.get_by_role("button", name="Next page").click()
+                    expect(chart).to_contain_text("Page 2 of 2")
+                    plot.write_bytes(_sample_pdf(browser, "1"))
+                    page.evaluate("onReproUpdated(true)")
+                    expect(chart.locator(".pdf-pages")).to_have_count(0)
+                    expect(chart.locator("canvas")).to_be_visible()
+                reasons = ["unavailable", "PDF preview failed", "preview limit",
+                           "outside the export" if offline else "Online-only"]
+                for pdf, reason in zip(pdfs.all()[1:], reasons):
+                    pdf.scroll_into_view_if_needed()
+                    expect(pdf).to_contain_text(reason)
+                    expect(pdf.locator("canvas, .pdf-pages")).to_have_count(0)
+                reads = [url for url in requests if "/files/" in url or "/api/artifact?" in url]
+                assert not any(name in url for url in reads for name in ("absent", "large", "cloud", "ordinary"))
+                if offline:
+                    assert not reads
+            finally:
+                browser.close()
+                if not offline:
+                    _stop_server(server, thread)
 
     @pytest.mark.parametrize("offline", [False, True])
     def test_latex_table_embeds(self, tmp_path, offline, monkeypatch):
@@ -1242,7 +1811,9 @@ $\widehat{\beta}$ & 0.45\sym{***} & $0.29\sym{**}$ \\
                 assert page.locator(f"{LATE_SLOT} iframe").count() == 0
 
                 # Expand opens the side pane; a markdown attachment embeds too.
-                page.locator("#active-node .artifact-embed-actions a", has_text="Expand").first.click()
+                actions = page.get_by_role("group", name="Embedded file actions").first
+                assert actions.locator(".reader-btn").all_text_contents() == ["Expand", "Open in new tab"]
+                actions.get_by_text("Expand").click()
                 page.wait_for_function("() => location.hash.includes('attachment=attachments%2Fsized.html')")
                 page.locator("#active-node iframe.artifact-html-frame:not(.artifact-embed-frame)").wait_for()
                 page.goto(f"http://127.0.0.1:{port}/#/03-embeds?attachment=attachments%2Fnotes.md")
@@ -1362,6 +1933,15 @@ $\widehat{\beta}$ & 0.45\sym{***} & $0.29\sym{**}$ \\
                 )
                 assert len(live) == 1 and "wt=wt-b" in live[0]
                 assert page.evaluate("window.__streams.length") == 2
+                # Identical embed paths in different worktrees get independent file watches.
+                page.evaluate("setActive('01-reader', 'attachments/notes/report.md')")
+                page.wait_for_function("document.querySelector('#active-node img[data-embed-file]')?._embedVersion")
+                page.evaluate("window.previousWatch = _sseSource")
+                page.select_option("#worktree-select", "")
+                page.wait_for_function("""() => previousWatch.readyState === 2 &&
+                    document.querySelector('#active-node img[data-embed-file]')?._embedVersion &&
+                    !!_sseSource && !new URL(_sseSource.url).searchParams.has('wt')""")
+                assert page.evaluate("previousWatch.url.includes('wt=wt-b')")
                 browser.close()
         finally:
             _stop_server(server, thread)
@@ -1514,10 +2094,6 @@ class TestFileTracingBrowser:
                 page.on("request", lambda request: requests.append(request.url))
                 state = {"layout": "graph", "file": "out/table.tex"}
                 page.goto(f"http://127.0.0.1:{port}/#/01-build?repro={quote(json.dumps(state))}")
-                button = page.get_by_role("button", name="Preview out/table.tex")
-                button.wait_for()
-                assert not any("/api/file-peek" in url for url in requests)
-                button.click()
                 preview = page.locator(".repro-file-preview")
                 assert preview.locator(".latex-table .katex").inner_text(timeout=5000) == "0.45"
                 assert preview.locator("pre").count() == 0
@@ -1525,18 +2101,16 @@ class TestFileTracingBrowser:
                 assert sum("/files/out/table.tex" in url for url in requests) == 1
                 table.write_text(r"\documentclass{article}")
                 page.reload()
-                button.click()
                 assert preview.locator("pre").inner_text(timeout=5000) == r"\documentclass{article}"
                 table.write_text(source + "\n%" + "x" * 131072)
                 page.reload()
-                button.click()
                 assert preview.locator("pre").inner_text(timeout=5000).startswith(source)
                 assert sum("/files/out/table.tex" in url for url in requests) == 1
                 browser.close()
         finally:
             _stop_server(server, thread)
 
-    def test_data_preview_scrolls_on_demand_in_file_inspector(self, tmp_path):
+    def test_data_preview_scrolls_in_file_inspector(self, tmp_path):
         from playwright.sync_api import sync_playwright
 
         export = _file_tracing_export(tmp_path)
@@ -1560,12 +2134,10 @@ class TestFileTracingBrowser:
                 row = pane.locator('.rp-port-row').filter(has=page.locator(
                     '.rp-port[data-value="out/b.csv"]'))
                 row.locator('.rp-port[data-rp-action="file-open"]').tap()
-                button = page.get_by_role("button", name="Preview out/b.csv")
-                button.wait_for()
-                assert not any("/api/data-preview" in url or "/api/file-peek" in url for url in requests)
-                button.click()
                 table = page.get_by_role("region", name="Data preview")
                 table.wait_for()
+                assert page.get_by_role("button", name="Preview out/b.csv").count() == 0
+                assert sum("/api/data-preview" in url for url in requests) == 1
                 assert table.locator("tbody tr").count() == 50
                 headings = table.locator("thead tr")
                 assert headings.count() == 2
@@ -1591,7 +2163,6 @@ class TestFileTracingBrowser:
                     "limit_reason": "This file exceeds the 64 MiB preview input budget.",
                 }))
                 page.reload()
-                page.get_by_role("button", name="Preview out/b.csv").click()
                 page.get_by_text("Showing column schema", exact=False).wait_for()
                 assert page.get_by_text("64 MiB preview input budget", exact=False).is_visible()
                 assert table.locator("thead th").all_text_contents() == ["column_00", "string"]
@@ -1599,6 +2170,98 @@ class TestFileTracingBrowser:
                 browser.close()
         finally:
             _stop_server(server, thread)
+
+    @pytest.mark.parametrize("width,height", [(1400, 900), (390, 844), (360, 740)])
+    def test_selected_task_shows_independent_file_folds_on_the_step_graph(self, tmp_path, width, height):
+        from playwright.sync_api import expect, sync_playwright
+
+        export = _file_tracing_export(tmp_path)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            phone = width < 600
+            page = browser.new_page(viewport={"width": width, "height": height}, has_touch=phone, offline=True)
+            page.goto(export.as_uri() + "#/01-build?step=make-data")
+            reads = page.locator(".rp-map-ports.rp-ports-in")
+            writes = page.locator(".rp-map-ports.rp-ports-out")
+            expect(reads.locator(".file-type-label")).to_have_text(["Data", "Code"])
+            expect(writes.locator(".file-type-label")).to_have_text(["Data", "Figure"])
+            expect(writes.locator(".rp-port:visible")).to_have_count(5)
+            for card in (reads, writes):
+                expect(card).to_be_in_viewport(ratio=0.999)
+
+            viewport = page.evaluate("_reproViewport")
+            data = reads.locator("summary", has_text="Data")
+            data.tap() if phone else data.click()
+            expect(reads.locator(".rp-port-name:visible")).to_have_text(["make.sh"])
+            expect(writes.locator(".rp-port:visible")).to_have_count(5)
+            figure = writes.locator("summary", has_text="Figure")
+            figure.tap() if phone else figure.press("Space")
+            for side in (reads, writes):
+                head = side.locator(".rp-ports-head")
+                head.tap() if phone else head.press("Space")
+                expect(side.locator(".rp-port:visible")).to_have_count(0)
+                head.tap() if phone else head.press("Enter")
+
+            page.evaluate("drawReproView(document.getElementById('view-reproduction'), _reproData)")
+            expect(reads.locator(".rp-port-name:visible")).to_have_text(["make.sh"])
+            expect(writes.locator(".rp-port-name:visible")).to_have_text(["a.parquet", "b.csv"])
+            assert page.evaluate("_reproViewport") == viewport
+            data.tap() if phone else data.press("Enter")
+            expect(reads.locator(".rp-port-name:visible")).to_have_text(["in.csv", "make.sh"])
+            writes.locator(".rp-port-more").click()
+            expect(page.locator("#repro-detail [data-outputs] .rp-port:visible")).to_have_count(7)
+            browser.close()
+
+    @pytest.mark.parametrize("width,height,shared", [
+        (375, 667, False), (844, 390, False), (844, 390, True), (360, 740, False), (390, 844, False),
+    ])
+    def test_selected_task_shows_both_view_all_controls_on_phone_entry(self, tmp_path, width, height, shared):
+        from playwright.sync_api import expect, sync_playwright
+
+        root = tmp_path / "superRA"
+        (root / "compare").mkdir(parents=True)
+        _write_task_md(root / "task.md", "Study", "in-progress")
+        inputs = ["a.csv", "a.pdf", "a.txt", "a.py", "a.bin"] + [f"part-{i}.csv" for i in range(7)]
+        sources = "".join(f"  - name: source-{i}\n    cmd: echo source\n    outs: [{path}]\n"
+                          for i, path in enumerate(inputs))
+        _write_task_md(
+            root / "compare/task.md", "Compare samples", "in-progress",
+            reproduction=f"steps:\n{sources}  - name: compare\n    cmd: echo compare\n"
+                         f"    deps: [{', '.join(inputs)}]\n"
+                         "    outs: [b.csv, b.pdf, b.txt, b.py, b.bin, other.csv]",
+        )
+        export = plan_dashboard.generate_dashboard(root, tmp_path / "graph.html")
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={"width": width, "height": height}, has_touch=True, offline=True)
+            state = {"layout": "graph", "selected": "compare", "expanded": ["compare"]}
+            query = "repro=" + quote(json.dumps(state)) if shared else "step=compare"
+            page.goto(export.as_uri() + "#/compare?" + query)
+            back = page.get_by_role("button", name="Back to graph")
+            page.locator('#repro-detail[data-step="compare"]').wait_for()
+            if height < 700:
+                close = back if height < width else page.get_by_role("button", name="Hide details")
+                close.tap()
+            # Check before tapping a file control, since the browser can scroll it into view.
+            step = page.locator("#repro-node-compare")
+            expect(step).to_be_in_viewport(ratio=0.999)
+            for side in ("in", "out"):
+                files = page.locator(f".rp-map-ports.rp-ports-{side}")
+                expect(files.locator(".file-type-label")).to_have_count(5)
+                expect(files).to_be_in_viewport(ratio=0.999)
+                expect(files.locator(".rp-port-more")).to_be_in_viewport(ratio=0.999)
+                if width < 760:
+                    box = step.bounding_box()
+                    assert files.bounding_box()["y"] >= box["y"] + box["height"]
+            if height < 700:
+                canvas = page.locator("#view-reproduction .repro-canvas")
+                canvas.press("ArrowDown")
+                canvas.press("-")
+                moved = page.evaluate("_reproViewport")
+                page.get_by_role("button", name="Show details").tap()
+                close.tap()
+                assert page.evaluate("_reproViewport") == moved
+            browser.close()
 
     def test_step_reader_lists_files_and_hover_highlights_only_their_wires(self, tmp_path):
         from playwright.sync_api import sync_playwright
@@ -1612,14 +2275,15 @@ class TestFileTracingBrowser:
             row.wait_for()
             assert page.locator(".repro-canvas .rp-map-ports").count() == 2
             assert "make.sh" in page.inner_text('.repro-node[data-step="make-data"] .repro-node-code')
-            assert page.get_by_text("Show 4 more outputs").is_visible()
+            assert page.locator('#repro-detail [data-outputs] .file-type-label').all_inner_texts() == ['Data', 'Figure', 'Text']
             row.hover()
             page.wait_for_selector(".rp-wire.is-file-lit")
             assert page.locator(".rp-wire.is-file-lit").count() == 2
             assert page.locator(".is-file-end").count() == 3
-            assert "read by 2 steps" in page.inner_text("#repro-connection-label")
-            page.get_by_text("Show 4 more outputs").click()
-            assert page.locator('#repro-detail .repro-detail-section .rp-port:visible').count() == 7
+            assert page.inner_text("#repro-connection-label") == ""
+            assert "read by 2 steps" in row.get_attribute("aria-label")
+            assert row.get_attribute('title') == 'out/a.parquet'
+            assert page.locator('#repro-detail [data-outputs] .rp-port:visible').count() == 7
             browser.close()
 
 
@@ -1645,7 +2309,8 @@ class TestFileTracingBrowser:
             assert page.locator('.is-file-end').count() == 3
             assert page.locator('.fn-in .fn-step code').all_text_contents() == ['make-data']
             assert page.locator('.fn-out .fn-step code').all_text_contents() == ['use-a', 'use-b']
-            assert page.locator('.fn-out .repro-related small .ref-name').first.inner_text() == 'Build'
+            assert page.locator('.fn-out .record-task .record-title').all_inner_texts() == ['Build']
+            assert page.locator('.fn-out .record-step').count() == 2
             page.locator('.fn-step[data-value="use-a"]').click()
             inputs = page.locator('#repro-detail [data-detail-section=inputs]')
             assert inputs.get_attribute('open') is not None
@@ -1713,7 +2378,8 @@ class TestFileTracingBrowser:
             choose_global(file)
             assert names() == ['make-data', 'use-a', 'use-b']
             assert main_wires.count() == 2
-            assert 'out/a.parquet: 3 of 9 steps' in page.locator('#repro-step-count').inner_text()
+            assert 'a.parquet · 3 of 9 steps' == page.locator('#repro-step-count').text_content()
+            assert page.locator('.offline-copy').is_visible()
             choose_global("out/table.tex")
             page.wait_for_selector('#repro-detail[data-file="out/table.tex"]')
             page.get_by_role("button", name="Back from file inspection").click()
@@ -1876,6 +2542,8 @@ class TestFileTracingBrowser:
             wire.press("Enter")
             evidence = page.locator("#task-preview #repro-edge-detail")
             assert evidence.locator(".rp-port").count() == 26
+            for path in ("raw/prices.csv", "adjusted/prices.csv"):
+                assert evidence.locator(f'.rp-port[data-value="{path}"] .rp-port-name').inner_text() == path
             assert "Logical prerequisite" in evidence.inner_text()
             assert wire.get_attribute("aria-pressed") == "true"
             assert page.locator(".repro-stage #repro-edge-detail").count() == 0
@@ -1920,7 +2588,7 @@ class TestFileTracingBrowser:
             assert page.locator('#crumbs .crumb.active').inner_text() == 'Read'
             route.get_by_role('button', name='Inspect raw/prices.csv').press('Enter')
             assert page.locator('.repro-detail-name').inner_text() == 'raw/prices.csv'
-            assert page.locator('.rp-file-context').evaluate(REF_TEXT) == 'Output of write · Read by read'
+            assert page.locator('.rp-file-context').evaluate(REF_TEXT) == 'Output of write · Used in read'
             assert page.locator('.fn-step[aria-pressed=true]').count() == 2
             page.locator('.fn-step[data-value="read"]').press('Enter')
             assert page.locator('.rp-file-context').evaluate(REF_TEXT) == 'Reads prices.csv'
@@ -1939,6 +2607,49 @@ class TestFileTracingBrowser:
             assert page.locator(".repro-file-detail .repro-detail-title").inner_text() == "f25.csv"
             browser.close()
 
+    @pytest.mark.parametrize("width", [1400, 390])
+    def test_a_selected_task_shows_distinct_files_and_flags_hidden_exceptions(self, tmp_path, width):
+        from playwright.sync_api import expect, sync_playwright
+
+        root = tmp_path / "superRA"
+        task = root / "study"
+        task.mkdir(parents=True)
+        _write_task_md(root / "task.md", "Compare two samples", "in-progress")
+        outputs = [f"out/sample-{i}.csv" for i in range(10)]
+        (tmp_path / "out").mkdir()
+        for path in outputs[:3]:
+            (tmp_path / path).write_text("id\n1\n")
+        _write_task_md(
+            task / "task.md", "Calculate returns", "in-progress",
+            reproduction="steps:\n  - name: estimate\n    cmd: echo estimate\n"
+                         "    deps: [raw/a/returns.csv, raw/b/returns.csv]\n"
+                         f"    outs: [{', '.join(outputs)}]",
+        )
+        export = plan_dashboard.generate_dashboard(root, tmp_path / "graph.html")
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={"width": width, "height": 844}, has_touch=width < 600, offline=True)
+            page.goto(export.as_uri() + "#/study")
+            expect(page.get_by_text("Offline copy", exact=True)).to_be_visible()
+            connections = page.locator("#dag-task-relations")
+            connections.locator("> summary").click()
+            expect(connections.locator(".rp-ports-in .rp-port-name")).to_have_text(["a/returns.csv", "b/returns.csv"])
+            expect(connections.locator(".rp-ports-out .rp-port")).to_have_count(7)
+            expect(connections.locator('[data-side="in"] > h3')).to_have_text("Upstream")
+            expect(connections.locator('[data-side="in"] summary')).to_have_text("Inputs · 2")
+            page.locator("#btn-reproduction").click()
+            expect(page.get_by_text("Offline copy", exact=True)).to_be_visible()
+            expect(page.locator(".rp-map-ports.rp-ports-in .rp-port-name")).to_have_text(["a/returns.csv", "b/returns.csv"])
+            events = page.locator(".rp-map-ports.rp-ports-out")
+            expect(events.locator(".file-type-label")).to_have_count(0)
+            expect(events.locator(".rp-port")).to_have_count(5)
+            more = events.locator(".rp-port-more")
+            expect(more).to_have_text("View all · +2 missing")
+            assert more.evaluate("e => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 2")
+            more.tap() if width < 600 else more.press("Enter")
+            expect(connections.locator(".rp-ports-out .rp-port:visible")).to_have_count(10)
+            browser.close()
+
     def test_a_selected_task_shows_the_files_crossing_its_boundary(self, tmp_path):
         """A task's inputs are the files no step inside it writes; its outputs
         are the files no step inside it is the only reader of."""
@@ -1955,9 +2666,14 @@ class TestFileTracingBrowser:
             assert page.locator(".repro-canvas .rp-map-ports").count() == 2
             shown = '#task-files [data-side="{}"] [data-rp-action="file-open"]'
             page.wait_for_selector(shown.format("out"))
-            assert page.inner_text('#task-files [data-side="in"] h3').strip().upper() == "UPSTREAM · READS 8"
-            assert page.inner_text('#task-files [data-side="out"] h3').strip().upper() == "DOWNSTREAM · WRITES 9"
-            page.locator('.rp-map-ports.rp-ports-in [data-rp-action="port-reader"]').click()
+            assert page.inner_text("#dag-task-relations > summary").strip() == "Connections"
+            assert page.locator("#task-files h3").all_inner_texts() == ["Upstream", "Downstream"]
+            assert page.locator("#task-files details > summary").all_inner_texts() == ["Inputs · 8", "Outputs · 9"]
+            inputs = page.locator(".rp-map-ports.rp-ports-in")
+            assert inputs.locator(".file-type-label").all_inner_texts() == ["Data", "Code"]
+            inputs.locator("summary", has_text="Data").click()
+            inputs.locator('[data-rp-action="port-reader"]').click()
+            assert inputs.locator(".rp-port:visible").count() == 4
             values = "ports => ports.map(p => p.dataset.value)"
             reads = page.locator(shown.format("in")).evaluate_all(values)
             writes = page.locator(shown.format("out")).evaluate_all(values)
@@ -2011,7 +2727,7 @@ class TestFileTracingBrowser:
             assert page.locator("#repro-detail .repro-file-rows").first.locator(".rp-port-row").evaluate_all(rows) == ["out/b_summary.csv final"]
             page.click('#repro-detail [data-detail-section="inputs"] > summary')
             assert page.locator('#repro-detail [data-detail-section="inputs"] .rp-port-row').evaluate_all(rows) == [
-                "code/use_b.sh external", "out/a.parquet make-data", "out/b.csv make-data",
+                "out/a.parquet make-data", "out/b.csv make-data", "code/use_b.sh external",
             ]
 
             page.goto(_graph_url(export, "make-data"))
@@ -2068,7 +2784,7 @@ class TestFileTracingBrowser:
             page.wait_for_selector('.search-result[aria-selected="true"]:has-text("raw/in.csv")')
             page.keyboard.press('Enter')
             page.wait_for_selector('.repro-file-detail')
-            assert 'no step produces it' in page.locator('.repro-freshness .rp-causes').inner_text()
+            assert 'external input' in page.locator('.repro-file-detail .reader-state').inner_text()
             assert page.locator('.fn-in').count() == 0
             assert page.locator('.fn-out .fn-step code').all_text_contents() == ['make-data']
             page.get_by_role('button', name='Back from file inspection').click()
@@ -2173,7 +2889,7 @@ class TestFileTracingBrowser:
             page.fill('#search-palette-input', 'out/a.parquet')
             page.wait_for_selector('.search-result[aria-selected="true"]:has-text("out/a.parquet")')
             page.keyboard.press('Enter')
-            assert page.locator('.fn-out .fn-count').inner_text() == "40 steps across 11 tasks"
+            assert page.locator('.fn-out h4').inner_text() == "Used in"
             assert appears_on_map('#repro-node-make-data')
             assert page.evaluate('_reproViewport.zoom') == zoom
             first_groups = page.locator('.fn-out .fn-group').evaluate_all("els => els.map(e => e.dataset.group)")
@@ -2243,7 +2959,7 @@ class TestFileTracingBrowser:
             page.reload()
             page.wait_for_selector('.fn-out .fn-step')
             assert page.locator('.fn-out .fn-step:visible code').all_text_contents() == expected
-            assert 'no step produces it' in page.locator('.repro-freshness .rp-causes').inner_text()
+            assert 'external input' in page.locator('.repro-file-detail .reader-state').inner_text()
             # A task can contribute several direct readers of the same external file.
             nav = {"layout": "graph", "expanded": ["consumer-0", "consumer-2"], "selected": ""}
             page.goto(f"{export.as_uri()}#/consumer-0?repro={quote(json.dumps(nav))}")
@@ -2284,7 +3000,7 @@ class TestFileTracingBrowser:
             page.wait_for_selector('.search-result[aria-selected="true"]:has-text("paper.pdf")')
             page.keyboard.press("Enter")
             assert page.locator('.repro-file-detail .repro-detail-title').inner_text() == "paper.pdf"
-            assert "No declared readers" in page.locator('.fn-out').inner_text()
+            assert page.locator('.fn-out').count() == 0
             page.get_by_role("button", name="Back from file inspection").click()
             assert page.locator('.repro-file-detail .repro-detail-title').inner_text() == "table.tex"
             assert page.locator('.fn-in').count() == 0
@@ -2372,8 +3088,7 @@ class TestFileTracingBrowser:
                 assert page.locator('.wf-chip.is-lineage').count() == 0
                 assert page.locator('.wf-chip').count() == 1
                 headings = page.locator('.repro-file-detail :is(h2, h3, h4)').all_inner_texts()
-                assert headings[:3] == ['table.tex', 'Preview', 'Freshness'] and headings[3].startswith('Written by')
-                assert headings[4].startswith('Read by')
+                assert headings[:5] == ['table.tex', 'Preview', 'Freshness', 'Source', 'Used in']
                 page.locator('.repro-canvas').click(position={'x': 2, 'y': 2})
                 assert page.locator('.rp-wire.is-file-lit').count() == 1
                 page.reload()

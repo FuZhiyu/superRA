@@ -17,7 +17,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlsplit
 
 import httpx
 import pytest
@@ -29,7 +29,7 @@ import dashboard_remote as remote
 
 
 def _write_tiny_pdf(path: Path) -> bytes:
-    """Write a valid one-page PDF for file/iframe response checks."""
+    """Write a valid one-page PDF with a blue center."""
     objects = [b"<< /Type /Catalog /Pages 2 0 R >>",
                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R >>"]
@@ -71,7 +71,8 @@ def https_dashboard(tmp_path, monkeypatch):
     task = root / "01-a"
     task.mkdir(parents=True)
     (repo / "build.py").write_text("from pathlib import Path\nPath('built.txt').write_text('built through HTTPS')\n")
-    _write_task_md(task / "task.md", "HTTPS task", "not-started", objective="Browser proxy fixture.", reproduction=f"""steps:
+    _write_task_md(task / "task.md", "HTTPS task", "not-started", objective="Browser proxy fixture.",
+                   results='[Estimate](attachments/preview.pdf "embed")\n\n![Chart](../../chart.svg)', reproduction=f"""steps:
   - name: browser-build
     cmd: {shlex.quote(sys.executable)} build.py
     deps: [build.py]
@@ -89,6 +90,7 @@ def https_dashboard(tmp_path, monkeypatch):
     git("-c", "user.name=Dashboard Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "test fixture")
     worktree = tmp_path / "other-worktree"
     git("worktree", "add", "-qb", "other", str(worktree))
+    (worktree / "chart.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="125" height="24"/>')
     backend = _port()
     paths = []
     reject_origin = threading.Event()
@@ -233,19 +235,54 @@ def test_local_and_remote_are_separate(https_dashboard):
         assert client.get(local).status_code == 200
 
 
-def _launch_link(fixture, monkeypatch, *, interactive=True, new=False):
+def _launch_link(fixture, monkeypatch, *, interactive=True, new=False, route="", stdin=True, hint=False, link=False):
     # Keep disposable pairing links in memory, including on assertion failures.
     repo_id, pid = fixture["descriptor"].stem.split("-")
-    target = "http://localhost/?wt=" + quote(fixture["worktree"].name, safe="")
+    target = pd._dashboard_url(8080, fixture["worktree"] / "superRA", route=route)
     with monkeypatch.context() as ctx:
         ctx.delenv("SUPERRA_DASHBOARD_LOCAL", raising=False)
         output = io.StringIO()
         ctx.setattr(sys, "stdout", output)
         ctx.setattr(sys, "stdin", io.StringIO())
-        ctx.setattr(sys.stdin, "isatty", lambda: True)
+        ctx.setattr(sys.stdin, "isatty", lambda: stdin)
         ctx.setattr(output, "isatty", lambda: interactive)
-        assert remote.announce(repo_id, int(pid), target, new=new) == 0
-    return output.getvalue().splitlines()[0].removeprefix("Tailscale: ")
+        assert remote.announce(repo_id, int(pid), target, new=new, link=link) == 0
+    heading, _, destination = (lines := output.getvalue().splitlines())[0].partition(": ")
+    assert heading == ("Tailscale" if link or (interactive and stdin) else "Tailscale (paired browsers only)")
+    return (destination, lines[1]) if hint else destination
+
+
+def test_requested_link_needs_no_terminal(https_dashboard, monkeypatch):
+    fixture = https_dashboard
+    grants, route = fixture["grants"], "#/01-a"
+    advice = "For a one-use link, run superra dashboard --no-open --link --route '#/01-a' where the output stays private."
+    plain, hint = _launch_link(fixture, monkeypatch, interactive=False, stdin=False, route=route, hint=True)
+    assert "#pair=" not in plain and hint == advice
+    link = _launch_link(fixture, monkeypatch, interactive=False, stdin=False, route=route, link=True)
+    token = parse_qs(urlsplit(link).fragment)["pair"][0]
+    assert link.startswith(fixture["origin"] + "/auth/link?wt=")
+    assert token not in fixture["descriptor"].read_text()
+
+    # The real launcher with piped output, as an agent harness runs it.
+    root = fixture["worktree"].parent / "project/superRA"
+    env = {key: value for key, value in os.environ.items() if key != "SUPERRA_DASHBOARD_LOCAL"}
+
+    def launch(*extra):
+        call = subprocess.run([sys.executable, str(Path(pd.__file__).resolve()), "dashboard", "--root", str(root),
+                               "--port", str(fixture["backend"]), "--no-open", "--route", route, *extra],
+                              cwd=root.parent, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, timeout=60)
+        assert call.returncode == 0, call.stderr
+        return call.stdout.splitlines()
+
+    piped = launch()
+    assert advice in piped and not any("#pair=" in line for line in piped)
+    requested = [line.partition(": ")[2] for line in launch("--link") if line.startswith("Tailscale: ")]
+    issued = len(requested) == 1 and parse_qs(urlsplit(requested[0]).fragment)["pair"][0]
+    assert issued
+    superseded = grants.redeem(token) is None
+    assert superseded
+    assert grants.redeem(issued) and grants.redeem(issued) is None
 
 
 def test_browser_https_full_access_reconnect_and_revocation(https_dashboard, monkeypatch):
@@ -253,12 +290,14 @@ def test_browser_https_full_access_reconnect_and_revocation(https_dashboard, mon
     fixture = https_dashboard
     origin = fixture["origin"]
     first = _launch_link(fixture, monkeypatch, new=True)
-    link = _launch_link(fixture, monkeypatch)
-    token = link.split("#pair=")[1]
+    route = "#/01-a?attachment=attachments%2Fdownload.txt"
+    link = _launch_link(fixture, monkeypatch, route=route)
+    token = parse_qs(urlsplit(link).fragment)["pair"][0]
     assert fixture["grants"].redeem(first.split("#pair=")[1]) is None
     wt = fixture["worktree"].name
     query = "?wt=" + quote(wt, safe="")
     assert _launch_link(fixture, monkeypatch, interactive=False) == origin + "/" + query
+    assert _launch_link(fixture, monkeypatch, stdin=False, route=route, hint=True) == (origin + "/" + query + route, f"For a one-use link, run superra dashboard --no-open --link --route '{route}' where the output stays private.")
     assert token not in fixture["descriptor"].read_text()
     with sync_playwright() as playwright:
         kind = os.environ.get("SUPERRA_HTTPS_BROWSER", "chromium")
@@ -300,12 +339,17 @@ def test_browser_https_full_access_reconnect_and_revocation(https_dashboard, mon
             page.locator("#logout").wait_for(state="attached")
             assert "#pair=" not in page.url and "/auth/link" not in page.url
             assert fixture["grants"].redeem(token) is None
+            page.locator("#active-node .attachment-active-body pre").wait_for()
+            assert page.url == origin + "/" + query + route
+            assert "private download" in page.inner_text("#active-node")
             before = fixture["grants"].browsers()
-            again = _launch_link(fixture, monkeypatch)
+            again = _launch_link(fixture, monkeypatch, route="#/01-a")
             page.goto(again)
             page.locator("#logout").wait_for(state="attached")
             assert fixture["grants"].browsers() == before
-            assert fixture["grants"].redeem(again.split("#pair=")[1]) is None
+            assert fixture["grants"].redeem(parse_qs(urlsplit(again).fragment)["pair"][0]) is None
+            page.locator('#active-node .active-node-body[data-path="01-a"]').wait_for()
+            assert page.url == origin + "/" + query + "#/01-a"
             assert not context.cookies()
             page.reload()
             page.locator("#logout").wait_for(state="attached")
@@ -317,20 +361,32 @@ def test_browser_https_full_access_reconnect_and_revocation(https_dashboard, mon
                 page.evaluate("""url => {const a=document.createElement('a');a.href=url;document.body.append(a);a.click();a.remove();}""",
                     origin + "/api/artifact" + query + "&task=01-a&path=attachments/download.txt&download=true")
             assert Path(download.value.path()).read_text() == "private download"
-            # Exercise the reading pane's actual sandboxed PDF iframe. Native
-            # PDF painting is not available in every headless browser engine.
-            frame_errors = []
-            page.on("console", lambda message: frame_errors.append(message.text))
+            page.evaluate("setActive('01-a')")
+            inline = page.locator("#active-node inline-pdf canvas")
+            inline.wait_for()
+            assert inline.evaluate("""c => Array.from(c.getContext('2d').getImageData(
+                c.width / 2, c.height / 2, 1, 1).data)""") == [0, 0, 255, 255]
+            assert page.locator("inline-pdf .pdf-pages").count() == 0
+            # The paired browser uses its authenticated stream for file updates.
+            chart = "document.querySelector('#active-node img[alt=Chart]')"
+            page.wait_for_function(f"{chart}?.naturalWidth === 125 && {chart}._embedVersion")
+            canvas_before = inline.element_handle()
+            figure = fixture["worktree"] / "chart.svg"
+            figure.write_text(figure.read_text().replace('125', '180'))
+            page.wait_for_function(f"{chart}.naturalWidth === 180")
+            assert canvas_before.evaluate("canvas => canvas.isConnected")
+            # A successful PDF response can still leave a broken native frame.
             with page.expect_response(lambda response: "/api/artifact" in response.url
                                       and "preview.pdf" in response.url) as preview:
                 page.evaluate("setActive('01-a', 'attachments/preview.pdf')")
-                page.locator("iframe.artifact-pdf-preview").wait_for(state="attached")
+                canvas = page.locator(".artifact-pdf-preview canvas")
+                canvas.wait_for()
             assert preview.value.status == 200
             assert preview.value.headers["content-type"] == "application/pdf"
             assert preview.value.headers["x-frame-options"] == "SAMEORIGIN"
-            assert page.locator("iframe.artifact-pdf-preview").get_attribute("sandbox") == ""
-            assert not any("x-frame-options" in message.lower() and "deny" in message.lower()
-                           for message in frame_errors)
+            assert canvas.evaluate("""c => Array.from(c.getContext('2d').getImageData(
+                c.width / 2, c.height / 2, 1, 1).data)""") == [0, 0, 255, 255]
+            assert page.locator(".artifact-pdf-preview iframe, .pdf-pages").count() == 0
 
             html = page.evaluate("""query=>fetch('/api/artifact-frame'+query+'&task=01-a&path=attachments/index.html')
                 .then(async r=>[r.status,r.headers.get('content-security-policy'),await r.text()])""",query)
@@ -375,8 +431,9 @@ def test_browser_https_full_access_reconnect_and_revocation(https_dashboard, mon
             page.close()
             page = context.new_page()
             page.goto(origin + "/" + query)
-            if page.locator("#project-toggle").is_visible():
-                page.locator("#project-toggle").click()
+            # A returning browser can briefly show the login shell during worker startup.
+            page.locator('#nav-tree .task-node[data-path="01-a"]').wait_for(state="attached")
+            page.get_by_role("button", name="Project details").click()
             page.locator("#logout").click(timeout=8000)
             page.locator("#login").wait_for(timeout=8000)
             assert not fixture["grants"].browsers()

@@ -126,6 +126,7 @@ if (!window.STANDALONE && !window.REMOTE_DASHBOARD && window.SharedWorker && win
       if (!pending.length) queueMicrotask(function() { port.postMessage(pending); pending = []; });
       pending.push(name);
     };
+    source.setEmbedFiles = files => port.postMessage({files});
     source.close = function() {
       if (source.readyState === EventSource.CLOSED) return;
       source.readyState = EventSource.CLOSED;
@@ -144,7 +145,8 @@ if (!window.STANDALONE && !window.REMOTE_DASHBOARD && window.SharedWorker && win
         if (msg.state === EventSource.CLOSED) source.close();
         else source.readyState = msg.state;
         source.onerror(e);
-      } else source.dispatchEvent(new MessageEvent(msg.type, {data:msg.data}));
+      } else if (msg.type === 'embed-versions') receiveEmbedVersions(source, new Map(msg.data));
+      else source.dispatchEvent(new MessageEvent(msg.type, {data:msg.data}));
     };
     worker.onerror = function(e) {
       if (source.readyState === EventSource.CLOSED) return;
@@ -232,7 +234,7 @@ function resolveArtifactRelativePath(sourcePath, href) {
 
 /* Resolve a task-relative href (`task.md`, `../merge/task.md`, `sibling/task.md`)
    against the active task's tree path and, if it names a real task, return that
-   task's canonical tree path; otherwise null (caller keeps the vscode:// path).
+   task's canonical tree path; otherwise null (a regular file link).
    A target is an in-tree task when, after dropping a trailing `/task.md` or a
    bare trailing `/`, the search index names it, even in an unloaded branch. */
 function resolveInternalTaskPath(href, taskPath, contentBaseDir) {
@@ -300,9 +302,10 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
   var container = document.createElement('div');
   container.innerHTML = html;
   /* Embed slots come only from placeEmbed below, never from authored markup. */
-  container.querySelectorAll('.artifact-embed, [data-embed-state]').forEach(function(el) {
+  container.querySelectorAll('.artifact-embed, [data-embed-state], [data-embed-file]').forEach(function(el) {
     el.classList.remove('artifact-embed');
     el.removeAttribute('data-embed-state');
+    el.removeAttribute('data-embed-file');
   });
 
   /* Base directory for resolving relative paths within a task, derived from the
@@ -312,6 +315,7 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
      - repoPathPrefix: the same path prefixed with the root's repo-relative name
        (ROOT_PREFIX), passed to repoFileHref for the GitHub branch. */
   var artifactPath = contentBase && contentBase.artifactPath;
+  var sourceFile = artifactPath || (contentBase && contentBase.projectPath && '/' + contentBase.projectPath);
   var contentBaseDir = artifactPath ? artifactDirectory(artifactPath) : '';
   var taskDirRel = taskPath ? taskPath + '/' : '';
   var contentDirRel = taskDirRel + (contentBaseDir ? contentBaseDir + '/' : '');
@@ -333,17 +337,19 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
     fileRoot = PROJECT_ROOT;
   }
 
-  /* Rewrite relative links. A relative href that resolves to a real task in
-     this tree becomes an internal hash link (#/<task-path>) so it focuses that
-     card via the existing hashchange/setActive router; everything else (scripts,
-     figures, paths outside the tree) keeps the vscode://file rewrite. */
+  /* Preserve task and step navigation. Other relative links use the reader
+     when the file is available here, including attachments in exports. */
   var proseSteps=false;
   container.querySelectorAll('a[href]').forEach(function(a) {
     var href = a.getAttribute('href');
     var stepMatch=href&&href.match(/#step-([A-Za-z0-9][A-Za-z0-9._-]*)$/);
     if(stepMatch&&isRelativeResource(href)&&projectDir==null){
       var owner=href.startsWith('#')&&!artifactPath?taskPath:resolveInternalTaskPath(href,taskPath,contentBaseDir);
-      if(owner!==null){a.setAttribute('href','#/'+owner+'?step='+encodeURIComponent(stepMatch[1]));a.classList.add('task-link');a.removeAttribute('target');proseStepRef(a,stepMatch[1]);proseSteps=true;return;}
+      if(owner!==null){a.setAttribute('href','#/'+owner+'?step='+encodeURIComponent(stepMatch[1]));a.classList.add('task-link');a.removeAttribute('target');proseRecordRef(a,'step',stepMatch[1]);proseSteps=true;return;}
+    }
+    if (sourceFile && href && href.startsWith('#') && !href.startsWith('#/')) {
+      linkReaderFile(a, taskPath, sourceFile, href);
+      return;
     }
     if (href && isRelativeResource(href) && !href.startsWith('#')) {
       var internal = projectDir == null ? resolveInternalTaskPath(href, taskPath, contentBaseDir) : null;
@@ -351,10 +357,8 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
         a.setAttribute('href', '#/' + internal);
         a.removeAttribute('target');
         a.classList.add('task-link');
+        if (!window.DOC_MODE) proseRecordRef(a, 'task', internal);
       } else {
-        /* Genuine file link. GitHub artifact exports keep GitHub-style anchors;
-           local/editor links translate those anchors to VS Code's path:line[:col]
-           form because vscode://file ignores a #L... fragment. */
         var attachment = projectDir == null
           ? resolveArtifactRelativePath(artifactPath || '', href) : '';
         if (isHtmlArtifactPath(attachment)) {
@@ -369,7 +373,9 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
           var graphRoot = window.STANDALONE && RESOLVED_ROOT.startsWith(PROJECT_ROOT + '/')
             ? RESOLVED_ROOT.slice(PROJECT_ROOT.length + 1) + '/' : rootRel;
           a.dataset.refPath = normalizeProjectPath(graphRoot + contentDirRel + decodePathHref(href));
-          if (a.title === 'embed' && (isTexFile(a.dataset.refPath) || readerTableType(a.dataset.refPath))) {
+          if (a.title === 'embed' && /\.pdf$/i.test(a.dataset.refPath)) {
+            placeEmbed(a, taskPath, attachment, container).dataset.pdfSource = a.dataset.refPath;
+          } else if (a.title === 'embed' && (isTexFile(a.dataset.refPath) || readerTableType(a.dataset.refPath))) {
             var slot = placeEmbed(a, taskPath, attachment, container);
             slot.dataset.tableSource = a.dataset.refPath;
             if (attachment) {
@@ -381,23 +387,9 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
           }
           if (_reproData) setProseFileState(a);
         }
-        if (artifactPath) {
-          var artifactTarget = resolveArtifactRelativePath(artifactPath, href);
-          if (artifactTarget) {
-            a.setAttribute('href', artifactOpenHref(taskPath, artifactTarget));
-            a.setAttribute('target', '_blank');
-            /* An attachment sits on disk under its task, so a local-open server
-               hands it to the right application like any other file link; the
-               raw /api/artifact href stays for modifier/middle clicks. The
-               resolver already decoded and normalized the target. */
-            if (window.LOCAL_OPEN) {
-              a.setAttribute('data-open-path', taskRelOpenPath(taskPath, artifactTarget));
-            }
-            if (!window.STANDALONE) a.setAttribute('data-peek', taskRelOpenPath(taskPath, artifactTarget));
-            return;
-          }
-          /* Outside attachments/: a project file link, resolved from the
-             attachment's own folder (contentDirRel carries it). */
+        if (attachment && (!window.DOC_MODE || artifactPath)) {
+          linkReaderFile(a, taskPath, attachment, href);
+          return;
         }
         if (window.DOC_MODE) {
           /* Doc pages cite repo files by repo-root-relative path (the authoring
@@ -422,17 +414,13 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
         }
         if (REPO_FILE_BASE) {
           a.setAttribute('href', repoFileHref(repoLinkPrefix + href));
-        } else if (!window.LOCAL_OPEN && !window.STANDALONE) {
-          /* A browser on another machine has no editor or app to hand the file
-             to, so the link opens it in the reading pane instead. */
+        } else if (!window.STANDALONE) {
           var fileRel = normalizeProjectPath(rootRel + contentDirRel + decodePathHref(href.replace(/[?#].*$/, '')));
-          a.setAttribute('href', projectFileHash(taskPath, fileRel));
-          a.setAttribute('data-file-page', fileRel);
-          a.setAttribute('data-file-task', taskPath);
-          a.setAttribute('data-peek', fileRel);
-          a.removeAttribute('target');
+          linkReaderFile(a, taskPath, '/' + fileRel, href);
           return;
         } else {
+          /* A standalone export cannot read unbundled files. Keep the editor
+             fallback, translating line fragments to its path:line:column form. */
           var relHref = href;
           var loc = '';
           var lm = relHref.match(/#L(\d+)(?:C(\d+))?(?:-L?\d+(?:C\d+)?)?$/);
@@ -441,20 +429,6 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
             relHref = relHref.slice(0, lm.index);
           }
           a.setAttribute('href', 'vscode://file/' + fileRoot + '/' + contentDirRel + relHref + loc);
-          /* With the local-open route a plain click hands the file to the
-             application this machine uses for its type; the vscode:// href above
-             stays for modifier/middle clicks (and carries the line anchor, which
-             an OS-level open cannot). Same project-root-relative composition the
-             /files/ route is handed — but decoded: /files/ rides a URL path that
-             the server decodes, while /api/open takes the path in a JSON body,
-             which nothing decodes. The server refuses a written-out `..`, so
-             collapse it here as the peek path below does. */
-          if (window.LOCAL_OPEN) {
-            a.setAttribute('data-open-path', normalizeProjectPath(rootRel + contentDirRel + decodePathHref(relHref.replace(/[?#].*$/, ''))));
-          }
-          if (!window.STANDALONE) {
-            a.setAttribute('data-peek', normalizeProjectPath(rootRel + contentDirRel + decodePathHref(relHref.replace(/[?#].*$/, ''))));
-          }
         }
         a.setAttribute('target', '_blank');
       }
@@ -473,7 +447,10 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
         var artifactImageUrl = artifactImage
           ? artifactResourceUrl(taskPath, artifactImage)
           : '';
-        if (artifactImageUrl) img.setAttribute('src', artifactImageUrl);
+        if (artifactImageUrl) {
+          img.setAttribute('src', artifactImageUrl);
+          if (!window.STANDALONE) img.dataset.embedFile = taskRelOpenPath(taskPath, artifactImage);
+        }
       } else if (window.STANDALONE) {
         /* Prefer the base64 data URI embedded at build time (figure-portable in a
            moved/offline file). Key it exactly as the build helper does: taskPath +
@@ -491,7 +468,14 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
            (= resolved-root parent), so the path must carry the root's
            repo-relative name plus the task dir — the same repoPathPrefix the
            GitHub/relative-link branch builds (ROOT_PREFIX + '/' + taskPath + '/'). */
-        img.setAttribute('src', wtUrl('/files/' + repoPathPrefix + src));
+        var imagePath = normalizeProjectPath(repoPathPrefix + decodePathHref(src.replace(/[?#].*$/, '')));
+        if (imagePath && !imagePath.startsWith('/')) img.dataset.embedFile = imagePath;
+        var hash = src.indexOf('#');
+        img.setAttribute('src', wtUrl('/files/' + repoPathPrefix + (hash < 0 ? src : src.slice(0, hash))) + (hash < 0 ? '' : src.slice(hash)));
+      }
+      if (img.dataset.embedFile && window.htmx) {
+        img.dataset.embedSrc = img.getAttribute('src');
+        img.removeAttribute('src');
       }
     }
   });
@@ -527,24 +511,44 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
   if(proseSteps&&!_reproData)loadReproData(false).then(refreshProseRefs).catch(function(){});
   return container.innerHTML;
 }
-/* A step citation in task prose (`task.md#step-<name>`) as a step chip: the
-   author's link text after the step's state glyph. */
+/* Keep authored link text and formatting. A bare identifier follows the
+   record title through live changes, without changing the link target. */
 function proseRefLabel(a) {
   var label=document.createElement('span');label.className='ref-name';
   while(a.firstChild)label.appendChild(a.firstChild);
   return label;
 }
-function proseStepRef(a, name) {
-  var label=proseRefLabel(a);
-  a.classList.add('ref','ref-step');a.dataset.refStep=name;
-  a.insertAdjacentHTML('afterbegin',reproStepMark('unknown')+' ');a.appendChild(label);
-  setProseStepState(a);
+function proseRecordRef(a, kind, key) {
+  if (a.querySelector('img')) return;
+  var label = proseRefLabel(a), text = label.textContent.trim();
+  if (text === key || kind === 'task' && text === key.split('/').pop()) label.dataset.autoTitle = '';
+  a.classList.add('ref', 'ref-' + kind);
+  if (kind === 'step') {
+    a.dataset.refStep = key;
+    a.innerHTML = reproStepMark('unknown') + ' ';
+  } else {
+    a.dataset.refTask = key;
+    a.innerHTML = reproTaskMark('') + ' ';
+  }
+  a.appendChild(label);
+  updateProseRecord(a);
 }
-function setProseStepState(a) {
-  var index=workspaceStepIndex(),state=index&&index.state[a.dataset.refStep]||'unknown',mark=a.querySelector('.ref-glyph');
-  var step=index&&index.byName[a.dataset.refStep];
-  a.dataset.state=state;a.title=[step&&step.title,a.dataset.refStep,state,step&&step.description].filter(Boolean).join(' · ');
-  if(mark){mark.dataset.state=state;mark.textContent=REPRO_GLYPHS[state]||'?';}
+function updateProseRecord(a) {
+  var mark = a.querySelector('.ref-mark'), label = a.querySelector('.ref-name[data-auto-title]');
+  if (a.dataset.refStep) {
+    var name = a.dataset.refStep, index = workspaceStepIndex(), step = index?.byName[name];
+    var state = index?.state[name] || 'unknown';
+    a.dataset.state = mark.dataset.state = state;
+    mark.textContent = REPRO_GLYPHS[state] || '?';
+    a.title = [step?.title, name, state, step?.description].filter(Boolean).join(' · ');
+    if (label) label.textContent = workspaceStepLabel(name);
+    a.classList.toggle('has-title', !!(label && step?.title));
+  } else {
+    var path = a.dataset.refTask, status = reproTaskStatus(path), title = workspaceTaskTitle(path);
+    a.dataset.status = mark.dataset.status = status;
+    a.title = [title, status].filter(Boolean).join(' · ');
+    if (label) label.textContent = title;
+  }
 }
 /* A relative Markdown link can name a resolved file behind a logical
    variable. Ambiguous aliases keep the ordinary link. */
@@ -565,7 +569,7 @@ function setProseFileState(a) {
   if (!f) return;
   var state = reproFileState(f.logical), content = proseRefLabel(a);
   a.dataset.refTitle = a.title;
-  a.title = [a.title, f.logical, state.state === 'none' ? 'external input' : state.state].filter(Boolean).join(' · ');
+  a.title = [a.title, f.logical, state.state === 'none' ? 'external input' : reproFileStateLabel(f, state)].filter(Boolean).join(' · ');
   a.dataset.refFile = f.logical;
   a.dataset.state = state.state;
   a.classList.add('ref', 'ref-file');
@@ -574,7 +578,8 @@ function setProseFileState(a) {
   a.insertAdjacentHTML('beforeend', reproFileTags(state));
 }
 function refreshProseRefs() {
-  document.querySelectorAll('a.ref-step[data-ref-step]').forEach(setProseStepState);
+  document.querySelectorAll('a.ref-step[data-ref-step]').forEach(updateProseRecord);
+  refreshTaskReferences();
   document.querySelectorAll('a[data-ref-path]').forEach(setProseFileState);
 }
 
@@ -738,11 +743,13 @@ function workspaceStepIndex() {
   }
   return _workspaceStepMemo;
 }
-function lineageAnchorLabel(anchor) { return anchor.file?reproLeaf(anchor.file):anchor.step?anchor.step:workspaceTaskTitle(anchor.task); }
+function workspaceStepLabel(name) { return workspaceStepIndex()?.byName[name]?.title || name; }
+function lineageAnchorLabel(anchor) { return anchor.file?reproLeaf(anchor.file):anchor.step?workspaceStepLabel(anchor.step):workspaceTaskTitle(anchor.task); }
 function lineageAnchorLead(anchor) { return LINEAGE_DIRECTIONS[anchor.direction]; }
 function workspaceTaskTitle(path) {
-  var task=workspaceTaskIndex().searchByPath[path];
-  return task&&task.title||reproTaskTitle(path);
+  // A live sidebar edit can arrive before the graph or search index refreshes.
+  if (pathTitles[path] && navRowStatus(path)) return pathTitles[path];
+  return workspaceTaskIndex().byPath[path]?.title || reproTaskTitle(path);
 }
 /* Adds an anchor, or sets the direction of one already present. */
 function addLineageAnchor(anchor, direction) {
@@ -865,7 +872,7 @@ function applyWorkspaceFilters(changed) {
   }
 }
 function workspaceSummarize(list, max) { return list.length<=max?list.join(', '):list.slice(0,max).join(', ')+' +'+(list.length-max); }
-function workspaceGlyphHTML(state) { return '<span class="wf-glyph" data-state="'+state+'" aria-hidden="true">'+(REPRO_GLYPHS[state]||'?')+'</span>'; }
+function workspaceGlyphHTML(state) { return '<span class="wf-glyph">' + reproStepMark(state) + '</span>'; }
 function workspaceStateHTML(state) { return workspaceGlyphHTML(state)+state; }
 function workspaceChipHTML(key, inner, label) {
   return '<span class="wf-chip"><button type="button" class="wf-chip-edit" data-wf-edit="'+key+'" data-wf-key="edit:'+key+'" aria-haspopup="dialog" aria-label="Edit '+escapeAttr(label)+'">'+inner+'</button>'
@@ -886,7 +893,7 @@ function renderWorkspaceFilterBar(visibility) {
     chips+=workspaceChipHTML('scope-'+list[0],'<span class="wf-k">'+list[1]+'</span><span class="wf-v">'+escapeHtml(titles)+'</span>',list[1]+' '+titles);
   });
   f.lineage.forEach(function(a,i){
-    var label=lineageAnchorLead(a)+' '+lineageAnchorLabel(a),index=a.step&&workspaceStepIndex(),glyph=a.file?reproFileTypeTag(reproFileType(a.file)):a.step?workspaceGlyphHTML(index&&index.state[a.step]||'unknown'):'';
+    var label=lineageAnchorLead(a)+' '+lineageAnchorLabel(a),index=a.step&&workspaceStepIndex(),glyph=a.file?reproFileTypeTag(reproFileType(a.file)):a.step?workspaceGlyphHTML(index&&index.state[a.step]||'unknown'):reproTaskMark(reproTaskStatus(a.task))+' ';
     var directions=[['up','Upstream'],['both','Both'],['down','Downstream']].map(function(option){
       return '<button type="button" data-wf-dir="'+option[0]+'" data-wf-key="dir:'+i+':'+option[0]+'" aria-pressed="'+(a.direction===option[0])+'">'+option[1]+'</button>';
     }).join('');
@@ -1010,7 +1017,7 @@ function workspaceScopeView(q) {
   var list=_wfScopeList,paths=_workspaceFilters.scope[list],counts=workspaceFacetCounts('scope-'+list),rows=workspaceTaskOrder().filter(function(r){return !q||workspaceTaskText(r.task).includes(q);});
   return {label:'Task subtree',head:'<strong>Task subtree</strong>'+workspaceSegHTML('data-wf-scope-list',[['in','under'],['out','not under']],list),
     body:rows.map(function(r){var p=r.task.path,covered=paths.some(function(root){return root!==p&&reproWithin(p,root);});
-      return '<div class="wf-row'+(counts[p]?'':' is-zero')+'" style="--wf-depth:'+(q?0:r.depth)+'"><label class="wf-grow"><input type="checkbox" data-wf-scope="'+escapeAttr(p)+'" data-wf-key="scope:'+escapeAttr(p)+'"'+(covered||paths.includes(p)?' checked':'')+(covered?' disabled':'')+'><span class="wf-label">'+escapeHtml(r.task.title||p||'Project root')+'<small>'+escapeHtml(p||'Project root')+'</small></span></label>'
+      return '<div class="wf-row'+(counts[p]?'':' is-zero')+'" style="--wf-depth:'+(q?0:r.depth)+'"><label class="wf-grow"><input type="checkbox" data-wf-scope="'+escapeAttr(p)+'" data-wf-key="scope:'+escapeAttr(p)+'"'+(covered||paths.includes(p)?' checked':'')+(covered?' disabled':'')+'><span class="wf-label">'+reproTaskMark(reproTaskStatus(p))+' '+escapeHtml(r.task.title||p||'Project root')+'<small>'+escapeHtml(p||'Project root')+'</small></span></label>'
         +workspaceActsHTML('task',p,false)+'<span class="wf-cnt">'+(counts[p]||0)+'</span></div>';}).join('')||'<p class="wf-empty">No tasks match.</p>',
     foot:'Check a task to '+(list==='out'?'exclude':'include')+' its whole subtree.'};
 }
@@ -1019,8 +1026,8 @@ function workspaceDepsView(q) {
   workspaceTaskOrder().forEach(function(r){
     var t=r.task,hit=!q||workspaceTaskText(t).includes(q),steps=(index&&index.byTask[t.path]||[]).filter(function(n){return hit||scoreSearchRecord(stepSearchRecord(index.byName[n]),q)>0;}),depth=q?0:r.depth;
     if(!hit&&!steps.length)return;
-    if(t.path)out+='<button type="button" class="wf-row wf-pick" style="--wf-depth:'+depth+'" data-wf-pick="task|'+escapeAttr(t.path)+'" data-wf-key="pick:task|'+escapeAttr(t.path)+'"><span class="wf-label">'+(anchors.has('task:'+t.path)?'✓ ':'')+escapeHtml(t.title||t.path)+'<small>'+escapeHtml(t.path)+'</small></span></button>';
-    steps.forEach(function(n){out+='<button type="button" class="wf-row wf-pick is-step" style="--wf-depth:'+(depth+(t.path?1:0))+'" data-wf-pick="step|'+escapeAttr(n)+'" data-wf-key="pick:step|'+escapeAttr(n)+'">'+workspaceGlyphHTML(index.state[n])+'<span class="wf-label">'+(anchors.has('step:'+n)?'✓ ':'')+escapeHtml(index.byName[n].title||n)+(index.byName[n].title?'<small>'+escapeHtml(n)+'</small>':'')+'</span></button>';});
+    if(t.path)out+='<button type="button" class="wf-row wf-pick" style="--wf-depth:'+depth+'" data-wf-pick="task|'+escapeAttr(t.path)+'" data-wf-key="pick:task|'+escapeAttr(t.path)+'"><span class="wf-label">'+(anchors.has('task:'+t.path)?'✓ ':'')+reproTaskMark(reproTaskStatus(t.path))+' '+escapeHtml(workspaceTaskTitle(t.path))+'<small>'+escapeHtml(t.path)+'</small></span></button>';
+    steps.forEach(function(n){out+='<button type="button" class="wf-row wf-pick is-step" style="--wf-depth:'+(depth+(t.path?1:0))+'" data-wf-pick="step|'+escapeAttr(n)+'" data-wf-key="pick:step|'+escapeAttr(n)+'">'+workspaceGlyphHTML(index.state[n])+'<span class="wf-label">'+(anchors.has('step:'+n)?'✓ ':'')+escapeHtml(workspaceStepLabel(n))+(index.byName[n].title?'<small>'+escapeHtml(n)+'</small>':'')+'</span></button>';});
   });
   return {label:'Dependencies of a task or step',head:'<strong>Dependencies of…</strong>'+workspaceSegHTML('data-wf-depdir',[['up','⇡ Up'],['down','⇣ Down'],['both','⇅ Both']],_wfDepDirection),
     body:out||'<p class="wf-empty">'+(index||q?'Nothing matches.':'Loading steps…')+'</p>',foot:'Pick a task (its whole subtree) or a single step.'};
@@ -1059,9 +1066,9 @@ function workspaceAddView(q) {
     WORKSPACE_STATUSES.filter(function(v){return v.includes(q);}).forEach(function(v){add('Task status','<span class="wf-grow">Status is <span class="badge badge-'+v+'">'+v+'</span></span><span class="wf-cnt">'+(statusCounts[v]||0)+'</span>',function(){var s=_workspaceFilters.status;_workspaceFilters.status=s.neg?{neg:false,values:[v]}:{neg:false,values:workspaceStrings(s.values.concat([v]))};done();});});
     REPRO_STATES.filter(function(s){return s.key.includes(q);}).forEach(function(s){add('Step state','<span class="wf-grow">Steps are '+workspaceStateHTML(s.key)+'</span><span class="wf-cnt">'+(stepCounts?stepCounts[s.key]||0:'…')+'</span>',function(){_workspaceFilters.steps=workspaceStrings(_workspaceFilters.steps.concat([s.key]));done();});});
     workspaceTasks().map(function(t){return {t:t,score:scoreSearchRecord({title:t.title||'',slug:t.path},q)};}).filter(function(x){return x.score>0;}).sort(function(a,b){return b.score-a.score;}).slice(0,6).forEach(function(x){var p=x.t.path;
-      add('Tasks','<span class="wf-grow wf-label">'+escapeHtml(x.t.title||p||'Project root')+'<small>'+escapeHtml(p||'Project root')+'</small></span>'+workspaceActsHTML('task',p,true),function(){workspaceScopeAdd(p,'in');done();},p?function(){workspacePopClose(true);addLineageAnchor({task:p});}:null);});
+      add('Tasks',reproTaskMark(reproTaskStatus(p))+'<span class="wf-grow wf-label">'+escapeHtml(x.t.title||p||'Project root')+'<small>'+escapeHtml(p||'Project root')+'</small></span>'+workspaceActsHTML('task',p,true),function(){workspaceScopeAdd(p,'in');done();},p?function(){workspacePopClose(true);addLineageAnchor({task:p});}:null);});
     if(index)(_reproData.graph.steps||[]).map(function(s){return {s:s,score:scoreSearchRecord(stepSearchRecord(s),q)};}).filter(function(x){return x.score>0;}).sort(function(a,b){return b.score-a.score;}).slice(0,6).forEach(function(x){var n=x.s.name;
-      add('Steps',workspaceGlyphHTML(index.state[n])+'<span class="wf-grow wf-label is-step">'+escapeHtml(x.s.title||n)+'<small>'+escapeHtml((x.s.title?n+' · ':'')+workspaceTaskTitle(x.s.task))+'</small></span>'+workspaceActsHTML('step',n,false),function(){workspacePopClose(true);addLineageAnchor({step:n});});});
+      add('Steps',workspaceGlyphHTML(index.state[n])+'<span class="wf-grow wf-label is-step">'+escapeHtml(workspaceStepLabel(n))+'<small>'+escapeHtml((x.s.title?n+' · ':'')+workspaceTaskTitle(x.s.task))+'</small></span>'+workspaceActsHTML('step',n,false),function(){workspacePopClose(true);addLineageAnchor({step:n});});});
     if(index)workspaceFileMatches(q).slice(0,6).forEach(function(f){add('Files',workspaceFileRowHTML(f),function(){workspacePopClose(true);addLineageAnchor({file:f.logical});});});
     if(!items.length)sections.push('<p class="wf-empty">Nothing matches “'+escapeHtml(q)+'”.</p>');
   }
@@ -1217,7 +1224,7 @@ function initRowMenu() {
   },true);
 }
 function stepSearchRecord(s) {
-  return {kind:'Step',step:s.name,path:s.task,title:s.title||s.name,slug:s.name,text:s.description||''};
+  return {kind:'Step',step:s.name,path:s.task,title:workspaceStepLabel(s.name),slug:s.name,text:s.description||''};
 }
 function workspaceSearchRecords() {
   var records=(SEARCH_INDEX||[]).slice();
@@ -1269,7 +1276,10 @@ function initProjectMenu() {
   var toggle=document.getElementById('project-toggle'), info=document.getElementById('project-info');
   function expanded(){return toggle.getAttribute('aria-expanded')==='true';}
   function close(){toggle.setAttribute('aria-expanded','false');}
-  toggle.onclick=function(){toggle.setAttribute('aria-expanded',String(!expanded()));};
+  toggle.onclick=function(){
+    info.querySelector('.project-title').textContent=document.getElementById('header-title').textContent;
+    toggle.setAttribute('aria-expanded',String(!expanded()));
+  };
   function dismiss(e){if(expanded()&&!info.contains(e.target)&&!toggle.contains(e.target))close();}
   document.addEventListener('pointerdown',dismiss);
   document.addEventListener('focusin',dismiss);
@@ -1314,7 +1324,9 @@ function restoreReaderAnchor(anchor) {
 function showView(view) {
   view=view==='reproduction'?'reproduction':'workspace';
   var reader=document.getElementById('task-preview'), anchor=readerAnchor(), pageScroll=window.scrollY;
+  var previewToken = _artifactPreviewToken;
   var previousView=currentView;currentView=view;
+  if(!restoring && previousView==='workspace' && view==='reproduction')_reproPhoneReader=false;
   if(previousView!==view)reproCloseGraphDetail(false);
   if(view==='reproduction')closeDrawer();
   ['workspace','reproduction'].forEach(function(v){
@@ -1340,7 +1352,9 @@ function showView(view) {
   if(!restoring)history.replaceState(history.state,'',reproHash());
   requestAnimationFrame(function(){
     if(_readerReturn)restoreReaderPosition();
-    else restoreReaderAnchor(anchor);
+    /* An offline file can finish loading before this frame. Its destination
+       takes priority over the previous document's scroll position. */
+    else if (previewToken === _artifactPreviewToken) restoreReaderAnchor(anchor);
     if(view==='workspace')window.scrollTo(0,pageScroll);
   });
 }
@@ -1534,6 +1548,7 @@ async function refreshSearchIndex() {
     var entries = await resp.json();
     if (wt !== ACTIVE_WT || seq !== refreshSearchIndex.seq) return;
     SEARCH_INDEX = entries;
+    refreshTaskReferences();
     if (document.getElementById('search-palette').classList.contains('open')) onSearchPaletteInput();
   } catch (e) {
     if (seq === refreshSearchIndex.seq) searchNeedsRefresh = true;
@@ -1591,6 +1606,7 @@ function toggleSection(toggleEl, event) {
   var icon = toggleEl.querySelector('.section-icon');
   var preview = toggleEl.querySelector('.section-preview');
 
+  scheduleEmbedWatch();
   var wasOpen = content.classList.contains('open');
 
   if (wasOpen) {
@@ -1648,24 +1664,23 @@ function reproRollup(steps, statuses) {
   steps.forEach(function(s) { var ch = reproChannels(statuses[typeof s === 'string' ? s : s.name]); counts[ch.state] = (counts[ch.state] || 0) + 1; if (ch.cls.indexOf('rp-hatched') >= 0) unverified++; });
   var present = REPRO_STATES.filter(function(s) { return counts[s.key]; });
   return { counts: counts, hatched: steps.length > 0 && unverified === steps.length,
-    text: present.map(function(s) { return s.glyph + ' ' + s.key + ' ' + counts[s.key]; }).join(' · '),
-    html: present.map(function(s) { return '<span class="rp-' + s.key + '"><span class="repro-glyph">' + s.glyph + '</span> ' + s.key + ' ' + counts[s.key] + '</span>'; }).join(' · '),
+    text: present.map(function(s) { return s.glyph + ' ' + s.key + (steps.length===1?'':' ' + counts[s.key]); }).join(' · '),
+    html: present.map(function(s) { return '<span class="rp-' + s.key + '"><span class="repro-glyph">' + s.glyph + '</span> ' + s.key + (steps.length===1?'':' ' + counts[s.key]) + '</span>'; }).join(' · '),
     compact: present.map(function(s) { return '<span class="rp-' + s.key + '"><span class="repro-glyph">' + s.glyph + '</span>' + counts[s.key] + '</span>'; }).join(' ') };
 }
 function reproChannels(entry) {
   var state = reproStateOf(entry), own = (entry && entry.local_status) || state;
   var why = own === 'unverified' ? reproUnverifiedCause(entry) : '';
   var fill = why === 'online-only' ? ' rp-hatched' : own !== state ? ' rp-inherited' : '';
-  var label = state === 'unverified' ? 'unverified · ' + why : own !== state ? state + ' · upstream' : state;
+  var label = state === 'unverified' && why ? 'unverified · ' + why : own !== state ? state + ' · upstream' : state;
   return { state: state, own: own, cls: 'rp-' + state + fill, glyph: REPRO_GLYPHS[state] || '?', label: label,
     cloud: why === 'online-only' && state !== 'unverified' };
 }
-/* Why a step's own state is `unverified`: a file it cannot check is online-only
-   here, or an external input is not on disk, or a file is unreadable. With no
-   such file row (a saved input), online-only. */
+/* Only name a cause when the comparison identifies it. */
 function reproUnverifiedCause(entry) {
   var rows = (entry && entry.files || []).filter(function(r) { return r.outcome === 'unknown'; });
-  if (!rows.length || rows.some(function(r) { return r.online_only; })) return 'online-only';
+  if (!rows.length) return '';
+  if (rows.some(function(r) { return r.online_only; })) return 'online-only';
   return rows.some(function(r) { return reproAbsentExternal(r.node); }) ? 'not on disk' : 'unreadable';
 }
 function reproAbsentExternal(node) {
@@ -1674,8 +1689,7 @@ function reproAbsentExternal(node) {
 
 /* ── Why a step is not fresh, as linked sentences ──
    Composed from a status entry's structured fields (`origin`, `changes`,
-   `files`, `acceptance`); the `reason` string stays the CLI's and shows only
-   when no field explains it. The step reader, the step cards, the explain card,
+   `files`, `acceptance`). The step reader, the step cards, the explain card,
    and the file page's Freshness section all render through reproCausesHTML. */
 var REPRO_CAUSE_CAP = 4, REPRO_CHANGE_TAGS = { changed: 'changed', missing: 'missing', added: 'new input', unbaselined: 'needs baseline' };
 /* ── One inline reference for steps, files and tasks ──
@@ -1685,10 +1699,12 @@ var REPRO_CAUSE_CAP = 4, REPRO_CHANGE_TAGS = { changed: 'changed', missing: 'mis
    with the same markers (reproStepMark, reproFileTypeTag, reproTaskMark). */
 function reproRef(kind, action, value, mark, name, o) {
   o = o || {};
-  return '<button type="button" class="ref ref-' + kind + (o.cls ? ' ' + o.cls : '') + '" data-rp-action="' + action + '" data-value="' + escapeAttr(value || '') + '"'
+  var face = 'ref ref-' + kind, nameHTML = mark + ' <span class="ref-name">' + escapeHtml(name) + '</span>' + (o.tail || '');
+  var cls = face + (o.cls ? ' ' + o.cls : '');
+  return '<button type="button" class="' + cls + '" data-rp-action="' + action + '" data-value="' + escapeAttr(value || '') + '"'
     + (o.state ? ' data-state="' + o.state + '"' : '') + (o.status != null ? ' data-status="' + escapeAttr(o.status) + '"' : '')
-    + (o.label ? ' aria-label="' + escapeAttr(o.label) + '"' : '') + ' title="' + escapeAttr(o.title || name) + '"' + (o.attrs || '') + '>'
-    + mark + ' <span class="ref-name">' + escapeHtml(name) + '</span>' + (o.tail || '') + '</button>';
+    + (o.label ? ' aria-label="' + escapeAttr(o.label) + '"' : '') + (o.noTooltip ? '' : ' title="' + escapeAttr(o.title || name) + '"') + (o.attrs || '') + '>'
+    + nameHTML + '</button>';
 }
 function reproStepMark(state) { return '<span class="ref-mark ref-glyph" data-state="' + state + '" aria-hidden="true">' + (REPRO_GLYPHS[state] || '?') + '</span>'; }
 function reproTaskMark(status) { return '<span class="ref-mark ref-status" data-status="' + escapeAttr(status) + '" aria-hidden="true"></span>'; }
@@ -1696,8 +1712,9 @@ function reproTaskMark(status) { return '<span class="ref-mark ref-status" data-
 function reproStepLink(name, action, value, o) {
   var index = workspaceStepIndex();
   if (!index || !Object.prototype.hasOwnProperty.call(index.state, name)) return '<code>' + escapeHtml(name) + '</code>';
-  var state = index.state[name];
-  return reproRef('step', action || 'related', value != null ? value : name, reproStepMark(state), name, Object.assign({ state: state, title: name + ' · ' + state }, o));
+  var state = index.state[name], title = index.byName[name].title;
+  return reproRef('step', action || 'related', value != null ? value : name, reproStepMark(state), workspaceStepLabel(name),
+    Object.assign({ state: state, title: name + ' · ' + state, cls: title ? 'has-title' : '' }, o));
 }
 /* A declared file's state: whether a build would redo it. An output takes its
    writer's state when that state rewrites it (`stale`, `missing`, `failed`);
@@ -1705,7 +1722,7 @@ function reproStepLink(name, action, value, o) {
    else `fresh`. An external input stays neutral ('none') unless a status entry
    names it changed or it is missing. *tag* is the change tag, *cloud* an
    online-only file row. */
-var _reproFileStateMemo = null, REPRO_REWRITES = ['failed', 'missing', 'stale'], REPRO_TAG_RANK = ['missing', 'changed', 'new input', 'needs baseline'];
+var _reproFileStateMemo = null, REPRO_REWRITES = ['failed', 'missing', 'stale'], REPRO_TAG_RANK = ['missing', 'file or record missing', 'verification differs', 'review differs', 'changed', 'new input', 'needs baseline'];
 function reproFileState(path) {
   if (!_reproFileStateMemo || _reproFileStateMemo.data !== _reproData) {
     var tags = {}, cloud = {}, unread = {};
@@ -1717,13 +1734,14 @@ function reproFileState(path) {
     (_reproData.graph.external_inputs || []).forEach(function(x) { if (!x.exists && !cloud[x.logical]) tags[x.logical] = 'missing'; });
     _reproFileStateMemo = { data: _reproData, tags: tags, cloud: cloud, unread: unread };
   }
-  var memo = _reproFileStateMemo, f = reproFiles()[path], states = workspaceStepIndex().state, tag = memo.tags[path] || '', state = 'none';
+  var memo = _reproFileStateMemo, f = reproFiles()[path], states = workspaceStepIndex().state;
+  var key=f?.record || path, tag=memo.tags[key] || '', state='none';
   if (f && f.producers.length) {
     var writers = f.producers.map(function(n) { return states[n] || 'unknown'; });
     state = writers.find(function(s) { return REPRO_REWRITES.indexOf(s) >= 0; })
-      || (writers.indexOf('unknown') >= 0 ? 'unknown' : memo.unread[path] ? 'unverified' : 'fresh');
+      || (writers.indexOf('unknown') >= 0 ? 'unknown' : memo.unread[key] ? 'unverified' : 'fresh');
   } else if (tag) state = tag === 'missing' ? 'missing' : 'stale';
-  return { state: state, tag: tag, cloud: memo.cloud[path] };
+  return { state: state, tag: tag, cloud: memo.cloud[key], unavailable: !!(memo.unread[key] || memo.cloud[key]) };
 }
 function reproFileTags(s, noTag) {
   return (s.tag && !noTag ? ' <span class="ref-tag" data-tag="' + escapeAttr(s.tag) + '">' + escapeHtml(s.tag) + '</span>' : '')
@@ -1738,48 +1756,94 @@ function reproFileLink(path, action, value, label, o) {
   o = o || {};
   return reproRef('file', action || 'file-open', value != null ? value : path, reproFileTypeTag(files[path].type, s.state, 'ref-mark', s.cloud), reproLeaf(path) || path, {
     state: s.state, label: label || 'Show ' + path, title: path, cls: o.cls,
-    attrs: filePeekAttrs(files[path]),
-    tail: (o.tail ? ' ' + o.tail : '') + reproFileTags(s, o.noTag) });
+    noTooltip:o.rowEvidence && !!filePeekAttrs(files[path]),
+    attrs: filePeekAttrs(files[path]) + (o.current ? ' aria-current="true"' : ''),
+    tail: (o.tail ? ' ' + o.tail : '') + (o.rowEvidence ? '' : reproFileTags(s, o.noTag)) });
 }
-/* A task's workflow status: its sidebar row, else the search index. */
+/* The graph refreshes even when the linked task's sidebar branch is closed. */
 function reproTaskStatus(path) {
-  var task = workspaceTaskIndex().searchByPath[path];
-  return navRowStatus(path) || (task && task.status) || '';
+  return navRowStatus(path) || workspaceTaskIndex().byPath[path]?.status || '';
 }
-function reproTaskLink(path, title, cls) {
-  var status = reproTaskStatus(path);
-  title = title || workspaceTaskTitle(path);
-  return reproRef('task', 'task', path, reproTaskMark(status), title, { status: status, title: title + (status ? ' · ' + status : ''), cls: cls });
+function reproTaskLink(path) {
+  var status = reproTaskStatus(path), title = workspaceTaskTitle(path);
+  return reproRef('task', 'task', path, reproTaskMark(status), title,
+    { status: status, title: title + (status ? ' · ' + status : '') });
 }
-function reproChangeSentence(c) {
-  var f = reproFileLink(c.node, null, null, null, { noTag: true });
-  if (c.kind === 'spec') return ({ resolved: 'The resolved command', cleaners: 'The output cleaners' }[c.change] || 'The step definition') + ' changed since this step last ran.';
-  if (c.kind === 'output') return 'Output ' + f + (c.change === 'missing' ? ' is missing.' : ' changed since this step wrote it.');
-  if (c.kind === 'boundary') return 'Saved input ' + f + (c.change === 'unbaselined' ? ' needs a full-byte baseline.' : c.change === 'missing' ? ' is missing.' : ' changed since this step last ran.');
-  return c.change === 'missing' ? 'Input ' + f + ' is missing.' : c.change === 'added' ? f + ' became an input since this step last ran.' : f + ' changed since this step last ran.';
+/* A comparison says which versions differ, not which is newer. Keep link
+   targets separate from text so cards and readers use the same evidence. */
+function reproDeclaredPath(entry, node, role) {
+  if (role!=='dependency') return node;
+  var files=reproFiles();
+  var dep=(entry.deps||[]).find(d=>(files?.[d.logical]?.record || d.logical)===node);
+  return dep ? dep.logical : node;
 }
-/* A file this machine cannot check: online-only, an absent external input, or unreadable. */
-function reproUnreadSentence(row) {
-  var f = (row.role === 'output' ? 'Output ' : '') + reproFileLink(row.node, null, null, null, { noTag: true });
-  if (row.online_only) return f + ' is online-only here' + (row.size != null ? ' (' + formatArtifactBytes(row.size) + ')' : '') + '.';
-  return f + (reproAbsentExternal(row.node) ? ' is not on disk, and no step produces it.' : ' is unreadable here.');
-}
-function reproCauses(entry, statuses) {
-  if (!entry) return ['Runner state unavailable.'];
-  statuses = statuses || reproStatusIndex(_reproData);
-  var own = entry.local_status || entry.status, changes = entry.changes || [], out = [];
-  if (entry.running) out.push('Building now.');
-  if (entry.origin) {
-    var origin = statuses[entry.origin];
-    out.push('Stale because upstream step ' + reproStepLink(entry.origin) + ' is ' + escapeHtml(origin ? origin.local_status || origin.status : 'not fresh') + '.');
+function reproChangeParts(change, entry, origin) {
+  var review=entry.review_changed && change.kind!=='boundary';
+  if (change.kind === 'spec') {
+    var what=change.change==='cleaners' ? 'The output cleaning rules differ' :
+      change.change==='resolved' ? 'The command differs' : 'The step definition differs';
+    return [what + (review ? ' from the reviewed version.' : ' from the saved run.')];
   }
-  if (own === 'failed') out.push('Its last run did not finish successfully.');
-  if (own === 'missing' && !changes.length) out.push('Never built.');
-  changes.forEach(function(c) { out.push(reproChangeSentence(c)); });
-  if (own === 'unverified') (entry.files || []).forEach(function(row) { if (row.outcome === 'unknown') out.push(reproUnreadSentence(row)); });
-  if (own === 'fresh' && entry.acceptance) out.push('Accepted after review, without a rerun: ' + escapeHtml(entry.acceptance.reason || 'reviewed unchanged output') + '.');
-  if (!out.length) out.push(entry.status === 'fresh' && entry.reason === 'up to date' ? 'Up to date.' : escapeHtml(entry.reason));
-  return out;
+  var node=reproChangeNode(change), files=reproFiles(), sidecar=files?.[node]?.sidecar;
+  var out=change.kind==='output', role=out?'output':'dependency';
+  var file={file:reproDeclaredPath(entry,node,role)};
+  var row=(entry.files||[]).find(r=>r.node===node && r.role===role);
+  if (change.change==='missing') {
+    if (sidecar) return [file, ' or its verification file is missing here.'];
+    return [out ? 'Output ' : change.kind === 'boundary' ? 'Saved input ' : 'Input ', file, ' is missing here.'];
+  }
+  if (change.change==='added') return [file, ' isn’t listed among the saved inputs.'];
+  if (change.change==='unbaselined') return ['There’s no saved version of ', file, ' to compare.'];
+  var prefix=origin ? ['For ',origin,', '] : [];
+  if (change.change!=='changed') return prefix.concat([file,' could not be compared with the saved record.']);
+  if (sidecar) return prefix.concat([file,review ? ' differs from its reviewed record.' : ' has a different verification record.']);
+  if (review) return prefix.concat([file, row?.outcome==='matches'
+    ? ' matches the saved run but differs from the reviewed version.' : ' differs from the reviewed version.']);
+  if (row?.outcome!=='changed') return prefix.concat([file,' differs from the recorded comparison.']);
+  if (origin) return [file, out ? ' differs from the output recorded by ' : ' differs from the version used by ',origin,'.'];
+  return [file, out ? ' differs from the output this step recorded.' : ' differs from the version used for this step.'];
+}
+function reproReasonParts(entry, statuses) {
+  if (!entry) return [['No status is available for this step.']];
+  var own = reproChannels(entry).own, changes = entry.changes || [], reasons = [];
+  if (entry.running) reasons.push(['Building now.']);
+  if (entry.origin) {
+    var upstream = statuses[entry.origin], ref = {step: entry.origin};
+    var state = reproChannels(upstream).own;
+    var change = upstream && (upstream.changes || []).find(c => c.kind !== 'spec' && c.change === 'changed');
+    if (state === 'failed') reasons.push(['The last run of ', ref, ' failed.']);
+    else if (state === 'missing') reasons.push(['The required step ', ref, ' has no current result.']);
+    else if (change) reasons.push(reproChangeParts(change, upstream, ref));
+    else reasons.push(['This step depends on ', ref, state === 'stale' ? ', which is out of date.' : ', whose results need checking.']);
+  }
+  if (own === 'failed') reasons.push(['The last run failed.']);
+  if (own === 'missing' && entry.kind === 'check') reasons.push(['There’s no saved confirmation for this check.']);
+  else if (own === 'missing' && !changes.length) reasons.push(['There’s no saved run for this step.']);
+  else changes.forEach(c => reasons.push(reproChangeParts(c,entry)));
+  if (own === 'unverified') {
+    var before = reasons.length;
+    (entry.files || []).forEach(function(row) {
+      if (row.outcome !== 'unknown') return;
+      var file = {file:reproDeclaredPath(entry,row.node,row.role)};
+      if (row.online_only && reproFiles()?.[row.node]?.sidecar) reasons.push([file, ' or its verification file is online-only here.']);
+      else if (row.online_only) reasons.push([file, ' is online-only here' + (row.size != null ? ' (' + formatArtifactBytes(row.size) + ')' : '') + '.']);
+      else if (reproAbsentExternal(row.node)) reasons.push(['External input ', file, ' is missing here.']);
+      else reasons.push(['This computer can’t verify ', file, '.']);
+    });
+    if (reasons.length === before) reasons.push(['This computer can’t verify all the files for this step.']);
+  }
+  if (entry.acceptance) reasons.push(['The existing result was accepted after review without rerunning this step.']);
+  if (!reasons.length) reasons.push([own === 'fresh' ? 'Up to date.' : own === 'stale' ? 'The saved run is out of date.' : 'No comparison is available.']);
+  return reasons;
+}
+
+function reproCauses(entry, statuses) {
+  return reproReasonParts(entry, statuses || reproStatusIndex(_reproData)).map(function(parts) {
+    return parts.map(function(part) {
+      if (typeof part === 'string') return escapeHtml(part);
+      return part.step ? reproStepLink(part.step) : reproFileLink(part.file, null, null, null, {noTag:true});
+    }).join('');
+  });
 }
 /* The causes as a list: the first REPRO_CAUSE_CAP, then the rest behind a disclosure unless *all*. */
 function reproCausesHTML(entry, all, statuses) {
@@ -1788,11 +1852,32 @@ function reproCausesHTML(entry, all, statuses) {
     + (items.length > cap ? '<details class="rp-causes-more"><summary>' + (items.length - cap) + ' more</summary><ul class="rp-causes">' + items.slice(cap).join('') + '</ul></details>' : '');
 }
 /* An entry's changed declared files, by node: a recorded change, or an output never written. */
-function reproChangedFiles(entry) {
-  var marks = {};
-  (entry && entry.changes || []).forEach(function(c) { if (c.kind !== 'spec') marks[c.node] = REPRO_CHANGE_TAGS[c.change] || c.change; });
-  (entry && entry.files || []).forEach(function(f) { if (f.outcome === 'absent' && !marks[f.node]) marks[f.node] = 'missing'; });
+function reproChangedFiles(entry, role) {
+  var marks = Object.create(null);
+  function mark(node, tag) {
+    if (reproFiles()?.[node]?.sidecar) {
+      if (tag==='missing') tag='file or record missing';
+      if (tag==='changed') tag='verification differs';
+    }
+    marks[node]=tag;
+  }
+  (entry?.changes||[]).forEach(function(c) {
+    if (c.kind==='spec' || (role && role!==(c.kind==='output'?'output':'dependency'))) return;
+    var reviewed=entry.review_changed && c.kind!=='boundary' && c.change==='changed';
+    mark(reproChangeNode(c),reviewed ? 'review differs' : REPRO_CHANGE_TAGS[c.change]||c.change);
+  });
+  (entry?.files||[]).forEach(function(r) {
+    if ((!role || role===r.role) && r.outcome==='absent' && !marks[r.node]) mark(r.node,'missing');
+  });
   return marks;
+}
+
+function reproChangeNode(c) {
+  if (c.kind === 'output' && c.node?.endsWith('::product')) {
+    var base = c.node.slice(0, -'::product'.length);
+    if (reproFiles()?.[base]?.sidecar) return base;
+  }
+  return c.node;
 }
 
 var _reproData = null, _reproPending = null, _reproLoadSeq = 0;
@@ -1831,6 +1916,27 @@ function reproFileType(path){
   var leaf=reproLeaf(path),dot=leaf.lastIndexOf('.');
   return dot<0?'folder':REPRO_TYPE_OF[leaf.slice(dot+1).toLowerCase()]||'other';
 }
+/* Group one role at a time. Keep every row in declaration order, including
+   exceptions shown past the normal limit, even after the list expands. */
+function reproFileGroups(items, pathOf, limit, keep) {
+  var byType = new Map();
+  items.forEach(function(item) {
+    var path = pathOf(item), type = reproFileType(path);
+    if (!byType.has(type)) byType.set(type, {type:type, rows:[], hidden:0});
+    var group = byType.get(type);
+    var extra = !!limit && group.rows.length >= limit && !(keep && keep(item, path));
+    group.rows.push({item:item, path:path, extra:extra});
+    if (extra) group.hidden++;
+  });
+  return Array.from(byType.values()).sort((a,b) => REPRO_TYPE_RANK[a.type] - REPRO_TYPE_RANK[b.type]);
+}
+
+function reproKeepFile(path, info) {
+  var state = reproFileState(path);
+  return path === _reproFile || path === _fileOverview?.focus || state.unavailable || state.tag==='missing' ||
+    (info ? info.selected || info.change || info.online : state.tag);
+}
+
 /* File keys retain declaration spelling. The graph matches resolved aliases,
    directories and globs to the individual outputs that supply them. */
 var _reproFilesMemo=null;
@@ -1840,8 +1946,13 @@ function reproFiles(){
   var files=Object.create(null);
   function file(ref){var k=ref.logical;return files[k]||(files[k]={logical:k,resolved:ref.resolved||k,type:reproFileType(k),producers:[],readers:[],matches:[],members:[]});}
   function add(list,name){if(list.indexOf(name)<0)list.push(name);}
+  var products = new Map();
   (_reproData.graph.steps||[]).forEach(function(s){
-    (s.outs||[]).forEach(function(o){add(file(o.path).producers,s.name);});
+    (s.outs||[]).forEach(function(o){
+      var f=file(o.path);
+      add(f.producers,s.name);
+      products.set(f.resolved, products.has(f.resolved) ? null : o);
+    });
     (s.deps||[]).forEach(function(d){add(file(d).readers,s.name);});
   });
   var matches=_reproData.graph.file_matches||{};
@@ -1861,7 +1972,13 @@ function reproFiles(){
   });
   var resolved = new Map();
   Object.values(files).forEach(function(f) {
-    var path = f.resolved;
+    // The runner keys a dependency by its exact producer, even if it is
+    // declared under another name. A folder or glob is a separate record.
+    var path = f.resolved, product = products.get(path);
+    if (product) {
+      f.record = product.path.logical;
+      f.sidecar = product.sidecar;
+    }
     resolved.set(path, resolved.has(path) ? null : f);
   });
   _reproFilesMemo={data:_reproData,files:files,resolved:resolved};
@@ -1963,6 +2080,7 @@ function reproHash() {
   /* Default tree state stays out of the URL; reproReadHash reads its absence as that default. */
   var plain=state.layout==='tree'&&!state.expanded.length&&!state.selected&&!state.filters&&!state.types&&!state.file;
   var query=(activeArtifactPath?[activeArtifactPath.charAt(0)==='/'?'file='+encodeURIComponent(activeArtifactPath.slice(1)):'attachment='+encodeURIComponent(activeArtifactPath)]:[]).concat(plain?[]:['repro='+encodeURIComponent(JSON.stringify(state))]);
+  if (activeArtifactAnchor) query.push('anchor=' + encodeURIComponent(activeArtifactAnchor));
   return '#/'+activePath+(query.length?'?'+query.join('&'):'');
 }
 function reproPushHash(readerBack){
@@ -2010,7 +2128,10 @@ function reproReadState(fromHistory) {
       _fileOverview.originStep=typeof n.fileOrigin.step==='string'?n.fileOrigin.step:'';_fileOverview.originSide=n.fileOrigin.side;
       _fileOverview.routeReader=typeof n.fileOrigin.reader==='string'?n.fileOrigin.reader:'';
     }
-    if(_reproFile&&n.layout!=='tree')_reproReaderPreference=true;
+    if(n.layout!=='tree'){
+      _reproPhoneReader=!!(_reproFile||_reproSelected);
+      if(_reproFile&&!reproPhone.matches)_reproReaderPreference=true;
+    }
     _reproLinkOwner=step?parseHash():null;
     _reproInspectorClosed=false;_reproEntered=true;
     _reproLegacyReveal=!!step||!!(n.roots||n.mode||n.tier)||!Array.isArray(n.expanded);
@@ -2044,6 +2165,8 @@ async function loadReproData(force) {
     var loaded = { graph: await g.json(), status: await s.json() };
     if (seq === _reproLoadSeq) {
       _reproData = loaded;
+      if (reproActionsOn() && _reproBuild.wt!==ACTIVE_WT) reproPollBuild();
+      else if (_reproBuild.running) reproPaintBuild();
       refreshReproCards();
       refreshProseRefs();
       syncTreeRollups();
@@ -2087,12 +2210,13 @@ function renderReproView(force) {
         _reproSelected='';_reproNav.selected='';selected=null;reveal=false;
       }
       _reproLinkOwner=null;
-      if(reveal)reproRevealOwner(selected.task);
+      if(reveal){
+        reproRevealOwner(selected.task);
+        if(_reproViewNext!=='restore')_reproViewNext='step';
+      }
       _reproLegacyReveal=false;
       if(selected&&selected.task!==activePath){var was=restoring;restoring=true;setActive(selected.task);restoring=was;}
       drawReproView(container, data);
-      if(reveal){_reproViewport.zoom=1;reproCenter();}
-      if(reproActionsOn()&&_reproBuild.wt!==ACTIVE_WT)reproPollBuild();
     }
   }).catch(function(e) {
     if (wt === ACTIVE_WT) container.innerHTML = '<div class="repro-empty">Could not load the reproduction graph: '
@@ -2113,7 +2237,7 @@ function readerHeadHTML(kind, title, slug, state, o) {
   o = o || {};
   var tag = o.card ? 'p' : 'h2';
   return '<header class="reader-head' + (o.cls ? ' ' + o.cls : '') + '">' + (kind ? '<p class="reader-kind">' + escapeHtml(kind) + '</p>' : '')
-    + '<' + tag + ' class="reader-title' + (o.titleCls ? ' ' + o.titleCls : '') + '"' + (o.card ? '' : ' tabindex="-1"') + '>' + escapeHtml(title) + '</' + tag + '>'
+    + '<' + tag + ' class="reader-title' + (o.titleCls ? ' ' + o.titleCls : '') + '"' + (o.card ? '' : ' tabindex="-1"') + '>' + (o.file?escapeHtml(title).replaceAll('_','_<wbr>'):escapeHtml(title)) + '</' + tag + '>'
     + (slug || state ? '<p class="reader-meta">' + (slug ? '<code class="reader-slug' + (o.slugCls ? ' ' + o.slugCls : '') + '">' + escapeHtml(slug) + '</code>' : '') + (state || '') + '</p>' : '')
     + (o.after || '') + '</header>';
 }
@@ -2121,10 +2245,21 @@ function readerStepState(ch) {
   return '<span class="repro-step-state reader-state ' + ch.cls + '"><span class="repro-glyph">' + ch.glyph + '</span> ' + escapeHtml(ch.label) + '</span>';
 }
 /* A file's state as the reference chips read it (reproFileState), or an external input's change. */
+/* A file can exist before its producer has a saved run. Only a comparison
+   that names the file can tell us it is absent. */
+function reproFileStateLabel(f, s) {
+  if (s.state !== 'missing' || !f.producers.length || s.tag === 'missing') return s.state;
+  if (s.tag === 'file or record missing') return s.tag;
+  var statuses = reproStatusIndex(_reproData);
+  var source = statuses[f.producers.find(name => statuses[name]?.status === 'missing')];
+  if (source?.origin) return 'upstream result missing';
+  if (source?.kind === 'check') return 'no saved confirmation';
+  return source && !source.changes?.length ? 'no saved run' : 'source incomplete';
+}
 function readerFileState(f) {
-  var s = reproFileState(f.logical), words = [f.producers.length ? s.state : 'external input'];
-  if (s.tag && s.tag !== s.state) words.push(s.tag);
-  if (s.cloud) words.push('online-only');
+  var s = reproFileState(f.logical), words = [f.producers.length ? reproFileStateLabel(f, s) : 'external input'];
+  if (s.tag && s.tag !== words[0]) words.push(s.tag);
+  if (s.cloud) words.push(f.sidecar ? 'file or record online-only' : 'online-only');
   return '<span class="reader-state rp-' + s.state + '">' + reproFileTypeTag(f.type, s.state, 'ref-mark', s.cloud) + ' ' + escapeHtml(words.join(' · ')) + (s.cloud ? ' ' + REPRO_CLOUD_HTML : '') + '</span>';
 }
 function reproStepTitle(name) {
@@ -2421,11 +2556,16 @@ function reproHierarchyLayout(model) {
   var inspection=model.inspection,railOwner=inspection&&byId[inspection.id];
   var stacked=railOwner&&(inspection.compact||railOwner.children.length>0);
   var panelWidth=inspection&&inspection.compact?154:236, gap=10;
-  var panelTop=stacked?HEAD:76;
+  function portOffset(side, count) { return (side === 'right' ? 28 : 61.5) + 7 * count; }
+  var panelTop=stacked?HEAD+6:76;
+  if(railOwner) ['left','right'].forEach(function(side){
+    var count=(ports[railOwner.id+'|'+side]||[]).length;
+    panelTop=Math.max(panelTop,Math.ceil(portOffset(side,count))+6);
+  });
   var left=railOwner&&!stacked&&inspection.ins?panelWidth+gap:0;
   var right=railOwner&&!stacked&&inspection.outs?panelWidth+gap:0;
-  var railHeight=inspection?46+24*Math.min(REPRO_PORT_CAP,Math.max(inspection.ins,inspection.outs)):0;
-  var inset=railOwner&&stacked?railHeight+gap:0;
+  var railHeight=inspection?inspection.height:0;
+  var inset=railOwner&&stacked?panelTop-HEAD+railHeight+gap:0;
   function contentTop(id){return vertical ? 0 : HEAD+(railOwner&&id===railOwner.id?inset:0);}
   /* Isolated siblings: a grid of up to three columns. */
   function placeGrid(band, top, offset) {
@@ -2483,6 +2623,7 @@ function reproHierarchyLayout(model) {
       n.slotWidth=n.width;
       n.slotHeight=n.height;
       if(n===railOwner){
+        if(stacked&&!n.children.length)panelTop=n.height+6;
         var pairWidth=(inspection.ins&&inspection.outs?2:1)*panelWidth+gap;
         n.slotWidth=stacked?Math.max(n.width,pairWidth):n.width+left+right;
         n.slotHeight=Math.max(n.height,panelTop+railHeight+gap);
@@ -2516,7 +2657,7 @@ function reproHierarchyLayout(model) {
 
   /* Route: port y on a card side, gutter x beside a card, track y above its band. */
   function portY(id, side, i) {
-    return pos[id].y + (side === 'right' ? 28 : 61.5) + 7 * (ports[id + '|' + side].indexOf(i) + 1);
+    return pos[id].y + portOffset(side, ports[id + '|' + side].indexOf(i) + 1);
   }
   function gutter(id, side, i) {
     var info = levels[nodeParent[id] || ''], channel = info.bandOf[id].channels[side][info.rank[id]];
@@ -2572,14 +2713,15 @@ function reproHierarchyLayout(model) {
   var railBoxes=null;
   if(railOwner){
     var p=pos[railOwner.id],top=p.y+panelTop;
-    railBoxes={owner:railOwner.id, in:{x:stacked?p.x:p.x-left,y:top,width:panelWidth},
+    railBoxes={owner:railOwner.id,height:panelTop+railHeight,
+      in:{x:stacked?p.x:p.x-left,y:top,width:panelWidth},
       out:{x:stacked?p.x+(inspection.ins?panelWidth+gap:0):p.x+p.width+gap,y:top,width:panelWidth}};
   }
   return {pos: pos, bands: bands, edges: edges, railBoxes:railBoxes, width: levels[''].width, height: levels[''].height,
     model: model};
 }
 function reproEdgeLabel(lay,e){
-  function name(id){var n=lay.model.nodes.find(function(n){return n.id===id;});return n&&n.type==='task'?(n.title||reproTaskTitle(n.task)):id;}
+  function name(id){var n=lay.model.nodes.find(function(n){return n.id===id;});return n&&n.type==='task'?(n.title||reproTaskTitle(n.task)):workspaceStepLabel(id);}
   return name(e.from)+' → '+name(e.to)+(reproLogicalOnly(e)?' · depends_on':'')+(e.cycle?' · '+e.cycleKind:'');
 }
 function reproLogicalOnly(e){return e.evidence.every(function(r){return r.kind==='logical';});}
@@ -2594,48 +2736,94 @@ function reproHighlightEdge(container,wire){
 /* A step's Code inputs, in declared order. */
 function reproStepCode(step){return (step.deps||[]).filter(function(d){return reproFileType(d.logical)==='code';});}
 /* Show at most five files on either side of a selection. The reader holds the full lists. */
-var REPRO_PORT_CAP=5,REPRO_PORT_GROUP=12,_reproPortsOpen={step:''};
+var REPRO_PORT_CAP=5,_reproPortsOpen={step:''};
 function filePeekAttrs(f) {
   return window.STANDALONE || f.type === 'folder' ? '' : ' data-peek="' + escapeAttr(f.resolved) + '"';
 }
 /* Reader cards share one file target. In a step's detail, change and
    availability describe that step's evidence, even when another reader disagrees. */
-function readerFileButton(f, info, compact) {
-  var path = f.logical, state = reproFileState(path);
+function reproFileList(items, pathOf, row, options) {
+  var o=options||{}, groups=reproFileGroups(items, pathOf, o.limit, o.keep);
+  return groups.map(function(group) {
+    var html='', rows=group.rows;
+    for (var i=0; i<rows.length;) {
+      if (!rows[i].extra) { html += row(rows[i++].item); continue; }
+      // A later exception ends the fold. Expanding keeps declaration order.
+      var start=i, more='';
+      while (i<rows.length && rows[i].extra) more+=row(rows[i++].item);
+      var key=o.section+'-'+group.type+'-'+start;
+      var attr=o.opened ? 'data-detail-section' : 'data-reader-section';
+      html+='<details class="file-more" '+attr+'="'+escapeAttr(key)+'"'+(o.opened?.has(key)?' open':'')+'>'
+        +'<summary class="reader-disclosure">Show '+(i-start)+' more</summary>'+more+'</details>';
+    }
+    if (groups.length === 1) return html;
+    var label=REPRO_TYPE_LABEL[group.type];
+    return o.group ? o.group(group.type,label,html) : '<div class="file-type-label">'+label+'</div>'+html;
+  }).join('');
+}
+function readerFileButton(f, info, compact, folders) {
+  var path = f.logical, state = reproFileState(path), peek = filePeekAttrs(f);
   var dir = path.slice(0, path.lastIndexOf('/') + 1);
-  var note = [dir, info.note].filter(Boolean).join(' · ');
+  var note = [folders ? (folders.get(path) || '') : dir, !info.change && !info.online && reproAbsentExternal(path) ? 'Missing here' : ''].filter(Boolean).join(' · ');
   var cloud = info.online, tag = info.change;
   var tags = (tag ? '<span class="rp-change-tag">' + escapeHtml(tag) + '</span> ' : '')
     + (cloud ? '<span class="repro-cloud-tag">' + REPRO_CLOUD_HTML + ' online-only'
       + (cloud.size != null ? ' · ' + formatArtifactBytes(cloud.size) : '') + '</span> ' : '');
-  var label = [reproFileSummary(f), REPRO_TYPE_LABEL[f.type], state.state !== 'none' && state.state,
-    tag, cloud && 'online-only', info.note].filter(Boolean).join(' · ');
+  var status = state.state !== 'none' && reproFileStateLabel(f, state);
+  var label = [reproFileSummary(f), REPRO_TYPE_LABEL[f.type], status,
+    tag !== status && tag, cloud && 'online-only', info.note].filter(Boolean).join(' · ');
+  if (folders) return reproFileLink(path, 'file-open', path, label, {
+    cls:'file-target', current:path === _reproFile, rowEvidence:true,
+    tail:note || tags ? '<span class="rp-port-note">' + tags + escapeHtml(note) + '</span>' : ''
+  });
   return '<button type="button" class="file-target ' + (compact ? 'record-card' : 'rp-port')
-    + '" data-rp-action="file-open" data-value="' + escapeAttr(path) + '" title="' + escapeAttr(label) + '" aria-label="' + escapeAttr(label) + '"'
-    + filePeekAttrs(f)
+    + '" data-rp-action="file-open" data-value="' + escapeAttr(path) + '" aria-label="' + escapeAttr(label) + '"'
+    + (peek || ' title="' + escapeAttr(path) + '"')
     + (path === _reproFile ? ' aria-current="true"' : '') + '>'
     + reproFileTypeTag(f.type, state.state, '', cloud || state.cloud) + '<span class="file-identity"><span class="rp-port-name">' + escapeHtml(reproLeaf(path) || path) + '</span>'
     + (note || tags ? '<span class="rp-port-note">' + tags + escapeHtml(note) + '</span>' : '') + '</span></button>';
 }
-function reproPortHTML(f,side,nested,info){
+/* Only colliding basenames need a folder. Compare the whole list before
+   shortening it, so expanding a group never changes the names already shown. */
+function reproFileFolders(paths) {
+  var groups = new Map(), folders = new Map();
+  new Set(paths).forEach(function(path) {
+    var leaf = reproLeaf(path);
+    if (!groups.has(leaf)) groups.set(leaf, []);
+    groups.get(leaf).push(path);
+  });
+  groups.forEach(function(group, leaf) {
+    if (group.length < 2) return;
+    var parts = group.map(path => path.split('/')), depth = 1, names;
+    do {
+      depth++;
+      names = parts.map(p => p.slice(-depth).join('/'));
+    } while (new Set(names).size < group.length);
+    group.forEach((path, i) => folders.set(path, names[i].slice(0, names[i].length - leaf.length)));
+  });
+  return folders;
+}
+function reproPortHTML(f,side,nested,info,folders){
   var open=!nested&&!!(_reproPortsOpen.folders||{})[f.logical],value=escapeAttr(f.logical);
-  var meta=side==='in'?(f.producers.length>1?f.producers.length+' steps':f.producers[0]||'external'):(f.readers.length?'→ '+f.readers.length:'final');
+  var meta=side==='in'?(f.producers.length>1?f.producers.length+' steps':f.producers.length?workspaceStepLabel(f.producers[0]):'external'):(f.readers.length?'→ '+f.readers.length:'final');
   if(info){
     /* The reader names the connected step as a link, the rest behind the file's Open. */
     var list=side==='in'?f.producers:f.readers,step=list.length&&workspaceStepIndex().byName[list[0]];
     meta=list.length?(side==='in'?'':'→ ')+reproStepLink(list[0])+(step&&!workspaceTaskMatches(step.task)?'<span class="repro-hint">Hidden from navigation</span>':'')
-      +(list.length>1?' <button type="button" class="rp-port-more-steps" data-rp-action="file-open" data-value="'+value+'" title="'+escapeAttr(list.slice(1).join(', '))+'">+'+(list.length-1)+'</button>':''):escapeHtml(meta);
+      +(list.length>1?' <button type="button" class="rp-port-more-steps" data-rp-action="file-open" data-value="'+value+'" title="'+escapeAttr(list.slice(1).map(workspaceStepLabel).join(', '))+'">+'+(list.length-1)+'</button>':''):escapeHtml(meta);
   }
   var peek=filePeekAttrs(f),state=reproFileState(f.logical);
+  var name = (folders?.get(f.logical) || '') + reproLeaf(f.logical);
+  var members = open && !info ? reproFileFolders(f.members) : null;
   var target=info ? readerFileButton(f,info,false)+'<span class="rp-port-meta">'+meta+'</span>'
     : '<button type="button" class="rp-port" data-rp-action="file-open" data-value="'+value+'"'+(f.logical===_reproFile?' aria-current="true"':'')+peek+' aria-label="'+escapeAttr(reproFileSummary(f))+'">'
-      +reproFileTypeTag(f.type,state.state,'',state.cloud)+'<span class="rp-port-name">'+escapeHtml(reproLeaf(f.logical))+'</span><span class="rp-port-meta">'+escapeHtml(meta)+'</span></button>';
+      +reproFileTypeTag(f.type,state.state,'',state.cloud)+'<span class="rp-port-name">'+escapeHtml(name)+'</span><span class="rp-port-meta">'+escapeHtml(meta)+'</span></button>';
   return '<div data-port-side="'+side+'" class="rp-port-row'+(info?' record-card':'')+(info&&info.selected?' is-context-file':'')+(info&&info.online?' is-online-only':'')+(info&&info.change?' is-changed':'')+'">'+target
     +(f.members.length&&!nested?'<button type="button" class="rp-port-fold" data-rp-action="port-fold" data-value="'+value+'" aria-expanded="'+open+'" aria-label="'+escapeAttr((open?'Hide the ':'Show the ')+f.members.length+' declared files in '+f.logical)+'" title="'+f.members.length+' declared files">'+(open?'▾':'▸')+'</button>':'')+'</div>'
-    +(open?'<div class="rp-port-members">'+f.members.map(function(p){return reproPortHTML(reproFiles()[p],side,true,info&&{});}).join('')+'</div>':'');
+    +(open?'<div class="rp-port-members">'+reproFileList(f.members, p=>p, p=>reproPortHTML(reproFiles()[p],side,true,info&&{},members))+'</div>':'');
 }
 function reproFileSummary(f){
-  return f.logical+' · '+(f.producers.length>1?'written by '+f.producers.length+' steps':f.producers.length?'written by '+f.producers[0]:'external input')+' · '+(f.readers.length?'read by '+f.readers.length+' step'+(f.readers.length===1?'':'s'):'no step reads it');
+  return f.logical+' · '+(f.producers.length>1?'written by '+f.producers.length+' steps':f.producers.length?'written by '+workspaceStepLabel(f.producers[0]):'external input')+' · '+(f.readers.length?'read by '+f.readers.length+' step'+(f.readers.length===1?'':'s'):'no step reads it');
 }
 /* The files the selection reads and writes. A step has its declared inputs
    and outputs. A task has its subtree's: an input is a file no step inside
@@ -2657,27 +2845,58 @@ function reproBoundaryFiles(steps,path){
   });
   return {id:'task:'+path,name:reproTaskTitle(path),ins:Array.from(ins),outs:outs};
 }
-function reproPortsHTML(owner,side,box){
-  var files=reproFiles();
-  var list=(side==='in'?owner.ins:owner.outs).map(function(p,i){return [files[p],i];}).filter(function(p){return p[0];}).sort(function(a,b){
-    var x=a[0],y=b[0];
-    return (side==='in'?(!x.producers.length)-(!y.producers.length):y.readers.length-x.readers.length)||REPRO_TYPE_RANK[x.type]-REPRO_TYPE_RANK[y.type]||a[1]-b[1];
-  }).map(function(p){return p[0];});
-  if(!list.length)return '';
-  var open=!box&&!!_reproPortsOpen[side],shown=open?list:list.slice(0,REPRO_PORT_CAP),body;
-  if(open&&list.length>REPRO_PORT_GROUP){
-    var groups={},order=[];
-    shown.forEach(function(f){var dir=f.logical.slice(0,Math.max(0,f.logical.lastIndexOf('/')))||'.';if(!groups[dir]){groups[dir]=[];order.push(dir);}groups[dir].push(f);});
-    body=order.map(function(dir){return '<div class="rp-port-dir" title="'+escapeAttr(dir)+'"><span>'+escapeHtml(dir)+'</span><b>'+groups[dir].length+'</b></div>'+groups[dir].map(function(f){return reproPortHTML(f,side);}).join('');}).join('');
-  } else body=shown.map(function(f){return reproPortHTML(f,side,!!box);}).join('');
-  var unfolded=list.some(function(f){return (_reproPortsOpen.folders||{})[f.logical];});
-  var position=box?' style="left:'+box.x+'px;top:'+box.y+'px;width:'+box.width+'px"':'';
-  return '<div'+position+' class="rp-ports rp-ports-'+side+(box?' rp-map-ports':'')+(open||unfolded?' is-open':'')+'" role="group" aria-label="'+escapeAttr((side==='in'?'Inputs of ':'Outputs of ')+owner.name)+'">'
-    +'<div class="rp-ports-head">'+(side==='in'?'Reads ':'Writes ')+list.length+'</div><div class="rp-ports-list">'+body+'</div>'
-    +(list.length>REPRO_PORT_CAP?'<button type="button" class="rp-port-more" data-rp-action="'+(box?'port-reader':'ports-more')+'" data-value="'+side+'"'+(box?'':' aria-expanded="'+open+'"')+'>'+(box?'View all '+list.length:open?'Show fewer':'+'+(list.length-REPRO_PORT_CAP)+' more')+'</button>':'')+'</div>';
+/* Reserve the open card's space so folding or changing the highlighted file
+   never moves a node. Match .rp-map-ports padding, headings, rows and footer. */
+function reproPortHeight(paths) {
+  if (!paths.length) return 0;
+  var count=Math.min(REPRO_PORT_CAP,paths.length), types=new Set(paths.map(reproFileType)).size;
+  var headings=1+(types>1?Math.min(types,count):0);
+  return 12+24*headings+23*count+(paths.length>count?20:0);
 }
-/* The port state (pin, folds, expanded sides) belongs to one owner and resets when the selection moves. */
-function reproPortsSync(){var owner=reproPortOwner(),id=owner?owner.id:'';if(_reproPortsOpen.step!==id)_reproPortsOpen={step:id,pinned:_reproFile};return owner;}
+function reproPortGroup(key, cls, label, body) {
+  return '<details'+(_reproPortsOpen.closed[key]?'':' open')+'>'
+    +'<summary id="rp-port-toggle-'+key+'" class="reader-disclosure '+cls+'" data-rp-action="port-group" data-value="'+key+'">'+label+'</summary>'+body+'</details>';
+}
+function reproPortsHTML(owner, side, box, folders) {
+  var files=reproFiles(), list=(side==='in'?owner.ins:owner.outs).map(p=>files[p]).filter(Boolean);
+  if (!list.length) return '';
+  var open=!box&&!!_reproPortsOpen[side], path=f=>f.logical, port=f=>reproPortHTML(f,side,!!box,null,folders);
+  var shown=list, moreLabel='View all '+list.length;
+  if (!open && list.length>REPRO_PORT_CAP) {
+    // The canvas has room for five rows. Reserve space for the selection and
+    // exceptions, then one sample per type before filling from the start.
+    var selected=_reproFile||_fileOverview?.focus;
+    var priority = new Set(list.filter(f=>f.logical===selected));
+    list.forEach(f=>{ if (reproKeepFile(f.logical)) priority.add(f); });
+    reproFileGroups(list,path).forEach(g=>priority.add(g.rows[0].item));
+    list.forEach(f=>priority.add(f));
+    var chosen=new Set(Array.from(priority).slice(0,REPRO_PORT_CAP));
+    shown=list.filter(f=>chosen.has(f)||(!box&&reproKeepFile(f.logical)));
+    if (box) {
+      var hidden = list.filter(f => !chosen.has(f) && reproKeepFile(f.logical));
+      if (hidden.length) moreLabel = 'View all · +' + hidden.length
+        + (hidden.every(f => reproFileState(f.logical).tag === 'missing') ? ' missing' : ' flagged');
+    }
+  }
+  var body=reproFileList(shown,path,port,box && {
+    group:(type,label,rows)=>reproPortGroup(side+'-'+type,'file-type-label',label,rows)
+  });
+  var unfolded=list.some(f=>_reproPortsOpen.folders?.[f.logical]);
+  var position=box?' style="left:'+box.x+'px;top:'+box.y+'px;width:'+box.width+'px"':'';
+  var more=list.length-shown.length;
+  var rows='<div class="rp-ports-list">'+body+'</div>';
+  if (more||open&&list.length>REPRO_PORT_CAP) {
+    rows+='<button type="button" class="rp-port-more" data-rp-action="'+(box?'port-reader':'ports-more')+'" data-value="'+side+'"'+(box?'':' aria-expanded="'+open+'"')+'>'+(box?moreLabel:open?'Show fewer':'+'+more+' more')+'</button>';
+  }
+  if (box) rows=reproPortGroup(side,'rp-ports-head',(side==='in'?'Reads ':'Writes ')+list.length,rows);
+  return '<div'+position+' class="rp-ports rp-ports-'+side+(box?' rp-map-ports':'')+(open||unfolded?' is-open':'')+'" role="group" aria-label="'+escapeAttr((side==='in'?'Inputs of ':'Outputs of ')+owner.name)+'">'+rows+'</div>';
+}
+function reproPortsSync(){
+  var owner=reproPortOwner(),id=owner?owner.id:'';
+  if(_reproPortsOpen.step!==id||_reproPortsOpen.wt!==ACTIVE_WT)
+    _reproPortsOpen={step:id,wt:ACTIVE_WT,closed:{}};
+  return owner;
+}
 function reproDrawPorts(container){
   var owner=reproPortsSync(),panel=document.getElementById('task-files');
   var layout=_reproLayoutCache&&_reproLayoutCache.layout,boxes=layout&&layout.railBoxes,plot=container.querySelector('.repro-plot');
@@ -2687,7 +2906,8 @@ function reproDrawPorts(container){
       var node=plot.querySelector('[data-node-id="'+CSS.escape(owner.id)+'"]');
       var chip=node.nextElementSibling;
       var after=chip&&chip.classList.contains('rp-build-chip-step')?chip:node;
-      after.insertAdjacentHTML('afterend',reproPortsHTML(owner,'in',boxes.in)+reproPortsHTML(owner,'out',boxes.out));
+      var folders = reproFileFolders(owner.ins.concat(owner.outs));
+      after.insertAdjacentHTML('afterend',reproPortsHTML(owner,'in',boxes.in,folders)+reproPortsHTML(owner,'out',boxes.out,folders));
     }
   }
   if(panel)reproDrawConnections(owner);
@@ -2722,8 +2942,6 @@ function reproHighlightFile(container,previewPath){
   var f=path&&reproFiles()[path];
   if(!f&&(!plot||!plot.classList.contains('has-file-focus')))return;
   if(plot)plot.classList.toggle('has-file-focus',!!f);
-  var label=container.querySelector('#repro-connection-label');
-  if(label&&(f||!container.querySelector('.is-edge-active')))label.textContent=f&&!selectedPath?reproFileSummary(f):'';
   if(!lay)return;
   var ends=new Set(),strong=new Set(),containers=new Set();
   var primary=f&&reproPrimaryFileSteps(f,selectedPath?context:null);
@@ -2757,7 +2975,7 @@ function reproHighlightFile(container,previewPath){
 /* The Files menu: one checkbox per file type the visible wires carry. */
 function reproTypeMenuHTML(graph){
   var counts={};(graph.step_edges||[]).forEach(function(e){reproEdgeTypes(e).forEach(function(t){counts[t]=(counts[t]||0)+1;});});
-  return '<p>Show the wires that carry:</p>'+REPRO_FILE_TYPES.filter(function(t){return counts[t.key]||_reproHiddenTypes.indexOf(t.key)>=0;}).map(function(t){
+  return '<p>Connections by file type</p>'+REPRO_FILE_TYPES.filter(function(t){return counts[t.key]||_reproHiddenTypes.indexOf(t.key)>=0;}).map(function(t){
     return '<label class="rp-type-row"><input type="checkbox" id="rp-type-'+t.key+'" data-rp-type="'+t.key+'"'+(_reproHiddenTypes.indexOf(t.key)<0?' checked':'')+'>'+reproFileTypeTag(t.key)+'<span>'+t.label+'</span><b>'+(counts[t.key]||0)+'</b></label>';
   }).join('');
 }
@@ -2789,17 +3007,17 @@ function reproGraphHTML(lay,statuses,local) {
   html+=lay.bands.filter(function(b){return b.label;}).map(function(b){return '<div class="rp-component-label" role="heading" aria-level="3" data-component-parent="'+escapeAttr(b.parent||'')+'" data-component-kind="'+(b.isolated?'isolated':'connected')+'" style="left:'+b.x+'px;top:'+b.y+'px;width:'+b.width+'px">'+escapeHtml(b.label)+'</div>';}).join('');
   html+=lay.model.nodes.map(function(n){var p=lay.pos[n.id],style='left:'+p.x+'px;top:'+p.y+'px;width:'+p.width+'px;height:'+p.height+'px';
     if(n.type==='step') {var entry=statuses[n.id],ch=reproChannels(entry),st=ch.state,code=reproStepCode(n.step),base=ch.label+(n.cycle?' · '+n.cycleKind:'')+(n.step.kind==='check'?' · check':''),target=reproStepTarget(n.step);
-      return '<button class="repro-node '+ch.cls+(code.length?' has-code':'')+(n.step.kind==='check'?' is-check':'')+(n.cycle?' is-cycle':'')+(reproIsRunning(n.id,entry)?' is-running':'')+'" data-rp-action="select" aria-controls="'+(local?'local-step-files':'task-preview')+'" data-value="'+escapeAttr(n.id)+'" data-node-id="'+escapeAttr(n.id)+'" data-step="'+escapeAttr(n.id)+'"'+(!local&&reproExplainable(st)?' data-rp-explain="'+escapeAttr(target)+'"':'')+' id="'+prefix+reproNodeId(n.id)+'" style="'+style+'"><span class="repro-node-name'+(n.step.title?' has-title':'')+'" title="'+escapeAttr([n.step.title,n.id,n.step.description].filter(Boolean).join(' · '))+'">'+escapeHtml(n.step.title||n.id)+(ch.cloud?'<span class="repro-cloud-tag" title="Online-only here">'+REPRO_CLOUD_HTML+' online-only</span>':'')+'</span>'+(code.length?'<span class="repro-node-code" title="'+escapeAttr(code.map(function(d){return d.logical;}).join('\n'))+'">'+reproFileTypeTag('code', '', '', reproFileState(code[0].logical).cloud)+escapeHtml(reproLeaf(code[0].logical))+(code.length>1?' +'+(code.length-1):'')+'</span>':'')+'<span class="repro-node-state"><span class="repro-glyph">'+ch.glyph+'</span> <span class="repro-node-label" data-base="'+escapeAttr(base)+'">'+escapeHtml(base+reproNodeMeta(n.id,entry))+'</span></span></button>'
+      return '<button class="repro-node '+ch.cls+(code.length?' has-code':'')+(n.step.kind==='check'?' is-check':'')+(n.cycle?' is-cycle':'')+(reproIsRunning(n.id,entry)?' is-running':'')+'" data-rp-action="select" aria-controls="'+(local?'local-step-files':'task-preview')+'" data-value="'+escapeAttr(n.id)+'" data-node-id="'+escapeAttr(n.id)+'" data-step="'+escapeAttr(n.id)+'"'+(!local&&reproExplainable(st)?' data-rp-explain="'+escapeAttr(target)+'"':'')+' id="'+prefix+reproNodeId(n.id)+'" style="'+style+'"><span class="repro-node-name'+(n.step.title?' has-title':'')+'" title="'+escapeAttr([n.step.title,n.id,n.step.description].filter(Boolean).join(' · '))+'">'+escapeHtml(workspaceStepLabel(n.id))+(ch.cloud?'<span class="repro-cloud-tag" title="Online-only here">'+REPRO_CLOUD_HTML+' online-only</span>':'')+'</span>'+(code.length?'<span class="repro-node-code" title="'+escapeAttr(code.map(function(d){return d.logical;}).join('\n'))+'">'+reproFileTypeTag('code', '', '', reproFileState(code[0].logical).cloud)+escapeHtml(reproLeaf(code[0].logical))+(code.length>1?' +'+(code.length-1):'')+'</span>':'')+'<span class="repro-node-state"><span class="repro-glyph">'+ch.glyph+'</span> <span class="repro-node-label" data-base="'+escapeAttr(base)+'">'+escapeHtml(base+reproNodeMeta(n.id,entry))+'</span></span></button>'
         +(local?'':reproChipHTML(target,'▶','rp-build-chip-step',n.id,'left:'+(p.x+p.width-26)+'px;top:'+(p.y+4)+'px'));}
     var total=0,explain=false;n.steps.forEach(function(s){var e=statuses[s.name];if(e&&e.duration!=null)total+=e.duration;if(reproExplainable(reproStateOf(e)))explain=true;});
     var containsSelected=!n.expanded&&n.steps.some(function(s){return s.name===selected;}),rollup=reproRollup(n.steps,statuses);
-    var countLabel=n.steps.length+(n.steps.length===1?' step':' steps')+(n.steps.length?' · ':''),tail=total?' · '+reproDuration(total):'',summary=countLabel+rollup.text+tail;
+    var countLabel=n.steps.length>1?n.steps.length+' steps · ':'',tail=total?' · '+reproDuration(total):'',summary=countLabel+rollup.text+tail;
     var errorLabel=n.errors+' error'+(n.errors===1?'':'s');
     var title=n.title||reproTaskTitle(n.task),taskAction=' data-rp-action="task" data-value="'+escapeAttr(n.task)+'"';
     var header='<button type="button" class="rp-task-title" aria-controls="task-preview"'+taskAction+' title="'+escapeAttr(title)+'" aria-label="View task '+escapeAttr(title)+'"><span class="rp-task-name">'+escapeHtml(title)+'</span></button>';
     var foldLabel=n.expanded?'Collapse':'Expand';
     var disclosure=n.expandable?'<button type="button" class="rp-task-fold" data-rp-action="fold" data-value="'+escapeAttr(n.task)+'" aria-expanded="'+n.expanded+'" aria-label="'+foldLabel+' '+escapeAttr(title)+'" title="'+foldLabel+'"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>':'';
-    return '<section class="rp-task'+(rollup.hatched?' rp-hatched':'')+(n.cycle?' is-cycle':'')+(n.errors?' is-error':'')+(n.expanded&&n.expandable?' rp-expanded':'')+(!local&&!selected&&n.task===activePath?' is-selected':'')+'" data-node-id="'+escapeAttr(n.id)+'" data-task="'+escapeAttr(n.task)+'" style="'+style+'"><div class="rp-task-head"'+taskAction+'>'+header+'<span class="rp-task-actions">'+(!local&&n.steps.length?reproChipHTML(reproTaskTarget(n.task),'▶ Build','',n.title||reproTaskTitle(n.task)):'')+disclosure+'</span></div><div class="rp-task-meta"'+taskAction+'><span class="badge badge-'+escapeAttr(n.status)+'">'+escapeHtml(n.status)+'</span> <span class="rp-task-freshness" title="'+escapeAttr(summary)+'">'+(n.cycle?'<span class="rp-cycle-label" aria-label="'+escapeAttr(n.cycleKind)+'" title="'+escapeAttr(n.cycleKind)+'">↻ Cycle · </span>':'')+(n.errors?'<button class="rp-error-link" data-rp-action="finding" data-value="'+escapeAttr(n.task)+'" title="Show '+errorLabel+'">✕ '+errorLabel+'</button> · ':'')+'<span class="rp-task-summary"'+(containsSelected?' hidden':'')+(!local&&explain&&reproActionsOn()?' tabindex="0" data-rp-explain="'+escapeAttr(reproTaskTarget(n.task))+'"':'')+'>'+escapeHtml(countLabel)+rollup.html+escapeHtml(tail)+'</span><span class="rp-selected-inside"'+(containsSelected?'':' hidden')+'>Contains selected step</span></span>'+'</div></section>';
+    return '<section class="rp-task'+(rollup.hatched?' rp-hatched':'')+(n.cycle?' is-cycle':'')+(n.errors?' is-error':'')+(n.expanded&&n.expandable?' rp-expanded':'')+(!local&&!selected&&n.task===activePath?' is-selected':'')+'" data-node-id="'+escapeAttr(n.id)+'" data-task="'+escapeAttr(n.task)+'" style="'+style+'"><div class="rp-task-head"'+taskAction+'>'+header+'<span class="rp-task-actions">'+(!local&&n.steps.length?reproChipHTML(reproTaskTarget(n.task),'▶ Build','',n.title||reproTaskTitle(n.task)):'')+disclosure+'</span></div><div class="rp-task-meta"'+taskAction+'><span class="badge badge-'+escapeAttr(n.status)+'">'+escapeHtml(n.status)+'</span> <span class="rp-task-freshness" title="'+escapeAttr(summary)+'">'+(n.cycle?'<span class="rp-cycle-label" aria-label="'+escapeAttr(n.cycleKind)+'" title="'+escapeAttr(n.cycleKind)+'">↻ Cycle · </span>':'')+(n.errors?'<button class="rp-error-link" data-rp-action="finding" data-value="'+escapeAttr(n.task)+'" title="Show '+errorLabel+'">✕ '+errorLabel+'</button> · ':'')+'<span class="rp-task-summary"'+(containsSelected?' hidden':'')+(!local&&explain?' tabindex="0" data-rp-explain="'+escapeAttr(reproTaskTarget(n.task))+'"':'')+'>'+escapeHtml(countLabel)+rollup.html+escapeHtml(tail)+'</span><span class="rp-selected-inside"'+(containsSelected?'':' hidden')+'>Contains selected step</span></span>'+'</div></section>';
   }).join('');return html;
 }
 function reproHeadHTML() {
@@ -2823,7 +3041,7 @@ function fileMapPosition(){
 }
 function rememberFileOverview(path, filtered){
   _fileOverview=Object.assign(fileMapPosition(),{artifact:activeArtifactPath,
-    readerPref:_reproReaderPreference,focus:path,filtered:filtered});
+    readerPref:reproReaderChoice(),focus:path,filtered:filtered});
 }
 function beginFileInspection(path, filtered, originSide){
   if(!_fileOverview)rememberFileOverview(path,filtered);
@@ -2835,7 +3053,7 @@ function beginFileInspection(path, filtered, originSide){
   }
   _fileOverview.focus=path;_fileOverview.filtered=filtered;
   _projectMap=!filtered;
-  _reproFile=path;_reproInspectorClosed=false;_reproReaderPreference=true;
+  _reproFile=path;_reproInspectorClosed=false;reproReaderChoice(true);
   activeArtifactPath='';filePeekClose();reproCloseGraphDetail(false);
   reproSizeWorkspace();
 }
@@ -2864,10 +3082,10 @@ function restoreFileOverview(){
   if(!origin)return;
   _reproNav.expanded=origin.expanded.slice();_reproSelected=_reproNav.selected=origin.selected;
   _reproViewport=Object.assign({},origin.viewport);_reproViewNext='restore';
-  _reproReaderPreference=origin.readerPref;
+  reproReaderChoice(origin.readerPref);
   var was=restoring;restoring=true;setActive(origin.path,origin.artifact);restoring=was;
   var prior=fileFocusAnchor();
-  if(prior){_reproFile=prior.file;rememberFileOverview(prior.file,true);_reproReaderPreference=true;}
+  if(prior){_reproFile=prior.file;rememberFileOverview(prior.file,true);reproReaderChoice(true);}
 }
 function leaveFileNeighborhood(removeFilter) {
   var anchor=fileFocusAnchor();
@@ -2886,7 +3104,7 @@ function readerSectionKey(section){
 function readerPosition(){
   var pane=document.getElementById('task-preview'), sections={};
   pane.querySelectorAll('details[data-reader-section],details[data-detail-section]').forEach(function(section){
-    if(section.getClientRects().length)sections[readerSectionKey(section)]=section.open;
+    if(section.getClientRects().length || section.querySelector(':scope > summary')?.getClientRects().length)sections[readerSectionKey(section)]=section.open;
   });
   return {top:pane.scrollTop,sections:sections};
 }
@@ -2904,8 +3122,9 @@ function restoreReaderPosition(){
   if(_reproFile && detail.dataset.file!==_reproFile)return;
   if(!_reproFile && _reproSelected && detail.dataset.step!==_reproSelected)return;
   if(!_reproFile && !_reproSelected){
-    var body=pane.querySelector('.active-node-body');
-    if(!body||body.dataset.path!==activePath)return;
+    if(activeArtifactPath){
+      if(pane.querySelector('.attachment-active-body')?._path!==activeArtifactPath)return;
+    }else if(pane.querySelector('.active-node-body')?.dataset.path!==activePath)return;
   }
   pane.querySelectorAll('details[data-reader-section],details[data-detail-section]').forEach(function(section){
     var key=readerSectionKey(section);
@@ -2937,15 +3156,23 @@ function initReaderHistory(){
 }
 
 var FILE_NEIGHBOR_CAP=6;
-function fileNeighborhoodSide(names, steps, query, side, state, evidence, statuses) {
-  var title=side==='in'?'Written by':'Read by', groups=new Map(), shown=0;
+function fileNeighborhoodSide(names, steps, query, side, state, evidence, statuses, exceptions) {
+  if(!names.length)return '';
+  var title=side==='in'?'Source':'Used in', groups=new Map(), shown=0;
   var matches=names.filter(function(name){
     if(!steps.has(name))return false;
     shown++;
     var path=steps.get(name).task;
-    return !query || [name,path,workspaceTaskTitle(path)].join(' ').toLowerCase().includes(query);
+    return !query || [name,steps.get(name).title,path,workspaceTaskTitle(path)].join(' ').toLowerCase().includes(query);
+  });
+  // Give exceptional uses their own rows before the ordinary task groups.
+  // A single difference should never require expanding a long task.
+  var grouped=shown>FILE_NEIGHBOR_CAP, priority=new Set();
+  if (grouped && !query && exceptions) exceptions.forEach(function(name) {
+    if (steps.has(name) && priority.size<FILE_NEIGHBOR_CAP) priority.add(name);
   });
   matches.forEach(function(name){
+    if (priority.has(name)) return;
     var path=steps.get(name).task;
     if(!groups.has(path))groups.set(path,[]);
     groups.get(path).push(name);
@@ -2958,35 +3185,37 @@ function fileNeighborhoodSide(names, steps, query, side, state, evidence, status
   var origin=side==='in'?(context.originSide==='out'&&context.originStep):((context.originSide==='in'&&context.originStep)||context.routeReader);
   var taskSide=context.originTask&&context.originSide===(side==='in'?'out':'in');
   /* Each step once, with its state and, when not fresh, a Build menu; the writer also says why. */
-  function row(name, withOwner){
+  function row(name){
     var inOrigin=name===origin||(taskSide&&reproWithin(steps.get(name).task,context.originTask));
-    var ch=reproChannels(statuses[name]),state=ch.state;
-    return '<div class="repro-related fn-row record-card"><button type="button" class="fn-step" data-rp-action="file-step" data-value="'+escapeAttr(name)+'" data-state="'+state+'" aria-pressed="'+!!inOrigin+'" title="'+escapeAttr(name+' · '+state)+'">'+reproStepMark(state)+'<code>'+escapeHtml(name)+'</code></button>'
-      +' <span class="repro-step-state '+ch.cls+'">'+escapeHtml(ch.label)+'</span>'
-      +(evidence[name]?' <span class="fn-evidence">'+escapeHtml(evidence[name])+'</span>':'')
-      +(withOwner?' <small class="repro-hint">'+reproTaskLink(steps.get(name).task,null,'fn-task')+'</small>':'')
+    var ch=reproChannels(statuses[name]);
+    return '<div class="fn-row">'+stepCardButton(steps.get(name), ch, {grouped:true, selected:!!inOrigin})
+      +(side==='out'&&evidence[name]?' <span class="fn-evidence">'+escapeHtml(evidence[name])+'</span>':'')
       +(ch.state==='fresh'?'':reproChipHTML(reproStepTarget(steps.get(name)),'▶ Build','reader-btn rp-build-chip-reader',name))
-      +(side==='in'&&ch.state!=='fresh'?'<div class="fn-causes">'+reproCausesHTML(statuses[name],false,statuses)+'</div>':'')+'</div>';
+      +(side==='in'&&(ch.state!=='fresh'||statuses[name]?.acceptance)?'<div class="fn-causes">'+reproCausesHTML(statuses[name],false,statuses)+'</div>':'')+'</div>';
   }
-  var grouped=shown>FILE_NEIGHBOR_CAP;
-  var body='', stamp=(shown<names.length?shown+' of ':'')+names.length+' step'+(names.length===1?'':'s');
-  if(!names.length&&side==='in')return '';
-  if(!names.length)body='<p class="repro-hint">No declared readers.</p>';
-  else if(!matches.length&&shown&&query)body='<p class="repro-hint">No matching steps.</p>';
+  function taskCard(path, items, fold) {
+    var rows = items.map(row).join('');
+    if (fold) {
+      var key = side + '|' + path, count = items.length + (items.length === 1 ? ' step' : ' steps');
+      rows = '<details class="fn-group" data-group="' + escapeAttr(key) + '"' + (query || state.open.includes(key) ? ' open' : '') + '>'
+        + '<summary class="reader-disclosure" aria-label="' + escapeAttr(count + ' in ' + workspaceTaskTitle(path)) + '">' + count + '</summary>'
+        + rows + '</details>';
+    }
+    return '<div class="record-card record-group">' + taskCardButton(path, true) + rows + '</div>';
+  }
+  var body=Array.from(priority, name=>taskCard(steps.get(name).task,[name])).join('');
+  if(!matches.length&&shown&&query)body='<p class="repro-hint">No matching steps.</p>';
   else if(!grouped){
-    paths.forEach(function(path){body+=groups.get(path).map(function(n){return row(n,true);}).join('');});
+    paths.forEach(function(path){body+=taskCard(path,groups.get(path));});
   }else{
-    if(!query)stamp+=' across '+paths.length+' task'+(paths.length===1?'':'s');
     var limit=state.all[side]?paths.length:FILE_NEIGHBOR_CAP;
     paths.slice(0,limit).forEach(function(path){
-      var items=groups.get(path), key=side+'|'+path;
-      body+='<details class="repro-disclosure fn-group" data-group="'+escapeAttr(key)+'"'+(query||state.open.includes(key)?' open':'')+'><summary>'+reproTaskLink(path,null,'fn-task')+' <span>'+items.length+'</span></summary>'
-        +items.map(function(n){return row(n,false);}).join('')+'</details>';
+      body += taskCard(path, groups.get(path), true);
     });
     if(paths.length>limit)body+='<button type="button" class="hc-btn reader-btn" data-fn-all="'+side+'">View all '+paths.length+' tasks</button>';
   }
   if(shown<names.length)body+='<p class="repro-hint">'+(names.length-shown)+' hidden by filters. '+readerButton('Clear filters and reveal','reveal-filtered')+'</p>';
-  return '<div class="fn-'+side+'"><h4>'+title+' <span class="reader-count fn-count">'+stamp+'</span></h4>'+body+'</div>';
+  return '<div class="fn-'+side+'"><h4>'+title+'</h4>'+body+'</div>';
 }
 
 function renderFileConnections(container, file, direction, groups, statuses){
@@ -3001,11 +3230,11 @@ function renderFileConnections(container, file, direction, groups, statuses){
   var searchable=Math.max(hasReaders?file.readers.length:0,hasWriters?file.producers.length:0)>FILE_NEIGHBOR_CAP;
   container.innerHTML=(searchable?'<input type="search" class="wf-pop-search fn-search" aria-label="Find a connected step or task" placeholder="Find a step or task…" value="'+escapeAttr(state.query)+'">':'')+'<div class="file-relationships"></div>';
   var map=container.querySelector('.file-relationships');
-  var evidence=reproFileRowEvidence(groups);
+  var exceptions=new Set(), evidence=reproFileRowEvidence(groups,file.readers.length,exceptions);
   function render(){
     var query=state.query.trim().toLowerCase();
     map.innerHTML=(hasWriters?fileNeighborhoodSide(file.producers,steps,query,'in',state,evidence,statuses):'')
-      +(hasReaders?fileNeighborhoodSide(file.readers,steps,query,'out',state,evidence,statuses):'');
+      +(hasReaders?fileNeighborhoodSide(file.readers,steps,query,'out',state,evidence,statuses,exceptions):'');
     map.querySelectorAll('.fn-group').forEach(function(group){
       group.ontoggle=function(){
         if(!group.isConnected||query)return;
@@ -3036,7 +3265,10 @@ function drawReproView(container,data) {
   var visibleGraph=reproTypeFilter(filteredGraph),project=reproProject(visibleGraph),statuses=reproStatusIndex(data),paths=reproTasks(data.graph);
   var model=reproHierarchy(visibleGraph,_reproNav,project);
   var owner=reproPortOwner();
-  model.inspection=owner&&(owner.ins.length||owner.outs.length)?{id:owner.id,ins:owner.ins.length,outs:owner.outs.length,compact:window.innerWidth<760}:null;
+  model.inspection=owner&&(owner.ins.length||owner.outs.length)?{
+    id:owner.id,ins:owner.ins.length,outs:owner.outs.length,compact:window.innerWidth<760,
+    height:Math.max(reproPortHeight(owner.ins),reproPortHeight(owner.outs))
+  }:null;
   var signature=JSON.stringify([model.inspection,model.nodes.map(function(n){return [n.id,n.parent,n.expanded];}),model.edges]);
   var oldCanvas=container.querySelector('.repro-canvas'),same=_reproLayoutCache&&_reproLayoutCache.signature===signature&&oldCanvas;
   if(oldCanvas){
@@ -3054,13 +3286,13 @@ function drawReproView(container,data) {
   var diagnosticLabel=(errors?errors+' error'+(errors===1?'':'s'):'')+(errors&&findings.length>errors?' · ':'')+(findings.length>errors?(findings.length-errors)+' warning'+(findings.length-errors===1?'':'s'):'');
   container.innerHTML=reproHeadHTML()
     +'<div class="repro-summary"><span id="repro-step-count">'+scope.count+'</span><details class="rp-menu rp-legend-menu" data-rp-menu="legend"><summary>Status key</summary><div class="rp-menu-body">'+scope.legend+'</div></details>'
-    +((filteredGraph.step_edges||[]).length?'<details class="rp-menu rp-files-menu" data-rp-menu="files"><summary>Files'+(_reproHiddenTypes.length?' · '+_reproHiddenTypes.length+' hidden':'')+'</summary><div class="rp-menu-body">'+reproTypeMenuHTML(filteredGraph)+'</div></details>':'')
+    +((filteredGraph.step_edges||[]).length?'<details class="rp-menu rp-files-menu" data-rp-menu="files"><summary title="Filter connections by file type">Files'+(_reproHiddenTypes.length?' · '+_reproHiddenTypes.length+' hidden':'')+'</summary><div class="rp-menu-body">'+reproTypeMenuHTML(filteredGraph)+'</div></details>':'')
     +(findings.length?'<details class="rp-menu rp-diagnostics" data-rp-menu="diagnostics"><summary>'+escapeHtml(diagnosticLabel)+(errors?' · graph blocked':'')+'</summary><div class="rp-menu-body">'+reproFindingsHTML(findings)+'</div></details>':'')
-    +(data.status.unavailable?'<span class="repro-hint">State unavailable</span>':'')+(data.status.refreshing?'<span class="repro-hint rp-refreshing" role="status">Checking changed files…</span>':'')+(reproActionsOn()?'<span id="repro-build-status" class="rp-build-status" role="status">'+reproBuildStatusHTML()+'</span>':'')+'</div>'
+    +(data.status.unavailable?'<span class="repro-hint">State unavailable</span>':'')+(data.status.refreshing?'<span class="repro-hint rp-refreshing" role="status">Checking changed files…</span>':'')+'</div>'
     +'<p id="repro-notice" role="status"></p>'
     +'<div class="repro-stage"><div class="repro-canvas" tabindex="0" aria-label="Dependency graph. Select a task or step to inspect its files. Expand a task to see its contents. Scroll or drag to pan; pinch to zoom. Arrow keys pan, plus and minus zoom, zero fits."><div class="repro-plot" style="width:'+lay.width+'px;height:'+lay.height+'px">'+(same?'':reproGraphHTML(lay,statuses))+'</div></div>'
     +(!model.nodes.length?'<p class="repro-empty">'+(workspaceFilterCount()?'No tasks match these filters. Clear the filter bar to restore all tasks.':paths.length?'No active tasks are available in the project graph.':'No active tasks in this tree.')+'</p>':'')
-    +'<span class="repro-gesture-hint">Scroll to pan · pinch to zoom</span><div id="repro-connection-label" role="status"></div></div>';
+    +'<div id="repro-connection-label" role="status"></div></div>';
 
 
   if(same){var fresh=container.querySelector('.repro-canvas');oldCanvas.querySelector('.repro-plot').innerHTML=reproGraphHTML(lay,statuses);fresh.replaceWith(oldCanvas);}
@@ -3075,34 +3307,34 @@ function drawReproView(container,data) {
   container.onkeydown=function(e){if(e.key==='Escape'){reproCloseFloats(true);container.querySelectorAll('.rp-menu[open]').forEach(function(menu){menu.open=false;menu.querySelector('summary').focus();});reproCloseGraphDetail(true);}if((e.key==='Enter'||e.key===' ')&&e.target.matches('.rp-wire')){e.preventDefault();onReproClick(e);}};
   reproBindHead(container);reproBindViewport(container);reproBindExplain(container);renderReproDetail(_reproSelected);reproReaderControls();reproSizeWorkspace();
   if(menuKey){var menu=container.querySelector('[data-rp-menu="'+menuKey+'"]');if(menu)menu.open=true;}
-  var place=_reproViewNext;_reproViewNext='';
-  if(place==='fit')reproFit();else if(place==='open')reproOpen();else reproTransform();
+  if(_reproViewNext==='open'||_reproViewNext==='step')reproOpen();
+  else {
+    var fit=_reproViewNext==='fit';_reproViewNext='';
+    if(fit)reproFit();else reproTransform();
+  }
   if(focusId){var target=document.getElementById(focusId);if(target)target.focus({preventScroll:true});}
 }
 var _reproPreserve='', _reproDrawn=null;
 /* Keep each connecting file once per step pair, with paths to distinguish equal filenames. */
-function reproDependencyEvidence(edge){
-  var routes=new Map(),paths=new Set(),basenames=new Map(),declarations=[];
+function reproDependencyEvidence(edge, folders){
+  var routes=new Map(),paths=new Set(),declarations=[];
   edge.evidence.forEach(function(e){
     if(e.kind==='logical'){declarations.push(e.declaration);return;}
     if(!e.via)return;
     var from=e.producer||e.from,to=e.consumer||e.to,key=JSON.stringify([from,to]);
     if(!routes.has(key))routes.set(key,{from:from,to:to,files:new Set()});
     routes.get(key).files.add(e.via);
-    if(!paths.has(e.via)){
-      paths.add(e.via);var leaf=reproLeaf(e.via);
-      basenames.set(leaf,(basenames.get(leaf)||0)+1);
-    }
+    paths.add(e.via);
   });
   var count=[];
   if(paths.size)count.push(paths.size+(paths.size===1?' file':' files'));
   if(declarations.length)count.push(declarations.length===1?'Declared prerequisite':declarations.length+' declarations');
   var body='';
   routes.forEach(function(route){
-    body+='<div class="rp-dep-route" data-writer="'+escapeAttr(route.from)+'" data-reader="'+escapeAttr(route.to)+'"><p>'+reproStepLink(route.from)+' → '+reproStepLink(route.to)+'</p>'+Array.from(route.files).sort().map(function(path){
-      var leaf=reproLeaf(path),folder=path.slice(0,path.length-leaf.length);
-      return reproFileLink(path,'file-open',path,'Inspect '+path,{cls:'rp-dep-file',tail:basenames.get(leaf)>1?'<small>'+escapeHtml(folder||'.')+'</small>':''});
-    }).join('')+'</div>';
+    body+='<div class="rp-dep-route" data-writer="'+escapeAttr(route.from)+'" data-reader="'+escapeAttr(route.to)+'"><p>'+reproStepLink(route.from)+' → '+reproStepLink(route.to)+'</p>'+reproFileList(Array.from(route.files),p=>p,function(path){
+      var folder=folders.get(path);
+      return reproFileLink(path,'file-open',path,'Inspect '+path,{cls:'rp-dep-file',tail:folder?'<small>'+escapeHtml(folder)+'</small>':''});
+    })+'</div>';
   });
   body+=declarations.map(function(d){return '<p class="rp-dep-declaration">'+escapeHtml(d)+'</p>';}).join('');
   return count.length?'<details class="rp-dep-evidence" data-reader-section="'+escapeAttr(JSON.stringify([edge.from,edge.to]))+'"><summary>'+count.join(' · ')+'</summary>'+body+'</details>':'';
@@ -3117,8 +3349,8 @@ function reproEdgeFilesHTML(evidence){
     var carried=f.matches.filter(function(p){return files[p].producers.indexOf(r.from)>=0;});
     (carried.length?carried:[r.via]).forEach(function(p){if(!seen[p]){seen[p]=true;list.push(files[p]);}});
   });
-  list.sort(function(a,b){return REPRO_TYPE_RANK[a.type]-REPRO_TYPE_RANK[b.type]||a.logical.localeCompare(b.logical);});
-  return (list.length?'<p class="repro-hint">'+list.length+' file'+(list.length===1?'':'s')+'</p><div class="rp-edge-files">'+list.map(function(f){return reproPortHTML(f,'in',true);}).join('')+'</div>':'')
+  var folders = reproFileFolders(list.map(f => f.logical));
+  return (list.length?'<p class="repro-hint">'+list.length+' file'+(list.length===1?'':'s')+'</p><div class="rp-edge-files">'+reproFileList(list,f=>f.logical,f=>reproPortHTML(f,'in',true,null,folders))+'</div>':'')
     +(logical?'<ul>'+logical+'</ul>':'');
 }
 var reproTaskRelations=document.getElementById('dag-task-relations');
@@ -3158,11 +3390,9 @@ function reproDrawConnections(owner){
   if(!cache||cache.graph!==graph||cache.path!==activePath)cache=host._edges={graph:graph,path:activePath,edges:reproTaskDependencies(graph,activePath)};
   var edges=cache.edges,moved=host.dataset.owner!==activePath;
   if(moved){host.open=false;host.dataset.owner=activePath;}
-  var counts=[];
-  if(edges.length)counts.push(edges.length+' task'+(edges.length===1?'':'s'));
-  if(task&&(task.ins.length||task.outs.length))counts.push(task.ins.length+(task.ins.length===1?' input':' inputs')+' · '+task.outs.length+(task.outs.length===1?' output':' outputs'));
-  host.hidden=!counts.length;
-  host.querySelector('summary').innerHTML='Connections'+(counts.length?' <span class="reader-count">'+counts.join(' · ')+'</span>':'');
+  host.hidden=!edges.length && !(task && (task.ins.length || task.outs.length));
+  var count = edges.length + (edges.length === 1 ? ' task' : ' tasks');
+  host.querySelector('summary').innerHTML='Connections'+(edges.length?' <span class="reader-count">'+count+'</span>':'');
   var files=reproFiles(),html=host.hidden?'':['in','out'].map(function(side){
     var group=edges.filter(function(e){return (e.to===activePath)===(side==='in');}),list=task?(side==='in'?task.ins:task.outs):[];
     if(!group.length&&!list.length)return '';
@@ -3176,10 +3406,11 @@ function reproDrawConnections(owner){
       });
     });
     var rest = list.filter(function(path) { return !connected.has(path); });
-    var label=side==='in'?'Upstream':'Downstream',other=side==='in'?'inputs':'outputs';
-    return '<section class="rp-dep-group" data-side="'+side+'"><h3>'+label+(list.length?' · '+(side==='in'?'reads ':'writes ')+list.length:'')+'</h3>'
-      +group.map(function(e){var end=side==='in'?e.from:e.to;return '<div class="rp-dep-task">'+reproTaskLink(end,reproTaskTitle(end))+reproDependencyEvidence(e)+'</div>';}).join('')
-      +(rest.length?'<details class="rp-dep-evidence rp-dep-rest" data-reader-section="rest-'+side+'"'+(group.length?'':' open')+'><summary>'+(group.length?'Other '+other:'Files')+' · '+rest.length+'</summary>'+reproPortsHTML({name:owner.name,ins:rest,outs:rest},side)+'</details>':'')
+    var folders = reproFileFolders(list.concat(Array.from(connected)));
+    var label=side==='in'?'Upstream':'Downstream',other=side==='in'?'Inputs':'Outputs';
+    return '<section class="rp-dep-group" data-side="'+side+'"><h3>'+label+'</h3>'
+      +group.map(function(e){var end=side==='in'?e.from:e.to;return '<div class="rp-dep-task">'+reproTaskLink(end)+reproDependencyEvidence(e,folders)+'</div>';}).join('')
+      +(rest.length?'<details class="rp-dep-evidence rp-dep-rest" data-reader-section="rest-'+side+'"'+(group.length?'':' open')+'><summary>'+(group.length?'Other '+other.toLowerCase():other)+' · '+rest.length+'</summary>'+reproPortsHTML({name:owner.name,ins:rest,outs:rest},side,null,folders)+'</details>':'')
       +'</section>';
   }).join('');
   if(body._html===html)return;
@@ -3267,38 +3498,103 @@ function reproSelectTask(path){
   return loading;
 }
 
-var _reproReaderPreference=null, _reproReaderSizes={side:420,bottom:300}, _reproReaderPlacement='side', _reproReaderCompact=false;
+var reproPhone=window.matchMedia('(max-width:620px), (pointer:coarse) and (max-height:620px) and (max-width:1099px)'), _reproPhoneReader=false;
+function reproReaderChoice(value) {
+  if (arguments.length) {
+    if (reproPhone.matches) _reproPhoneReader=!!value;
+    else _reproReaderPreference=value;
+  }
+  return reproPhone.matches?_reproPhoneReader:_reproReaderPreference;
+}
+var _reproPhoneShare=null, _reproReaderPreference=null, _reproReaderSizes={side:420,bottom:300}, _reproReaderPlacement='side', _reproReaderCompact=false;
 function reproPaneBounds(){
   var ws=document.getElementById('workspace'),width=ws.clientWidth,height=ws.clientHeight,side=width>=1100;
+  var phone=width<=620 && window.matchMedia('(orientation: portrait)').matches;
+  var split=side?height>=320:height>=(phone?500:width<=620?620:570);
+  var fileSplit=!side && (split || window.matchMedia('(orientation: portrait)').matches) && !!(_reproFile || _fileOverview?.focus);
+  if (phone && (split || fileSplit)) {
+    var view=document.getElementById('view-reproduction'), stage=view.querySelector('.repro-stage');
+    var grip=document.getElementById('dag-preview-resizer');
+    var usable=height-(grip.offsetHeight || parseFloat(getComputedStyle(grip).flexBasis) || 20);
+    var tools=stage && stage.offsetHeight ? Math.round(stage.getBoundingClientRect().top - view.getBoundingClientRect().top + view.scrollTop + parseFloat(getComputedStyle(view).paddingBottom)) : 120;
+    // The normal opening leaves room for the file rows. Manual resizing
+    // needs only the controls and a usable portion of the pannable canvas.
+    var low=fileSplit?Math.min(210,Math.max(120,Math.round(usable/3))):120;
+    var high=usable-tools-Math.min(100,Math.max(72,Math.round(usable/4)));
+    var initial=height>=620?Math.min(300,height-400):Math.round(usable*.5);
+    return {placement:'bottom',split:split && high>=low,fileSplit:fileSplit && high>=low,automatic:false,
+      min:low,max:Math.max(low,high),phone:usable,size:_reproPhoneShare==null?initial:Math.round(usable*_reproPhoneShare)};
+  }
   var min=side?300:Math.min(220,Math.max(160,height*.3));
-  return {placement:side?'side':'bottom',split:side?height>=320:height>=(width<=620?620:570),automatic:side?height>=420:height>=650,min:Math.round(min),max:Math.round(Math.max(min,side?width-530:height-(width<=620?390:340)-10))};
+  var mapMin=width<=620?390:340;
+  var boxes=_reproLayoutCache?.layout.railBoxes;
+  if(!side && split && boxes){
+    var graph=document.getElementById('view-reproduction'),canvas=graph.querySelector('.repro-canvas');
+    if(canvas && canvas.clientHeight){
+      var controls=graph.clientHeight-canvas.offsetHeight;
+      mapMin=Math.max(mapMin,controls+Math.ceil(boxes.height*REPRO_OPEN_ZOOM)+16);
+      min=Math.min(min,Math.max(160,height-mapMin-10));
+    }
+  }
+  var max=side?width-530:height-mapMin-10;
+  // On short phones a file shares the height with the map in portrait.
+  // In landscape it uses the same full reader as task and step details.
+  if (fileSplit) max=split?Math.min(max,height*.55):height*.55;
+  return {placement:side?'side':'bottom',split:split,fileSplit:fileSplit,automatic:side?height>=420:height>=650,
+    min:Math.round(min),max:Math.round(Math.max(min,max))};
 }
-function reproPersistReader(){try{localStorage.setItem('dashboard-dag-preview',JSON.stringify({visible:_reproReaderPreference,side:_reproReaderSizes.side,bottom:_reproReaderSizes.bottom}));}catch(e){}}
+function reproPersistReader(){try{localStorage.setItem('dashboard-dag-preview',JSON.stringify({visible:_reproReaderPreference,side:_reproReaderSizes.side,bottom:_reproReaderSizes.bottom,phoneShare:_reproPhoneShare}));}catch(e){}}
 function reproSizeWorkspace() {
   var workspace=document.getElementById('workspace');
   if(currentView!=='reproduction'||!workspace)return;
   var bounds=reproPaneBounds();_reproReaderPlacement=bounds.placement;
-  _reproReaderClosed=_reproReaderPreference===null?!bounds.automatic:!_reproReaderPreference;
-  var fileSplit=(_reproFile||(_fileOverview&&_fileOverview.focus)) && bounds.placement==='bottom';
-  _reproReaderCompact=!_reproReaderClosed&&!bounds.split&&!fileSplit;
+  var visible=reproReaderChoice(),wasCompact=_reproReaderCompact;
+  _reproReaderClosed=visible===null?!bounds.automatic&&!_reproFile:!visible;
+  _reproReaderCompact=!_reproReaderClosed&&!bounds.split&&!bounds.fileSplit;
   workspace.classList.toggle('dag-full-reader',_reproReaderCompact);
   workspace.classList.toggle('dag-reader-bottom',bounds.placement==='bottom');
   workspace.classList.toggle('dag-reader-closed',_reproReaderClosed);
-  var size=Math.max(bounds.min,Math.min(bounds.max,_reproReaderSizes[bounds.placement]));
-  if(fileSplit)size=Math.min(size,Math.max(100,Math.floor(workspace.clientHeight*.55)));
+  var size=Math.max(bounds.min,Math.min(bounds.max,bounds.size ?? _reproReaderSizes[bounds.placement]));
   workspace.style.setProperty('--dag-preview-size',size+'px');
   var divider=document.getElementById('dag-preview-resizer');
   if(divider){divider.setAttribute('aria-orientation',bounds.placement==='side'?'vertical':'horizontal');divider.setAttribute('aria-label',bounds.placement==='side'?'Resize task preview width':'Resize task preview height');divider.setAttribute('aria-valuemin',String(bounds.min));divider.setAttribute('aria-valuemax',String(bounds.max));divider.setAttribute('aria-valuenow',String(Math.round(size)));}
   reproReaderControls();
+  if(wasCompact && !_reproReaderCompact && (_reproViewNext==='open'||_reproViewNext==='step'))reproOpen();
 }
 function initReproReader(){
-  try{var saved=JSON.parse(localStorage.getItem('dashboard-dag-preview'));if(saved){if(typeof saved.visible==='boolean')_reproReaderPreference=saved.visible;['side','bottom'].forEach(function(key){if(Number.isFinite(saved[key])&&saved[key]>=120)_reproReaderSizes[key]=saved[key];});}}catch(e){}
+  try{var saved=JSON.parse(localStorage.getItem('dashboard-dag-preview'));if(saved){if(Number.isFinite(saved.phoneShare) && saved.phoneShare>0 && saved.phoneShare<1)_reproPhoneShare=saved.phoneShare;if(typeof saved.visible==='boolean')_reproReaderPreference=saved.visible;['side','bottom'].forEach(function(key){if(Number.isFinite(saved[key])&&saved[key]>=120)_reproReaderSizes[key]=saved[key];});}}catch(e){}
   var divider=document.getElementById('dag-preview-resizer'),ws=document.getElementById('workspace'),drag=null;
   if(!divider)return;
-  function update(value){var bounds=reproPaneBounds();_reproReaderSizes[bounds.placement]=Math.max(bounds.min,Math.min(bounds.max,Math.round(value)));reproSizeWorkspace();}
+  function visibleSelection(){
+    if(!reproPhone.matches)return;
+    var canvas=ws.querySelector('#view-reproduction .repro-canvas');
+    if(!canvas || !canvas.clientHeight)return;
+    var area=canvas.getBoundingClientRect();
+    var active=_reproFile?Array.from(canvas.querySelectorAll('.rp-map-ports [data-rp-action=file-open]')).filter(b=>b.dataset.value===_reproFile):[];
+    return active.concat(reproSelectionCards(canvas).map(node=>node.querySelector('.rp-task-title,.repro-node-name')||node)).find(function(node){
+      var r=node.getBoundingClientRect();
+      return r.top>=area.top-1 && r.bottom<=area.bottom+1 && r.right>area.left && r.left<area.right;
+    });
+  }
+  function keepVisible(node){
+    if(!node?.isConnected)return;
+    var canvas=node.closest('.repro-canvas');
+    if(!canvas || !canvas.clientHeight)return;
+    var area=canvas.getBoundingClientRect(),r=node.getBoundingClientRect();
+    var dy=Math.min(0,area.bottom-8-r.bottom);
+    if(dy<0){_reproViewport.y+=Math.max(dy,area.top+6-r.top);reproTransform();}
+  }
+  function update(value){
+    var bounds=reproPaneBounds(),size=Math.max(bounds.min,Math.min(bounds.max,Math.round(value)));
+    var keep=(!drag && bounds.phone) ? visibleSelection() : null;
+    if(bounds.phone) _reproPhoneShare=size/bounds.phone;
+    else _reproReaderSizes[bounds.placement]=size;
+    reproSizeWorkspace();
+    keepVisible(keep);
+  }
   function move(e){if(!drag||e.pointerId!==drag.id)return;if(reproPaneBounds().placement!==drag.placement){finish(e);return;}update(drag.size+(drag.placement==='side'?drag.x-e.clientX:drag.y-e.clientY));}
-  function finish(e){if(!drag)return;drag=null;ws.classList.remove('dag-resizing');try{divider.releasePointerCapture(e.pointerId);}catch(error){}window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',finish);window.removeEventListener('pointercancel',finish);reproPersistReader();}
-  divider.addEventListener('pointerdown',function(e){if(e.button!==0)return;e.preventDefault();divider.focus({preventScroll:true});drag={id:e.pointerId,x:e.clientX,y:e.clientY,size:Number(divider.getAttribute('aria-valuenow')),placement:_reproReaderPlacement};ws.classList.add('dag-resizing');try{divider.setPointerCapture(e.pointerId);}catch(error){}window.addEventListener('pointermove',move);window.addEventListener('pointerup',finish);window.addEventListener('pointercancel',finish);});
+  function finish(e){if(!drag||e.pointerId!==drag.id)return;var keep=drag.keep;drag=null;ws.classList.remove('dag-resizing');keepVisible(keep);try{divider.releasePointerCapture(e.pointerId);}catch(error){}window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',finish);window.removeEventListener('pointercancel',finish);reproPersistReader();}
+  divider.addEventListener('pointerdown',function(e){if(e.button!==0)return;e.preventDefault();if(e.pointerType!=='touch')divider.focus({preventScroll:true});drag={id:e.pointerId,x:e.clientX,y:e.clientY,keep:visibleSelection(),size:Number(divider.getAttribute('aria-valuenow')),placement:_reproReaderPlacement};ws.classList.add('dag-resizing');try{divider.setPointerCapture(e.pointerId);}catch(error){}window.addEventListener('pointermove',move);window.addEventListener('pointerup',finish);window.addEventListener('pointercancel',finish);});
   divider.addEventListener('keydown',function(e){var bounds=reproPaneBounds(),step=e.shiftKey?48:16,value=Number(divider.getAttribute('aria-valuenow')),increase=bounds.placement==='side'?'ArrowLeft':'ArrowUp',decrease=bounds.placement==='side'?'ArrowRight':'ArrowDown';if(e.key===increase)value+=step;else if(e.key===decrease)value-=step;else if(e.key==='Home')value=bounds.min;else if(e.key==='End')value=bounds.max;else return;e.preventDefault();update(value);reproPersistReader();});
 }
 new ResizeObserver(reproSizeWorkspace).observe(document.getElementById('workspace'));
@@ -3307,18 +3603,45 @@ window.matchMedia('(max-width:759px)').addEventListener('change',function(){
 });
 document.addEventListener('pointerdown',function(e){
   if(!e.target.closest('#rp-build-menu, .rp-build-chip'))reproCloseBuildMenu();
+  var log=document.querySelector('#repro-build-status details[open]');
+  if(log&&!log.contains(e.target))log.open=false;
   if(currentView!=='reproduction')return;
   document.querySelectorAll('#view-reproduction .rp-menu[open]').forEach(function(menu){if(!menu.contains(e.target))menu.open=false;});
   if(!e.target.closest('#rp-explain-card'))reproCloseExplain(false);
 });
 function reproSetReader(open) {
-  _reproReaderPreference=!!open;_reproReaderClosed=!open;reproPersistReader();
+  reproReaderChoice(!!open);_reproReaderClosed=!open;
+  if(!reproPhone.matches)reproPersistReader();
   var workspace=document.getElementById('workspace');
   workspace.classList.toggle('dag-reader-closed',!open);
   reproSizeWorkspace();
   if(!open){var toggle=document.getElementById('navigation-toggle');if(toggle)toggle.focus({preventScroll:true});}
 }
+// A key opened by pointer hover may not have keyboard focus.
+document.addEventListener('keydown',function(e){
+  if(e.key!=='Escape')return;
+  var menu=document.querySelector('#repro-build-status details[open], #view-reproduction:not(.hidden) .rp-legend-menu[open]');
+  if(menu){
+    menu.open=false;
+    if(menu.contains(document.activeElement))menu.querySelector('summary').focus({preventScroll:true});
+    e.stopPropagation();
+  }
+},true);
 function reproBindHead(container) {
+  var key=container.querySelector('.rp-legend-menu'), trigger=key.querySelector('summary'), timer;
+  key.onpointerenter=function(e){
+    if(e.pointerType==='touch')return;
+    clearTimeout(timer);
+    key.open=true;
+  };
+  key.onpointerleave=function(e){
+    if(e.pointerType!=='touch')timer=setTimeout(function(){
+      if(!trigger.matches(':focus-visible'))key.open=false;
+    },160);
+  };
+  trigger.onfocus=function(){if(trigger.matches(':focus-visible'))key.open=true;};
+  trigger.onblur=function(){if(!key.matches(':hover'))key.open=false;};
+  trigger.onclick=function(e){if(key.open && e.pointerType==='mouse')e.preventDefault();};
   container.querySelectorAll('.rp-menu').forEach(function(menu){menu.ontoggle=function(){if(menu.open)container.querySelectorAll('.rp-menu').forEach(function(other){if(other!==menu)other.open=false;});};});
 }
 function reproTransform() {
@@ -3340,11 +3663,16 @@ function reproFit() {
 /* Open at a readable scale: the whole graph when it fits at 80% or more,
    otherwise 80% on the selected step or task (centered when it fits, else from
    its top-left corner), clamped to the graph's edges. */
-var REPRO_OPEN_ZOOM = 0.8;
+var REPRO_OPEN_ZOOM = 0.8, REPRO_MIN_ZOOM = 0.05;
 function reproOpen() {
   var canvas = document.querySelector('#view-reproduction .repro-canvas');
   if (!canvas || !_reproLayoutCache) return;
   var lay = _reproLayoutCache.layout, w = canvas.clientWidth, h = canvas.clientHeight;
+  // A direct link can start in the full-screen reader. Consume its placement
+  // only once the map is visible, so later returns keep a manual pan or zoom.
+  if(!w||!h)return;
+  var step=_reproViewNext==='step';_reproViewNext='';
+  if(step){_reproViewport.zoom=1;reproCenter();reproRevealPortRows(true);return;}
   var fit = Math.min(1, (w - 24) / lay.width, (h - 24) / lay.height);
   if (fit >= REPRO_OPEN_ZOOM) { reproFit(); return; }
   var zoom = REPRO_OPEN_ZOOM, pos = lay.pos[(_reproSelected && lay.model.reps[_reproSelected]) || lay.model.taskReps[activePath]];
@@ -3356,6 +3684,7 @@ function reproOpen() {
   _reproViewport = { x: Math.min(12, Math.max(w - 12 - lay.width * zoom, x)),
     y: Math.min(12, Math.max(h - 12 - lay.height * zoom, y)), zoom: zoom };
   reproTransform();
+  if(lay.railBoxes)reproRevealPortRows(!!_reproSelected);
 }
 function reproCenter() {
   var canvas = document.querySelector('#view-reproduction .repro-canvas');
@@ -3413,8 +3742,8 @@ function reproBringSelectionIntoView(){
   _reproViewport.y+=offset(rect.top,rect.bottom,area.top+12,area.bottom-12);
   reproTransform();
 }
-/* Pan just enough on card selection to show its compact file rows at the current zoom. */
-function reproRevealPortRows(){
+/* Only a fresh step link can change the scale. Keep the user's zoom on selection. */
+function reproRevealPortRows(fitOnOpen){
   var canvas=document.querySelector('#view-reproduction .repro-canvas');
   if(!canvas||!canvas.clientWidth)return;
   var rails=canvas.querySelectorAll('.rp-map-ports');if(!rails.length)return;
@@ -3422,17 +3751,25 @@ function reproRevealPortRows(){
   if(!card)return;
   var rects=[card.getBoundingClientRect()].concat(Array.from(rails,function(el){return el.getBoundingClientRect();}));
   var area=canvas.getBoundingClientRect();
-  function shift(near,far){
-    var start=Math.min(...rects.map(function(r){return r[near];}));
-    var end=Math.max(...rects.map(function(r){return r[far];}));
-    if(end-start>area[far]-area[near]-16)return 0;
-    return Math.max(0,area[near]+8-start)+Math.min(0,area[far]-8-end);
+  function span(near,far){
+    var start=Math.min(...rects.map(r=>r[near])),end=Math.max(...rects.map(r=>r[far]));
+    var room=area[far]-area[near],extra=room-(end-start);
+    var pad=Math.min(8,extra/2);
+    var shift=extra<0 ? (near==='top'?area.top+4-start:0)
+      : Math.max(0,area[near]+pad-start)+Math.min(0,area[far]-pad-end);
+    return {fit:(room-16)/(end-start),shift:shift};
   }
-  _reproViewport.x+=shift('left','right');_reproViewport.y+=shift('top','bottom');reproTransform();
+  var x=span('left','right'),y=span('top','bottom'),fit=Math.min(x.fit,y.fit);
+  if(fitOnOpen && fit<1){
+    _reproViewport.zoom=Math.max(REPRO_MIN_ZOOM,_reproViewport.zoom*fit);
+    reproCenter();
+    return reproRevealPortRows();
+  }
+  _reproViewport.x+=x.shift;_reproViewport.y+=y.shift;reproTransform();
 }
 function reproZoomAt(canvas, zoom, x, y, camera) {
   var viewport = camera ? camera.viewport : _reproViewport;
-  zoom=Math.max(0.05,Math.min(3,zoom));
+  zoom=Math.max(REPRO_MIN_ZOOM,Math.min(3,zoom));
   var ratio=zoom/viewport.zoom;
   viewport.x=x-(x-viewport.x)*ratio;
   viewport.y=y-(y-viewport.y)*ratio;
@@ -3509,7 +3846,7 @@ function reproBindViewport(container,camera) {
   };
 }
 
-function reproLegendHTML(steps, byName, status) {
+function reproLegendHTML(steps, byName, status, label) {
   var counts = {}, checks = 0;
   steps.forEach(function(s) {
     var st = reproStateOf(byName[s.name]);
@@ -3535,7 +3872,7 @@ function reproLegendHTML(steps, byName, status) {
   var wires = '<div class="repro-legend">'
     + '<span class="repro-legend-item"><svg class="repro-legend-wire" width="28" height="8"><line x1="0" y1="4" x2="28" y2="4"/></svg>file dependency</span>'
     + '<span class="repro-legend-item"><svg class="repro-legend-wire is-logical" width="28" height="8"><line x1="0" y1="4" x2="28" y2="4"/></svg>depends_on only</span></div>';
-  return '<p class="repro-legend-head">State · border, glyph, label</p><div class="repro-legend">' + items.join('') + '</div>'
+  return '<p class="repro-legend-head">' + label + '</p><div class="repro-legend">' + items.join('') + '</div>'
     + '<p class="repro-legend-head">Fill · the step\'s own evidence</p><div class="repro-legend">' + fills.join('') + '</div>' + wires + banner;
 }
 
@@ -3579,15 +3916,15 @@ function onReproClick(event) {
     if(control.closest('#rp-explain-card')&&action==='file-open')reproCloseExplain(true);
     if(action==='task'){
       reproCloseExplain(true);
-      if(!control.closest('.repro-plot')){reproFollowTask(value);return;}
+      if(!control.closest('.repro-plot, #repro-step-count')){reproFollowTask(value);return;}
       reproSelectTask(value);
-      if(currentView==='reproduction'&&_reproReaderClosed&&reproPaneBounds().split)reproSetReader(true);
+      if(currentView==='reproduction'&&_reproReaderClosed&&(reproPhone.matches||reproPaneBounds().split))reproSetReader(true);
       reproRevealPortRows();
       var title=document.querySelector('#view-reproduction .rp-task.is-selected .rp-task-title');if(title)title.focus({preventScroll:true});
     }
     else if(action==='overview'){_workspaceFilters=emptyWorkspaceFilters();workspacePopClose(false);applyWorkspaceFilters(false);reproNavigate({expanded:[]},true);}
     else if(action==='show-selected'){reproBringSelectionIntoView();var canvas=document.querySelector('#view-reproduction .repro-canvas');if(canvas)canvas.focus({preventScroll:true});}
-    else if(action==='full-reader'){if(_reproReaderCompact){reproSetReader(false);reproBringSelectionIntoView();}else showView('workspace');}
+    else if(action==='full-reader'){if(_reproReaderCompact)reproSetReader(false);else showView('workspace');}
     else if(action==='declaration')reproOpenDeclaration();
     else if(action==='locate-step'){
       var graph=control.closest('.active-node-body').querySelector(':scope > .task-graph');
@@ -3595,10 +3932,10 @@ function onReproClick(event) {
     }
     else if(action==='history-back')history.back();
     else if(action==='copy-command')reproCopyCommand(control);
-    else if(action==='file-preview')readerLoadPreview(control);
+    else if(action==='file-preview')readerLoadPreview(control.closest('.repro-file-preview'));
     else if(action==='build-menu')reproOpenBuildMenu(control);
     else if(action==='build')reproStartBuild(value,control.dataset.mode||'');
-    else if(action==='build-stop')reproStopBuild();
+    else if(action==='build-stop')reproStopBuild(value);
     else if(action==='explain-pin')reproPinExplain();
     else if(action==='explain-close')reproCloseExplain(true);
     else if(action==='fold'){
@@ -3634,7 +3971,7 @@ function onReproClick(event) {
     else if(action==='file-filter')addLineageAnchor({file:value});
     else if((action==='back-to-file'||action==='file-close')&&history.state&&history.state.readerBack===action)history.back();
     else if(action==='back-to-file'&&_fileOverview){
-      _reproFile=_fileOverview.focus;_reproInspectorClosed=false;_reproReaderPreference=true;
+      _reproFile=_fileOverview.focus;_reproInspectorClosed=false;reproReaderChoice(true);
       var previous=_fileOverview.beforeStep||_fileOverview;
       _reproNav.expanded=previous.expanded.slice();
       _reproSelected=_reproNav.selected=previous.selected;
@@ -3658,6 +3995,12 @@ function onReproClick(event) {
       else renderReproDetail(_reproSelected);
       queueReaderReturn(returnReader);
     }
+    else if(action==='port-group'){
+      // A redraw can arrive before the browser sends the deferred toggle event.
+      var group=control.parentElement;
+      _reproPortsOpen.closed[value]=group.open;
+      group.open=!group.open;
+    }
     else if(action==='port-fold'){
       reproPortsSync();
       var folds=_reproPortsOpen.folders||(_reproPortsOpen.folders={}),foldIn=control.closest('#repro-detail')||document;folds[value]=!folds[value];
@@ -3671,8 +4014,12 @@ function onReproClick(event) {
       }
       if(_reproReaderClosed)reproSetReader(true);
       if(_reproSelected){
-        var section=document.querySelector('#repro-detail [data-detail-section="'+(value==='in'?'inputs':'outputs')+'"]');
-        if(section){section.open=true;section.querySelector('summary').focus();}
+        var section=document.querySelector(value==='in'?'#repro-detail [data-detail-section="inputs"]':'#repro-detail [data-outputs]');
+        if(section){
+          if(value==='in')section.open=true;
+          section.querySelectorAll('.file-more').forEach(d=>{d.open=true;});
+          section.querySelector('.reader-section-title').focus();
+        }
       } else {
         _reproPortsOpen[value]=true;reproTaskRelations.open=true;
         reproDrawPorts(document.getElementById('view-reproduction'));
@@ -3763,8 +4110,8 @@ function reproApplySelection() {
   var filePath=_reproFile||(_fileOverview&&_fileOverview.focus),file=filePath&&reproFiles()[filePath];
   var anchor=_reproSelected?{step:_reproSelected}:activePath?{task:activePath}:null;
   var set=!file&&anchor?reproDirectContext(drawn.graph,anchor):null,lit=new Set(),plot=container.querySelector('.repro-plot');
-  var scope=file?reproScopeHTML(drawn,file.logical,{steps:new Set(file.producers.concat(file.readers))})
-    :reproScopeHTML(drawn,anchor&&(anchor.step||reproTaskTitle(anchor.task)),set);
+  var scope=file?reproScopeHTML(drawn,null,{steps:new Set(file.producers.concat(file.readers)),file:file})
+    :reproScopeHTML(drawn,anchor,set);
   if(set)set.tasks.forEach(function(p){lit.add(p);while(p){p=parentPath(p);lit.add(p);}});
   if(plot)plot.classList.toggle('has-lineage',!!set);
   container.querySelectorAll('.repro-node').forEach(function(n){n.classList.toggle('is-selected',n.dataset.step===_reproSelected);n.classList.toggle('in-lineage',!!set&&set.steps.has(n.dataset.step));});
@@ -3778,11 +4125,22 @@ function reproApplySelection() {
   reproDrawPorts(container);reproSelectionNotice(container,_reproLayoutCache.layout.model);
 }
 /* The summary count and Status key body over the visible steps in *set*, or over every visible step without one. */
-function reproScopeHTML(drawn,label,set) {
-  var members=set?drawn.steps.filter(function(s){return set.steps.has(s.name);}):drawn.steps,tail=window.STANDALONE?' · snapshot':'';
-  return {legend:reproLegendHTML(members,drawn.statuses,drawn.status),
-    count:set?'<span class="repro-scope-prefix">Direct context of </span><b class="repro-scope-name" title="'+escapeAttr(label)+'">'+escapeHtml(label)+'</b>: '+members.length+' of '+drawn.steps.length+' steps'+(members.length?' · <span class="repro-scope-rollup">'+reproRollup(members,drawn.statuses).compact+'</span>':'')+tail
-      :escapeHtml(drawn.steps.length+' steps'+tail)};
+function reproScopeHTML(drawn,anchor,set) {
+  var members=set?drawn.steps.filter(s=>set.steps.has(s.name)):drawn.steps;
+  var n=members.length, total=drawn.steps.length, file=set&&set.file;
+  var count=n+(n===1?' step':' steps');
+  var name = count;
+  if (file) {
+    var peek = filePeekAttrs(file);
+    var attrs = peek ? peek + ' tabindex="0" data-ref-file="' + escapeAttr(file.logical) + '" aria-description="' + escapeAttr(file.logical) + '"'
+      : ' title="' + escapeAttr(file.logical) + '"';
+    name = '<b class="repro-scope-name"' + attrs + '>' + escapeHtml(reproLeaf(file.logical) || file.logical) + '</b>';
+  } else if (set && anchor) {
+    name = anchor.step ? reproStepLink(anchor.step) : reproTaskLink(anchor.task);
+  }
+  var subset=set&&n<total?' · '+n+' of '+total+' steps':'';
+  return {legend:reproLegendHTML(members,drawn.statuses,drawn.status,count+(set?' highlighted':' in view')),
+    count:name+subset};
 }
 function selectReproStep(name, fromFile) {
   var step=workspaceStepIndex().byName[name];if(!step)return;
@@ -3793,7 +4151,7 @@ function selectReproStep(name, fromFile) {
   var oldRestoring=restoring;restoring=true;setActive(step.task);restoring=oldRestoring;reproReaderControls();
   _reproInspectorClosed = false;
   reproCloseExplain(true);
-  if(currentView==='reproduction'&&_reproReaderClosed&&reproPaneBounds().split)reproSetReader(true);
+  if(currentView==='reproduction'&&_reproReaderClosed&&(reproPhone.matches||reproPaneBounds().split))reproSetReader(true);
   reproPushHash(fromFile?'back-to-file':'');
   var container = document.getElementById('view-reproduction');
   if (!container) return;
@@ -3818,12 +4176,13 @@ function reproOnlineSummary(files) {
   sizes.forEach(function(f) { total += f.online.size; });
   return '<p class="repro-online-summary">' + REPRO_CLOUD_HTML + ' ' + online.length + ' file' + (online.length === 1 ? '' : 's') + ' online-only here'
     + (sizes.length ? ' (' + formatArtifactBytes(total) + (sizes.length < online.length ? ' known' : '') + ')' : '')
-    + '. Before downloading, read <code>references/online-only-files.md</code> in the superRA:reproducibility skill.</p>';
+    + '.</p>';
 }
 /* Where a declared file's link leads: the repository, the local editor, or the dashboard's file page. */
-function reproFileLinkAttrs(resolved, task) {
+function reproFileLinkAttrs(resolved, task, explicitOpen) {
+  var native = explicitOpen && window.LOCAL_OPEN;
   return REPO_FILE_BASE?' href="'+escapeAttr(repoFileHref(resolved))+'" target="_blank"'
-    :(window.LOCAL_OPEN||window.STANDALONE)?' href="'+escapeAttr(vscodeFileUri(resolved.startsWith('/')?resolved:PROJECT_ROOT+'/'+resolved))+'" target="_blank"'+(window.LOCAL_OPEN?' data-open-path="'+escapeAttr(resolved)+'"':'')
+    :(native||window.STANDALONE)?' href="'+escapeAttr(vscodeFileUri(resolved.startsWith('/')?resolved:PROJECT_ROOT+'/'+resolved))+'" target="_blank"'+(native?' data-open-path="'+escapeAttr(resolved)+'"':'')
     :projectFileLinkAttrs(task||'',resolved);
 }
 /* The details pane on one file: its path, a preview, the steps that write and read it. */
@@ -3832,43 +4191,81 @@ function renderReproFile(host) {
   var anchor=_workspaceFilters.lineage.find(function(a){return a.file===f.logical;});
   document.getElementById('task-preview').classList.add('step-reading');
   var statuses=reproStatusIndex(_reproData),groups=reproFileReaderGroups(f,statuses);
-  var loaded=host.dataset.file===f.logical&&host.querySelector('.repro-file-preview[data-stamp]');
+  var pdf = window.STANDALONE && exportedFilePdf(f.resolved);
+  var old = host.querySelector('.repro-file-preview');
+  var focus = old && old.contains(document.activeElement) && document.activeElement;
+  // Removing a scrollable element from the document resets both offsets.
+  var sample = old && old.querySelector('.file-peek-text, .data-preview-scroll');
+  var offsets = sample && [sample.scrollLeft, sample.scrollTop];
+  var detailsOpen=host.dataset.file===f.logical&&host.querySelector('[data-detail-section="file-evidence"]')?.open;
   host.dataset.step='';host.dataset.file=f.logical;
   reproReaderBack(readerButton('← Back','file-close',null,'Back from file inspection'));
   var origin=reproFileOriginSteps(f,_fileOverview).length&&(_fileOverview.originStep||reproTaskTitle(_fileOverview.originTask));
   var role=_fileOverview&&_fileOverview.originSide==='out'?'Output of':'Input to';
   var reader=_fileOverview&&_fileOverview.routeReader;
-  var route=(origin?role+' '+(_fileOverview.originStep?reproStepLink(origin):reproTaskLink(_fileOverview.originTask,origin)):'')
-    +(reader&&reader!==origin?(origin?' · ':'')+'Read by '+reproStepLink(reader):'');
+  var route=(origin?role+' '+(_fileOverview.originStep?reproStepLink(origin):reproTaskLink(_fileOverview.originTask)):'')
+    +(reader&&reader!==origin?(origin?' · ':'')+'Used in '+reproStepLink(reader):'');
   host.innerHTML='<article class="repro-detail repro-file-detail">'
-    +readerHeadHTML('File',reproLeaf(f.logical)||f.logical,f.logical,readerFileState(f),{cls:'repro-detail-head',titleCls:'repro-detail-title',slugCls:'repro-detail-name',after:route?'<p class="rp-file-context">'+route+'</p>':''})
-    +'<div class="reader-actions repro-detail-actions">'+(anchor?'':readerButton('Filter to dependencies','file-filter',f.logical))+'<a class="hc-btn reader-btn"'+reproFileLinkAttrs(f.resolved,step?step.task:activePath)+'>Open file</a></div>'
-    +readerPreviewHTML(f)
-    +reproFileFreshnessHTML(f,groups)
-    +(f.members.length?'<section class="repro-detail-section"><h3 class="reader-section-title">Declared files inside <span class="reader-count">'+f.members.length+'</span></h3>'+f.members.map(function(p){return '<div class="repro-related">'+reproFileLink(p)+'</div>';}).join('')+'</section>':'')+'</article>';
-  if(loaded)readerKeepPreview(host,loaded);
+    +readerHeadHTML('File',reproLeaf(f.logical)||f.logical,f.logical,readerFileState(f),{file:f,cls:'repro-detail-head',titleCls:'repro-detail-title',slugCls:'repro-detail-name',after:route?'<p class="rp-file-context">'+route+'</p>':''})
+    +'<div class="reader-actions repro-detail-actions">'+(anchor?'':readerButton('Filter to dependencies','file-filter',f.logical))+'<a class="hc-btn reader-btn"'+reproFileLinkAttrs(f.resolved,step?step.task:activePath,true)+'>Open file</a></div>'
+    +readerPreviewHTML(f, pdf)
+    +reproFileFreshnessHTML(f,groups,detailsOpen)
+    +(f.members.length?'<section class="repro-detail-section"><h3 class="reader-section-title">Declared files inside <span class="reader-count">'+f.members.length+'</span></h3>'+reproFileList(f.members, p=>p, p=>'<div class="repro-related">'+reproFileLink(p)+'</div>')+'</section>':'')+'</article>';
+  mountReaderPreview(host, f, old, pdf);
+  if (focus && focus.isConnected) focus.focus({preventScroll:true});
+  if (sample && sample.isConnected) sample.scrollTo(offsets[0], offsets[1]);
   renderFileConnections(host.querySelector('.repro-file-connections'),f,anchor?anchor.direction:'both',groups,statuses);
+  // A single, visible connection already names both records. Preserve
+  // the route when it distinguishes a specific reader, parent or filter.
+  if (origin && !reader) {
+    var output=_fileOverview.originSide==='out', endpoints=output?f.producers:f.readers;
+    var section=host.querySelector(output?'.fn-in':'.fn-out');
+    var target=section?.querySelector(_fileOverview.originStep?'.fn-step':'.fn-task');
+    if (endpoints.length===1 && target && target.dataset.value===(_fileOverview.originStep||_fileOverview.originTask)) {
+      host.querySelector('.rp-file-context')?.remove();
+    }
+  }
   if(window.STANDALONE)return;
-  reproFileEvidence(host,f);
+  var details=host.querySelector('[data-detail-section="file-evidence"]');
+  function showEvidence(){
+    if(!details.open||!details.isConnected)return;
+    details.ontoggle=null;
+    reproFileEvidence(host,f);
+  }
+  details.ontoggle=showEvidence;
+  showEvidence();
 }
-/* The file page's preview slot: a fixed height that shows the file's type and
-   size from the status payload, and loads the file's content only on a click.
-   Online-only and absent files say so in place of the button. */
 var READER_TABLE_TYPES = {csv:'CSV', parquet:'Parquet', arrow:'Arrow', arrows:'Arrow stream', feather:'Feather', dta:'Stata'};
 function readerTableType(path) {
   var ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
   return path.includes('.') && Object.prototype.hasOwnProperty.call(READER_TABLE_TYPES, ext) ? READER_TABLE_TYPES[ext] : '';
 }
-function readerPreviewHTML(f) {
-  var rows=[];(_reproData.status.steps||[]).forEach(function(e){(e.files||[]).forEach(function(r){if(r.node===f.logical)rows.push(r);});});
+/* A declared file can also be a bundled task attachment. Use only its
+   exported bytes, including in a subtree whose task paths were rebased. */
+function exportedFilePdf(path) {
+  if (!/\.pdf$/i.test(path)) return '';
+  var full = path.startsWith('/') ? path : PROJECT_ROOT + '/' + path;
+  if (!full.startsWith(RESOLVED_ROOT + '/')) return '';
+  var parts = full.slice(RESOLVED_ROOT.length + 1).split('/');
+  var index = parts.indexOf('attachments');
+  if (index < 0) return '';
+  var task = parts.slice(0, index).join('/');
+  var entry = artifactManifestEntry(task, parts.slice(index).join('/'));
+  return entry?.kind === 'pdf' && entry.previewable && standaloneArtifactDataUrl(task, entry);
+}
+function readerPreviewHTML(f, pdf) {
+  var rows=[], key=f.record||f.logical;
+  (_reproData.status.steps||[]).forEach(function(e){(e.files||[]).forEach(function(r){if(r.node===key)rows.push(r);});});
   var sized=rows.find(function(r){return r.size!=null;}),online=rows.find(function(r){return r.online_only;});
-  var absent=!online&&(rows.some(function(r){return r.outcome==='absent';})||reproAbsentExternal(f.logical));
-  var meta=REPRO_TYPE_LABEL[f.type]+(sized?' · '+formatArtifactBytes(sized.size):'');
-  var body=window.STANDALONE?'<p class="repro-hint">No preview is available in the offline export.</p>'
-    :online?'<p class="repro-hint">'+escapeHtml(onlineOnlyNote({size:online.size}))+'</p>'
-    :absent?'<p class="repro-hint">Not on disk here.</p>'
-    :readerButton('Preview','file-preview',f.logical,'Preview '+f.logical);
-  return '<section class="repro-detail-section reader-preview"><h3 class="reader-section-title">Preview</h3><div class="repro-file-preview"><div class="file-peek-body is-idle"><p class="reader-preview-meta">'+escapeHtml(meta)+'</p>'+body+'</div></div></section>';
+  // A missing verification file also yields "absent". Let the preview check the output.
+  var absent=!online&&!f.sidecar&&(rows.some(function(r){return r.outcome==='absent';})||reproAbsentExternal(f.logical));
+  var meta=REPRO_TYPE_LABEL[f.type]+(sized&&!online?' · '+formatArtifactBytes(sized.size):'');
+  var reason=window.STANDALONE?(pdf?'':'No preview is available in the offline export.')
+    :online&&!f.sidecar?onlineOnlyNote({size:online.size})
+    :absent?'Not on disk here.':'';
+  return '<section class="repro-detail-section reader-preview repro-file-preview"'+(reason?'':' data-auto-preview')+'>'
+    +'<div class="reader-preview-head"><h3 class="reader-section-title">Preview</h3><span class="reader-preview-meta">'+escapeHtml(meta)+'</span></div>'
+    +'<div class="file-peek-body">'+(reason?'<p class="repro-hint">'+escapeHtml(reason)+'</p>':'')+'</div></section>';
 }
 function readerPeek(path, signal){
   return fetch(wtUrl('/api/file-peek?path='+encodeURIComponent(path)), {signal:signal}).then(function(resp){
@@ -3876,75 +4273,163 @@ function readerPeek(path, signal){
     return resp.json();
   });
 }
-function readerPeekStamp(peek){return [peek.exists,peek.size,peek.mtime_ns].join(':');}
-/* A redraw of the same file page puts its loaded preview back, and resets it
-   only once a fresh stat shows the file's size or mtime changed. */
-function readerKeepPreview(host, old) {
-  var fresh=host.querySelector('.repro-file-preview'),logical=host.dataset.file;
-  if(!fresh)return;
-  var focused=old.contains(document.activeElement);
-  fresh.replaceWith(old);
-  if(focused)old.focus({preventScroll:true});
-  readerPeek(reproFiles()[logical].resolved).then(function(peek){
-    if(old.isConnected&&host.dataset.file===logical&&readerPeekStamp(peek)!==old.dataset.stamp)old.replaceWith(fresh);
-  },function(){if(old.isConnected)old.replaceWith(fresh);});
+function readerPeekStamp(peek){return [peek.exists,peek.online_only,peek.size,peek.mtime_ns].join(':');}
+/* Measure from the top of the document so scrolling never resizes a figure.
+   In a short split pane leave enough room to read it by scrolling the header away. */
+function fitReaderPreview(slot, file) {
+  var pane = document.getElementById('task-preview'), body = slot.lastChild;
+  var inline = slot.localName === 'inline-pdf', topline = pane.querySelector('.reader-topline');
+  function fit() {
+    if (!slot.isConnected || !pane.clientHeight) return;
+    var shallow = pane.clientHeight < 480 || !!pane.closest('.dag-reader-bottom:not(.dag-full-reader)');
+    if (file) slot.parentElement.classList.toggle('compact-figure', shallow && file.type === 'figure');
+    // An inline figure may sit several screens down. Only the sticky bar and
+    // its own page controls reduce the usable space once it scrolls into view.
+    var top = inline ? (topline?.offsetHeight || 0) + slot.firstChild.offsetHeight + 12
+      : body.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop;
+    var room = Math.max(pane.clientHeight / 3, pane.clientHeight - top - 12);
+    if (inline) room = Math.min(room, pane.clientHeight * .75);
+    slot.style.setProperty('--preview-room', Math.floor(room) + 'px');
+  }
+  fit();
+  var observer = slot._fitObserver = new ResizeObserver(fit);
+  [pane, topline, slot.parentElement.querySelector('.reader-head'),
+    slot.parentElement.querySelector('.reader-title'), slot.previousElementSibling,
+    slot.firstChild, slot.closest('.active-node')?.querySelector('.attachment-active-head')].forEach(function(el) { if (el) observer.observe(el); });
 }
-function readerLoadPreview(button) {
-  var host=document.getElementById('repro-detail'),logical=host.dataset.file,f=reproFiles()[logical],slot=button.closest('.repro-file-preview');
-  if(!f||!slot)return;
-  var path=f.resolved,body=slot.lastChild,meta=(body.querySelector('.reader-preview-meta')||{}).textContent;
-  function live(){return slot.isConnected&&host.dataset.file===logical;}
-  body.classList.remove('is-idle');
-  body.innerHTML='<p class="repro-hint preview-loading" role="status">Loading…</p>';
-  /* The button goes with the idle body: focus moves to the slot it filled. */
-  slot.tabIndex=-1;slot.setAttribute('aria-label','Preview of '+logical);
-  if(button.contains(document.activeElement)||document.activeElement===document.body||!document.activeElement)slot.focus({preventScroll:true});
-  readerPeek(path).then(function(peek){
-    if(!live())return;
-    slot.dataset.stamp=readerPeekStamp(peek);
-    filePeekRender(slot,path,peek);
-    /* Keep the slot's own type label rather than the peek's kind. */
-    if(meta&&peek.exists&&!peek.online_only)body.firstChild.textContent=meta+' · modified '+new Date(peek.mtime_ns/1e6).toLocaleString();
-    addDataPreview(body,path,peek,true);
-  }).catch(function(e){if(live()){body.innerHTML='<p class="repro-hint"></p>';body.firstChild.textContent=e.message;}});
+
+function releaseReaderPreview(slot) {
+  if (!slot) return;
+  if (slot._fitObserver) slot._fitObserver.disconnect();
+  if (slot._abort) slot._abort.abort();
+}
+
+/* Keep a pending request, table scroll and keyboard focus through a redraw of
+   the same selection. A changed file, path or worktree gets a new preview. */
+function mountReaderPreview(host, file, old, pdf) {
+  var slot = host.querySelector('.repro-file-preview');
+  if (slot.hasAttribute('data-auto-preview') && old && old.dataset.path === file.resolved
+      && old.dataset.wt === ACTIVE_WT && old.dataset.logical === file.logical) {
+    old._fitObserver.disconnect();
+    slot.replaceWith(old);
+    slot = old;
+  } else {
+    releaseReaderPreview(old);
+    if (!slot.hasAttribute('data-auto-preview')) return;
+    slot.dataset.logical = file.logical;
+    slot.dataset.path = file.resolved;
+    slot.dataset.wt = ACTIVE_WT;
+  }
+  if (pdf) {
+    if (!slot._abort) {
+      slot._abort = new AbortController();
+      filePeekPdf(slot, slot.lastChild, pdf);
+    }
+  } else readerLoadPreview(slot);
+  fitReaderPreview(slot, file);
+}
+
+function readerLoadPreview(slot) {
+  if (!slot || slot.dataset.pending) return;
+  var path = slot.dataset.path, body = slot.lastChild;
+  if (!slot.dataset.stamp) {
+    body.innerHTML = '<p class="repro-hint preview-loading" role="status">Loading…</p>';
+  }
+  slot.dataset.pending = 'true';
+  var controller = slot._abort || (slot._abort = new AbortController());
+  function live() { return slot.isConnected && !controller.signal.aborted && slot.dataset.wt === ACTIVE_WT; }
+  readerPeek(path, controller.signal).then(function(peek) {
+    if (!live()) return;
+    delete slot.dataset.pending;
+    var stamp = readerPeekStamp(peek);
+    if (slot.dataset.stamp === stamp) return;
+    if (slot.dataset.stamp) {
+      controller.abort();
+      slot._abort = new AbortController();
+      slot.querySelector('.pdf-pages')?.remove();
+    }
+    slot.dataset.stamp = stamp;
+    filePeekRender(slot, path, peek);
+  }).catch(function(error) {
+    if (!live()) return;
+    delete slot.dataset.pending;
+    delete slot.dataset.stamp;
+    controller.abort();
+    slot._abort = null;
+    slot.querySelector('.pdf-pages')?.remove();
+    body.innerHTML = '<p class="repro-hint" role="status"></p>' + readerButton('Retry','file-preview',slot.dataset.logical);
+    body.firstChild.textContent = error.message;
+  });
 }
 /* The steps that read or write *f*, grouped by what each one's status entry says
    about the file: its own `files` row (`outcome`) and `changes`. A step that did
    not compare the file (never run, or stopped at a missing output) says nothing
    about its bytes. `unknown` also takes the writer, and keeps one row for its size. */
 function reproFileReaderGroups(f, statuses) {
-  var groups={unknown:[],changed:[],accepted:[],missing:[],added:[],unbaselined:[],blocked:[],never:[],unchanged:[]};
-  f.producers.concat(f.readers).forEach(function(n,i){
-    var entry=statuses[n];if(!entry)return;
-    var writer=i<f.producers.length,row=(entry.files||[]).find(function(r){return r.node===f.logical&&r.role===(writer?'output':'dependency');});
-    var change=(entry.changes||[]).find(function(c){return c.node===f.logical&&c.kind!=='output';});
-    if(row&&row.outcome==='unknown'){if(groups.unknown.indexOf(n)<0)groups.unknown.push(n);groups.unknown.row=row;return;}
+  var groups={}, node=f.record||f.logical;
+  Object.keys(REPRO_FILE_EVIDENCE).forEach(key=>groups[key]=[]);
+  f.producers.concat(f.readers).forEach(function(name,i){
+    var entry=statuses[name];if(!entry)return;
+    var writer=i<f.producers.length;
+    var row=(entry.files||[]).find(r=>r.node===node && r.role===(writer?'output':'dependency'));
+    var outcome=row?.outcome;
+    if(outcome==='unknown')groups.unknown.row=row;
     if(writer)return;
-    var own=entry.local_status||entry.status,outcome=row&&row.outcome;
-    var key=own==='missing'&&!(entry.changes||[]).length?'never':change&&change.change==='added'?'added':change&&change.change==='unbaselined'?'unbaselined'
-      :outcome==='changed'||change&&change.change==='changed'?(entry.acceptance?'accepted':'changed'):outcome==='absent'||change&&change.change==='missing'?'missing'
-      :outcome==='matches'?'unchanged'
-      :(entry.changes||[]).some(function(c){return c.kind==='output'&&c.change==='missing';})?'blocked':'';
-    if(key&&groups[key].indexOf(n)<0)groups[key].push(n);
+    var change=(entry.changes||[]).find(c=>c.node===node && c.kind!=='output' && c.kind!=='spec');
+    var own=entry.local_status||entry.status, key;
+    if(outcome==='unknown') key='unknown';
+    else if(own==='missing' && !entry.changes?.length) key='never';
+    else if(change?.change==='added') key='added';
+    else if(change?.change==='unbaselined') key='unbaselined';
+    else if(outcome==='absent'||change?.change==='missing') key=f.sidecar?'verificationMissing':'missing';
+    else if(f.sidecar && (outcome==='changed'||change?.change==='changed')) key='verification';
+    else if(change?.change==='changed' && entry.review_changed && change.kind!=='boundary')
+      key=outcome==='matches'?'reviewMatch':'reviewDiff';
+    else if(outcome==='changed' && entry.review_changed && !change) key='reviewSame';
+    else if(outcome==='changed') key=entry.acceptance?'accepted':'changed';
+    else if(change?.change==='changed') key='different';
+    else if(outcome==='matches') key=f.sidecar?'verified':'unchanged';
+    else if(entry.acceptance) key='reviewed';
+    else {
+      var absent=entry.changes?.find(c=>c.kind==='output' && c.change==='missing');
+      if(absent) key=reproFiles()?.[reproChangeNode(absent)]?.sidecar?'incomplete':'blocked';
+    }
+    if(key)groups[key].push(name);
   });
   return groups;
 }
-/* What each reader's evidence says about a file: the Freshness summary (from a
-   count of readers) and the fragment beside each reader's row. */
-var REPRO_FILE_EVIDENCE={
-  changed:[function(c){return 'Changed since '+c+' last ran.';},'changed since it last ran'],
-  accepted:[function(c){return 'Changed since '+c+' last ran; accepted after review, without a rerun.';},'changed since it last ran; accepted after review, without a rerun'],
-  missing:[function(c){return 'Missing here, and '+c+' read it when last run.';},'missing here; read it when it last ran'],
-  added:[function(c){return 'Became an input of '+c+' since the last run.';},'became its input since it last ran'],
-  unbaselined:[function(c,pl){return c+(pl?' need':' needs')+' a full-byte baseline of it.';},'needs a full-byte baseline of it'],
-  blocked:[function(c){return 'Not compared by '+c+' with a missing output.';},'not compared: its output is missing'],
-  never:[function(c,pl){return 'Not yet read: '+c+(pl?' have':' has')+' never run.';},'not yet read: it has never run'],
-  unchanged:[function(c){return 'Unchanged since '+c+' last ran.';},'unchanged since it last ran']
+/* Describe each use separately. An agreed match needs no repeated note
+   unless another reader used a different version. */
+var REPRO_FILE_EVIDENCE = {
+  changed: 'used a different version',
+  accepted: 'used a different version and kept the result after review without rerunning',
+  reviewed: 'result accepted without a new run',
+  reviewMatch: 'matches the saved run but differs from the reviewed version',
+  reviewDiff: 'differs from the reviewed version',
+  reviewSame: 'differs from the saved run but matches the reviewed version',
+  different: 'differs from the recorded comparison',
+  verification: 'has a different verification record',
+  verificationMissing: 'file or verification record missing',
+  verified: 'verification record matches',
+  missing: 'file missing here',
+  added: 'has no record of this input in the saved run',
+  unbaselined: 'has no saved version to compare',
+  incomplete: 'could not compare this input because an output check is incomplete',
+  blocked: 'could not compare this input because an output is missing',
+  never: 'has no saved comparison',
+  unchanged: 'used this version',
+  unknown: 'could not verify this file here'
 };
-function reproFileRowEvidence(groups){
-  var out={};
-  groups.unknown.forEach(function(n){out[n]='cannot check it on this machine';});
-  Object.keys(REPRO_FILE_EVIDENCE).forEach(function(key){groups[key].forEach(function(n){out[n]=REPRO_FILE_EVIDENCE[key][1];});});
+function reproFileRowEvidence(groups, readerCount, exceptions) {
+  var out = Object.create(null);
+  Object.keys(REPRO_FILE_EVIDENCE).sort((a,b)=>groups[a].length-groups[b].length).forEach(function(key) {
+    var all=groups[key].length===readerCount;
+    if (all && (key==='unchanged' || key==='verified' || (key==='changed' && readerCount>1))) return;
+    groups[key].forEach(function(name) {
+      out[name]=REPRO_FILE_EVIDENCE[key];
+      if (exceptions && !all && !['unchanged','verified','never'].includes(key)) exceptions.add(name);
+    });
+  });
   return out;
 }
 /* The file page's Freshness section, from the status payload: what each reader's
@@ -3952,18 +4437,12 @@ function reproFileRowEvidence(groups){
    and a Build menu (renderFileConnections fills .repro-file-connections). The
    recorded and current evidence comes from explain on a live server
    (reproFileEvidence). */
-function reproFileFreshnessHTML(f,groups) {
-  var lines=[];
-  function count(list,noun){return list.length+' '+noun+(list.length===1?'':'s');}
-  var row=groups.unknown.row,absent=!!row&&!row.online_only&&reproAbsentExternal(f.logical);
-  /* Counts only: the writer and reader rows below name each step with its own evidence. */
-  if(row)lines.push((row.online_only?'Online-only here'+(row.size!=null?' ('+formatArtifactBytes(row.size)+')':''):absent?'Not on disk here, and no step produces it':'Unreadable here')+', so '+count(groups.unknown,'step')+' cannot check it on this machine.');
-  Object.keys(REPRO_FILE_EVIDENCE).forEach(function(key){
-    var list=groups[key];if(list.length)lines.push(REPRO_FILE_EVIDENCE[key][0](count(list,'reader'),list.length>1));
-  });
-  if(!f.producers.length&&!absent)lines.push('No step writes it: it is an external input'+(reproAbsentExternal(f.logical)?', and it is not on disk here.':'.'));
-  return '<section class="repro-detail-section repro-freshness"><h3 class="reader-section-title">Freshness</h3>'+(lines.length?'<ul class="rp-causes">'+lines.map(function(l){return '<li>'+l+'</li>';}).join('')+'</ul>':'')
-    +'<div class="repro-file-connections"></div>'+(window.STANDALONE?'':'<div class="rp-fresh-evidence"><h4>Evidence</h4><p class="repro-hint">Loading…</p></div>')+'</section>';
+function reproFileFreshnessHTML(f,groups,detailsOpen) {
+  var row = groups.unknown.row;
+  var note = row && !row.online_only && !reproAbsentExternal(f.logical) ? 'This computer can’t verify this file.' : '';
+  if (groups.changed.length>1 && groups.changed.length===f.readers.length) note='This file differs from the version used by each step.';
+  return '<section class="repro-detail-section repro-freshness"><h3 class="reader-section-title">Freshness</h3>'+(note?'<p class="repro-hint">'+note+'</p>':'')
+    +'<div class="repro-file-connections"></div>'+(window.STANDALONE?'':reproDisclosure('file-evidence','Technical details','<div class="rp-fresh-evidence">Loading…</div>',detailsOpen,true))+'</section>';
 }
 /* Escaped *text* with each declared step name in it as a step link: explain's
    source labels name lock entries by step. */
@@ -3979,13 +4458,15 @@ function reproFileEvidence(host, f) {
   var box=host.querySelector('.rp-fresh-evidence');
   reproExplainFetch(f.logical,false).then(function(result){
     if(!box.isConnected||host.dataset.file!==f.logical)return;
-    var now=result.here?'Not hashed here: '+escapeHtml(result.here)+'.':result.current==null?'Not on disk here.'
-      :'Current bytes <code>'+escapeHtml(reproShortHash(result.current))+'</code> · '+reproLinkStepNames(result.current_evidence);
+    var what=f.sidecar?'Verification file':'Current bytes';
+    var now=result.here?what+' unavailable here ('+escapeHtml(result.here)+').'
+      :result.current==null?(f.sidecar?'Verification file missing here.':'Not on disk here.')
+      :what+' <code>'+escapeHtml(reproShortHash(result.current))+'</code> · '+reproLinkStepNames(result.current_evidence);
     var rows=(result.rows||[]).map(function(row){
       return '<li>'+reproStepLink(row.step)+' recorded <code>'+escapeHtml(reproShortHash(row.recorded))+'</code> as its '+escapeHtml({dependency:'input'}[row.kind]||row.kind)+'<div class="rp-explain-evidence">'+reproLinkStepNames(row.evidence)+'</div></li>';
     }).join('');
-    box.innerHTML='<h4>Evidence</h4><p>'+now+'</p>'+(rows?'<ul class="rp-fresh-recorded">'+rows+'</ul>':result.current!=null?'<p class="repro-hint">Every recorded hash matches the current bytes.</p>':'');
-  }).catch(function(e){if(box.isConnected)box.innerHTML='<h4>Evidence</h4><p class="repro-hint">'+escapeHtml(e.message)+'</p>';});
+    box.innerHTML='<p>'+now+'</p>'+(rows?'<ul class="rp-fresh-recorded">'+rows+'</ul>':result.current!=null?'<p class="repro-hint">No differing hashes recorded.</p>':'');
+  }).catch(function(e){if(box.isConnected)box.innerHTML='<p class="repro-hint">'+escapeHtml(e.message)+'</p>';});
 }
 function savedInputsHTML(files, task) {
   return '<ul class="repro-files">' + files.map(function(file) {
@@ -4000,7 +4481,7 @@ function savedInputsHTML(files, task) {
 /* ── The file hover preview ──
    One card at a time: /api/file-peek answers kind, size, and a text head; an
    image or PDF loads from /files/ only under the server's preview limit, and
-   pdf.js is imported on the first PDF hover, never at page load. */
+   pdf.js loads only on the first PDF preview. */
 var FILE_PEEK_DELAY_MS = 300, FILE_PEEK_PDF_BUDGET_MS = 3000, FILE_PEEK_WIDTH = 320;
 /* Extension -> highlight.js language for a text preview; anything else stays plain. */
 var FILE_PEEK_LANGUAGES = { py: 'python', jl: 'julia', r: 'r', sh: 'bash', json: 'json', ipynb: 'json', md: 'markdown',
@@ -4049,22 +4530,33 @@ function filePeekClose() {
   var card = document.getElementById('file-peek');
   if (!card) return;
   card._abort.abort();
-  if (card._pdfTask) card._pdfTask.cancel();
   card.remove();
 }
 function filePeekPlace(card, anchor) {
   var a = anchor.getBoundingClientRect(), w = window.innerWidth, h = window.innerHeight;
   var left = Math.min(Math.max(8, a.left), Math.max(8, w - card.offsetWidth - 8)), top = a.bottom + 6;
-  if (top + card.offsetHeight > h - 8 && a.top - card.offsetHeight - 6 >= 8) top = a.top - card.offsetHeight - 6;
+  if (card.classList.contains('is-touch-peek')) {
+    var above = a.top - 22, below = h - a.bottom - 22;
+    var room = Math.max(above, below), width = card.offsetWidth;
+    var side = room < 340 && Math.max(a.left, w - a.right) >= width + 24;
+    card.style.setProperty('--touch-room', (side ? h - 24 : room) + 'px');
+    if (side) {
+      left = a.left > w - a.right ? a.left - width - 12 : a.right + 12;
+      top = (a.top + a.bottom - card.offsetHeight) / 2;
+    } else {
+      left = w <= 480 ? (w - width) / 2 : Math.max(12, Math.min(w - width - 12, (a.left + a.right - width) / 2));
+      top = above >= card.offsetHeight || above >= below ? a.top - card.offsetHeight - 10 : a.bottom + 10;
+    }
+  } else if (top + card.offsetHeight > h - 8 && a.top - card.offsetHeight - 6 >= 8) top = a.top - card.offsetHeight - 6;
   card.style.left = left + 'px';
   card.style.top = Math.max(8, Math.min(top, h - card.offsetHeight - 8)) + 'px';
 }
-function filePeekShow(anchor) {
+function filePeekShow(anchor, touch) {
   filePeekClose();
   var path = anchor.dataset.peek;
   var card = document.createElement('div');
   card.id = 'file-peek';
-  card.className = 'rp-menu-body file-peek';
+  card.className = 'rp-menu-body file-peek' + (touch ? ' is-touch-peek' : '');
   card.setAttribute('role', 'tooltip');
   card._anchor = anchor;
   card._abort = new AbortController();
@@ -4109,10 +4601,17 @@ function filePeekRender(card, path, peek) {
   }
   var format = readerTableType(path);
   var meta = format && peek.size != null ? format + ' · ' + formatArtifactBytes(peek.size) : projectFileMeta(peek);
-  note(meta + ' · modified ' + new Date(peek.mtime_ns / 1e6).toLocaleString());
-  if (format && card._anchor && peek.size != null && peek.kind !== 'directory') {
-    card.classList.add('table-peek');
-    addDataPreview(body, path, peek, true, card);
+  if (card._anchor) {
+    note(meta);
+  } else {
+    var label = card.querySelector('.reader-preview-meta');
+    if (peek.size != null) label.textContent = label.textContent.split(' · ')[0] + ' · ' + formatArtifactBytes(peek.size);
+    if (peek.mtime_ns) label.title = 'Modified ' + new Date(peek.mtime_ns / 1e6).toLocaleString();
+    if (peek.kind === 'directory') label.textContent = meta;
+  }
+  if (format && peek.size != null && peek.kind !== 'directory') {
+    if (card._anchor) card.classList.add('table-peek');
+    addDataPreview(body, path, peek, card._anchor ? card : null);
     return;
   }
   if (peek.head != null) {
@@ -4123,75 +4622,169 @@ function filePeekRender(card, path, peek) {
   } else if (peek.kind === 'image') {
     var img = document.createElement('img');
     img.alt = path;
+    img.onload = function() {
+      if (card._anchor) filePeekPlace(card, card._anchor);
+      else if (/\.svg$/i.test(path) && img.naturalHeight) {
+        img.className = 'preview-vector';
+        img.style.setProperty('--vector-ratio', img.naturalWidth / img.naturalHeight);
+      }
+    };
+    img.onerror = function() { if (img.isConnected) { img.remove(); note('Image preview unavailable.'); } };
     img.src = url;
-    img.onload = function() { if (card._anchor) filePeekPlace(card, card._anchor); };
     body.appendChild(img);
   } else if (peek.kind === 'pdf') {
     filePeekPdf(card, body, url);
+  } else if (!card._anchor && peek.kind !== 'directory') {
+    note('No preview is available for this file type.');
   }
 }
-function filePeekPdf(card, body, url) {
-  var cached = _filePeekThumbs.get(url);
-  var img = document.createElement('img');
-  img.alt = 'First page';
-  body.appendChild(img);
-  if (cached) { img.src = cached; return; }
-  img.hidden = true;
+function base64Bytes(encoded) {
+  var binary = atob(encoded), bytes = new Uint8Array(binary.length);
+  for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+async function pdfModuleUrl(name) {
+  if (!window.STANDALONE) return '/static/' + name;
+  var stream = new Blob([base64Bytes(window.STANDALONE_PDF[name])]).stream()
+    .pipeThrough(new DecompressionStream('gzip'));
+  var source = await new Response(stream).arrayBuffer();
+  return URL.createObjectURL(new Blob([source], {type:'text/javascript'}));
+}
+
+async function pdfRenderer() {
+  var lib = await import(await pdfModuleUrl('pdf.min.mjs'));
+  lib.GlobalWorkerOptions.workerSrc = await pdfModuleUrl('pdf.worker.min.mjs');
+  return lib;
+}
+
+/* Keep page controls outside the canvas. Only a multi-page reader needs them. */
+function pdfControls(card, count, render) {
+  var nav = document.createElement('div'), current = 1;
+  nav.className = 'pdf-pages';
+  nav.setAttribute('role', 'group');
+  nav.setAttribute('aria-label', 'PDF pages');
+  nav.innerHTML = '<button type="button" class="hc-btn reader-btn" aria-label="Previous page">←</button>'
+    + '<span aria-live="polite"></span>'
+    + '<button type="button" class="hc-btn reader-btn" aria-label="Next page">→</button>';
+  var prev = nav.firstChild, next = nav.lastChild;
+  prev.onclick = function() { if (current > 1) render(current - 1); };
+  next.onclick = function() { if (current < count) render(current + 1); };
+  return function(number) {
+    if (!nav.isConnected) card.querySelector('.reader-preview-head').appendChild(nav);
+    current = number;
+    nav.querySelector('span').textContent = 'Page ' + number + ' of ' + count;
+    prev.setAttribute('aria-disabled', String(number === 1));
+    next.setAttribute('aria-disabled', String(number === count));
+  };
+}
+
+async function filePeekPdf(card, body, url) {
+  var hover = !!card._anchor, signal = card._abort.signal;
+  function showThumbnail(data) {
+    var img = document.createElement('img');
+    img.alt = 'First page';
+    img.onload = function() { if (card.isConnected) filePeekPlace(card, card._anchor); };
+    img.src = data;
+    body.replaceChildren(img);
+  }
+  if (hover && _filePeekThumbs.has(url)) return showThumbnail(_filePeekThumbs.get(url));
   var status = document.createElement('p');
-  status.className = 'repro-hint';
+  status.className = 'repro-hint preview-loading';
+  status.setAttribute('role','status');
   status.textContent = 'Rendering first page…';
   body.appendChild(status);
-  if (!_pdfjs) _pdfjs = import('/static/pdf.min.mjs').then(function(lib) {
-    lib.GlobalWorkerOptions.workerSrc = '/static/pdf.worker.min.mjs';
-    return lib;
-  });
-  var doc = null, budget = null, task = null;
-  _pdfjs.then(function(lib) {
-    if (!card.isConnected) throw null;
-    return lib.getDocument({ url: url, isEvalSupported: false }).promise;
-  }).then(function(d) {
-    doc = d;
-    if (!card.isConnected) throw null;
-    return doc.getPage(1);
-  }).then(function(page) {
-    if (!card.isConnected) throw null;
-    var scale = FILE_PEEK_WIDTH / page.getViewport({ scale: 1 }).width * (window.devicePixelRatio || 1);
-    var viewport = page.getViewport({ scale: scale }), canvas = document.createElement('canvas');
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
-    task = card._pdfTask = page.render({ canvas: canvas, canvasContext: canvas.getContext('2d'), viewport: viewport });
-    budget = setTimeout(function() { task.cancel(); }, FILE_PEEK_PDF_BUDGET_MS);
-    return task.promise.then(function() { return canvas.toDataURL(); });
-  }).then(function(data) {
-    if (_filePeekThumbs.size >= 24) _filePeekThumbs.delete(_filePeekThumbs.keys().next().value);
-    _filePeekThumbs.set(url, data);
-    if (!card.isConnected) return;
-    img.src = data;
-    img.hidden = false;
-    status.remove();
-    if (card._anchor) filePeekPlace(card, card._anchor);
-  }).catch(function(e) {
-    if (!card.isConnected || !e) return;
-    status.textContent = e.name === 'RenderingCancelledException' ? 'Too complex to preview quickly — open the file.' : 'PDF preview failed.';
-  }).finally(function() {
-    clearTimeout(budget);
-    card._pdfTask = null;
-    if (doc) doc.destroy();
-  });
+  var loading, doc, task, update, busy = false;
+  function live() { return body.isConnected && !signal.aborted; }
+  function release() {
+    signal.removeEventListener('abort', release);
+    if (task) task.cancel();
+    if (loading) loading.destroy().catch(function() {});
+  }
+  function failed(error) {
+    if (!live()) return;
+    status.classList.remove('preview-loading');
+    status.textContent = error.name === 'RenderingCancelledException' ? 'Too complex to preview quickly — open the file.' : 'PDF preview failed.';
+    body.replaceChildren(status);
+  }
+  async function render(number) {
+    if (!live() || busy) return;
+    busy = true;
+    var budget;
+    try {
+      var page = await doc.getPage(number);
+      if (!live()) return;
+      /* Render at the widest reader size. A divider drag just resizes the canvas. */
+      var rect = page.getViewport({scale:1});
+      var width = hover ? FILE_PEEK_WIDTH : parseFloat(getComputedStyle(card.closest('.repro-detail, .active-node')).maxWidth) || card.clientWidth;
+      var scale = Math.min(width * (window.devicePixelRatio || 1) / rect.width, 2048 / Math.max(rect.width, rect.height));
+      var viewport = page.getViewport({scale:scale}), canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      task = page.render({canvas:canvas, canvasContext:canvas.getContext('2d'), viewport:viewport});
+      budget = setTimeout(function() { task.cancel(); }, FILE_PEEK_PDF_BUDGET_MS);
+      await task.promise;
+      if (!live()) return;
+      if (hover) {
+        var data = canvas.toDataURL();
+        if (_filePeekThumbs.size >= 24) _filePeekThumbs.delete(_filePeekThumbs.keys().next().value);
+        _filePeekThumbs.set(url, data);
+        showThumbnail(data);
+      } else {
+        canvas.setAttribute('role', 'img');
+        canvas.setAttribute('aria-label', (number === 1 ? 'First page' : 'Page ' + number) + ' of ' + card.dataset.logical);
+        if (card.localName === 'inline-pdf') card.parentElement._pdfPage = number;
+        body.replaceChildren(canvas);
+      }
+    } catch (error) {
+      failed(error);
+    } finally {
+      clearTimeout(budget);
+      task = null;
+      busy = false;
+      if (page && live()) page.cleanup();
+      if (update && live()) update(number);
+    }
+  }
+  try {
+    if (!_pdfjs) _pdfjs = pdfRenderer().catch(function(error) { _pdfjs = null; throw error; });
+    var lib = await _pdfjs;
+    if (!live()) return;
+    // Keep remote reads in the authenticated page. Exports use embedded bytes only.
+    var data;
+    if (window.STANDALONE) {
+      data = base64Bytes(url.slice(url.indexOf(',') + 1));
+    } else {
+      var response = await fetch(url, {signal:signal});
+      if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'application/pdf') throw new Error();
+      data = await response.arrayBuffer();
+    }
+    if (!live()) return;
+    loading = lib.getDocument({data:data, isEvalSupported:false});
+    signal.addEventListener('abort', release, {once:true});
+    doc = await loading.promise;
+    if (!live()) return;
+    if (!hover && doc.numPages > 1) update = pdfControls(card, doc.numPages, render);
+    await render(card.localName === 'inline-pdf' ? Math.min(card.parentElement._pdfPage || 1, doc.numPages) : 1);
+  } catch (error) {
+    failed(error);
+  } finally {
+    if (!update && !signal.aborted) release();
+  }
 }
 
 /* The transient hover and the full reader have separate request lifetimes. */
-function addDataPreview(body, path, peek, loadNow, hover) {
+function addDataPreview(body, path, peek, hover) {
   if (!peek.exists || peek.online_only || peek.size == null || !readerTableType(path)) return false;
   var status = document.createElement('p');
   status.className = 'repro-hint';
   status.setAttribute('role', 'status');
   body.appendChild(status);
-  function offerPreview() {
+  function offerRetry() {
     var button = document.createElement('button');
     button.type = 'button';
-    button.className = 'hc-btn';
-    button.textContent = 'Preview rows';
+    button.className = 'reader-btn';
+    button.textContent = 'Retry';
     button.onclick = function() { button.remove(); loadRows(); };
     status.before(button);
   }
@@ -4199,7 +4792,8 @@ function addDataPreview(body, path, peek, loadNow, hover) {
     status.textContent = 'Loading rows…';
     status.classList.add('preview-loading');
     try {
-      var data = hover ? await peekTable(path, peek, hover._abort.signal) : await fetchDataPreview(path);
+      var owner = body.parentElement;
+      var data = hover ? await peekTable(path, peek, hover._abort.signal) : await fetchDataPreview(path, owner._abort && owner._abort.signal);
       if (!status.isConnected) return;
       var raw = body.querySelector('.file-peek-text');
       if (raw) raw.remove();
@@ -4207,13 +4801,13 @@ function addDataPreview(body, path, peek, loadNow, hover) {
     } catch (error) {
       if (!status.isConnected || error.name === 'AbortError') return;
       status.textContent = error.message || 'Preview unavailable.';
-      if (!hover) offerPreview();
+      if (!hover) offerRetry();
     } finally {
       status.classList.remove('preview-loading');
       if (hover && hover.isConnected) filePeekPlace(hover, hover._anchor);
     }
   }
-  if (loadNow) loadRows(); else offerPreview();
+  loadRows();
   return true;
 }
 
@@ -4278,6 +4872,57 @@ function renderDataPreview(body, status, data, hover, format) {
   scroll.appendChild(table);
   body.appendChild(scroll);
 }
+/* Keep a tap as the direct path into the reader. On file buttons only,
+   a still finger gets the desktop preview and can lift to read it. */
+(function() {
+  var pending, held;
+  function cancel() {
+    if (pending) clearTimeout(pending.timer);
+    pending = null;
+  }
+  function dismiss() {
+    cancel();
+    if (document.querySelector('#file-peek.is-touch-peek')) filePeekClose();
+  }
+  document.addEventListener('pointerdown', function(e) {
+    cancel();
+    held = null;
+    if (e.target.closest('#file-peek.is-touch-peek')) return;
+    dismiss();
+    if (e.pointerType !== 'touch' || !e.isPrimary || e.button !== 0) return;
+    var anchor = e.target.closest('button[data-peek]:enabled');
+    if (!anchor) return;
+    filePeekClose();
+    pending = {id:e.pointerId, anchor:anchor, x:e.clientX, y:e.clientY, timer:setTimeout(function() {
+      pending = null;
+      if (!anchor.isConnected || !anchor.getClientRects().length) return;
+      held = anchor;
+      filePeekShow(anchor, true);
+    }, 500)};
+  }, {capture:true, passive:true});
+  document.addEventListener('pointermove', function(e) {
+    if (pending && pending.id === e.pointerId && Math.hypot(e.clientX - pending.x, e.clientY - pending.y) > 10) cancel();
+  }, {capture:true, passive:true});
+  document.addEventListener('pointerup', cancel, true);
+  document.addEventListener('pointercancel', dismiss, true);
+  document.addEventListener('scroll', cancel, {capture:true, passive:true});
+  window.addEventListener('blur', dismiss);
+  window.addEventListener('resize', dismiss);
+  document.addEventListener('keydown', cancel, true);
+  document.addEventListener('contextmenu', function(e) {
+    var anchor = e.target.closest('button[data-peek]');
+    if (anchor && (pending && pending.anchor === anchor || held === anchor && e.pointerType === 'touch')) e.preventDefault();
+  }, true);
+  document.addEventListener('click', function(e) {
+    var onPreview = e.target.closest('#file-peek.is-touch-peek');
+    if (!onPreview && !(held && held.contains(e.target) && e.detail)) return;
+    if (onPreview) dismiss();
+    held = null;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+})();
+
 document.addEventListener('pointerover', function(e) {
   var anchor = e.pointerType !== 'touch' && e.target.closest && e.target.closest('[data-peek]');
   if (anchor && !(e.relatedTarget && anchor.contains(e.relatedTarget))) filePeekSchedule(anchor);
@@ -4286,15 +4931,32 @@ document.addEventListener('pointerout', function(e) {
   var anchor = e.pointerType !== 'touch' && e.target.closest && e.target.closest('[data-peek]');
   if (anchor && !(e.relatedTarget && anchor.contains(e.relatedTarget))) filePeekSchedule(null);
 });
-/* A plain click on a project-file link opens the in-page file view; the hash
-   href stays for a new tab. */
+/* The reading pane uses a leading / for a project file and a task-relative
+   path for an attachment. The href also works in a new tab and offline. */
+function linkReaderFile(a, task, path, href) {
+  var project = path.charAt(0) === '/';
+  var file = project ? path.slice(1) : path;
+  var url = project ? projectFileHash(task, file) : attachmentHash(task, file);
+  var hash = href.indexOf('#');
+  if (hash !== -1 && hash + 1 < href.length) url += '&anchor=' + encodeURIComponent(decodePathHref(href.slice(hash + 1)));
+  a.setAttribute('href', url);
+  a.removeAttribute('target');
+  a.dataset.fileTask = task;
+  if (project) a.dataset.filePage = file;
+  else a.dataset.attachmentPage = file;
+  if (!window.STANDALONE) a.dataset.peek = project ? file : taskRelOpenPath(task, file);
+}
+
 function openFilePageLink(e) {
-  var link = e.target.closest && e.target.closest('a[data-file-page],a[data-ref-file]');
+  var link = e.target.closest && e.target.closest('a[data-file-page],a[data-attachment-page],a[data-ref-file]');
   if (!link || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
   filePeekClose();
   if (link.dataset.refFile) inspectFile(link.dataset.refFile, true);
-  else setActive(link.dataset.fileTask || '', '/' + link.dataset.filePage);
+  else {
+    var path = link.dataset.attachmentPage || '/' + link.dataset.filePage;
+    setActive(link.dataset.fileTask || '', path, readerParams(link.hash).get('anchor'));
+  }
 }
 document.addEventListener('click', openFilePageLink);
 document.addEventListener('focusin', function(e) {
@@ -4307,9 +4969,6 @@ document.addEventListener('focusout', function(e) { if (e.target.matches('[data-
   document.addEventListener(type, function(e) { if (type === 'scroll' ? document.getElementById('file-peek') : e.key === 'Escape') filePeekClose(); }, true);
 });
 
-/* A project file shown in the reading pane — the remote viewer's stand-in for
-   opening it on this machine.  Addressed as `#/<task>?file=<path>`, carried in
-   activeArtifactPath with a leading '/' (an attachment path never has one). */
 function projectFileHash(task, path) {
   return '#/' + task + '?file=' + encodeURIComponent(path);
 }
@@ -4340,10 +4999,17 @@ function projectFileMeta(peek) {
 function reproDisclosure(key, label, content, open, sub) {
   return '<details class="repro-disclosure" data-detail-section="'+key+'"'+(open?' open':'')+'><summary class="'+(sub?'reader-disclosure':'reader-section-title')+'">'+label+'</summary><div class="repro-disclosure-body">'+content+'</div></details>';
 }
-function reproOnlineFiles(entry) {
-  var online = Object.create(null);
-  (entry && entry.files || []).forEach(function(f) { if (f.online_only) online[f.node] = f; });
-  return online;
+function reproRowInfo(entry,role) {
+  var changes=reproChangedFiles(entry,role), online=Object.create(null);
+  (entry?.files||[]).forEach(function(row){
+    if (row.role===role && row.online_only) online[row.node]=row;
+  });
+  return function(item) {
+    var path=role==='output'?item.path:item, f=reproFiles()[path.logical];
+    var node=f?.record||path.logical;
+    return {path:path, change:changes[node], online:online[node],
+      note:item.sidecar?'Freshness checked via '+item.sidecar.logical:''};
+  };
 }
 function renderReproDetail(name) {
   var host=document.getElementById('repro-detail');
@@ -4351,36 +5017,43 @@ function renderReproDetail(name) {
   var files=_reproFile&&reproFiles();
   if(files&&!files[_reproFile]){_reproFile='';_fileOverview=null;history.replaceState(history.state,'',reproHash());}
   else if(files&&!_reproInspectorClosed){renderReproFile(host);return;}
+  if (host.dataset.file) releaseReaderPreview(host.querySelector('.repro-file-preview'));
   host.removeAttribute('data-file');
   var step=_reproData&&workspaceStepIndex().byName[name];
   var visible=!!step&&!_reproInspectorClosed;
   document.getElementById('task-preview').classList.toggle('step-reading',visible);
   var crumb=!activeArtifactPath&&document.querySelector('#crumbs .crumb.active');if(crumb)crumb.disabled=!visible;
   if(!visible){host.innerHTML='';host.removeAttribute('data-step');reproReaderBack('');return;}
-  var same=host.dataset.step===name, previousState=host.dataset.state, opened=new Set(Array.from(host.querySelectorAll('details[open]')).map(function(el){return el.dataset.detailSection;}));
+  var same=host.dataset.step===name, opened=new Set(Array.from(host.querySelectorAll('details[open]')).map(function(el){return el.dataset.detailSection;}));
   var entry=reproStatusIndex(_reproData)[name], state=reproStateOf(entry);
   var external={};(_reproData.graph.external_inputs||[]).filter(function(e){return (e.consumers||[]).indexOf(name)!==-1;}).forEach(function(e){external[e.logical]=e;});
-  var online=reproOnlineFiles(entry);
-  var changed=reproChangedFiles(entry);
-  var inputs=(step.deps||[]).map(function(d){
+  var inputs=(step.deps||[]).map(reproRowInfo(entry,'dependency'));
+  inputs.forEach(function(info){
+    var d=info.path;
     var origins=(step.dependency_origins&&step.dependency_origins[d.logical]||[]).map(function(o){return typeof o==='string'?o:({declared:'Declared input',script:'Script',include:'Included source',environment:'Environment'}[o.kind]||o.kind)+(o.via?' via '+o.via:'');});
-    if(external[d.logical])origins.push(online[d.logical]?'External input':external[d.logical].exists?'External input · available':'External input · missing');
-    return {path:d,note:origins.join(' · '),online:online[d.logical],change:changed[d.logical]};
+    if(external[d.logical])origins.push(info.online?'External input':external[d.logical].exists?'External input · available':'External input · missing');
+    info.note=origins.join(' · ');
   });
-  var outs=(step.outs||[]).map(function(o){return {path:o.path,note:o.sidecar?'Freshness checked via '+o.sidecar.logical:'',online:online[o.path.logical],change:changed[o.path.logical]};});
+  var outs=(step.outs||[]).map(reproRowInfo(entry,'output'));
   var focused=_fileOverview&&_fileOverview.focus;
   if(focused&&!reproFiles()[focused])focused='';
   if(focused){
     var focusFile=reproFiles()[focused];
     var relatedFile=function(path){return path===focused||focusFile.matches.includes(path)||reproFiles()[path].matches.includes(focused);};
-    function priority(a,b){return Number(relatedFile(b.path.logical))-Number(relatedFile(a.path.logical));}
-    inputs.sort(priority);outs.sort(priority);
+    inputs.concat(outs).forEach(i => { i.selected=relatedFile(i.path.logical); });
   }
   var index=reproFiles();
-  function rows(list,side){return '<div class="repro-file-rows">'+list.map(function(i){i.selected=focused&&relatedFile(i.path.logical);return reproPortHTML(index[i.path.logical],side,false,i);}).join('')+'</div>';}
+  function rows(list,side) {
+    return '<div class="repro-file-rows">'+reproFileList(list, i=>i.path.logical,
+      i=>reproPortHTML(index[i.path.logical],side,false,i),
+      {limit:side==='out'?3:0, section:'outputs', opened:opened, keep:(i,path)=>reproKeepFile(path,i)})+'</div>';
+  }
   var evidence='',ch=reproChannels(entry),own='';
-  if(ch.own!==state)own='<p class="repro-own-line"><strong>Own evidence: '+escapeHtml(ch.own)+'</strong>'
-    +(ch.own==='unverified'?'. A build runs it only if a producer\'s rerun changes its inputs, and then needs its online-only files here.':'. A build reruns it only if a producer\'s rerun changes its inputs.')+'</p>';
+  var files=inputs.concat(outs),origins=files.filter(i=>i.note);
+  if(files.some(i=>i.online))evidence+='<p>Before downloading, read <code>references/online-only-files.md</code> in the superRA:reproducibility skill.</p>';
+  if(origins.length)evidence+='<h4>File sources</h4><ul>'+origins.map(i=>'<li>'+reproFileLink(i.path.logical)+' · '+escapeHtml(i.note)+'</li>').join('')+'</ul>';
+  if(entry&&entry.reason&&entry.reason!=='up to date')evidence+='<h4>Run status</h4><pre class="repro-log">'+escapeHtml(entry.reason)+'</pre>';
+  if(ch.own!==state&&ch.own==='fresh'&&!entry.acceptance)own='<p class="repro-own-line">This step still matches its saved run.</p>';
   if(entry&&entry.boundary_inputs&&entry.boundary_inputs.length)evidence+='<h4>Saved inputs</h4>'+savedInputsHTML(entry.boundary_inputs,step.task);
   if(entry&&entry.acceptance)evidence+='<h4>Reviewed reuse</h4><p>'+escapeHtml(entry.acceptance.reason||'Reviewed unchanged output')+'</p>';
   if(entry&&entry.last_run)evidence+='<p>Last run: '+escapeHtml(new Date(entry.last_run*1000).toLocaleString())+(entry.duration!=null?' · '+reproDuration(entry.duration):'')+'</p>';
@@ -4397,10 +5070,10 @@ function renderReproDetail(name) {
     +readerButton('Copy command','copy-command')+reproChipHTML(reproStepTarget(step),'▶ Build','reader-btn rp-build-chip-reader',name)+'<span class="repro-copy-status" role="status"></span></div>'
     +'<section class="repro-detail-section"><h3 class="reader-section-title">Command</h3><p class="repro-hint">Run from the project directory.</p><pre class="repro-command"><code class="hljs language-bash">'+code+'</code></pre>'
     +(declared!==command?reproDisclosure('declared','Declared command','<pre class="repro-command"><code>'+escapeHtml(declared)+'</code></pre>',opened.has('declared'),true):'')+'</section>'
-    +'<section class="repro-detail-section"><h3 class="reader-section-title">Outputs <span class="reader-count">'+outs.length+'</span></h3>'+reproOnlineSummary(outs)+(outs.length?rows(outs.slice(0,3),'out'):'<p class="repro-hint">No files declared.</p>')+(outs.length>3?reproDisclosure('outputs','Show '+(outs.length-3)+' more outputs',rows(outs.slice(3),'out'),opened.has('outputs'),true):'')+'</section>'
-    +reproDisclosure('inputs','Inputs <span class="reader-count">'+inputs.length+'</span>'+(inputs.some(function(i){return i.online;})?' <span class="repro-cloud-tag">'+REPRO_CLOUD_HTML+' online-only</span>':''),reproOnlineSummary(inputs)+(inputs.length?rows(inputs,'in'):'<p class="repro-hint">No files declared.</p>'),opened.has('inputs')||(!same&&inputs.some(function(i){return i.online||i.change||(focused&&relatedFile(i.path.logical));})))
+    +'<section class="repro-detail-section" data-outputs><h3 class="reader-section-title" tabindex="-1">Outputs <span class="reader-count">'+outs.length+'</span></h3>'+reproOnlineSummary(outs)+(outs.length?rows(outs,'out'):'<p class="repro-hint">No files declared.</p>')+'</section>'
+    +reproDisclosure('inputs','Inputs <span class="reader-count">'+inputs.length+'</span>'+(inputs.some(function(i){return i.online;})?' <span class="repro-cloud-tag">'+REPRO_CLOUD_HTML+' online-only</span>':''),reproOnlineSummary(inputs)+(inputs.length?rows(inputs,'in'):'<p class="repro-hint">No files declared.</p>'),opened.has('inputs')||(!same&&inputs.some(i=>reproKeepFile(i.path.logical,i))))
     +(Object.keys(step.params||{}).length?reproDisclosure('params','Parameters','<dl class="repro-params">'+Object.keys(step.params).map(function(key){return reproDetailRow(escapeHtml(key),'<code>'+escapeHtml(JSON.stringify(step.params[key]))+'</code>');}).join('')+'</dl>',opened.has('params')):'')
-    +(evidence?reproDisclosure('evidence','Run & evidence',evidence,opened.has('evidence')||(state==='failed'&&(!same||previousState!=='failed'))):'')+'</article>';
+    +(evidence?reproDisclosure('evidence','Run & evidence',evidence,same&&opened.has('evidence')):'')+'</article>';
 }
 async function reproCopyCommand(button) {
   var step=_reproData&&workspaceStepIndex().byName[_reproSelected];if(!step)return;
@@ -4467,8 +5140,6 @@ function reproShowExplain(anchor) {
   card._anchor = anchor;
   stage.appendChild(card);
   reproRenderExplain(card, null);
-  reproExplainFetch(target, false).then(function(result) { if (card.isConnected) reproRenderExplain(card, result); })
-    .catch(function(e) { if (card.isConnected) reproRenderExplain(card, { error: e.message }); });
 }
 function reproPinExplain() {
   var card = document.getElementById('rp-explain-card');
@@ -4477,6 +5148,7 @@ function reproPinExplain() {
   clearTimeout(_reproExplainTimer);
   card.classList.add('is-pinned');
   var target = card.dataset.target, task = target.indexOf('#') < 0;
+  reproRenderExplain(card, null);
   reproExplainFetch(target, task).then(function(result) { if (card.isConnected) reproRenderExplain(card, result); })
     .catch(function(e) { if (card.isConnected) reproRenderExplain(card, { error: e.message }); });
 }
@@ -4487,10 +5159,10 @@ function reproCloseExplain(force) {
   var card = document.getElementById('rp-explain-card');
   if (card) card.remove();
 }
-function reproExplainRow(row, withStep, pinned) {
+function reproExplainRow(row, withStep) {
   return '<li>' + (row.kind === 'spec' ? '<code>' + escapeHtml(row.node) + '</code>' : reproFileLink(row.node)) + ' <span class="repro-hint">' + escapeHtml(row.kind) + '</span>' + (withStep ? ' · ' + reproStepLink(row.step) : '')
     + (row.evidence ? '<div class="rp-explain-evidence">' + reproLinkStepNames(row.evidence) + '</div>' : '')
-    + (pinned && row.diff ? '<pre class="repro-log">' + escapeHtml(row.diff) + '</pre>' : pinned && row.diffstat ? '<div class="repro-hint">' + escapeHtml(row.diffstat) + '</div>' : '') + '</li>';
+    + (row.diff ? '<pre class="repro-log">' + escapeHtml(row.diff) + '</pre>' : row.diffstat ? '<div class="repro-hint">' + escapeHtml(row.diffstat) + '</div>' : '') + '</li>';
 }
 function reproRenderExplain(card, result) {
   var target = card.dataset.target, hash = target.indexOf('#'), pinned = _reproExplainPinned, statuses = reproStatusIndex(_reproData), head, body = '';
@@ -4502,21 +5174,20 @@ function reproRenderExplain(card, result) {
     var path = target === '.' ? '' : target, steps = (_reproData.graph.steps || []).filter(function(s) { return reproWithin(s.task, path); });
     var stale = steps.filter(function(s) { return reproStateOf(statuses[s.name]) !== 'fresh'; }), status = reproTaskStatus(path);
     head = readerHeadHTML('Task', reproTaskTitle(path), path, status && !window.DOC_MODE ? '<span class="badge badge-' + escapeAttr(status) + '">' + escapeHtml(status) + '</span>' : '', { card: true, cls: 'reader-head-card' })
-      + '<p class="rp-explain-reason">' + stale.length + ' of ' + steps.length + ' steps not fresh</p>';
+      + (stale.length?'<div class="rp-explain-reason">'+reproStepLink(stale[0].name)+reproCausesHTML(statuses[stale[0].name],false,statuses)+'</div>':'');
   }
-  if (!result) body = '<p class="repro-hint">Loading why…</p>';
-  else if (result.error) body = '<p class="rp-build-error">' + escapeHtml(result.error) + '</p>';
-  else {
-    var groups=result.groups||[], shown=pinned?groups:groups.slice(0,1);
-    body = shown.map(function(group) {
-      return '<section><h4>' + escapeHtml(group.hint || group.cause) + '</h4><ul>' + (pinned?group.rows:group.rows.slice(0,1)).map(function(row) { return reproExplainRow(row, hash < 0, pinned); }).join('') + '</ul></section>';
+  if (pinned && !result) body = '<p class="repro-hint">Loading details…</p>';
+  else if (result?.error) body = '<p class="rp-build-error">' + escapeHtml(result.error) + '</p>';
+  else if (result) {
+    body = (result.groups||[]).map(function(group) {
+      return '<section><h4>' + escapeHtml(group.hint || group.cause) + '</h4><ul>' + group.rows.map(row=>reproExplainRow(row,hash<0)).join('') + '</ul></section>';
     }).join('');
-    var bare = (result.steps || []).filter(function(s) { return s.status !== 'fresh' && (!s.rows.length || s.status === 'failed'); });
-    if (hash < 0 && bare.length) body += '<section><h4>Status (no hash to resolve)</h4><ul>' + (pinned?bare:bare.slice(0,1)).map(function(s) { return '<li>' + reproStepLink(s.name) + ' <span class="repro-hint">' + escapeHtml(s.status) + '</span>' + reproCausesHTML(s, pinned, statuses) + '</li>'; }).join('') + '</ul></section>';
-    if (result.errors && result.errors.length) body += '<section><h4>Graph errors · build refuses these steps</h4><ul>' + (pinned?result.errors:result.errors.slice(0,1)).map(function(f) { return '<li>' + escapeHtml(f.message) + '</li>'; }).join('') + '</ul></section>';
-    if (!body) body = '<p class="repro-hint">No changed file to trace; the causes above are the whole story.</p>';
+    var bare = (result.steps || []).filter(s=>s.status!=='fresh' && (!s.rows.length || s.status==='failed'));
+    if (hash < 0 && bare.length) body += '<section><h4>Step status</h4><ul>' + bare.map(function(s) { return '<li>' + reproStepLink(s.name) + ' <span class="repro-hint">' + escapeHtml(s.status) + '</span>' + reproCausesHTML(statuses[s.name]||s,true,statuses) + '</li>'; }).join('') + '</ul></section>';
+    if (result.errors?.length) body += '<section><h4>Graph errors</h4><ul>' + result.errors.map(f=>'<li>'+escapeHtml(f.message)+'</li>').join('') + '</ul></section>';
+    if (!body) body = '<p class="repro-hint">No further file differences recorded.</p>';
   }
-  if(pinned||result&&!result.error)body += '<div class="rp-explain-actions">' + (pinned ? readerButton('Close', 'explain-close') : readerButton('Show details', 'explain-pin')) + '</div>';
+  if(reproActionsOn())body += '<div class="rp-explain-actions">' + (pinned ? readerButton('Close', 'explain-close') : readerButton('Show details', 'explain-pin')) + '</div>';
   card.innerHTML = head + '<div class="rp-explain-body">' + body + '</div>';
   var stage = card.parentElement;
   if (stage && card._anchor && card._anchor.isConnected) reproPlaceFloat(card, card._anchor, stage);
@@ -4548,41 +5219,55 @@ function revealReproStep(name, owner) {
 
 /* A step's file list is local to its declaration, unlike task Connections
    which counts only files crossing the subtree boundary. */
-function stepCardFiles(step, side, changed, online) {
+function stepCardFiles(step, side, entry, folders) {
   var inputs = side === 'inputs', list = (inputs ? step.deps : step.outs) || [];
   if (!list.length) return '';
-  function file(item) {
-    var path = (inputs ? item : item.path).logical;
-    return readerFileButton(reproFiles()[path], {
-      change: changed[path], online: online[path],
-      note: item.sidecar ? 'Freshness checked via ' + item.sidecar.logical : ''
-    }, true);
-  }
-  var cap = 3;
+  function path(item) { return (inputs ? item : item.path).logical; }
+  var info = reproRowInfo(entry, inputs ? 'dependency' : 'output');
   return '<div class="step-files"><div class="step-files-label">' + (inputs ? 'Inputs' : 'Outputs')
-    + ' <span class="reader-count">' + list.length + '</span></div>' + list.slice(0, cap).map(file).join('')
-    + (list.length > cap ? '<details data-reader-section="' + escapeAttr(step.name + '-' + side)
-      + '"><summary class="reader-disclosure">' + (list.length - cap) + ' more ' + side + '</summary>'
-      + list.slice(cap).map(file).join('') + '</details>' : '') + '</div>';
+    + '</div><div class="step-list">'
+    + reproFileList(list, path, item => readerFileButton(reproFiles()[path(item)], info(item), true, folders),
+      {limit:3, section:step.name+'-'+side, keep:(item,p) => reproKeepFile(p,info(item)),
+       group: (type,label,html) => '<div class="step-group"><div class="file-type-label">'+label+'</div><div class="step-items">'+html+'</div></div>'})
+    + '</div></div>';
+}
+/* Compact cards share the same two rows, whether alone or grouped.
+   Record identifiers stay on the action. Only the label is for display. */
+function taskCardButton(path, grouped = false) {
+  var status = reproTaskStatus(path), title = workspaceTaskTitle(path);
+  var cls = grouped ? 'fn-task' : 'rp-subtask record-card';
+  return '<button type="button" class="record-row record-task ' + cls + '" data-rp-action="task" data-value="' + escapeAttr(path) + '" data-status="' + escapeAttr(status) + '">'
+    + (grouped ? '<span class="record-kind">Task</span>' : '') + reproTaskMark(status)
+    + '<span class="record-title">' + escapeHtml(title) + '</span>'
+    + (status ? '<span class="badge badge-' + escapeAttr(status) + '">' + escapeHtml(status) + '</span>' : '') + '</button>';
+}
+function stepCardButton(step, ch, {grouped = false, selected = false} = {}) {
+  var name = escapeAttr(step.name), check = step.kind === 'check';
+  var label = step.title ? '<span class="record-title step-title">' + escapeHtml(step.title) + '</span>'
+    : '<code class="record-title ref-name">' + escapeHtml(step.name) + '</code>';
+  return '<button type="button" class="record-row record-step repro-step-name ref-step' + (grouped ? ' fn-step' : '') + '"'
+    + (grouped ? ' data-rp-action="file-step" aria-pressed="' + selected + '"' : ' data-rp-action="related" data-step="' + name + '"')
+    + ' data-value="' + name + '" data-state="' + ch.state + '" title="' + name + ' · ' + escapeAttr(ch.label) + '">'
+    + (grouped ? '<span class="record-kind">Step</span>' : '') + reproStepMark(ch.state) + label
+    + (!grouped && (check || !step.title) ? '<span class="step-kind">' + (check ? 'Check step' : 'Build step') + '</span>' : '')
+    + '<span class="repro-step-state ' + ch.cls + '">' + escapeHtml(ch.label) + '</span></button>';
 }
 function stepCardHTML(step, statuses) {
   var entry = statuses[step.name], ch = reproChannels(entry), check = step.kind === 'check';
   var name = escapeAttr(step.name), command = step.cmd_logical || step.cmd;
-  var changed = reproChangedFiles(entry), online = reproOnlineFiles(entry);
-  var files = stepCardFiles(step, 'inputs', changed, online) + stepCardFiles(step, 'outputs', changed, online);
+  var inputs = (step.deps || []).length, outputs = (step.outs || []).length;
+  var room = inputs > outputs * 1.5 ? 'inputs' : outputs > inputs * 1.5 ? 'outputs' : 'even';
+  var folders = reproFileFolders((step.deps || []).map(f => f.logical).concat((step.outs || []).map(f => f.path.logical)));
+  var files = stepCardFiles(step, 'inputs', entry, folders) + stepCardFiles(step, 'outputs', entry, folders);
   return '<article class="record-card step-card' + (check ? ' is-check' : '') + '" id="step-' + name + '">'
-    + '<button type="button" class="repro-step-name ref-step" data-step="' + name + '" data-rp-action="related" data-value="' + name + '" title="Open ' + name + '">'
-    + reproStepMark(ch.state) + '<span class="step-identity">'
-    + (step.title ? '<span class="step-title">' + escapeHtml(step.title) + '</span>' : '')
-    + '<span class="step-meta"><span class="ref-name">' + escapeHtml(step.name) + '</span>'
-    + '<span class="step-kind">' + (check ? 'Check step' : 'Build step') + '</span></span></span>'
-    + '<span class="repro-step-state ' + ch.cls + '">' + escapeHtml(ch.label) + '</span></button>'
+    + '<div class="step-lead">' + stepCardButton(step, ch)
+    + (command ? '<details class="step-run" data-reader-section="command-' + name + '"><summary class="reader-btn">Command</summary>'
+        + '<pre class="step-command"><code>' + escapeHtml(command) + '</code></pre></details>' : '')
+    + readerButton('Show in graph', 'locate-step', step.name, 'Show ' + workspaceStepLabel(step.name) + ' in task graph') + '</div>'
     + '<div class="step-card-body">' + stepDescription(step)
     + (entry && entry.status === 'fresh' && !entry.running && !entry.acceptance && entry.reason === 'up to date'
       ? '' : reproCausesHTML(entry, false, statuses))
-    + (command ? '<pre class="step-command"><code>' + escapeHtml(command) + '</code></pre>' : '')
-    + (files ? '<div class="step-io">' + files + '</div>' : '')
-    + readerButton('Show in graph', 'locate-step', step.name, 'Show ' + step.name + ' in task graph') + '</div></article>';
+    + (files ? '<div class="step-io" data-room="' + room + '">' + files + '</div>' : '') + '</div></article>';
 }
 /* The reader owns a single graph. Restrict the projection before grouping or
    laying anything out, keeping the original file index for boundary evidence. */
@@ -4781,14 +5466,14 @@ customElements.define('task-graph-view', class extends HTMLElement {
     var step = name && workspaceStepIndex().byName[name], files = reproFiles();
     var owner = step ? {ins:(step.deps || []).map(d => d.logical), outs:(step.outs || []).map(o => o.path.logical)}
       : reproBoundaryFiles(this.graph.steps, this.path);
-    var heading = step ? '<strong>' + escapeHtml(step.title || name) + '</strong>' + readerButton('Show step card','show-card',name)
+    var heading = step ? reproStepLink(name) + readerButton('Show step card','show-card',name)
       + readerButton('Clear','clear') : '';
     this.evidence.innerHTML = heading + ['ins','outs'].map(side => {
       var list = owner[side];
       if (!list.length) return '';
       var label = side === 'ins' ? 'Inputs' : 'Outputs';
       return '<details><summary class="reader-disclosure">' + label + ' · ' + list.length + '</summary>'
-        + list.map(path => readerFileButton(files[path], {}, true)).join('') + '</details>';
+        + reproFileList(list, p=>p, path=>readerFileButton(files[path], {}, true)) + '</details>';
     }).join('');
     if (focus) {
       this.viewport.zoom = Math.max(.85,this.viewport.zoom);
@@ -4821,6 +5506,7 @@ customElements.define('task-graph-view', class extends HTMLElement {
     } else {
       if (this.dialog.open) this.dialog.close();
       if (action === 'show-card') showStepCard(workspaceStepIndex().byName[value]);
+      else if (action === 'related') revealReproStep(value);
       else if (action === 'file-open') inspectFile(value, false);
       else if (action === 'task' || action === 'finding') reproFollowTask(value);
     }
@@ -4857,6 +5543,7 @@ function renderReproCards(renderedMd, taskPath) {
     var source = block.closest('.repro-source');
     if (!matches.length) {
       if (source) {
+        source.classList.remove('has-step-cards');
         source.open = true;
         if (source.previousElementSibling?.matches('.repro-steps')) source.previousElementSibling.remove();
       }
@@ -4871,6 +5558,7 @@ function renderReproCards(renderedMd, taskPath) {
       source.append(block);
       source.open = !!block.querySelector('.comment-thread, .comment-form');
     }
+    source.classList.toggle('has-step-cards', !error);
     if (error) source.open = true;
     var host = source.previousElementSibling;
     if (!host || !host.matches('.repro-steps')) {
@@ -4907,7 +5595,9 @@ function refreshReproCards() {
 
 /* A build rewrote the lock: drop the cached payloads and repaint whatever is
    showing them. */
-function onReproUpdated() {
+function onReproUpdated(fromBuild) {
+  if (!fromBuild && reproActionsOn()) reproPollBuild();
+  scheduleEmbedWatch();
   _reproData = null;
   _reproExplainCache = {};
   if (currentView === 'reproduction') renderReproView(true);
@@ -4930,7 +5620,8 @@ function onReproUpdated() {
    ════════════════════════════════════════════════════════════════════════ */
 
 var activePath = '';        /* owning task; '' = root */
-var activeArtifactPath = ''; /* attachment selected in the normal reading pane */
+var activeArtifactPath = ''; /* attachment or project file in the normal reading pane */
+var activeArtifactAnchor = '';
 var restoring = false;      /* true while applying a load/popstate hash — suppress pushState */
 /* Each history entry records how many dashboard entries precede it, so the
    reader's Back is enabled only when an earlier selection exists. A plain hash
@@ -4998,22 +5689,26 @@ function parseHash() {
   return query === -1 ? h : h.slice(0, query);
 }
 
+function readerParams(hash) {
+  var query = hash.indexOf('?');
+  return new URLSearchParams(query === -1 ? '' : hash.slice(query + 1));
+}
+
 function parseArtifactHash() {
-  var h = location.hash || '';
-  var query = h.indexOf('?');
-  if (query === -1) return '';
-  var params = new URLSearchParams(h.slice(query + 1));
+  var params = readerParams(location.hash);
   return params.get('attachment') || (params.get('file') ? '/' + params.get('file') : '');
 }
 
 /* The one navigation entry point. Sets activePath, writes history (unless
    restoring), then refreshes every derived region. */
-function setActive(path, artifactPath) {
+function setActive(path, artifactPath, anchor) {
   reproCloseGraphDetail(false);
   path = path || '';
   if(!restoring){leaveFileNeighborhood();_reproSelected='';_reproNav.selected='';_reproFile='';renderReproDetail('');}
   activePath = path;
   activeArtifactPath = artifactPath || '';
+  if (restoring) anchor = readerParams(location.hash).get('anchor');
+  activeArtifactAnchor = activeArtifactPath ? anchor || '' : '';
 
   if (!restoring) {
     var hash = reproHash();
@@ -5216,12 +5911,8 @@ document.addEventListener('click',function(e){
   if(params.has('step'))revealReproStep(params.get('step'),parts[0]);else reproFollowTask(parts[0]);
 });
 
-/* One delegated handler for every local-open control: the card-head button, the
-   header VS Code button, body file links, attachment links, and the artifact
-   pane's Open button all carry data-open-path. A plain left-click opens on the
-   server's host; a modifier or middle click falls through to the element's own
-   vscode:// or /api/artifact href, so the browser's own "open elsewhere"
-   gestures still work. */
+/* Only explicit Open and editor controls hand files to the host. Modified
+   clicks follow the link's own destination. */
 document.addEventListener('click', function(e) {
   if (!window.LOCAL_OPEN || e.defaultPrevented) return;
   var el = (e.target && e.target.closest) ? e.target.closest('[data-open-path]') : null;
@@ -5255,7 +5946,7 @@ async function loadActiveNode(path) {
   var card = region.querySelector('.active-node-body');
   if (card && (card._wt !== ACTIVE_WT || card.dataset.path !== path || _moveFocusOnLoad)) card = null;
   if (card && deferForComment(card)) return;
-  ++_artifactPreviewToken;
+  resetArtifactPreview();
 
   /* Guard against a slow fetch landing after the user has navigated away. */
   var token = (loadActiveNode._token = (loadActiveNode._token || 0) + 1);
@@ -5336,7 +6027,11 @@ async function loadActiveNode(path) {
       + '';
 
     var actions = region.querySelector('.active-node-actions');
-    actions.after(reproTaskRelations, readerSubtasks);
+    actions.after(reproTaskRelations);
+    var bodyNode = region.querySelector('.active-node-body');
+    var results = bodyNode.querySelector(':scope > [data-section="Results"]');
+    if (results) results.after(readerSubtasks);
+    else bodyNode.append(readerSubtasks);
     actions.onclick = function(e) { if (e.target.closest('[data-rp-action]')) onReproClick(e); };
     readerTaskBuild(actions, path);
     renderSubtasks();
@@ -5420,6 +6115,10 @@ function shareSubtree(path) {
 
 /* Attachment data and full-pane rendering helpers. */
 var _artifactPreviewToken = 0;
+function resetArtifactPreview(keep) {
+  if (!keep) releaseReaderPreview(document.querySelector('#active-node .artifact-pdf-preview'));
+  return ++_artifactPreviewToken;
+}
 var _artifactManifests = Object.create(null);
 var _attachmentExpanded = {};
 
@@ -5509,10 +6208,7 @@ function standaloneArtifactText(taskPath, entry) {
     return Promise.reject(new Error('This file was not embedded in the export.'));
   }
   try {
-    var binary = atob(payload.data);
-    var bytes = new Uint8Array(binary.length);
-    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return Promise.resolve(new TextDecoder('utf-8').decode(bytes));
+    return Promise.resolve(new TextDecoder('utf-8').decode(base64Bytes(payload.data)));
   } catch (e) {
     return Promise.reject(new Error('The embedded file could not be decoded.'));
   }
@@ -5542,35 +6238,59 @@ function artifactUnavailableReason(entry) {
   return 'Download only — active or unsupported content is never rendered.';
 }
 
-function buildArtifactActions(taskPath, entry) {
-  var actions = document.createElement('div');
-  actions.className = 'artifact-actions';
-  /* Open matches the card head's task.md button: on a local-open server a plain
-     click hands the attachment to this machine's default application, and the
-     /api/artifact href stays the modifier/middle-click target — the same pair
-     an attachment link in a task body already carries. */
-  var openHref = artifactOpenHref(taskPath, entry.path);
-  if (openHref && openHref !== '#') {
-    var open = document.createElement('a');
-    open.className = 'artifact-action';
-    open.href = openHref;
-    open.target = '_blank';
-    open.textContent = entry.kind === 'html' && !window.STANDALONE ? 'Open in new tab' : 'Open';
-    if (window.LOCAL_OPEN && entry.kind !== 'html') {
-      open.title = 'Open in the default application';
-      open.setAttribute('data-open-path', taskRelOpenPath(taskPath, entry.path));
-    }
-    actions.appendChild(open);
+/* Attachment pages, project files and embedded figures share the reader's
+   button preset. Links retain their URL and native keyboard behavior. */
+function artifactActionRow(embedded) {
+  var row = document.createElement(embedded ? 'span' : 'div');
+  row.className = 'artifact-actions' + (embedded ? ' artifact-embed-actions' : '');
+  row.setAttribute('role', 'group');
+  row.setAttribute('aria-label', embedded ? 'Embedded file actions' : 'File actions');
+  return row;
+}
+
+function addArtifactAction(row, label, target) {
+  var button = typeof target === 'function';
+  var el = document.createElement(button ? 'button' : 'a');
+  el.className = 'reader-btn ' + (button ? 'attachment-owner-action' : 'artifact-action');
+  el.textContent = label;
+  if (button) {
+    el.type = 'button';
+    el.onclick = target;
+  } else {
+    el.href = target;
   }
+  row.appendChild(el);
+  return el;
+}
+
+function addArtifactOpen(row, taskPath, entry) {
+  var href = entry.url || artifactOpenHref(taskPath, entry.path);
+  if (!href || href === '#') return;
+  var label = entry.kind === 'html' && !window.STANDALONE ? 'Open in new tab' : 'Open';
+  var open = addArtifactAction(row, label, href);
+  open.target = '_blank';
+  if (window.LOCAL_OPEN && entry.kind !== 'html') {
+    open.title = 'Open in the default application';
+    open.setAttribute('data-open-path', entry.url ? entry.path.slice(1) : taskRelOpenPath(taskPath, entry.path));
+  }
+}
+
+function buildArtifactActions(taskPath, entry) {
+  var actions = artifactActionRow();
+  addArtifactAction(actions, 'Back to task', function() { setActive(taskPath); });
+  if (entry.url) {
+    if (entry.size != null && !entry.online_only) {
+      if (window.LOCAL_OPEN && entry.kind !== 'html') addArtifactOpen(actions, taskPath, entry);
+      addArtifactAction(actions, 'Download', entry.url).download = entry.name;
+    }
+    return actions;
+  }
+  addArtifactOpen(actions, taskPath, entry);
   var downloadHref = artifactDownloadHref(taskPath, entry);
   if (downloadHref) {
-    var download = document.createElement('a');
-    download.className = 'artifact-action';
-    download.href = downloadHref;
-    download.textContent = 'Download';
+    var download = addArtifactAction(actions, 'Download', downloadHref);
     if (downloadHref.indexOf('data:') === 0) download.download = entry.name;
     else download.target = '_blank';
-    actions.appendChild(download);
   }
   return actions;
 }
@@ -5774,6 +6494,50 @@ function loadAttachmentBranches(nodes) {
   });
 }
 
+/* Locate the heading inside this file only. Keep authored IDs and support
+   ordinary Markdown heading fragments without putting document IDs into the app. */
+function revealArtifactAnchor(body, anchor, focus) {
+  var target = Array.from(body.querySelectorAll('h1,h2,h3,h4,h5,h6')).find(function(h) {
+    var slug = h.textContent.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-');
+    return h.id === anchor || slug === anchor.toLowerCase();
+  });
+  /* Source links use #L42 or #L42C3. Place a marker in the existing text
+     nodes so jumping to a line preserves syntax highlighting and copy/paste. */
+  var code = body.querySelector(':scope > pre > code');
+  var line = code && anchor.match(/^L([1-9]\d*)(?:C([1-9]\d*))?(?:-L?\d+(?:C\d+)?)?$/);
+  if (!target && line) {
+    var lines = code.textContent.split('\n'), index = Number(line[1]) - 1;
+    if (index >= lines.length) return;
+    var offset = lines.slice(0, index).join('\n').length + (index ? 1 : 0)
+      + Math.min(lines[index].length, Number(line[2] || 1) - 1);
+    var nodes = document.createTreeWalker(code, NodeFilter.SHOW_TEXT), node;
+    while ((node = nodes.nextNode())) {
+      if (offset <= node.length) {
+        target = document.createElement('span');
+        target.setAttribute('aria-label', 'Line ' + line[1]);
+        node.splitText(offset).before(target);
+        break;
+      }
+      offset -= node.length;
+    }
+  }
+  if (!target) return;
+  /* Wait for any ongoing sidebar transition and font swap before aligning the heading. */
+  var spacer = document.querySelector('.sidebar-spacer');
+  var ready = spacer ? spacer.getAnimations().map(function(a) { return a.finished; }) : [];
+  ready.push(document.fonts.ready);
+  Promise.allSettled(ready).then(function() {
+    if (!target.isConnected) return;
+    var pane = document.getElementById('task-preview');
+    var bar = pane.querySelector('.reader-topline');
+    pane.scrollTop += target.getBoundingClientRect().top - bar.getBoundingClientRect().bottom - 12;
+    if (focus && document.activeElement === pane.querySelector('.attachment-active-head h2')) {
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+    }
+  });
+}
+
 function renderActiveArtifactBody(taskPath, entry, body, token) {
   var languages = { python: 'python', julia: 'julia', r: 'r' };
   if (!entry.previewable && entry.head != null) {
@@ -5805,32 +6569,27 @@ function renderActiveArtifactBody(taskPath, entry, body, token) {
     return;
   }
   if (entry.kind === 'pdf') {
-    var frame = document.createElement('iframe');
-    frame.className = 'artifact-pdf-preview';
-    frame.setAttribute('sandbox', '');
-    frame.title = 'PDF preview: ' + entry.name;
-    var pdfUrl = entry.url || artifactResourceUrl(taskPath, entry.path);
-    if (window.REMOTE_DASHBOARD) {
-      // Sandboxed frame navigations bypass the service worker. Authenticate
-      // the fetch in the parent and retain the frame's opaque origin.
-      fetch(pdfUrl).then(function(response) {
-        if (!response.ok || response.headers.get('content-type') !== 'application/pdf') throw new Error();
-        return response.blob();
-      }).then(function(blob) {
-        if (!frame.isConnected) return;
-        var src = URL.createObjectURL(blob);
-        frame.addEventListener('load', function() { URL.revokeObjectURL(src); }, {once: true});
-        frame.src = src;
-      }).catch(function() { frame.replaceWith(artifactStateNote('PDF preview unavailable.')); });
-    } else {
-      frame.src = pdfUrl;
+    var url = window.STANDALONE ? standaloneArtifactDataUrl(taskPath, entry)
+      : entry.url || artifactResourceUrl(taskPath, entry.path);
+    if (!url) {
+      body.appendChild(artifactStateNote(standaloneOmittedReason(entry)));
+      return;
     }
-    body.appendChild(frame);
+    var slot = document.createElement('div');
+    slot.className = 'reader-preview artifact-pdf-preview';
+    slot.dataset.logical = entry.path;
+    slot._abort = new AbortController();
+    slot.innerHTML = '<div class="reader-preview-head"></div><div class="file-peek-body"></div>';
+    slot.firstChild.appendChild(body.previousElementSibling);
+    body.appendChild(slot);
+    fitReaderPreview(slot);
+    filePeekPdf(slot, slot.lastChild, url);
     return;
   }
+  var focusAnchor = _moveFocusOnLoad;
   body.textContent = 'Loading preview…';
   var contentBase = entry.url
-    ? { projectDir: entry.path.slice(1).replace(/\/?[^/]*$/, '') }
+    ? { projectDir: artifactDirectory(entry.path.slice(1)), projectPath: entry.path.slice(1) }
     : { artifactPath: entry.path };
   var read = entry.url ? fetch(entry.url).then(function(resp) {
     if (!resp.ok) throw new Error('Preview unavailable (' + resp.status + ').');
@@ -5851,6 +6610,7 @@ function renderActiveArtifactBody(taskPath, entry, body, token) {
       body.appendChild(textFilePreview(entry.path, entry, text, languages[entry.kind]));
     }
     hydrateEmbeds(body);
+    if (activeArtifactAnchor) revealArtifactAnchor(body, activeArtifactAnchor, focusAnchor);
   }).catch(function(error) {
     if (token !== _artifactPreviewToken) return;
     body.innerHTML = '<p class="artifact-state artifact-state-unavailable"></p>';
@@ -5956,12 +6716,158 @@ function placeEmbed(a, taskPath, artifactPath, container) {
   return slot;
 }
 
-function hydrateEmbeds(root) {
-  root.querySelectorAll('.artifact-embed:not([data-embed-state])').forEach(function(slot) {
-    if (slot.dataset.tableSource) queueTableEmbed(slot);
-    else hydrateHtmlEmbed(slot);
-  });
+/* Compare only the files in the current reader. The task stream already
+   refreshes attachment documents through their owning manifest. */
+var watchedEmbeds = [], embedFrame;
+function stopEmbedWatch() {
+  cancelAnimationFrame(embedFrame);
+  if (watchedEmbeds.length) _sseSource?.setEmbedFiles?.([]);
+  watchedEmbeds = [];
 }
+
+function scheduleEmbedWatch() {
+  if (window.STANDALONE) return;
+  if (document.hidden) return stopEmbedWatch();
+  cancelAnimationFrame(embedFrame);
+  embedFrame = requestAnimationFrame(watchEmbedFiles);
+}
+
+function watchEmbedFiles() {
+  if (!_sseSource?.setEmbedFiles) return;
+  var slots = [...document.querySelectorAll('#active-node [data-embed-file]')].filter(slot => {
+    var shown = slot.hidden ? slot.nextElementSibling : slot;
+    if (!shown?.getClientRects().length || slot.closest('.section-content:not(.open)')) return false;
+    var deferred = slot.querySelector(':scope > :is(inline-pdf, data-table-preview)');
+    return !deferred || deferred._abort || slot._embedVersion !== undefined;
+  });
+  if (slots.length === watchedEmbeds.length && slots.every((slot, i) => slot === watchedEmbeds[i])) return;
+  watchedEmbeds = slots;
+  _sseSource.setEmbedFiles([...new Set(slots.map(slot => slot.dataset.embedFile))]);
+}
+
+/* Take the baseline before fetching. If the stream is slow, show the file
+   anyway and revalidate it once when the first snapshot finally arrives. */
+function startEmbeddedFile(slot, start) {
+  if (!slot.dataset.embedFile || slot._embedVersion !== undefined) return start();
+  var timer = setTimeout(begin, 500);
+  function begin() {
+    clearTimeout(timer);
+    if (slot._beginEmbed !== begin) return;
+    delete slot._beginEmbed;
+    if (slot.isConnected) start();
+  }
+  slot._beginEmbed = begin;
+  scheduleEmbedWatch();
+}
+
+/* An online-only image shows the reader's note in its place, unread. */
+function loadEmbeddedImage(img) {
+  var version = img._embedVersion, note = img.nextElementSibling;
+  if (!note?.classList.contains('embed-online-note')) note = null;
+  img.hidden = version === 'online';
+  if (version === 'online') {
+    if (!note) {
+      note = document.createElement('span');
+      note.className = 'repro-hint embed-online-note';
+      note.setAttribute('role', 'note');
+      img.after(note);
+    }
+    note.textContent = (img.alt ? img.alt + ': ' : '') + onlineOnlyNote({});
+  } else note?.remove();
+  if (version === null || version === 'online') return img.removeAttribute('src');
+  var url = new URL(img.dataset.embedSrc, document.baseURI);
+  if (version) url.searchParams.set('v', version);
+  img.src = url.href;
+}
+
+function receiveEmbedVersions(source, versions) {
+  if (document.hidden || source !== _sseSource) return;
+  for (var slot of watchedEmbeds) {
+    var path = slot.dataset.embedFile;
+    if (!slot.isConnected || !versions.has(path)) continue;
+    var version = versions.get(path);
+    if (slot._embedVersion === version) continue;
+    slot._embedVersion = version;
+    if (slot._beginEmbed) slot._beginEmbed();
+    else if (slot.tagName === 'IMG') loadEmbeddedImage(slot);
+    else hydrateFileEmbed(slot);
+  }
+}
+
+if (!window.STANDALONE) {
+  document.addEventListener('visibilitychange', scheduleEmbedWatch);
+  window.addEventListener('pagehide', stopEmbedWatch);
+  window.addEventListener('pageshow', scheduleEmbedWatch);
+  const reader = document.getElementById('active-node');
+  new ResizeObserver(scheduleEmbedWatch).observe(reader);
+  new MutationObserver(scheduleEmbedWatch).observe(reader, {childList:true});
+}
+
+function hydrateEmbeds(root) {
+  root.querySelectorAll('img[data-embed-file][data-embed-src]').forEach(img => {
+    startEmbeddedFile(img, () => loadEmbeddedImage(img));
+  });
+  root.querySelectorAll('.artifact-embed:not([data-embed-state])').forEach(function(slot) {
+    var path = slot.dataset.tableSource || slot.dataset.pdfSource;
+    if (!path) return hydrateHtmlEmbed(slot);
+    if (!window.STANDALONE && !slot.dataset.artifactPath && !path.startsWith('/')) slot.dataset.embedFile = path;
+    hydrateFileEmbed(slot);
+  });
+  if (root.querySelector('[data-embed-file]')) scheduleEmbedWatch();
+}
+
+async function embedAttachment(slot) {
+  var owner = slot.dataset.artifactOwner, path = slot.dataset.artifactPath;
+  if (path) {
+    await fetchAttachmentManifest(owner);
+    var entry = artifactManifestEntry(owner, path);
+    if (!entry) throw new Error('This attachment is unavailable.');
+    slot.dataset.mtime = entry.mtime_ns;
+    return entry;
+  }
+  if (window.STANDALONE) throw new Error('This project file is outside the export.');
+}
+
+function hydrateFileEmbed(slot) {
+  if (slot.dataset.embedState === 'shown') slot.style.setProperty('--embed-height', slot.offsetHeight + 'px');
+  if (slot.dataset.tableSource) return queueTableEmbed(slot);
+  slot.dataset.embedState = 'pending';
+  var preview = document.createElement('inline-pdf');
+  preview.className = 'reader-preview';
+  preview.dataset.logical = slot.dataset.label;
+  preview.setAttribute('role', 'group');
+  preview.setAttribute('aria-label', slot.dataset.label);
+  preview.innerHTML = '<div class="reader-preview-head"></div><div class="file-peek-body">'
+    + '<p class="repro-hint preview-loading" role="status">Loading PDF…</p></div>';
+  slot.replaceChildren(preview);
+}
+
+customElements.define('inline-pdf', class extends DeferredFilePreview {
+  async load(signal) {
+    if (signal.aborted) return;
+    var slot = this.parentElement, file = slot.dataset.pdfSource;
+    try {
+      var entry = await embedAttachment(slot);
+      if (signal.aborted) return;
+      var meta = window.STANDALONE ? entry : await readerPeek(file, signal);
+      if (signal.aborted) return;
+      if (meta.online_only) throw new Error(onlineOnlyNote(meta));
+      if (meta.kind !== 'pdf') throw new Error('PDF unavailable.');
+      if (!meta.previewable) throw new Error(artifactUnavailableReason(meta));
+      var url = entry ? artifactResourceUrl(slot.dataset.artifactOwner, entry.path)
+        : projectFileUrl(file, meta.mtime_ns);
+      if (window.STANDALONE && !url.startsWith('data:')) throw new Error(standaloneOmittedReason(entry));
+      this.lastChild.replaceChildren();
+      fitReaderPreview(this);
+      await filePeekPdf(this, this.lastChild, url);
+      if (!signal.aborted) slot.dataset.embedState = this.querySelector('canvas') ? 'shown' : 'failed';
+    } catch (error) {
+      if (signal.aborted) return;
+      slot.dataset.embedState = 'failed';
+      this.replaceChildren(artifactStateNote(error.message));
+    }
+  }
+});
 
 /* Each HTML embed becomes a frame under HTML_FRAME's policy
    once the owner's manifest names a previewable page: live from
@@ -6006,22 +6912,9 @@ function showHtmlEmbedFailure(slot, reason) {
 }
 
 function htmlEmbedActions(taskPath, entry) {
-  var actions = document.createElement('span');
-  actions.className = 'artifact-actions artifact-embed-actions';
-  var expand = document.createElement('a');
-  expand.className = 'artifact-action';
-  expand.href = attachmentHash(taskPath, entry.path);
-  expand.textContent = 'Expand';
-  actions.appendChild(expand);
-  var openHref = artifactOpenHref(taskPath, entry.path);
-  if (openHref && openHref !== '#') {
-    var open = document.createElement('a');
-    open.className = 'artifact-action';
-    open.href = openHref;
-    open.target = '_blank';
-    open.textContent = window.STANDALONE ? 'Open' : 'Open in new tab';
-    actions.appendChild(open);
-  }
+  var actions = artifactActionRow(true);
+  addArtifactAction(actions, 'Expand', attachmentHash(taskPath, entry.path));
+  addArtifactOpen(actions, taskPath, entry);
   return actions;
 }
 
@@ -6063,9 +6956,9 @@ function refreshEmbeds(taskPath) {
     if (slot.dataset.artifactOwner !== taskPath) return;
     var entry = artifactManifestEntry(taskPath, slot.dataset.artifactPath);
     var state = slot.dataset.embedState;
-    if (slot.dataset.tableSource) {
+    if (slot.dataset.tableSource || slot.dataset.pdfSource) {
       if (slot.dataset.artifactPath && (state === 'failed' || !entry ||
-          String(entry.mtime_ns) !== slot.dataset.mtime)) queueTableEmbed(slot);
+          String(entry.mtime_ns) !== slot.dataset.mtime)) hydrateFileEmbed(slot);
       return;
     }
     if (state === 'failed') {
@@ -6086,27 +6979,21 @@ function refreshEmbeds(taskPath) {
 }
 
 /* The reading-pane header an attachment and a project file share. */
-function buildArtifactPageHead(taskPath, name) {
+function buildArtifactPageHead(taskPath, entry) {
   var head = document.createElement('header');
   head.className = 'active-node-head attachment-active-head';
   var heading = document.createElement('h2');
   heading.className = 'active-node-title';
   heading.tabIndex = -1;
-  heading.textContent = name;
-  /* An attachment is a page in its own right, so the tab names it too. */
-  setTabTitle(name);
-  head.appendChild(heading);
-  var owner = document.createElement('button');
-  owner.type = 'button';
-  owner.className = 'attachment-owner-action';
-  owner.textContent = 'Back to task';
-  owner.onclick = function() { setActive(taskPath); };
-  head.appendChild(owner);
+  heading.textContent = entry.name;
+  setTabTitle(entry.name);
+  head.append(heading, buildArtifactActions(taskPath, entry));
   return head;
 }
 
 function showArtifactLoadError(region, token, error) {
   if (token !== _artifactPreviewToken) return;
+  releaseReaderPreview(region.querySelector('.artifact-pdf-preview'));
   region.innerHTML = '<p class="artifact-state artifact-state-unavailable"></p>';
   region.firstChild.textContent = error.message;
   /* The pane names no attachment now, so neither may the tab. */
@@ -6117,16 +7004,25 @@ function finishArtifactPage(region) {
   var heading = region.querySelector('.active-node-title');
   if (_moveFocusOnLoad && heading) {
     _moveFocusOnLoad = false;
+    document.getElementById('task-preview').scrollTop = 0;
     heading.focus({ preventScroll: true });
   }
 }
 
-function mountArtifactPage(region, head, description) {
+function mountArtifactPage(region, head, description, entry) {
+  var current = region.querySelector('.attachment-active-body');
+  var stamp = [entry.kind, entry.previewable, readerPeekStamp(entry)].join(':');
+  if (current) {
+    if (entry.mtime_ns && current._stamp === stamp && current._path === entry.path) return null;
+    releaseReaderPreview(current.querySelector('.artifact-pdf-preview'));
+  }
   var meta = document.createElement('p');
   meta.className = 'attachment-active-meta';
   meta.textContent = description;
   var body = document.createElement('div');
   body.className = 'artifact-preview-body attachment-active-body';
+  body._stamp = stamp;
+  body._path = entry.path;
   region.replaceChildren(head, meta, body);
   return body;
 }
@@ -6136,27 +7032,18 @@ function loadProjectFile(taskPath, filePath, region, token) {
     if (token !== _artifactPreviewToken || taskPath !== activePath
         || '/' + filePath !== activeArtifactPath) return;
     var name = filePath.split('/').pop() || filePath, url = projectFileUrl(filePath, peek.mtime_ns);
-    var head = buildArtifactPageHead(taskPath, name);
-    if (peek.size != null && !peek.online_only) {
-      var actions = document.createElement('div');
-      actions.className = 'artifact-actions';
-      var download = document.createElement('a');
-      download.className = 'artifact-action';
-      download.href = url;
-      download.download = name;
-      download.textContent = 'Download';
-      actions.appendChild(download);
-      head.appendChild(actions);
-    }
+    var entry = Object.assign({}, peek, { path: '/' + filePath, name: name, url: url });
+    var head = buildArtifactPageHead(taskPath, entry);
     var description = filePath + (peek.exists && !peek.online_only ? ' · ' + projectFileMeta(peek) : '');
-    var body = mountArtifactPage(region, head, description);
+    var body = mountArtifactPage(region, head, description, entry);
     syncAttachmentRowActive(taskPath, activeArtifactPath);
+    if (!body) return;
     if (peek.online_only) {
       body.appendChild(artifactStateNote(onlineOnlyNote(peek)));
     } else if (!peek.exists || peek.size == null) {
       body.appendChild(artifactStateNote(!peek.exists ? 'Not built yet.' : 'Folders and special files have no preview.'));
     } else if (!addDataPreview(body, filePath, peek)) {
-      renderActiveArtifactBody(taskPath, Object.assign({}, peek, { path: '/' + filePath, name: name, url: url }), body, token);
+      renderActiveArtifactBody(taskPath, entry, body, token);
     }
     finishArtifactPage(region);
   }).catch(function(error) { showArtifactLoadError(region, token, error); });
@@ -6174,17 +7061,19 @@ function syncAttachmentRowActive(taskPath, artifactPath) {
   });
 }
 
-function loadActiveArtifact(taskPath, artifactPath) {
+function loadActiveArtifact(taskPath, artifactPath, refresh) {
   var region = document.getElementById('active-node');
   if (!region) return;
   loadActiveNode._token = (loadActiveNode._token || 0) + 1;
-  var token = ++_artifactPreviewToken;
+  // Keep a page or a focused Markdown link through updates to unrelated files.
+  var keep = refresh && region.querySelector('.artifact-pdf-preview canvas, .artifact-markdown-preview');
+  var token = resetArtifactPreview(keep);
   /* The same live HTML attachment stays in place: a refresh swaps only its
      frame src, so the pane's scroll and the route survive an edit. */
   var frame = window.STANDALONE ? null : region.querySelector('iframe.artifact-html-frame:not(.artifact-embed-frame)');
   var inPlace = !!frame && frame.dataset.artifactOwner === taskPath
     && frame.dataset.artifactPath === artifactPath;
-  if (!inPlace) region.innerHTML = '<p class="artifact-state">Loading ' + (artifactPath.charAt(0) === '/' ? 'file' : 'attachment') + '…</p>';
+  if (!inPlace && !keep) region.innerHTML = '<p class="artifact-state">Loading ' + (artifactPath.charAt(0) === '/' ? 'file' : 'attachment') + '…</p>';
   if (artifactPath.charAt(0) === '/') { loadProjectFile(taskPath, artifactPath.slice(1), region, token); return; }
   fetchAttachmentManifest(taskPath).then(function(manifest) {
     if (token !== _artifactPreviewToken || taskPath !== activePath
@@ -6202,11 +7091,11 @@ function loadActiveArtifact(taskPath, artifactPath) {
       syncAttachmentRowActive(taskPath, artifactPath);
       return;
     }
-    var head = buildArtifactPageHead(taskPath, entry.name);
-    head.appendChild(buildArtifactActions(taskPath, entry));
-    var body = mountArtifactPage(region, head, artifactMetaText(entry));
-    renderActiveArtifactBody(taskPath, entry, body, token);
+    var head = buildArtifactPageHead(taskPath, entry);
+    var body = mountArtifactPage(region, head, artifactMetaText(entry), entry);
     syncAttachmentRowActive(taskPath, artifactPath);
+    if (!body) return;
+    renderActiveArtifactBody(taskPath, entry, body, token);
     finishArtifactPage(region);
   }).catch(function(error) { showArtifactLoadError(region, token, error); });
 }
@@ -6216,7 +7105,7 @@ function refreshAttachmentManifest(taskPath, manifest) {
   renderAttachmentBranch(taskPath, manifest);
   refreshEmbeds(taskPath);
   if (taskPath === activePath && activeArtifactPath) {
-    loadActiveArtifact(taskPath, activeArtifactPath);
+    loadActiveArtifact(taskPath, activeArtifactPath, true);
   }
 }
 
@@ -6583,6 +7472,21 @@ function patchTabTitleWhenReady(path, token) {
    status, read off its sidebar rows, which SSE swaps keep current. Archived
    children are left out. */
 var readerSubtasks = document.getElementById('task-subtasks');
+function refreshTaskReferences() {
+  document.querySelectorAll('a.ref-task[data-ref-task]').forEach(updateProseRecord);
+  document.querySelectorAll('button.record-task,button.ref-task').forEach(function(button) {
+    var path = button.dataset.value, status = reproTaskStatus(path), title = workspaceTaskTitle(path);
+    var label = button.querySelector('.record-title,.ref-name');
+    if (label.textContent === title && button.dataset.status === status) return;
+    var template = document.createElement('template');
+    template.innerHTML = button.classList.contains('record-task')
+      ? taskCardButton(path, button.classList.contains('fn-task')) : reproTaskLink(path);
+    var next = template.content.firstElementChild;
+    button.dataset.status = status;
+    if (next.title) button.title = next.title;
+    button.replaceChildren(...next.childNodes);
+  });
+}
 function renderSubtasks() {
   var host = readerSubtasks;
   if (!host) return;
@@ -6590,10 +7494,7 @@ function renderSubtasks() {
   var box = node ? node.querySelector(':scope > .task-children') : (activePath ? null : document.getElementById('nav-tree'));
   var rows = box ? Array.from(box.querySelectorAll(':scope > .task-node')).filter(function(n) { return n.dataset.status !== 'archived'; }) : [];
   var html = rows.map(function(n) {
-    var status = n.dataset.status || '', title = n.querySelector(':scope > .task-row .task-title-text');
-    return '<li><button type="button" class="rp-subtask record-card" data-rp-action="task" data-value="' + escapeAttr(n.dataset.path) + '">' + reproTaskMark(status)
-      + '<span class="rp-subtask-title">' + escapeHtml(title ? title.textContent : n.dataset.path.split('/').pop()) + '</span>'
-      + '<span class="badge badge-' + escapeAttr(status) + '">' + escapeHtml(status) + '</span></button></li>';
+    return '<li>' + taskCardButton(n.dataset.path) + '</li>';
   }).join('');
   host.hidden = !rows.length;
   host.querySelector('summary').innerHTML = 'Subtasks <span class="reader-count">' + rows.length + '</span>';
@@ -6632,7 +7533,8 @@ window.addEventListener('popstate', function() {
    otherwise apply it in restoring mode (no extra pushState/history entry). */
 window.addEventListener('hashchange', function() {
   queueReaderReturn(history.state&&history.state.rpReader);
-  if (parseHash() === activePath && parseArtifactHash() === activeArtifactPath) {
+  if (parseHash() === activePath && parseArtifactHash() === activeArtifactPath
+      && (readerParams(location.hash).get('anchor') || '') === activeArtifactAnchor) {
     reproReadHash(true);
     return;
   }
@@ -6647,7 +7549,7 @@ window.addEventListener('hashchange', function() {
 function initRouter() {
   var path = parseHash();
   var artifactPath = parseArtifactHash();
-  var routeParams = new URLSearchParams((location.hash || '').split('?').slice(1).join('?'));
+  var routeParams = readerParams(location.hash);
   var reproState = routeParams.get('repro'), stepState=routeParams.get('step');
   restoring = true;
   history.replaceState(
@@ -7052,6 +7954,10 @@ function initSidebarChrome() {
     if (!isNaN(savedW)) sbWidth = Math.max(SB_WIDTH_MIN,savedW);
   } catch (e) {}
   applySidebarMode();
+  // Start at the saved width or a closed drawer. Only later changes should slide.
+  workspaceEl().querySelectorAll(':scope > .sidebar-spacer, :scope > .nav-tree').forEach(function(el) {
+    el.getAnimations().forEach(function(a) { a.finish(); });
+  });
 
   var sidebar = document.getElementById('sidebar');
 
@@ -7432,6 +8338,7 @@ function onTaskUpdate(path) {
     if (!node.isConnected || wt !== ACTIVE_WT) return;
     if (reproWithin(activePath, path)) highlightSidebar(document.getElementById(navNodeId(activePath)));
     updateBreadcrumb(activePath, activeArtifactPath);
+    refreshTaskReferences();
     if (reproWithin(activePath, path) && !activeArtifactPath) loadActiveNode(activePath);
     if (path !== activePath && parentPath(path) === activePath) renderSubtasks();
   }, 0);
@@ -7466,7 +8373,7 @@ async function onFullReload() {
     nav.scrollTop = top;
     updateBreadcrumb(target, activeArtifactPath);
     renderSubtasks();
-    if (activeArtifactPath) loadActiveArtifact(target, activeArtifactPath);
+    if (activeArtifactPath) loadActiveArtifact(target, activeArtifactPath, true);
     else loadActiveNode(target);
   }
   onReproUpdated();
@@ -7719,16 +8626,25 @@ async function applyWorktree(wtId, path, artifactPath) {
   _dismissActiveEdit();
   _commentEditPaths = {};
   loadActiveNode._token = (loadActiveNode._token || 0) + 1;
-  ++_artifactPreviewToken;
+  resetArtifactPreview();
+  filePeekClose();
+  releaseReaderPreview(document.querySelector('#repro-detail .repro-file-preview'));
+  document.getElementById('repro-detail').replaceChildren();
   document.getElementById('active-node').replaceChildren();
-  _reproWorktrees[ACTIVE_WT]={projectMap:_projectMap,file:_reproFile,fileOverview:_fileOverview,nav:JSON.parse(JSON.stringify(_reproNav)),viewport:Object.assign({},_reproViewport),entered:_reproEntered,view:currentView,inspectorClosed:_reproInspectorClosed,notice:_reproNotice,filters:JSON.parse(JSON.stringify(_workspaceFilters))};
+  _reproWorktrees[ACTIVE_WT]={projectMap:_projectMap,file:_reproFile,fileOverview:_fileOverview,nav:JSON.parse(JSON.stringify(_reproNav)),viewport:Object.assign({},_reproViewport),entered:_reproEntered,view:currentView,phoneReader:_reproPhoneReader,inspectorClosed:_reproInspectorClosed,notice:_reproNotice,filters:JSON.parse(JSON.stringify(_workspaceFilters))};
+  stopEmbedWatch();
   ACTIVE_WT = wtId || '';
+  reproCloseFloats(false);
+  _reproExplainCache = {};
+  reproBuildSession();
+  if (reproActionsOn()) reproPollBuild();
   var remembered=_reproWorktrees[ACTIVE_WT];
   _workspaceFilters=normalizeWorkspaceFilters(remembered&&remembered.filters);
   _projectMap=!!(remembered&&remembered.projectMap);
   _fileOverview=remembered&&remembered.fileOverview||null;_reproFile=remembered&&remembered.file||'';
   _reproNav=remembered?remembered.nav:{selected:'',expanded:[]};
   _reproViewport=remembered?remembered.viewport:{x:0,y:0,zoom:1};
+  _reproPhoneReader=!!remembered?.phoneReader;
   reproSizeWorkspace();
   document.getElementById('workspace').classList.toggle('dag-full-reader',_reproReaderCompact);
   document.getElementById('workspace').classList.toggle('dag-reader-closed',_reproReaderClosed);
@@ -7825,7 +8741,15 @@ if (fullReloadEl) {
    reloads by itself. */
 var _sseOpened = false, _sseSource = null;
 document.body.addEventListener('htmx:sseOpen', function(e) {
-  if (e.detail && e.detail.source) _sseSource = e.detail.source;
+  var source = e.detail?.source;
+  if (source && source !== _sseSource) {
+    _sseSource = source;
+    if (!source.setEmbedFiles) {
+      source.setEmbedFiles = bindEmbedChannel(source, versions => receiveEmbedVersions(source, versions));
+    }
+    watchedEmbeds = [];
+    scheduleEmbedWatch();
+  }
   if (_sseOpened) onFullReload();
   _sseOpened = true;
 });
@@ -8140,15 +9064,13 @@ function updateTreeCommentBadges() {
          never disappear while the fetch is in flight (no flicker window). */
       document.querySelectorAll('.tree-comment-badge').forEach(function(b) { b.remove(); });
 
-      /* Render badges on the target rows — insert after the last
-         badge/progress element so the badge sits near visible content
-         rather than at the far end of the flex row */
+      /* Keep unresolved comments beside the task status. */
       targetCounts.forEach(function(count, row) {
         var badge = document.createElement('span');
         badge.className = 'tree-comment-badge';
         badge.textContent = count;
         badge.title = count + ' unresolved comment' + (count > 1 ? 's' : '');
-        var anchor = row.querySelector('.task-progress') || row.querySelector('.badge');
+        var anchor = row.querySelector('.badge');
         if (anchor && anchor.nextSibling) {
           row.insertBefore(badge, anchor.nextSibling);
         } else if (anchor) {
