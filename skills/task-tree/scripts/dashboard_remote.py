@@ -66,7 +66,7 @@ def _grants(record):
 
 
 def announce(repo_id, pid, url, *, local=False, keep_alive=False, enabled=True, new=False, launch=True, link=False):
-    """A launch gets a link at a terminal or on request. The server's own output never does."""
+    """A launch gets a link at a terminal or on request. A detached server never prints one."""
     if os.name != "posix" or os.environ.get("SUPERRA_DASHBOARD_LOCAL") == "1":
         return 0
     try:
