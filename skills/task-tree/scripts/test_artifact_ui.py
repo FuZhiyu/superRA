@@ -2301,7 +2301,7 @@ class TestFileTracingBrowser:
             row = page.locator('#repro-detail .rp-port[data-value="out/a.parquet"]')
             row.wait_for()
             assert page.locator(".repro-canvas .rp-map-ports").count() == 2
-            assert "make.sh" in page.inner_text('.repro-node[data-step="make-data"] .repro-node-code')
+            assert page.inner_text('.repro-node[data-step="make-data"] .rp-kind').split() == ['STEP', 'make.sh']
             assert page.locator('#repro-detail [data-outputs] .file-type-label').all_inner_texts() == ['Data', 'Figure', 'Text']
             row.hover()
             page.wait_for_selector(".rp-wire.is-file-lit")
@@ -2916,7 +2916,7 @@ class TestFileTracingBrowser:
             page.fill('#search-palette-input', 'out/a.parquet')
             page.wait_for_selector('.search-result[aria-selected="true"]:has-text("out/a.parquet")')
             page.keyboard.press('Enter')
-            assert page.locator('.fn-out h4').inner_text() == "Used in"
+            assert page.locator('.fn-out h4').inner_text() == "Used by"
             assert appears_on_map('#repro-node-make-data')
             assert page.evaluate('_reproViewport.zoom') == zoom
             first_groups = page.locator('.fn-out .fn-group').evaluate_all("els => els.map(e => e.dataset.group)")
@@ -3115,7 +3115,7 @@ class TestFileTracingBrowser:
                 assert page.locator('.wf-chip.is-lineage').count() == 0
                 assert page.locator('.wf-chip').count() == 1
                 headings = page.locator('.repro-file-detail :is(h2, h3, h4)').all_inner_texts()
-                assert headings[:5] == ['table.tex', 'Preview', 'Freshness', 'Source', 'Used in']
+                assert headings[:5] == ['table.tex', 'Preview', 'Freshness', 'Output of', 'Used by']
                 page.locator('.repro-canvas').click(position={'x': 2, 'y': 2})
                 assert page.locator('.rp-wire.is-file-lit').count() == 1
                 page.reload()

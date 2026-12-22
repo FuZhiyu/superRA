@@ -592,8 +592,8 @@ def test_selection_traces_dependencies_and_the_filter_keeps_them(browser, worksp
     page = browser.new_page(viewport={'width': 1372, 'height': 768})
     enter(page, workspace['url'], {'layout': 'graph', 'expanded': ['analysis-1', 'analysis-2', 'analysis-3']})
     page.wait_for_selector('#repro-node-step-1-3')
-    page.evaluate("""() => { window._layouts = 0; const layout = reproHierarchyLayout;
-      reproHierarchyLayout = m => { if (!m.local) window._layouts++; return layout(m); }; }""")
+    page.evaluate("""() => { window._layouts = 0; const layout = reproLayoutCards;
+      reproLayoutCards = m => { if (!m.local) window._layouts++; return layout(m); }; }""")
     page.locator('#repro-node-step-1-3').dispatch_event('click')
     assert faded(page, '.has-lineage .repro-node.in-lineage') == ['step-1-2', 'step-1-3', 'step-3-0']
     assert faded(page, '.has-lineage .rp-task:not(.in-lineage)') == ['analysis-0', 'analysis-2']

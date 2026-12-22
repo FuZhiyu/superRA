@@ -288,7 +288,7 @@ function renderWorkspaceFilterBar(visibility) {
     chips+=workspaceChipHTML('scope-'+list[0],'<span class="wf-k">'+list[1]+'</span><span class="wf-v">'+escapeHtml(titles)+'</span>',list[1]+' '+titles);
   });
   f.lineage.forEach(function(a,i){
-    var label=lineageAnchorLead(a)+' '+lineageAnchorLabel(a),glyph=a.file?reproFileTypeTag(reproFileType(a.file)):a.step?workspaceStepGlyphHTML(a.step):reproTaskMark(reproTaskStatus(a.task))+' ';
+    var label=lineageAnchorLead(a)+' '+lineageAnchorLabel(a),glyph=a.file?reproFileTypeTag(reproFileType(a.file)):a.step?workspaceStepGlyphHTML(a.step):reproTaskMark()+' ';
     var directions=[['up','Upstream'],['both','Both'],['down','Downstream']].map(function(option){
       return '<button type="button" data-wf-dir="'+option[0]+'" data-wf-key="dir:'+i+':'+option[0]+'" aria-pressed="'+(a.direction===option[0])+'">'+option[1]+'</button>';
     }).join('');
@@ -441,7 +441,7 @@ function workspaceScopeView(q) {
   var list=_wfScopeList,paths=_workspaceFilters.scope[list],counts=workspaceFacetCounts('scope-'+list),rows=workspaceTaskOrder().filter(function(r){return !q||workspaceTaskText(r.task).includes(q);});
   return {label:'Task subtree',head:'<strong>Task subtree</strong>'+workspaceSegHTML('data-wf-scope-list',[['in','under'],['out','not under']],list),
     body:rows.map(function(r){var p=r.task.path,covered=paths.some(function(root){return root!==p&&reproWithin(p,root);});
-      return '<div class="wf-row'+(counts[p]?'':' is-zero')+'" style="--wf-depth:'+(q?0:r.depth)+'"><label class="wf-grow"><input type="checkbox" data-wf-scope="'+escapeAttr(p)+'" data-wf-key="scope:'+escapeAttr(p)+'"'+(covered||paths.includes(p)?' checked':'')+(covered?' disabled':'')+'><span class="wf-label">'+reproTaskMark(reproTaskStatus(p))+' '+escapeHtml(r.task.title||p||'Project root')+'<small>'+escapeHtml(p||'Project root')+'</small></span></label>'
+      return '<div class="wf-row'+(counts[p]?'':' is-zero')+'" style="--wf-depth:'+(q?0:r.depth)+'"><label class="wf-grow"><input type="checkbox" data-wf-scope="'+escapeAttr(p)+'" data-wf-key="scope:'+escapeAttr(p)+'"'+(covered||paths.includes(p)?' checked':'')+(covered?' disabled':'')+'><span class="wf-label">'+reproTaskMark()+' '+escapeHtml(r.task.title||p||'Project root')+'<small>'+escapeHtml(p||'Project root')+'</small></span></label>'
         +workspaceActsHTML('task',p,false)+'<span class="wf-cnt">'+(counts[p]||0)+'</span></div>';}).join('')||'<p class="wf-empty">No tasks match.</p>',
     foot:'Check a task to '+(list==='out'?'exclude':'include')+' its whole subtree.'};
 }
@@ -450,7 +450,7 @@ function workspaceDepsView(q) {
   workspaceTaskOrder().forEach(function(r){
     var t=r.task,hit=!q||workspaceTaskText(t).includes(q),steps=(index&&index.byTask[t.path]||[]).filter(function(n){return hit||scoreSearchRecord(stepSearchRecord(index.byName[n]),q)>0;}),depth=q?0:r.depth;
     if(!hit&&!steps.length)return;
-    if(t.path)out+='<button type="button" class="wf-row wf-pick" style="--wf-depth:'+depth+'" data-wf-pick="task|'+escapeAttr(t.path)+'" data-wf-key="pick:task|'+escapeAttr(t.path)+'"><span class="wf-label">'+(anchors.has('task:'+t.path)?'✓ ':'')+reproTaskMark(reproTaskStatus(t.path))+' '+escapeHtml(workspaceTaskTitle(t.path))+'<small>'+escapeHtml(t.path)+'</small></span></button>';
+    if(t.path)out+='<button type="button" class="wf-row wf-pick" style="--wf-depth:'+depth+'" data-wf-pick="task|'+escapeAttr(t.path)+'" data-wf-key="pick:task|'+escapeAttr(t.path)+'"><span class="wf-label">'+(anchors.has('task:'+t.path)?'✓ ':'')+reproTaskMark()+' '+escapeHtml(workspaceTaskTitle(t.path))+'<small>'+escapeHtml(t.path)+'</small></span></button>';
     steps.forEach(function(n){out+='<button type="button" class="wf-row wf-pick is-step" style="--wf-depth:'+(depth+(t.path?1:0))+'" data-wf-pick="step|'+escapeAttr(n)+'" data-wf-key="pick:step|'+escapeAttr(n)+'">'+workspaceStepGlyphHTML(n)+'<span class="wf-label">'+(anchors.has('step:'+n)?'✓ ':'')+escapeHtml(workspaceStepLabel(n))+(index.byName[n].title?'<small>'+escapeHtml(n)+'</small>':'')+'</span></button>';});
   });
   return {label:'Dependencies of a task or step',head:'<strong>Dependencies of…</strong>'+workspaceSegHTML('data-wf-depdir',[['up','⇡ Up'],['down','⇣ Down'],['both','⇅ Both']],_wfDepDirection),
@@ -490,7 +490,7 @@ function workspaceAddView(q) {
     WORKSPACE_STATUSES.filter(function(v){return v.includes(q);}).forEach(function(v){add('Task status','<span class="wf-grow">Status is <span class="badge badge-'+v+'">'+v+'</span></span><span class="wf-cnt">'+(statusCounts[v]||0)+'</span>',function(){var s=_workspaceFilters.status;_workspaceFilters.status=s.neg?{neg:false,values:[v]}:{neg:false,values:workspaceStrings(s.values.concat([v]))};done();});});
     REPRO_STATES.filter(function(s){return reproStateWord(s.key).includes(q);}).forEach(function(s){add('Step state','<span class="wf-grow">Steps are '+workspaceStateHTML(s.key)+'</span><span class="wf-cnt">'+(stepCounts?stepCounts[s.key]||0:'…')+'</span>',function(){_workspaceFilters.steps=workspaceStrings(_workspaceFilters.steps.concat([s.key]));done();});});
     workspaceTasks().map(function(t){return {t:t,score:scoreSearchRecord({title:t.title||'',slug:t.path},q)};}).filter(function(x){return x.score>0;}).sort(function(a,b){return b.score-a.score;}).slice(0,6).forEach(function(x){var p=x.t.path;
-      add('Tasks',reproTaskMark(reproTaskStatus(p))+'<span class="wf-grow wf-label">'+escapeHtml(x.t.title||p||'Project root')+'<small>'+escapeHtml(p||'Project root')+'</small></span>'+workspaceActsHTML('task',p,true),function(){workspaceScopeAdd(p,'in');done();},p?function(){workspacePopClose(true);addLineageAnchor({task:p});}:null);});
+      add('Tasks',reproTaskMark()+'<span class="wf-grow wf-label">'+escapeHtml(x.t.title||p||'Project root')+'<small>'+escapeHtml(p||'Project root')+'</small></span>'+workspaceActsHTML('task',p,true),function(){workspaceScopeAdd(p,'in');done();},p?function(){workspacePopClose(true);addLineageAnchor({task:p});}:null);});
     if(index)(_reproData.graph.steps||[]).map(function(s){return {s:s,score:scoreSearchRecord(stepSearchRecord(s),q)};}).filter(function(x){return x.score>0;}).sort(function(a,b){return b.score-a.score;}).slice(0,6).forEach(function(x){var n=x.s.name;
       add('Steps',workspaceStepGlyphHTML(n)+'<span class="wf-grow wf-label is-step">'+escapeHtml(workspaceStepLabel(n))+'<small>'+escapeHtml((x.s.title?n+' · ':'')+workspaceTaskTitle(x.s.task))+'</small></span>'+workspaceActsHTML('step',n,false),function(){workspacePopClose(true);addLineageAnchor({step:n});});});
     if(index)workspaceFileMatches(q).slice(0,6).forEach(function(f){add('Files',workspaceFileRowHTML(f),function(){workspacePopClose(true);addLineageAnchor({file:f.logical});});});
@@ -723,6 +723,13 @@ function runSearch(query) {
   return scored.slice(0, SEARCH_MAX_RESULTS).map(function(x) { return x.rec; });
 }
 
+/* The same mark the record wears elsewhere, before its title. */
+function searchResultMark(rec) {
+  if (rec.file) return reproFileTypeTag(reproFileType(rec.file), _reproData && reproFileState(rec.file).state, 'ref-mark');
+  if (rec.step) return workspaceStepGlyphHTML(rec.step);
+  return reproTaskMark();
+}
+
 function renderSearchResults(query) {
   var list = document.getElementById('search-palette-results');
   var input = document.getElementById('search-palette-input');
@@ -746,7 +753,7 @@ function renderSearchResults(query) {
     return '<li class="search-result" role="option" data-idx="' + idx + '"'
       + (idx === 0 ? ' aria-selected="true"' : '')
       + ' onmousedown="onSearchResultClick(event, ' + idx + ')">'
-      + '<span class="search-result-title">' + escapeHtml(rec.title || pathLabel) + '</span>'
+      + '<span class="search-result-title">' + searchResultMark(rec) + escapeHtml(rec.title || pathLabel) + '</span>'
       + '<span class="search-result-path">' + escapeHtml(pathLabel) + '</span>'
       + (snippet ? '<span class="search-result-snippet">' + snippet + '</span>' : '')
       + '</li>';

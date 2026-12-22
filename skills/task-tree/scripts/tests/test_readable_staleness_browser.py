@@ -394,7 +394,7 @@ def test_freshness_lists_every_reader_with_build_menus(browser, site):
     page = open_page(browser, site['url'], '01-clean', file='Data/survey.csv')
     at_file(page, 'Data/survey.csv')
     fresh = page.locator('#repro-detail .repro-freshness')
-    assert fresh.locator('.fn-out h4').inner_text() == 'Used in'
+    assert fresh.locator('.fn-out h4').inner_text() == 'Used by'
     assert texts(fresh.locator('.fn-out .record-task .record-title')) == ['Clean the survey', 'Read the survey widely']
     assert texts(fresh.locator('.fn-out .fn-group > summary')) == ['1 step', '8 steps']
     fresh.locator('.fn-group').nth(1).locator('summary').click()

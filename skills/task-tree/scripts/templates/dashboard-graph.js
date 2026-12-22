@@ -153,7 +153,7 @@ function reproHierarchyLayout(model) {
   /* On narrow readers, transpose rank coordinates after routing. Text
      stays upright, and each expanded group's header stays above its steps. */
   var vertical = model.vertical, pad = vertical ? 10 : 24;
-  var HEAD = 108; /* task header height, and a leaf card's minimum height */
+  var HEAD = 108; /* a task header's or leaf card's height until it is measured */
   var pos = {}, byId = {}, nodeParent = {}, levels = {}, routes = [], ports = {};
   model.nodes.forEach(function(n) { byId[n.id] = n; nodeParent[n.id] = n.parent; });
 
@@ -297,17 +297,26 @@ function reproHierarchyLayout(model) {
   var inspection=model.inspection,railOwner=inspection&&byId[inspection.id];
   var stacked=railOwner&&(inspection.compact||railOwner.children.length>0);
   var panelWidth=inspection&&inspection.compact?154:236, gap=10;
-  function portOffset(side, count) { return (side === 'right' ? 28 : 61.5) + 7 * count; }
-  var panelTop=stacked?HEAD+6:76;
+  /* The height a card's own text needs, or a task header's; *need* comes from reproMeasureCards. */
+  function headOf(id) { return byId[id].need || HEAD; }
+  /* Where the wires on one side start. Inputs start below the outputs, half a
+     pixel off their rows, and move up when a short card has little room. */
+  function portBase(id, side) {
+    if (side === 'right') return 28;
+    var room = vertical || !byId[id].need ? 0 : 80 + 7 * (ports[id + '|left'] || []).length - byId[id].need;
+    return 61.5 - 7 * Math.min(5, Math.max(0, Math.ceil(room / 7)));
+  }
+  function portOffset(id, side, count) { return portBase(id, side) + 7 * count; }
+  var panelTop=stacked?headOf(railOwner.id)+6:76;
   if(railOwner) ['left','right'].forEach(function(side){
     var count=(ports[railOwner.id+'|'+side]||[]).length;
-    panelTop=Math.max(panelTop,Math.ceil(portOffset(side,count))+6);
+    panelTop=Math.max(panelTop,Math.ceil(portOffset(railOwner.id,side,count))+6);
   });
   var left=railOwner&&!stacked&&inspection.ins?panelWidth+gap:0;
   var right=railOwner&&!stacked&&inspection.outs?panelWidth+gap:0;
   var railHeight=inspection?inspection.height:0;
-  var inset=railOwner&&stacked?panelTop-HEAD+railHeight+gap:0;
-  function contentTop(id){return vertical ? 0 : HEAD+(railOwner&&id===railOwner.id?inset:0);}
+  var inset=railOwner&&stacked?panelTop-headOf(railOwner.id)+railHeight+gap:0;
+  function contentTop(id){return vertical ? 0 : headOf(id)+(railOwner&&id===railOwner.id?inset:0);}
   /* Isolated siblings: a grid of up to three columns. */
   function placeGrid(band, top, offset) {
     var columns = Math.min(vertical ? 6 : 3, band.ids.length), rowY = 0, x = pad;
@@ -357,9 +366,9 @@ function reproHierarchyLayout(model) {
     info.width = vertical ? 120 : 320;
     info.items.forEach(function(n) {
       if (n.children.length) size(n.id);
-      else if (vertical) { n.width = n.type === 'task' ? HEAD : 96; n.height = 178; }
-      else { n.width = model.local ? 226 : 260; n.height = HEAD; }
-      n.height = Math.max(n.height, 80 + 7 * (ports[n.id + '|left'] || []).length,
+      else if (vertical) { n.width = n.need || (n.type === 'task' ? HEAD : 96); n.height = 178; }
+      else { n.width = model.local ? 226 : 260; n.height = headOf(n.id); }
+      n.height = Math.max(n.height, 18.5 + portBase(n.id, 'left') + 7 * (ports[n.id + '|left'] || []).length,
         47 + 7 * (ports[n.id + '|right'] || []).length);
       n.slotWidth=n.width;
       n.slotHeight=n.height;
@@ -386,19 +395,19 @@ function reproHierarchyLayout(model) {
       offset += band.height + (model.local ? 0 : 36);
     });
     info.height = Math.max(48, offset);
-    if (parent) { byId[parent].width = info.width + (vertical ? HEAD : 0); byId[parent].height = contentTop(parent) + info.height; }
+    if (parent) { byId[parent].width = info.width + (vertical ? headOf(parent) : 0); byId[parent].height = contentTop(parent) + info.height; }
   }
   size(null);
   function place(n, x, y) {
-    pos[n.id] = {x: x + n.x, y: y + n.y, width: n.width, height: n.height,
+    pos[n.id] = {x: x + n.x, y: y + n.y, width: n.width, height: n.height, head: headOf(n.id),
       routeRight: x + n.routeRight, routeLeft: x + n.routeLeft};
-    n.children.forEach(function(c) { place(c, x + n.x + (vertical ? HEAD : 0), y + n.y + contentTop(n.id)); });
+    n.children.forEach(function(c) { place(c, x + n.x + (vertical ? headOf(n.id) : 0), y + n.y + contentTop(n.id)); });
   }
   model.nodes.filter(function(n) { return !n.parent; }).forEach(function(n) { place(n, 0, 0); });
 
   /* Route: port y on a card side, gutter x beside a card, track y above its band. */
   function portY(id, side, i) {
-    return pos[id].y + portOffset(side, ports[id + '|' + side].indexOf(i) + 1);
+    return pos[id].y + portOffset(id, side, ports[id + '|' + side].indexOf(i) + 1);
   }
   function gutter(id, side, i) {
     var info = levels[nodeParent[id] || ''], channel = info.bandOf[id].channels[side][info.rank[id]];
@@ -742,24 +751,84 @@ var reproReader=document.getElementById('task-preview');
   });
 });
 function reproGraphHTML(lay,statuses,local) {
-  var prefix=local?'local-':'', selected=local?local.selected:_reproSelected;
+  var prefix=local?'local-':'';
   var html='<svg class="repro-edges" width="'+lay.width+'" height="'+lay.height+'"><defs><marker id="'+prefix+'rp-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"/></marker><marker id="'+prefix+'rp-arrow-cycle" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z"/></marker><marker id="'+prefix+'rp-arrow-active" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z"/></marker></defs>';
   html+=lay.edges.map(function(e,i){return '<path class="rp-wire-halo" d="'+e.d+'"/><path class="rp-wire'+(reproLogicalOnly(e)?' is-logical':'')+(e.cycle?' is-cycle':'')+'" id="'+prefix+'rp-edge-'+escapeAttr(encodeURIComponent(JSON.stringify([e.from,e.to])))+'" tabindex="0" role="button" aria-label="'+escapeAttr(reproEdgeLabel(lay,e))+'" data-rp-action="edge" aria-pressed="false" data-value="'+i+'" data-from="'+escapeAttr(e.from)+'" data-to="'+escapeAttr(e.to)+'" d="'+e.d+'" marker-end="url(#'+prefix+'rp-arrow)"><title>'+escapeHtml(reproEdgeLabel(lay,e)+' · '+e.evidence.length+' connections')+'</title></path>';}).join('')+'</svg>';
   html+=lay.bands.filter(function(b){return b.label;}).map(function(b){return '<div class="rp-component-label" role="heading" aria-level="3" data-component-parent="'+escapeAttr(b.parent||'')+'" data-component-kind="'+(b.isolated?'isolated':'connected')+'" style="left:'+b.x+'px;top:'+b.y+'px;width:'+b.width+'px">'+escapeHtml(b.label)+'</div>';}).join('');
-  html+=lay.model.nodes.map(function(n){var p=lay.pos[n.id],style='left:'+p.x+'px;top:'+p.y+'px;width:'+p.width+'px;height:'+p.height+'px';
-    if(n.type==='step') {var entry=statuses[n.id],check=n.step.kind==='check',ch=reproChannels(entry,check),code=reproStepCode(n.step),base=ch.label+(n.cycle?' · '+n.cycleKind:''),target=reproStepTarget(n.step);
-      return '<button class="repro-node '+ch.cls+(code.length?' has-code':'')+(check?' is-check':'')+(n.cycle?' is-cycle':'')+(reproIsRunning(n.id,entry)?' is-running':'')+'" data-rp-action="select" aria-controls="'+(local?'local-step-files':'task-preview')+'" data-value="'+escapeAttr(n.id)+'" data-node-id="'+escapeAttr(n.id)+'" data-step="'+escapeAttr(n.id)+'"'+(!local&&reproExplainable(ch.state)?' data-rp-explain="'+escapeAttr(target)+'"':'')+' id="'+prefix+reproNodeId(n.id)+'" style="'+style+'"><span class="repro-node-name'+(n.step.title?' has-title':'')+'" title="'+escapeAttr([n.step.title,n.id,n.step.description].filter(Boolean).join(' · '))+'">'+escapeHtml(workspaceStepLabel(n.id))+(ch.cloud?'<span class="repro-cloud-tag" title="Online-only here">'+REPRO_CLOUD_HTML+' online-only</span>':'')+'</span>'+(code.length?'<span class="repro-node-code" title="'+escapeAttr(code.map(function(d){return d.logical;}).join('\n'))+'">'+reproFileTypeTag('code', '', '', reproFileState(code[0].logical).cloud)+escapeHtml(reproLeaf(code[0].logical))+(code.length>1?' +'+(code.length-1):'')+'</span>':'')+'<span class="repro-node-state">'+ch.mark+'<span class="repro-node-label" data-base="'+escapeAttr(base)+'">'+escapeHtml(reproNodeText(base,n.id,entry))+'</span></span></button>'
-        +(local?'':reproChipHTML(target,'▶','rp-build-chip-step',n.id,'left:'+(p.x+p.width-26)+'px;top:'+(p.y+4)+'px'));}
-    var total=0,explain=false;n.steps.forEach(function(s){var e=statuses[s.name];if(e&&e.duration!=null)total+=e.duration;if(reproExplainable(reproDisplayState(e)))explain=true;});
-    var containsSelected=!n.expanded&&n.steps.some(function(s){return s.name===selected;}),rollup=reproRollup(n.steps,statuses);
-    var countLabel=n.steps.length>1?n.steps.length+' steps · ':'',tail=total?' · '+reproDuration(total):'',summary=countLabel+rollup.all+tail;
-    var errorLabel=n.errors+' error'+(n.errors===1?'':'s');
-    var title=n.title||reproTaskTitle(n.task),taskAction=' data-rp-action="task" data-value="'+escapeAttr(n.task)+'"';
-    var header='<button type="button" class="rp-task-title" aria-controls="task-preview"'+taskAction+' title="'+escapeAttr(title)+'" aria-label="View task '+escapeAttr(title)+'"><span class="rp-task-name">'+escapeHtml(title)+'</span></button>';
-    var foldLabel=n.expanded?'Collapse':'Expand';
-    var disclosure=n.expandable?'<button type="button" class="rp-task-fold" data-rp-action="fold" data-value="'+escapeAttr(n.task)+'" aria-expanded="'+n.expanded+'" aria-label="'+foldLabel+' '+escapeAttr(title)+'" title="'+foldLabel+'"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>':'';
-    return '<section class="rp-task'+(n.cycle?' is-cycle':'')+(n.errors?' is-error':'')+(n.expanded&&n.expandable?' rp-expanded':'')+(!local&&!selected&&n.task===activePath?' is-selected':'')+'" data-node-id="'+escapeAttr(n.id)+'" data-task="'+escapeAttr(n.task)+'" style="'+style+'"><div class="rp-task-head"'+taskAction+'>'+header+'<span class="rp-task-actions">'+(!local&&n.steps.length?reproChipHTML(reproTaskTarget(n.task),'▶ Build','',n.title||reproTaskTitle(n.task)):'')+disclosure+'</span></div><div class="rp-task-meta"'+taskAction+'><span class="badge badge-'+escapeAttr(n.status)+'">'+escapeHtml(n.status)+'</span> <span class="rp-task-freshness" title="'+escapeAttr(summary)+'">'+(n.cycle?'<span class="rp-cycle-label" aria-label="'+escapeAttr(n.cycleKind)+'" title="'+escapeAttr(n.cycleKind)+'">↻ Cycle · </span>':'')+(n.errors?'<button class="rp-error-link" data-rp-action="finding" data-value="'+escapeAttr(n.task)+'" title="Show '+errorLabel+'">✕ '+errorLabel+'</button> · ':'')+'<span class="rp-task-summary"'+(containsSelected?' hidden':'')+(!local&&explain?' tabindex="0" data-rp-explain="'+escapeAttr(reproTaskTarget(n.task))+'"':'')+'>'+escapeHtml(countLabel)+(rollup.html||rollup.all)+escapeHtml(tail)+'</span><span class="rp-selected-inside"'+(containsSelected?'':' hidden')+'>Contains selected step</span></span>'+'</div></section>';
-  }).join('');return html;
+  html+=lay.model.nodes.map(function(n){return reproCardHTML(n,lay.pos[n.id],lay.pos[n.id].head,statuses,local);}).join('');return html;
+}
+/* Every card opens by naming its kind: TASK and its folder, STEP or CHECK and
+   its script. A task looks like a container, a step like a card inside one, and a
+   check is smaller with round ends, so the shape says the kind without colour.
+   Without *box* the card takes its natural height, for reproMeasureCards. */
+function reproKindHTML(kind,name,title) {
+  return '<span class="rp-kind"'+(title?' title="'+escapeAttr(title)+'"':'')+'><b>'+kind+'</b>'+(name?' '+name:'')+'</span>';
+}
+function reproCardHTML(n,box,head,statuses,local) {
+  var prefix=local?'local-':'', selected=local?local.selected:_reproSelected;
+  var style=box?' style="left:'+box.x+'px;top:'+box.y+'px;width:'+box.width+'px;height:'+box.height+'px"':'';
+  if(n.type==='step') {
+    var step=n.step,entry=statuses[n.id],check=step.kind==='check',ch=reproChannels(entry,check),code=reproStepCode(step),base=ch.label+(n.cycle?' · '+n.cycleKind:''),target=reproStepTarget(step);
+    var script=code.length?escapeHtml(reproLeaf(code[0].logical))+(code.length>1?' +'+(code.length-1):'')+(reproFileState(code[0].logical).cloud?' '+REPRO_CLOUD_HTML:''):step.title?escapeHtml(n.id):'';
+    return '<button class="repro-node '+ch.cls+(check?' is-check':'')+(n.cycle?' is-cycle':'')+(reproIsRunning(n.id,entry)?' is-running':'')+'" data-rp-action="select" aria-controls="'+(local?'local-step-files':'task-preview')+'" data-value="'+escapeAttr(n.id)+'" data-node-id="'+escapeAttr(n.id)+'" data-step="'+escapeAttr(n.id)+'"'+(!local&&reproExplainable(ch.state)?' data-rp-explain="'+escapeAttr(target)+'"':'')+(box?' id="'+prefix+reproNodeId(n.id)+'"':'')+style+'>'
+      +reproKindHTML(check?'Check':'Step',script,code.map(function(d){return d.logical;}).join('\n'))
+      +'<span class="repro-node-name'+(step.title?' has-title':'')+'" title="'+escapeAttr([step.title,n.id,step.description].filter(Boolean).join(' · '))+'">'+escapeHtml(workspaceStepLabel(n.id))+(ch.cloud?'<span class="repro-cloud-tag" title="Online-only here">'+REPRO_CLOUD_HTML+' online-only</span>':'')+'</span>'
+      +'<span class="repro-node-state">'+ch.mark+'<span class="repro-node-label" data-base="'+escapeAttr(base)+'">'+reproNodeLabelHTML(base,n.id,entry)+'</span></span></button>'
+      +(local||!box?'':reproChipHTML(target,'▶','rp-build-chip-step',n.id,'left:'+(box.x+box.width-26-(check?6:0))+'px;top:'+(box.y+4)+'px',check));
+  }
+  var total=0,explain=false;n.steps.forEach(function(s){var e=statuses[s.name];if(e&&e.duration!=null)total+=e.duration;if(reproExplainable(reproDisplayState(e)))explain=true;});
+  var containsSelected=!n.expanded&&n.steps.some(function(s){return s.name===selected;}),rollup=reproRollup(n.steps,statuses);
+  var count=reproCountWords(n.steps),summary=count+(rollup.all?' · '+rollup.all:'')+(total?' · '+reproDuration(total):'');
+  var errorLabel=n.errors+' error'+(n.errors===1?'':'s');
+  var title=n.title||reproTaskTitle(n.task),taskAction=' data-rp-action="task" data-value="'+escapeAttr(n.task)+'"';
+  var foldLabel=n.expanded?'Collapse':'Expand',open=n.expanded&&n.expandable;
+  var disclosure=n.expandable?'<button type="button" class="rp-task-fold" data-rp-action="fold" data-value="'+escapeAttr(n.task)+'" aria-expanded="'+n.expanded+'" aria-label="'+foldLabel+' '+escapeAttr(title)+'" title="'+foldLabel+'"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>':'';
+  return '<section class="rp-task'+(n.cycle?' is-cycle':'')+(n.errors?' is-error':'')+(open?' rp-expanded':n.steps.length>1?' is-many':'')+(!local&&!selected&&n.task===activePath?' is-selected':'')+'" data-node-id="'+escapeAttr(n.id)+'" data-task="'+escapeAttr(n.task)+'"'+style+'>'
+    +'<div class="rp-task-top"'+(box&&open&&head?' style="min-height:'+head+'px"':'')+'><div class="rp-task-head"'+taskAction+'>'+reproKindHTML('Task',escapeHtml(n.task.split('/').pop()),n.task)
+    +'<span class="rp-task-actions">'+(!local&&n.steps.length?reproChipHTML(reproTaskTarget(n.task),'▶ Build','',title):'')+disclosure+'</span>'
+    +'<button type="button" class="rp-task-title" aria-controls="task-preview"'+taskAction+' title="'+escapeAttr(title)+'" aria-label="View task '+escapeAttr(title)+'"><span class="rp-task-name">'+escapeHtml(title)+'</span></button></div>'
+    +'<div class="rp-task-meta"'+taskAction+'>'+(n.status?'<span class="badge badge-'+escapeAttr(n.status)+'">'+escapeHtml(n.status)+'</span> ':'')
+    +'<span class="rp-task-freshness" title="'+escapeAttr(summary)+'">'+(n.cycle?'<span class="rp-cycle-label" aria-label="'+escapeAttr(n.cycleKind)+'" title="'+escapeAttr(n.cycleKind)+'">↻ Cycle · </span>':'')+(n.errors?'<button class="rp-error-link" data-rp-action="finding" data-value="'+escapeAttr(n.task)+'" title="Show '+errorLabel+'">✕ '+errorLabel+'</button> · ':'')
+    +'<span class="rp-task-summary"'+(!local&&explain?' tabindex="0" data-rp-explain="'+escapeAttr(reproTaskTarget(n.task))+'"':'')+'>'+escapeHtml(count)+(rollup.html?' · '+rollup.html:'')+'</span></span></div></div>'
+    +'<span class="rp-selected-inside"'+(containsSelected?'':' hidden')+'>Contains selected step</span></section>';
+}
+/* Give each card the height its own text needs, so a long name, a long count or a
+   wider fallback font makes the card taller and nothing is cut off. */
+var _reproCardHeights=new Map();
+var _reproHeadHeights=new Map();
+function reproMeasureCards(model,statuses,local) {
+  var width=model.vertical?178:local?226:260;
+  if(_reproCardHeights.size>4000)_reproCardHeights.clear();
+  model.nodes.forEach(function(n){n.html=reproCardHTML(n,null,0,statuses,local);});
+  reproReadHeights(model,model.nodes.filter(function(n){return !n.children.length;}),function(){return width;});
+}
+/* An open task's header wraps at the width its contents give it, known only once
+   they are laid out. Start from its last height; a different one needs a second
+   layout. */
+function reproLayoutCards(model) {
+  var open=model.nodes.filter(function(n){return n.children.length;}),key=function(n){return (model.vertical?'v|':'h|')+(model.local?'l|':'')+n.id;};
+  open.forEach(function(n){n.need=_reproHeadHeights.get(key(n));});
+  var lay=reproHierarchyLayout(model),used=open.map(function(n){return lay.pos[n.id].head;});
+  reproReadHeights(model,open,function(n){return Math.floor(lay.pos[n.id].width);});
+  open.forEach(function(n){_reproHeadHeights.set(key(n),n.need);});
+  return open.some(function(n,i){return n.need!==used[i];})?reproHierarchyLayout(model):lay;
+}
+function reproReadHeights(model,nodes,width) {
+  var missing=[],keys=nodes.map(function(n){
+    var w=width(n),key=w+'|'+n.html;
+    if(!_reproCardHeights.has(key))missing.push({key:key,html:n.html,width:w});
+    return key;
+  });
+  if(missing.length){
+    var box=document.createElement('div');
+    box.className='repro-plot repro-measure'+(model.vertical?' is-vertical':'');
+    box.setAttribute('aria-hidden','true');box.inert=true;
+    box.innerHTML=missing.map(function(m){return '<div style="width:'+m.width+'px">'+m.html+'</div>';}).join('');
+    document.body.appendChild(box);
+    missing.forEach(function(m,i){_reproCardHeights.set(m.key,Math.ceil(box.children[i].firstChild.getBoundingClientRect().height));});
+    box.remove();
+  }
+  nodes.forEach(function(n,i){n.need=_reproCardHeights.get(keys[i]);});
 }
 function reproHeadHTML() {
   return '<div class="repro-head"><strong>Project graph</strong>'
@@ -783,13 +852,14 @@ function drawReproView(container,data) {
     id:owner.id,ins:owner.ins.length,outs:owner.outs.length,compact:window.innerWidth<760,
     height:Math.max(reproPortHeight(owner.ins),reproPortHeight(owner.outs))
   }:null;
-  var signature=JSON.stringify([model.inspection,model.nodes.map(function(n){return [n.id,n.parent,n.expanded];}),model.edges]);
+  reproMeasureCards(model,statuses);
+  var signature=JSON.stringify([model.inspection,model.nodes.map(function(n){return [n.id,n.parent,n.expanded,n.children.length?n.html:n.need];}),model.edges]);
   var oldCanvas=container.querySelector('.repro-canvas'),same=_reproLayoutCache&&_reproLayoutCache.signature===signature&&oldCanvas;
   if(oldCanvas){
     if(_reproViewNext!=='restore'){_reproViewport.x-=oldCanvas.scrollLeft;_reproViewport.y-=oldCanvas.scrollTop;}
     oldCanvas.scrollLeft=0;oldCanvas.scrollTop=0;
   }
-  var oldLayout=_reproLayoutCache&&_reproLayoutCache.layout, lay=same?_reproLayoutCache.layout:reproHierarchyLayout(model);
+  var oldLayout=_reproLayoutCache&&_reproLayoutCache.layout, lay=same?_reproLayoutCache.layout:reproLayoutCards(model);
   lay.model=model;
   var anchor=_reproPreserve||_reproSelected||'task:'+activePath;_reproPreserve='';
   if(!same&&oldLayout&&oldLayout.pos[anchor]&&lay.pos[anchor]&&!_reproViewNext){_reproViewport.x+=(oldLayout.pos[anchor].x-lay.pos[anchor].x)*_reproViewport.zoom;_reproViewport.y+=(oldLayout.pos[anchor].y-lay.pos[anchor].y)*_reproViewport.zoom;}
@@ -799,6 +869,7 @@ function drawReproView(container,data) {
   _reproDrawn={steps:project.steps,statuses:statuses,status:data.status,graph:visibleGraph};var scope=reproScopeHTML(_reproDrawn);
   var diagnosticLabel=(errors?errors+' error'+(errors===1?'':'s'):'')+(errors&&findings.length>errors?' · ':'')+(findings.length>errors?(findings.length-errors)+' warning'+(findings.length-errors===1?'':'s'):'');
   container.innerHTML=reproHeadHTML()
+    +'<p class="repro-sentence">'+reproSentenceHTML(_reproDrawn)+'</p>'
     +'<div class="repro-summary"><span id="repro-step-count">'+scope.count+'</span><details class="rp-menu rp-legend-menu" data-rp-menu="legend"><summary>Status key</summary><div class="rp-menu-body">'+scope.legend+'</div></details>'
     +((filteredGraph.step_edges||[]).length?'<details class="rp-menu rp-files-menu" data-rp-menu="files"><summary title="Filter connections by file type">Files'+(_reproHiddenTypes.length?' · '+_reproHiddenTypes.length+' hidden':'')+'</summary><div class="rp-menu-body">'+reproTypeMenuHTML(filteredGraph)+'</div></details>':'')
     +(findings.length?'<details class="rp-menu rp-diagnostics" data-rp-menu="diagnostics"><summary>'+escapeHtml(diagnosticLabel)+(errors?' · graph blocked':'')+'</summary><div class="rp-menu-body">'+reproFindingsHTML(findings)+'</div></details>':'')
@@ -1336,8 +1407,7 @@ function reproApplySelection() {
 function reproScopeHTML(drawn,anchor,set) {
   var members=set?drawn.steps.filter(s=>set.steps.has(s.name)):drawn.steps;
   var n=members.length, total=drawn.steps.length, file=set&&set.file;
-  var count=n+(n===1?' step':' steps');
-  var name = count;
+  var words=reproCountWords(members), name='';
   if (file) {
     var peek = filePeekAttrs(file);
     var attrs = peek ? peek + ' tabindex="0" data-ref-file="' + escapeAttr(file.logical) + '" aria-description="' + escapeAttr(file.logical) + '"'
@@ -1346,9 +1416,20 @@ function reproScopeHTML(drawn,anchor,set) {
   } else if (set && anchor) {
     name = anchor.step ? reproStepLink(anchor.step) : reproTaskLink(anchor.task);
   }
-  var subset=set&&n<total?' · '+n+' of '+total+' steps':'';
-  return {legend:reproLegendHTML(members,drawn.statuses,drawn.status,count+(set?' highlighted':' in view')),
+  var subset=name&&n<total?' · '+n+' of '+total+' steps'+(drawn.steps.some(s=>s.kind==='check')?' and checks':''):'';
+  return {legend:reproLegendHTML(members,drawn.statuses,drawn.status,words.charAt(0).toUpperCase()+words.slice(1)+(set?' highlighted':' in view')),
     count:name+subset};
+}
+/* The line above the graph: what tasks, steps and checks are, in this project's own
+   counts. A group's subtasks are counted, not the group. */
+function reproSentenceHTML(drawn) {
+  var paths=reproTasks(drawn.graph), parents=new Set(paths.filter(Boolean).map(parentPath));
+  var tasks=paths.filter(function(p){return !parents.has(p);}).length;
+  var checks=drawn.steps.filter(function(s){return s.kind==='check';}).length, steps=drawn.steps.length-checks;
+  function b(n,word){return '<b>'+n+' '+word+(n===1?'':'s')+'</b>';}
+  return (tasks===1?b(1,'task')+' holds the research question and its results.':b(tasks,'task')+' hold the research questions and results.')
+    +(steps?' '+b(steps,'step')+(steps===1?' runs the script that produces them.':' run the scripts that produce them.'):'')
+    +(checks?' '+b(checks,'check')+(checks===1?' tests them.':' test them.'):'');
 }
 function selectReproStep(name, fromFile) {
   var step=workspaceStepIndex().byName[name];if(!step)return;
@@ -1366,8 +1447,7 @@ function selectReproStep(name, fromFile) {
   container.querySelectorAll('.rp-task').forEach(function(node){
     node.classList.remove('is-selected');
     var contains=!node.classList.contains('rp-expanded')&&reproWithin(step.task,node.dataset.task);
-    var indicator=node.querySelector('.rp-selected-inside'),summary=node.querySelector('.rp-task-summary');
-    if(indicator)indicator.hidden=!contains;if(summary)summary.hidden=contains;
+    node.querySelector('.rp-selected-inside').hidden=!contains;
   });
   reproApplySelection();
   renderReproDetail(name);

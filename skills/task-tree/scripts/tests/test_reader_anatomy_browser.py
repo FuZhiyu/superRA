@@ -550,7 +550,7 @@ def test_prose_record_chips_preserve_authored_labels_and_follow_title_changes(br
     box = page.locator('#citations')
     assert box.locator('a.ref-task .ref-name').all_inner_texts() == ['Draw the figure', 'the figure']
     assert box.locator('a.ref-task em').inner_text() == 'figure'
-    assert box.locator('a.ref-task .ref-status[data-status=in-progress]').count() == 2
+    assert box.locator('a.ref-task[data-status=in-progress] .rp-task-mark').count() == 2
     assert box.locator('a.ref-step .ref-name').all_inner_texts() == ['Plot A & B', 'our results']
     page.evaluate("""() => {
       workspaceStepIndex().byName.plot.title = 'A revised figure';

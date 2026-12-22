@@ -259,7 +259,7 @@ body {
   box-shadow: var(--shadow-sm);
 }
 .offline-copy { flex:none; color:var(--text-mid); font-size:var(--fs-meta); white-space:nowrap; }
-.project-name { position: relative; display: flex; align-items: center; min-width: 0; flex: 1; }
+.project-name { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; align-content: center; column-gap: 16px; min-width: 0; flex: 1; }
 #project-toggle, .project-title { display: none; }
 #project-info { display: contents; }
 .header-title {
@@ -271,6 +271,8 @@ body {
   color: var(--text);
   white-space: nowrap;
 }
+.header-count { max-width: 100%; font: var(--fs-meta)/1.35 var(--font-text); color: var(--text-mid); }
+.header-count:empty { display: none; }
 @media (min-width: 1200px) and (pointer: fine) {
   .project-name { flex: 1 0 180px; }
   .header .worktree-selector .hc-select { max-width: 14vw; }
@@ -450,6 +452,7 @@ body {
   font-weight: 600;
   color: var(--text);
 }
+.search-result-title > :is(.ref-mark,.wf-glyph) { margin-right: 6px; }
 .search-result-path {
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
@@ -1224,7 +1227,7 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 #repro-detail .repro-detail { margin-top: 0; }
 .repro-detail-name, .repro-detail dd { min-width: 0; overflow-wrap: anywhere; }
 
-.repro-plot.is-zoomed-out .repro-node-state { visibility: hidden; }
+.repro-plot.is-zoomed-out :is(.repro-node-label, .rp-kind) { visibility: hidden; }
 #view-reproduction :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 /* The Status key: one row per word, with how many steps show it. */
@@ -1293,14 +1296,16 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
+  gap: 5px;
   box-sizing: border-box;
-  padding: 10px 12px;
+  width: 100%;
+  min-height: 84px;
+  padding: 9px 12px 10px;
   text-align: left;
   font: inherit;
   cursor: pointer;
   border: 1px solid var(--border);
-  border-left-width: 3px;
+  border-left-width: 4px;
   border-radius: 6px;
   background: var(--bg-card);
   box-shadow: var(--shadow-sm);
@@ -1309,22 +1314,16 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 }
 .repro-node:hover { box-shadow: var(--shadow-md); transform: translateY(-1px); }
 .repro-node.is-selected { outline: 2px solid var(--accent); outline-offset: 1px; }
-.repro-node-name {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  width: 100%;
-  font: var(--fs-body)/1.45 var(--font-mono);
-  color: var(--text);
-  overflow-wrap: anywhere;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.repro-node-state {
-  font-size: var(--fs-micro);
-  color: var(--rp-ink-2);
-  white-space: nowrap;
-}
+.repro-node.is-check { min-height: 0; gap: 3px; padding: 8px 14px 9px; border-width: 1px; border-radius: 18px; }
+/* What kind of card this is, then its folder or script. */
+.rp-kind { display: block; max-width: 100%; font: 11px/1.4 var(--font-mono); letter-spacing: .04em; color: var(--rp-ink-2); overflow-wrap: anywhere; }
+.rp-kind b { font-weight: 600; color: var(--text); text-transform: uppercase; }
+.repro-node-name { width: 100%; font: 600 14px/1.3 var(--font-mono); color: var(--text); overflow-wrap: anywhere; }
+.repro-node-state { margin-top: auto; font: var(--fs-body)/1.4 var(--font-text); color: var(--text); overflow-wrap: anywhere; }
+.repro-node-time { color: var(--rp-ink-2); white-space: nowrap; }
+/* Laid out off screen only while card heights are read. */
+.repro-plot.repro-measure { position: fixed; top: 0; left: -9999px; visibility: hidden; }
+.repro-measure :is(.repro-node, .rp-task) { position: static; }
 
 /* State colours. Every state class and data-state sets an ink, for the mark and
    the card's edge, and a wash, for a card whose state is its own. An affected
@@ -1338,10 +1337,13 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 :is(.rp-unverified, [data-state=unverified]) { --state-ink: var(--rp-unverified-t); --state-wash: var(--rp-unverified); }
 :is(.rp-running, .rp-unknown, .rp-none, [data-state=running], [data-state=unknown], [data-state=none]) { --state-ink: var(--text-mute); --state-wash: var(--bg-card); }
 .repro-node, .repro-step-state, .reader-state { background: var(--state-wash, var(--bg-card)); border-left-color: var(--state-ink, var(--border)); }
+.repro-node.is-check { border-color: var(--state-ink, var(--border)); }
 /* The mark carries the colour; the word beside it stays in the text colour. */
 .rp-mark { display: inline-block; flex: none; width: 1.15em; height: 1.15em; margin-right: .4em; vertical-align: -.2em; color: var(--state-ink); }
 .rp-mark svg { width: 100%; height: 100%; vertical-align: top; }
 .rp-count { white-space: nowrap; }
+.task-counts { font: var(--fs-meta)/1.5 var(--font-text); color: var(--text); }
+.header-count .rp-count { font-weight: 600; color: var(--text); }
 .rp-count .rp-mark { margin-right: .25em; }
 
 /* Menlo and Plex Mono draw U+2601 as a squat mark; these faces draw a cloud. */
@@ -1397,12 +1399,8 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .ref small { color:var(--text-mute);font-size:var(--fs-micro); }
 .ref .repro-cloud { font-size:.9em; }
 .ref .rp-mark { margin-right:0; }
-.ref-status { display:inline-block;width:4px;height:.8em;border-radius:2px;background:var(--text-mute); }
-.ref-status[data-status=not-started] { background:var(--st-ns-t); } .ref-status[data-status=in-progress] { background:var(--st-ip-t); }
-.ref-status[data-status=implemented] { background:var(--st-impl-t); } .ref-status[data-status=revise] { background:var(--st-rev-t); }
-.ref-status[data-status=approved] { background:var(--st-ok-t); } .ref-status[data-status=archived] { background:var(--st-arch-t); }
-.ref-status[data-status=postponed] { background:var(--st-post-t); }
-html[data-doc-mode] .ref-status { background:var(--text-mute); }
+.rp-task-mark { display:inline-block;width:1.1em;height:1.1em;vertical-align:-.16em;color:var(--text-mid); }
+.rp-task-mark svg { width:100%;height:100%;vertical-align:top; }
 .ref-tag { padding:0 4px;border-radius:3px;background:var(--rp-stale);color:var(--text);font:600 var(--fs-micro)/1.4 var(--font-text); }
 .ref-tag[data-tag=missing] { background:var(--rp-missing); }
 
@@ -1924,6 +1922,8 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .rp-menu-body > .hc-btn:hover { background:var(--bg-hover); }
 .rp-menu-body p { margin:8px;font:var(--fs-meta)/1.5 var(--font-text);overflow-wrap:anywhere; }
 .rp-menu-body hr { border:0;border-top:1px solid var(--border-lt);margin:6px 0; }
+.repro-sentence { flex:none;margin:0 0 2px;color:var(--text-mid);font:var(--fs-body)/1.45 var(--font-text); }
+.repro-sentence b { font-weight:600;color:var(--text); }
 #repro-step-count { display:flex;align-items:baseline;flex:1;height:1lh;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .repro-summary .rp-menu > summary { border:0;background:transparent;padding:4px 0;font:inherit; }
 .repro-summary .rp-menu { position:static; }
@@ -1958,21 +1958,22 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 #repro-edge-detail .hc-btn { white-space:normal;height:auto;min-height:28px; }
 #repro-edge-detail h3 { margin:8px 0;font-size:var(--fs-body); }
 #repro-edge-detail .rp-edge-files { min-width:0;font:var(--fs-meta) var(--font-mono); }
-.rp-task { position:absolute;border:1px solid var(--border);border-radius:7px;background:var(--bg-card);box-shadow:var(--shadow-sm);box-sizing:border-box;pointer-events:none; }
-.rp-task.rp-expanded { background:transparent;border:1px solid var(--border);box-shadow:none; }
-.rp-task-head { display:flex;gap:5px;align-items:flex-start;padding:10px 10px 3px;max-width:100%;height:59px;box-sizing:border-box;background:var(--bg-card);border-radius:7px 7px 0 0;pointer-events:auto; }
-.rp-task-title { display:flex;align-items:flex-start;gap:7px;align-self:stretch;flex:1;min-width:0;background:none;border:0;padding:0;text-align:left;color:var(--text);font:600 var(--fs-emph)/1.35 var(--font-text);cursor:pointer; }
-.rp-task-name { display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden; }
-.rp-task-actions { display:flex;gap:4px;flex:none;align-self:flex-start;margin-left:auto; }
-.rp-expanded > .rp-task-head > .rp-task-title { flex:0 1 auto; }
-.rp-expanded > .rp-task-head > .rp-task-actions { margin-left:4px; }
+.rp-task { position:absolute;border:1px solid var(--border);border-radius:8px;background:var(--bg-card);box-shadow:var(--shadow-sm);box-sizing:border-box;pointer-events:none; }
+.rp-task.rp-expanded { background:var(--bg);box-shadow:none; }
+/* A folded task holding several steps looks like a stack of them. */
+.rp-task.is-many { box-shadow:4px 4px 0 -1px var(--bg-card),4px 4px 0 0 var(--border),8px 8px 0 -1px var(--bg-card),8px 8px 0 0 var(--border); }
+.rp-task-top { box-sizing:border-box;padding:8px 12px 10px 14px;border-radius:7px;pointer-events:auto; }
+.rp-expanded > .rp-task-top { background:var(--bg-card);border-bottom:1px solid var(--border);border-radius:7px 7px 0 0; }
+.rp-task-head { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 6px;align-items:center; }
+.rp-task-title { grid-column:1/-1;min-width:0;background:none;border:0;padding:0;text-align:left;color:var(--text);font:600 16px/1.3 var(--font-text);overflow-wrap:anywhere;cursor:pointer; }
+.rp-task-actions { display:flex;gap:4px;min-height:21px; }
 .rp-task-fold { display:grid;place-items:center;width:24px;min-height:21px;padding:0;border:1px solid var(--border);border-radius:5px;background:var(--bg-card);color:var(--text-mid);cursor:pointer;pointer-events:auto; }
 .rp-task-fold svg { fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round; }
 .rp-task-fold[aria-expanded=true] svg { transform:rotate(180deg); }
-@media (pointer:coarse) { .rp-task-fold { width:36px;min-height:32px; } }
+@media (pointer:coarse) { .rp-task-fold { width:40px;min-height:40px; } .rp-task-actions .rp-build-chip { min-height:40px; } }
 .rp-task-fold:hover,.rp-task-fold:focus-visible { color:var(--text);background:var(--bg-hover); }
 .rp-task-title:hover { color:var(--accent); }
-.rp-task-meta { pointer-events:auto;cursor:pointer;padding:0 12px;color:var(--text-mute);font:var(--fs-micro)/1.7 var(--font-mono);max-width:100%;height:44px;overflow:hidden; }
+.rp-task-meta { display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 8px;margin-top:5px;color:var(--rp-ink-2);font:var(--fs-body)/1.45 var(--font-text);cursor:pointer; }
 /* Graph actions: a Build chip per card, the floating Build menu, and the explain card. */
 .rp-build-chip { flex:none;align-self:flex-start;padding:3px 7px;border:1px solid var(--border);border-radius:5px;background:var(--bg-card);color:var(--text-mid);font:var(--fs-micro)/1.3 var(--font-mono);white-space:nowrap;cursor:pointer;opacity:0;transition:opacity .12s ease;pointer-events:auto; }
 .rp-build-chip:hover { background:var(--bg-hover);color:var(--text); }
@@ -1983,7 +1984,8 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .rp-build-chip.is-building { color:var(--accent);border-color:var(--accent); }
 .repro-node.is-running { animation:rp-running 1.6s ease-in-out infinite; }
 @keyframes rp-running { 50% { box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); } }
-@media (prefers-reduced-motion: reduce) { .repro-node.is-running { animation:none;outline:2px solid var(--accent);outline-offset:1px; } }
+/* The still cue is a ring inside the card. An outline outside it means selected. */
+@media (prefers-reduced-motion: reduce) { .repro-node.is-running { animation:none;box-shadow:inset 0 0 0 2px var(--accent); } }
 .rp-float { position:absolute;top:auto;right:auto;z-index:7;width:300px;max-width:calc(100% - 16px); }
 .rp-float.rp-float-fixed { position:fixed;z-index:60; }
 .rp-menu-body .rp-float-head { margin:4px 8px 6px;font:600 var(--fs-meta)/1.4 var(--font-text);color:var(--text); }
@@ -2035,15 +2037,15 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .file-peek-body img { display:block;max-width:100%;max-height:300px;margin:4px auto 0;background:#fff;border-radius:3px; }
 .file-peek-body img[hidden] { display:none; }
 .file-peek-text { max-height:240px;overflow:hidden;margin:4px 0 0;padding:8px;font-size:var(--fs-micro);line-height:1.5;white-space:pre; }
-.rp-task-meta .badge { font-size:9px;padding:1px 4px; }
-.rp-task-freshness { display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.rp-task-freshness { min-width:0;overflow-wrap:anywhere; }
+.rp-task-meta .rp-count { color:var(--text);font-weight:600; }
 .rp-task.is-selected { outline:2px solid var(--accent);outline-offset:2px; }
 .repro-edges .rp-wire { fill:none;stroke:var(--text-mute);stroke-width:1.5;pointer-events:stroke;cursor:pointer; }
 .repro-edges .rp-wire:hover,.repro-edges .rp-wire:focus,.repro-edges .rp-wire.is-lit { stroke:var(--accent);stroke-width:3; }
 .repro-edges marker path { stroke:none;fill:var(--text-mute); }
 .repro-plot.is-zoomed-out .rp-task-meta { visibility:hidden; }
-.repro-plot.is-zoomed-out .rp-selected-inside { visibility:visible; }
-.rp-selected-inside { color:var(--accent); }
+/* On the card's edge, so it hides neither the counts nor the title. */
+.rp-selected-inside { position:absolute;right:12px;bottom:-9px;padding:0 8px;border:1px solid var(--accent);border-radius:999px;background:var(--bg-card);color:var(--accent);font:600 11px/16px var(--font-text);white-space:nowrap; }
 .repro-related { margin-bottom:10px; }
 #repro-detail pre { max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere; }
 #repro-detail .hc-btn { height:auto;min-height:28px;max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.35;text-align:left; }
@@ -2095,7 +2097,6 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .repro-edges .rp-wire.is-logical { stroke-dasharray:6 4; }
 .repro-legend-wire line { stroke:var(--text-mute);stroke-width:1.5; }
 .repro-legend-wire.is-logical line { stroke-dasharray:6 4; }
-.rp-task.is-error { border:2px solid var(--rp-failed-t); }
 .rp-error-link { pointer-events:auto;padding:0;border:0;background:none;color:var(--rp-failed-t);font:inherit;font-weight:600;cursor:pointer; }
 .rp-error-link:hover { text-decoration:underline; }
 .rp-task.is-edge-endpoint,.repro-node.is-edge-endpoint { outline:3px solid var(--accent);outline-offset:3px; }
@@ -2246,7 +2247,7 @@ html[data-doc-mode] .task-row-more { display:none !important; }
   .wf-chip { height:40px; } .wf-chip > button { min-width:40px; } .wf-chip > .wf-chip-edit { min-width:0; } .wf-clear { min-height:40px; }
   .wf-row { min-height:44px; } .wf-only,.wf-acts { visibility:visible;opacity:1; } .wf-act { min-width:32px;height:32px; } .wf-seg button { min-height:36px; }
 }
-.nav-repro-rollup { max-width:100%;flex-wrap:wrap;display:inline-flex;align-items:center;gap:6px;flex-shrink:0;padding:1px 5px;border-radius:3px;font:var(--fs-micro) var(--font-mono);color:var(--rp-ink-2);white-space:nowrap; }
+.nav-repro-rollup { flex:none;max-width:100%;padding:1px 0;font:var(--fs-micro)/1.5 var(--font-mono);color:var(--rp-ink-2); }
 .tree-sidebar-hidden:not(.dag-mode,.sb-drawer) { grid-template-columns:minmax(0,1fr); }
 @media(max-width:620px) { .workspace-filter-bar { padding:6px 12px; } }
 body.sb-drawer-mode #navigation-toggle[aria-controls=sidebar], #nav-hamburger[hidden] { display:none; }
@@ -2261,9 +2262,6 @@ body.sb-drawer-mode #navigation-toggle[aria-controls=sidebar], #nav-hamburger[hi
 .rp-ft svg { vertical-align:top;width:100%;height:100%; }
 .file-target .rp-ft { width:17px;height:17px;align-self:flex-start;margin-top:1px; }
 :is(.attachment-directory-row,.attachment-file-row) .rp-ft { margin:0; }
-.repro-node.has-code .repro-node-name { -webkit-line-clamp:2; }
-.repro-node-code { display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--fs-micro) var(--font-mono);color:var(--rp-ink-2); }
-.repro-plot.is-zoomed-out .repro-node-code { visibility:hidden; }
 .rp-dep-rest .rp-ports { margin:2px 0 0; }
 .rp-ports { margin:0 0 8px;font:var(--fs-meta) var(--font-mono); }
 .rp-map-ports { position:absolute;z-index:4;box-sizing:border-box;margin:0;padding:5px;background:var(--bg-card);border:1px solid var(--border);border-radius:7px;box-shadow:var(--shadow-sm); }
@@ -2339,7 +2337,8 @@ data-table-preview button { margin:6px 12px; }
 @media (pointer:coarse) { :root { --reader-btn-h: 40px; } }
 .active-node-head.reader-head { display:block; }
 :is(#task-preview,#view-reproduction) .reader-head { margin:0 0 14px; }
-:is(#task-preview,#view-reproduction) .reader-kind { margin:0 0 4px;font:500 var(--fs-micro)/1.4 var(--font-text);letter-spacing:.06em;text-transform:uppercase;color:var(--text-mute); }
+:is(#task-preview,#view-reproduction) .reader-kind { margin:0 0 4px;font:11px/1.4 var(--font-mono);letter-spacing:.04em;color:var(--text-mid); }
+:is(#task-preview,#view-reproduction) .reader-kind b { font-weight:600;text-transform:uppercase;color:var(--text); }
 :is(#task-preview,#view-reproduction) .reader-title { margin:0;font:600 var(--fs-title)/1.25 var(--font-display);color:var(--text);overflow-wrap:anywhere; }
 :is(#task-preview,#view-reproduction) .reader-title:focus { outline:none; }
 :is(#task-preview,#view-reproduction) .reader-meta { display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:6px 0 0; }
@@ -2427,7 +2426,8 @@ html[data-doc-mode] .active-node-actions:not(:has(> :not(.open-btn,.share-btn)))
 .compact-figure .file-peek-body { grid-row:2;margin:8px 0 2px; }
 #repro-detail .compact-figure > .reader-actions { margin-top:12px; }
 .repro-freshness .repro-file-connections { margin:10px 0 0; }
-.repro-freshness .fn-in, .repro-freshness .fn-out { margin:12px 0 0; }
+.repro-freshness :is(.fn-in,.fn-check,.fn-out) { margin:12px 0 0; }
+.fn-count { margin:0 0 6px;color:var(--text); }
 .fn-row { display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px; }
 .fn-row .repro-hint { margin:0;min-width:0;max-width:100%; }
 .fn-evidence { font-size:var(--fs-meta);color:var(--text-mid); }
@@ -2451,20 +2451,22 @@ button.record-card:hover, .record-card:has(> button:hover) { border-color:var(--
 .record-row .ref-mark { flex:none;text-align:center; }
 .record-row .record-title { flex:1;min-width:0;overflow-wrap:anywhere; }
 .record-row code.record-title { font:inherit;font-family:var(--font-mono);background:none;padding:0; }
-.record-kind { flex:0 0 34px;font:500 var(--fs-meta)/1.4 var(--font-text);color:var(--text-mid); }
+.record-kind { flex:0 0 38px;font:500 var(--fs-meta)/1.4 var(--font-text);color:var(--text-mid); }
+.record-state { flex:none;max-width:100%;display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px 7px; }
 .record-task { font:600 var(--fs-emph)/1.4 var(--font-text); }
-.record-row.record-card { margin-top:6px;padding:8px 10px; }
+.record-row.record-card { flex-wrap:wrap;margin-top:6px;padding:8px 10px; }
+.record-row.record-card .record-title { flex:1 1 180px; }
 .record-group { padding:4px 10px;container:records / inline-size; }
 .record-group + .record-group { margin-top:6px; }
-.record-group .record-row { display:grid;grid-template-columns:34px 12px minmax(0,1fr) auto;gap:4px 6px; }
+.record-group .record-row { display:grid;grid-template-columns:38px 14px minmax(0,1fr) auto;gap:4px 6px; }
 .record-group .ref-mark { justify-self:center; }
 .record-group .fn-row + .fn-row { border-top:1px solid var(--border-lt); }
 .record-group .fn-row:not(:has(.record-row:only-child)) { padding-bottom:6px; }
 .record-group .fn-row:has(~ .fn-row) [aria-pressed=true],
 .record-group .fn-row ~ .fn-row [aria-pressed=true] { box-shadow:inset 2px 0 var(--accent); }
 @container records (max-width:325px) {
-  .record-group .record-row { grid-template-columns:32px 12px minmax(0,1fr); }
-  .record-group :is(.badge,.repro-step-state) { grid-column:3;justify-self:start; }
+  .record-group .record-row { grid-template-columns:36px 14px minmax(0,1fr); }
+  .record-group :is(.record-state,.repro-step-state) { grid-column:3;justify-self:start; }
 }
 @media (pointer:coarse) {
   .record-row { min-height:40px; }
@@ -2474,17 +2476,16 @@ button.record-card:hover, .record-card:has(> button:hover) { border-color:var(--
   flex:none;font:500 var(--fs-meta)/1.5 var(--font-text);letter-spacing:normal;
 }
 .record-row .repro-step-state { color:var(--text); }
-.repro-node-name.has-title { font-family:var(--font-text);font-weight:600; }
-.step-card { container:step / inline-size;margin:0 0 12px; }
+.repro-node-name.has-title { font-family:var(--font-text); }
+.step-card { container:step / inline-size;margin:0 0 12px;border-left:4px solid var(--state-ink);border-radius:6px; }
+.step-card.is-check { border:1px solid var(--state-ink);border-radius:18px; }
 .task-graph { margin:8px 0 16px;container-type:inline-size; }
 @container (min-width:495px) {
   .task-graph[open] > summary { width:fit-content; }
   task-graph-view > .task-scene > .task-graph-controls { margin-top:-36px;width:fit-content;align-self:flex-end; }
 }
-.task-graph .is-vertical .repro-node { gap:4px;padding:8px; }
-.task-graph .is-vertical .repro-node-name { font-size:14px;line-height:1.3; }
-.task-graph .is-vertical .repro-node-state { font-size:12px; }
-.task-graph .is-vertical .rp-task-head { gap:2px;padding:6px; }
+.repro-plot.is-vertical .repro-node { padding-inline:10px; }
+.repro-plot.is-vertical .rp-task-top { padding-inline:10px 8px; }
 .task-graph > summary { padding:8px 2px; }
 task-graph-view { display:block;min-height:216px; }
 .task-graph dialog {
@@ -2617,6 +2618,7 @@ button[data-peek] { -webkit-touch-callout:none; -webkit-user-select:none; user-s
 @media(max-height:660px) and (max-width:620px) and (orientation:portrait) {
   .dag-reader-bottom #view-reproduction:not(.hidden) { padding-top:4px; }
   .dag-reader-bottom .repro-head { margin-bottom:0; }
+  .dag-reader-bottom .repro-sentence { display:none; }
   .dag-reader-bottom #repro-step-count { flex-basis:0; }
   .dag-reader-bottom:not(.dag-full-reader) .reader-topline { padding-top:5px;margin-bottom:5px; }
   .dag-reader-bottom:not(.dag-full-reader) .compact-figure .file-peek-body { margin-top:3px; }

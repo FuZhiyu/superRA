@@ -891,7 +891,7 @@ def _run_repro_render_node(harness_body):
         "reproRef", "reproTaskMark", "reproTaskStatus", "reproTaskLink", "navRowStatus", "navNodeId", "workspaceTaskIndex", "workspaceTaskTitle",
         "onReproClick", "reproNavigate", "reproHash", "fileFocusAnchor", "_projectMap",
         "_reproBuild", "reproActionsOn", "reproExplainable", "reproStepTarget", "reproTaskTarget",
-        "reproIsRunning", "reproNodeText", "REPRO_KEY", "reproChipHTML", "reproBuildStatusHTML",
+        "reproIsRunning", "reproNodeLabelHTML", "reproKindHTML", "reproCardHTML", "reproCountWords", "reproSentenceHTML", "_reproCardHeights", "reproMeasureCards", "reproLayoutCards", "_reproHeadHeights", "REPRO_KEY", "reproChipHTML", "reproBuildStatusHTML",
         "REPRO_FILE_TYPES", "REPRO_TYPE_OF", "reproLeaf", "reproFileType", "reproFileTypeTag",
         "_reproFilesMemo", "reproFiles", "reproEdgeCarries", "_reproHiddenTypes", "reproEdgeTypes", "reproTypeFilter", "reproTypeMenuHTML", "reproStepCode",
         "escapeHtml", "escapeAttr",
@@ -907,6 +907,7 @@ def _run_repro_render_node(harness_body):
         "var history={pushState:function(s,t,url){location.hash=url;}};\n"
         "var document={getElementById:function(id){return id==='view-reproduction'?box:null;}};\n"
         "function reproPortOwner(){return null;}\n"
+        "function reproReadHeights(){}\n"
         "function reproReaderControls(){}\n"
         "function reproBindViewport(){}\n"
         "function reproBindEdges(){}\n"
@@ -1183,7 +1184,7 @@ class TestReproFindingsRendering:
             "console.log(JSON.stringify({html: box.innerHTML}));"
         )
         html = out["html"]
-        assert 'class="rp-task is-error"' in html
+        assert 'class="rp-task is-error' in html
         assert 'data-rp-action="finding" data-value="broken"' in html
         assert 'data-finding-task="broken"' in html
         assert 'class="rp-wire is-logical"' in html

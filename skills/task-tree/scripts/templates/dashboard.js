@@ -472,7 +472,7 @@ async function loadActiveNode(path) {
     /* Doc mode hides workflow chrome: no kind label, slug, or badge. */
     region.innerHTML =
       readerHeadHTML(window.DOC_MODE ? '' : 'Task', title, window.DOC_MODE ? '' : path,
-        (status && !window.DOC_MODE) ? '<span class="badge badge-' + status + '">' + status + '</span>' : '', { cls: 'active-node-head', titleCls: 'active-node-title' })
+        (status && !window.DOC_MODE) ? '<span class="badge badge-' + status + '">' + status + '</span>' + taskCountsHTML(path) : '', { cls: 'active-node-head', titleCls: 'active-node-title' })
       + '<div class="reader-actions active-node-actions">'
       /* Open this task's task.md in the configured file target. */
       + ((openNative || REPO_FILE_BASE) ? '<a class="open-btn reader-btn" target="_blank" title="' + fileButtonTitle + '">'
@@ -629,6 +629,7 @@ function patchCardBadgeWhenReady(path, token) {
       var meta = head.querySelector('.reader-meta');
       if (!meta) { meta = document.createElement('p'); meta.className = 'reader-meta'; head.appendChild(meta); }
       meta.appendChild(badge);
+      badge.insertAdjacentHTML('afterend', taskCountsHTML(path));
     }
   });
 }
@@ -671,6 +672,7 @@ function refreshTaskReferences() {
     if (next.title) button.title = next.title;
     button.replaceChildren(...next.childNodes);
   });
+  syncTaskCounts();
 }
 function renderSubtasks() {
   var host = readerSubtasks;

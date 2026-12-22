@@ -9,9 +9,9 @@ Use these presets everywhere a record appears. Change shared styles when a prese
 | Context | Form | Visible information | Primary action |
 | --- | --- | --- | --- |
 | Reading a sentence, a cause or a short cross-reference | Inline chip | Marker, descriptive link text or record title, relevant change or cloud | Open the record |
-| Scanning Subtasks, Source, Used in or a file list | Compact card | Task and step rows with titles and states, or filename and folder | Open the record. Folding a group has its own target. |
+| Scanning Subtasks, the steps around a file or a file list | Compact card | Task, step and check rows with kind, title and state, or filename and folder | Open the record. Folding a group has its own target. |
 | Reading a declaration in Details or Step declarations | Step card | Standard step row, purpose, evidence and file chips grouped by type | Open the step, reveal its command or select a file |
-| Following a path on the graph | Node or file row | Title or ID, state and the first code input on step nodes. File rows carry the leaf and connection summary. | Select and highlight the record |
+| Following a path on the graph | Task, step or check card, or a file row | Kind with the task's folder or the step's script, title or ID, and state. File rows carry the leaf and connection summary. | Select and highlight the record |
 | Inspecting a selection | Full reader | Kind, title, ID or path, state, actions, then evidence or preview | Inspect, trace or run an explicit command |
 
 A hover preview supplements the corresponding control. A tap reaches the full reader directly. Keep Build and other commands separate from navigation.
@@ -22,9 +22,15 @@ A hover preview supplements the corresponding control. A tap reaches the full re
 
 | Record | Marker | Primary label | Secondary information |
 | --- | --- | --- | --- |
-| Task | Workflow status bar | Task title | Task path and workflow badge |
-| Step or check | State mark: round for a step, a box for a check | Authored title when available | Stable monospace `name`, Build step or Check step, state in words |
+| Task | Folder | Task title | Task path, workflow badge and what is out of date, as in `approved · 1 stale, 4 affected` |
+| Step or check | State mark: round for a step, a box for a check | Authored title when available | Stable monospace `name`, state in words |
 | File | File type icon in state color | Monospace filename | Folder, change or online-only tag, connected steps where relevant |
+
+**The label and the shape name the kind,** never the fill. Every card starts with **Task**, **Step** or **Check**.
+
+- **Task** — a white header over the steps it holds, with a light border and a larger title. It carries no state color and states its counts in words, such as `3 steps, 2 checks`, or `no steps`. A folded task with several steps looks like a stack.
+- **Step** — a white card with a colored left edge.
+- **Check** — a smaller rounded card with a colored border. Its button reads **Run check**.
 
 Mark state the same way in every form. Keep selection and keyboard focus distinct from state. **Give each fact one signal:** the word names the state, and the mark, edge and fill all agree with it.
 
@@ -41,7 +47,7 @@ Mark state the same way in every form. Keep selection and keyboard focus distinc
 - **Fill a card when its state is its own.** Leave an affected card white, because nothing in it changed.
 - **An affected step names its cause** with a link. One with changes of its own as well reads stale.
 - **An unverified step gives its reason:** `online-only`, `not on disk` or `unreadable`. A cloud is the one mark for online-only files, whatever the state.
-- **A task card or Tree row** counts what is out of date in words, such as `1 stale, 4 affected`.
+- **A task** counts what is out of date in its subtree in words, such as `1 stale, 4 affected`. The page header counts the project: `3/3 tasks approved · 1 stale, 4 affected`.
 - **A dashed line** means one thing: a link between tasks with no file behind it.
 
 - **Step cards** follow declaration order. A description states the purpose. The separate cause explains the current state. **Command** reveals the logical command. The step reader carries the ID, full resolved command and parameters. Omit empty output groups.
@@ -73,13 +79,15 @@ The map opens on the selected step or task at 80%, or fitted when all of it fits
 
 A selection lights its direct connections and fades the rest without moving the map. A folded task stays lit when it holds a lit step.
 
+A sentence above the map counts what it shows: `3 tasks hold the research questions and results. 3 steps run the scripts that produce them. 2 checks test them.` Each card grows to fit its name, state and counts.
+
 Show the selection name and, for a subset, the number of highlighted steps out of those in view. Hover over **Status key** or focus it with the keyboard to see the counts by state. Escape dismisses it. On touch screens, tap the key. **Files** filters connections by the file types they carry. It leaves the file lists and steps available.
 
 In **Connections**, count files once on the disclosure for each list. On the map, show up to five files per side. Use the reader’s type headings on mixed lists. Let each heading and each **Reads** or **Writes** card fold independently. Start open on a new selection and keep the folds through refreshes. Reserve space for the open cards so folding leaves the map in place. Flag additional exceptions on **View all**.
 
 Show **Offline copy** once in the shared header of an export.
 
-Keep the links from a file to its source and uses in **Freshness**. Group the steps under the task that owns them. With more than six readers or writers, lead with the exceptions, fold the rest by task and offer a search. **Task** carries its review or workflow status. **Step** carries its own freshness. A graph summary counts the steps in a task’s subtree. Approval stays independent of those counts. Describe differences relative to each saved run. Keep exact hashes and run records under **Technical details** or **Run & evidence**.
+Keep the links from a file to its source and uses in **Freshness**. **Checks that read this file** lists every one with its verdict, whatever the filters hide. A check that reads a file may test only part of it. Group the steps under the task that owns them. With more than six readers or writers, lead with the exceptions, fold the rest by task and offer a search. **Task** carries its review or workflow status. **Step** carries its own freshness. A graph summary counts the steps in a task’s subtree. Approval stays independent of those counts. Describe differences relative to each saved run. Keep exact hashes and run records under **Technical details** or **Run & evidence**.
 
 ![An approved task with a stale step. The script changed after the saved run.](assets/dashboard-source-card.png)
 
@@ -101,7 +109,7 @@ Both layouts share one filter bar, shown while a filter is active. It holds a ch
 
 ## File icons
 
-Use the same six icons from `REPRO_FILE_TYPES` in cards, prose, filters, attachments and the graph. A table grid identifies data, a landscape identifies figures, lines identify text and angle brackets identify code. Reserve the tabbed folder for directories and the folded page for other files. Check that the icons remain distinct in monochrome at inline size.
+Use the same six icons from `REPRO_FILE_TYPES` in cards, prose, filters, attachments and the graph. A table grid identifies data, a landscape identifies figures, lines identify text and angle brackets identify code. Reserve the branching tree for directories, because the folder marks a task, and the folded page for other files. Check that the icons remain distinct in monochrome at inline size.
 
 File chips use the same freshness colors for the icon and a light background tint. Green means fresh, amber means stale, red means failed and purple means unverified. A file whose step is only affected keeps the amber icon on a plain background. Use **missing** for a file known to be absent. Use **no saved run** when the file exists but its source step has no saved result. An external input with no recorded change stays neutral. Spell out the state on hover or focus. Align the label with the surrounding text baseline within 1 px.
 

@@ -201,8 +201,8 @@ def test_simultaneous_graphs(browser, site):
     assert local.locator('.rp-task').count() == 1
     for graph in (local, project):
         child = graph.locator('.rp-task[data-task="study/sub"]')
-        assert child.locator('.rp-task-summary').inner_text() == '1 never run'
-        assert child.locator('.rp-task-freshness').get_attribute('title') == '1 never run'
+        assert child.locator('.rp-task-summary').inner_text() == '1 step · 1 never run'
+        assert child.locator('.rp-task-freshness').get_attribute('title') == '1 step · 1 never run'
     assert local.locator('.rp-task-fold').get_attribute('aria-expanded') == 'false'
     assert page.evaluate("""() => [...document.querySelectorAll('.task-graph [id]')].every(
         n => document.querySelectorAll('#' + CSS.escape(n.id)).length === 1)""")

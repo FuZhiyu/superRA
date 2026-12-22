@@ -82,7 +82,12 @@ function reproChannels(entry, check) {
   return { state: state, own: own, check: check, cls: 'rp-' + state, mark: reproStateMark(state, check),
     label: reproStateWord(state) + (own === 'unverified' && (state === 'unverified' || state === 'affected') ? why ? ' · ' + why : state === 'affected' ? ' · unverified' : '' : ''), cloud: why === 'online-only' };
 }
-/* A task's steps and checks counted in words. `html` and `text` name only what is
+/* How many steps and checks *steps* holds: "3 steps, 2 checks". */
+function reproCountWords(steps) {
+  var checks = steps.filter(function(s) { return s.kind === 'check'; }).length, n = steps.length - checks;
+  return [n && n + (n === 1 ? ' step' : ' steps'), checks && checks + (checks === 1 ? ' check' : ' checks')].filter(Boolean).join(', ') || 'no steps';
+}
+/* A task's steps and checks counted by state, in words. `html` and `text` name only what is
    not settled, "1 stale, 4 affected"; `all` names every state. */
 function reproRollup(steps, statuses) {
   var counts = {}, checks = {};
@@ -104,8 +109,39 @@ function reproRollup(steps, statuses) {
     return out;
   }
   var open = parts(REPRO_OPEN_STATES), words = function(list) { return list.map(function(p) { return p.text; }).join(', '); };
-  return { counts: counts, text: words(open), all: words(open.concat(parts(REPRO_SETTLED))),
-    html: open.map(function(p) { return '<span class="rp-count" data-state="' + p.state + '">' + reproStateMark(p.state, p.check) + p.text + '</span>'; }).join(', ') };
+  function html(list) { return list.map(function(p) { return '<span class="rp-count" data-state="' + p.state + '">' + reproStateMark(p.state, p.check) + p.text + '</span>'; }).join(', '); }
+  /* `verdicts` counts a list of checks, where one check needs no number. */
+  var every = open.concat(parts(REPRO_SETTLED));
+  var verdicts = every.map(function(p) { return { state: p.state, check: true, text: steps.length === 1 ? reproStateWord(p.state) : counts[p.state] + ' ' + reproStateWord(p.state) }; });
+  return { counts: counts, text: words(open), all: words(every), verdicts: html(verdicts),
+    html: html(open) };
+}
+/* What is out of date in a task's subtree, to follow its workflow status:
+   "· 1 stale, 4 affected". Empty when nothing is, so the status stands alone. */
+function taskCountsHTML(path) {
+  return '<span class="task-counts" data-task-counts="' + escapeAttr(path) + '">' + taskCountsBody(path) + '</span>';
+}
+function taskCountsBody(path) {
+  var index = workspaceStepIndex(), names = index && index.under.get(path);
+  var open = names ? reproRollup(names, reproStatusIndex(_reproData)).html : '';
+  return open && '<span aria-hidden="true">· </span>' + open;
+}
+/* The header counts the project: tasks approved, then what is out of date. A task
+   with subtasks is not counted beside them, nor one archived or postponed. */
+function syncTaskCounts() {
+  document.querySelectorAll('[data-task-counts]').forEach(function(el) {
+    var html = taskCountsBody(el.dataset.taskCounts);
+    if (el._html !== html) { el.innerHTML = html; el._html = html; }
+  });
+  var host = document.getElementById('header-count');
+  if (!host || window.DOC_MODE) return;
+  var tasks = workspaceTasks(), groups = new Set();
+  tasks.forEach(function(t) { if (t.path) groups.add(parentPath(t.path)); });
+  var states = tasks.filter(function(t) { return !groups.has(t.path); }).map(function(t) { return reproTaskStatus(t.path); })
+    .filter(function(s) { return s && s !== 'archived' && s !== 'postponed'; });
+  var done = states.filter(function(s) { return s === 'approved'; }).length;
+  var html = states.length ? '<span>' + done + '/' + states.length + (states.length === 1 ? ' task' : ' tasks') + ' approved</span> ' + taskCountsHTML('') : '';
+  if (host._html !== html) { host.innerHTML = html; host._html = html; }
 }
 /* Only name a cause when the comparison identifies it. */
 function reproUnverifiedCause(entry) {
@@ -138,7 +174,8 @@ function reproRef(kind, action, value, mark, name, o) {
     + nameHTML + '</button>';
 }
 function reproStepMark(state, check) { return reproStateMark(state, check, 'ref-mark ref-glyph'); }
-function reproTaskMark(status) { return '<span class="ref-mark ref-status" data-status="' + escapeAttr(status) + '" aria-hidden="true"></span>'; }
+/* A task folder. Only its status word carries the workflow state. */
+function reproTaskMark() { return '<span class="ref-mark rp-task-mark" aria-hidden="true"><svg viewBox="0 0 14 14"><path d="M1.5 3.5h4l1.2 1.5h5.8v6.5h-11z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span>'; }
 /* A step reference; *action* and *value* default to opening the step. */
 function reproStepLink(name, action, value, o) {
   var index = workspaceStepIndex();
@@ -196,9 +233,9 @@ function reproFileLink(path, action, value, label, o) {
 function reproTaskStatus(path) {
   return navRowStatus(path) || workspaceTaskIndex().byPath[path]?.status || '';
 }
-function reproTaskLink(path) {
+function reproTaskLink(path, name) {
   var status = reproTaskStatus(path), title = workspaceTaskTitle(path);
-  return reproRef('task', 'task', path, reproTaskMark(status), title,
+  return reproRef('task', 'task', path, reproTaskMark(), name || title,
     { status: status, title: title + (status ? ' · ' + status : '') });
 }
 /* A comparison says which versions differ, not which is newer. Keep link
@@ -339,7 +376,7 @@ var REPRO_FILE_TYPES=[
   {key:'code',label:'Code',ext:['py','jl','r','ipynb','do','sh'],
     icon:'M5 5 1.5 9 5 13M13 5l3.5 4-3.5 4M10.5 2.5l-3 13'},
   {key:'folder',label:'Folder',ext:[],
-    icon:'M1.5 5a1.5 1.5 0 0 1 1.5-1.5h4l2 2h6A1.5 1.5 0 0 1 16.5 7v6.5A1.5 1.5 0 0 1 15 15H3a1.5 1.5 0 0 1-1.5-1.5Z',detail:'M2 8h14'},
+    icon:'M2 2h5v3.5H2ZM10.5 7h5.5v3.5h-5.5ZM10.5 12.7h5.5v3.3h-5.5Z',detail:'M4.5 5.5v8.9h6M4.5 8.8h6'},
   {key:'other',label:'Other',ext:[],
     icon:'M4 2h6l4.5 4.5V16H4Z',detail:'M10 2v5h4.5'}
 ];
@@ -604,6 +641,7 @@ async function loadReproData(force) {
       refreshReproCards();
       refreshProseRefs();
       syncTreeRollups();
+      syncTaskCounts();
       applyWorkspaceFilters(false);
     }
     return loaded;

@@ -17,18 +17,23 @@ function reproBuildCommand(target, mode) {
 }
 function reproIsRunning(name, entry) { return !!_reproBuild.steps[name] || !!(entry && entry.running); }
 /* A live build outranks the state in the last status payload. */
-function reproNodeText(base, name, entry) {
+function reproNodeLabelHTML(base, name, entry) {
+  var time = entry && entry.duration;
   if (reproIsRunning(name, entry)) {
     var started = (_reproBuild.steps[name] || {}).started_at || (entry && entry.started_at);
-    return 'running' + (started ? ' · ' + reproDuration(Math.max(0, Math.round(Date.now() / 1000 - started))) : '');
+    base = 'running';
+    time = started ? Math.max(0, Math.round(Date.now() / 1000 - started)) : null;
   }
-  return base + (entry && entry.duration != null ? ' · ' + reproDuration(entry.duration) : '');
+  return escapeHtml(base) + (time != null ? ' <span class="repro-node-time">· ' + reproDuration(time) + '</span>' : '');
 }
-function reproChipHTML(target, label, cls, name, style) {
+/* The Build menu's button. A check is run, not built. */
+function reproChipHTML(target, label, cls, name, style, check) {
   if (!reproActionsOn()) return '';
   var job = _reproBuild.job, building = _reproBuild.running && job && job.alive && job.target === target;
+  var verb = check ? 'Run check' : 'Build';
+  if (check) label = label.replace('Build', verb);
   return '<button type="button" class="rp-build-chip' + (cls ? ' ' + cls : '') + (building ? ' is-building' : '') + '" data-rp-action="build-menu" data-value="' + escapeAttr(target)
-    + '" data-label="' + escapeAttr(label) + '" aria-haspopup="menu" aria-expanded="false" aria-label="Build options for ' + escapeAttr(name) + '" title="Build options"'
+    + '" data-label="' + escapeAttr(label) + '" aria-haspopup="menu" aria-expanded="false" aria-label="' + verb + ' options for ' + escapeAttr(name) + '" title="' + verb + ' options"'
     + (style ? ' style="' + style + '"' : '') + '>' + escapeHtml(building && !cls ? 'Building…' : label) + '</button>';
 }
 
@@ -311,7 +316,7 @@ function reproPaintBuild() {
     node.classList.toggle(ch.cls, !running || ch.state === 'running');
     var mark = node.querySelector('.repro-node-state .rp-mark'), state = running ? 'running' : ch.state;
     if (mark.dataset.state !== state) mark.outerHTML = reproStateMark(state, ch.check);
-    label.textContent = reproNodeText(label.dataset.base, name, entry);
+    label.innerHTML = reproNodeLabelHTML(label.dataset.base, name, entry);
   });
   document.querySelectorAll('.rp-build-chip').forEach(function(chip) {
     var building = _reproBuild.running && job && job.alive && job.target === chip.dataset.value;
@@ -406,12 +411,12 @@ function reproRenderExplain(card, result) {
   var target = card.dataset.target, hash = target.indexOf('#'), pinned = _reproExplainPinned, statuses = reproStatusIndex(_reproData), head, body = '';
   if (hash >= 0) {
     var name = target.slice(hash + 1), entry = statuses[name], step = workspaceStepIndex().byName[name];
-    head = readerHeadHTML(step && step.kind === 'check' ? 'Check step' : 'Build step', reproStepTitle(name), name, readerStepState(reproChannels(entry)), { card: true, cls: 'reader-head-card', after: stepDescription(step) })
+    head = readerHeadHTML(step && step.kind === 'check' ? 'Check' : 'Step', reproStepTitle(name), name, readerStepState(reproChannels(entry)), { card: true, task: step && step.task, cls: 'reader-head-card', after: stepDescription(step) })
       + '<div class="rp-explain-reason">' + reproCausesHTML(entry, pinned, statuses) + '</div>';
   } else {
     var path = target === '.' ? '' : target, steps = (_reproData.graph.steps || []).filter(function(s) { return reproWithin(s.task, path); });
     var stale = steps.filter(function(s) { return !reproSettled(reproDisplayState(statuses[s.name], s.kind === 'check')); }), status = reproTaskStatus(path);
-    head = readerHeadHTML('Task', reproTaskTitle(path), path, status && !window.DOC_MODE ? '<span class="badge badge-' + escapeAttr(status) + '">' + escapeHtml(status) + '</span>' : '', { card: true, cls: 'reader-head-card' })
+    head = readerHeadHTML('Task', reproTaskTitle(path), path, status && !window.DOC_MODE ? '<span class="badge badge-' + escapeAttr(status) + '">' + escapeHtml(status) + '</span>' + taskCountsHTML(path) : '', { card: true, cls: 'reader-head-card' })
       + (stale.length?'<div class="rp-explain-reason">'+reproStepLink(stale[0].name)+reproCausesHTML(statuses[stale[0].name],false,statuses)+'</div>':'');
   }
   if (pinned && !result) body = '<p class="repro-hint">Loading details…</p>';

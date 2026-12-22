@@ -33,7 +33,7 @@ CHIP_AUDIT = r"""async () => {
   const lum = c => { const v = c.match(/[\d.]+/g).slice(0, 3).map(Number).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; });
     return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
-  const ink = m => { const s = getComputedStyle(m); return m.classList.contains('ref-status') ? s.backgroundColor : s.color; };
+  const ink = m => { const s = getComputedStyle(m); return s.color; };
   const probe = () => { const p = document.createElement('span'); p.style.cssText = 'display:inline-block;width:0;height:0'; return p; };
   const out = [];
   document.querySelectorAll(selector).forEach(chip => {
@@ -165,7 +165,7 @@ def test_each_kind_shows_its_marker_and_state(browser, site):
     open_details(page)
     task = page.locator('#task-preview .rp-dep-task .ref-task').first
     task.wait_for()
-    assert task.get_attribute('data-status') == 'in-progress' and task.locator('.ref-status[data-status=in-progress]').count() == 1
+    assert task.get_attribute('data-status') == 'in-progress' and task.locator('.rp-task-mark svg').count() == 1
     # A step citation in task prose renders as a step chip that keeps its link.
     prose = page.evaluate("""() => { const box = document.createElement('div');
       box.innerHTML = renderMarkdown('See [the merge](#step-merge).', 'Objective', '02-model'); const a = box.querySelector('a');

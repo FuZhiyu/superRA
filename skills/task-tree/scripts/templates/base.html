@@ -61,6 +61,7 @@
           onclick="toggleDrawer()">&#9776;</button>
   <div class="project-name">
     {% include "summary_bar.html" %}
+    {% if not doc_mode %}<span class="header-count" id="header-count"></span>{% endif %}
     <button id="project-toggle" type="button" aria-label="Project details" aria-controls="project-info" aria-expanded="false"></button>
   </div>
   {% if standalone and not doc_mode %}<span class="offline-copy">Offline copy</span>{% endif %}

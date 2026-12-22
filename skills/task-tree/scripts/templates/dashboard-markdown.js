@@ -380,7 +380,7 @@ function proseRecordRef(a, kind, key) {
     a.innerHTML = '<span class="ref-mark"></span> ';
   } else {
     a.dataset.refTask = key;
-    a.innerHTML = reproTaskMark('') + ' ';
+    a.innerHTML = reproTaskMark() + ' ';
   }
   a.appendChild(label);
   updateProseRecord(a);
@@ -397,7 +397,7 @@ function updateProseRecord(a) {
     a.classList.toggle('has-title', !!(label && step?.title));
   } else {
     var path = a.dataset.refTask, status = reproTaskStatus(path), title = workspaceTaskTitle(path);
-    a.dataset.status = mark.dataset.status = status;
+    a.dataset.status = status;
     a.title = [title, status].filter(Boolean).join(' · ');
     if (label) label.textContent = title;
   }
