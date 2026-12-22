@@ -808,6 +808,11 @@ def test_tree_row_menu_by_mouse_and_keyboard(browser, workspace):
     assert more.is_visible() and row.locator('.badge').bounding_box()['x'] == width, 'the ⋯ overlays the row end'
     more.click()
     assert 'is-sheet' not in menu.get_attribute('class') and more.get_attribute('aria-expanded') == 'true'
+    page.evaluate('document.activeElement.blur()')
+    page.keyboard.press('Escape')
+    assert menu.count() == 0 and page.evaluate('document.activeElement.closest(".task-node").dataset.path') == 'analysis-1'
+    row.hover()
+    more.click()
     menu.locator('[data-row-action=out]').click()
     assert chips(page) == ['Not in Analysis 1 with a readable research question'] and 'analysis-1' not in matched(page)
     page.locator('.wf-clear').click()

@@ -916,7 +916,8 @@ function clearWorkspaceFilters() { _workspaceFilters=emptyWorkspaceFilters();wor
    Every panel is placed by placeFloat. A panel that takes focus (the filter
    popover, the row menu, the Build menu) is also tracked: a press outside it
    closes it, and Escape closes it and returns focus to the control that opened
-   it. The two hover cards never take focus and close when the pointer leaves. */
+   it. The hover cards are untracked: the pointer leaving closes them, and
+   reproCloseExplain dismisses an explain card the reader has pinned. */
 /* Place *panel* at at.left and at.below, inside *box* less an 8px margin. A panel
    that would overflow the bottom moves above at.above, when given and it fits. */
 function placeFloat(panel, at, box) {
@@ -4618,7 +4619,8 @@ function onlineOnlyNote(peek) {
      image(img)  adapts the image to the surface
      pdf()       the element holding the page controls and, last, the page
      read()      shows text: an excerpt in a card, the document on a page
-   Returns false for a file with no preview, which each surface words itself. */
+   Returns false for a file with no preview, which each surface words itself, and
+   for a PDF a promise that settles when its first page is drawn or fails. */
 function showFile(file, view) {
   if (file.exists === false) return view.note('Not built yet.');
   if (file.online_only) return view.note(onlineOnlyNote(file));
