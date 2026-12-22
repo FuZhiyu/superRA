@@ -5,8 +5,8 @@ step definition) changed, an output holds another recorded build, or an output
 matches nothing recorded. Everything finer is a source fact on the row, found
 in the local receipt, the acceptance ledger, the committed lock history and the
 git blob history of tracked files on HEAD and local and remote-tracking branches
-(one `git log` pass per call, cached per refs in `.superra-repro/history.json`;
-each lock revision parsed once into `.superra-repro/lock-index/`), and Dropbox
+(one `git log` pass per call, cached per refs in the state folder's `history.json`;
+each lock revision parsed once into its `lock-index/`), and Dropbox
 conflicted copies. Only changed nodes are resolved; git is optional. Stdlib only.
 """
 from __future__ import annotations
@@ -131,7 +131,7 @@ class Git:
 def lock_commit(paths, memo) -> str | None:
     """Short sha of the last commit touching the lock, if the working lock is that commit's.
 
-    Cached by lock content in `.superra-repro/lock-commit.json`, so `status` spawns git
+    Cached by lock content in the state folder's `lock-commit.json`, so `status` spawns git
     only for lock bytes it has not seen committed.
     """
     if 'lock_commit' not in memo:
@@ -216,7 +216,7 @@ class History:
 
     The pass walks HEAD's history, then the local and remote-tracking branches outside it, so each
     revision is known to be on HEAD or not without a `rev-list` of all of HEAD. The result is kept in
-    `.superra-repro/history.json` keyed on HEAD and every branch tip; a repeat call with the same refs
+    the state folder's `history.json`, keyed on HEAD and every branch tip; a repeat call with the same refs
     and paths walks nothing. Blob digests are content-addressed and outlive a ref change.
     """
 

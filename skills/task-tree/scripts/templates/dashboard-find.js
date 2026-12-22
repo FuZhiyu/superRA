@@ -71,7 +71,7 @@ function workspaceFilterCount(f) {
   f=f||_workspaceFilters;
   return (f.status.values.length?1:0)+(f.steps.length?1:0)+(f.scope.in.length?1:0)+(f.scope.out.length?1:0)+f.lineage.length;
 }
-/* Only active facets enter the hash: {status:{neg,values}, steps, scope:{in,out}, lineage:[{task|step, direction}]}. */
+/* Only active facets enter the hash: {status:{neg,values}, steps, scope:{in,out}, lineage:[{task|step|file, direction}]}. */
 function workspaceFiltersForHash(f) {
   if(!workspaceFilterCount(f))return undefined;
   var out={};

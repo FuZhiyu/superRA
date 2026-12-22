@@ -92,7 +92,8 @@ async def _status_after_reading(state: WorktreeState, slot: _StatusSlot, run: _S
     """Compute once no other computation of the worktree is reading.
 
     A run superseded while it waited never reads: it answers with the newer
-    run's result.
+    run's result. A read that never returns holds back every later run of the
+    worktree until the server restarts.
     """
     loop = asyncio.get_running_loop()
     while slot.reading is not None and not slot.reading.done() and slot.reading.get_loop() is loop:

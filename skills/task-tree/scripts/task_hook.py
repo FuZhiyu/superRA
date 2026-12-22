@@ -645,6 +645,7 @@ def _implemented_coverage_reminder(task_root: Path, task_path: str) -> list[str]
 
 
 def _feedback_json(feedback: list[str]) -> str:
+    """The PostToolUse payload. Codex rejects a top-level `additionalContext`, so it stays nested."""
     context = (
         "<IMPORTANT>Task-tree hook feedback:\n"
         + "\n".join(f"- {line}" for line in feedback)

@@ -41,6 +41,8 @@ Run the committed `./superRA/superra` wrapper created above — contributors ins
 
 **For a [private handoff](../using-superra/references/main-agent.md#surfacing-the-live-dashboard), run `./superRA/superra dashboard --no-open --link` just before sending.** Add `--route '#/<task-path>'` for a task or pass the dashboard’s complete `#/…` fragment for a selection. Each new pairing link cancels the previous unused one.
 
+**Share a snapshot** as one HTML file with `./superRA/superra dashboard export --output <file>`; `dashboard artifact setup` publishes one per push through GitHub Actions.
+
 **Missing Tailscale URL?** Check `./superRA/superra dashboard --help` for `pair`. A project plugin can override the user version. Check `dashboard.tailscale` and whether the server started with `--local`.
 
 **Server predates an upgrade?** Old processes can serve mismatched graph scripts. Coordinate `./superRA/superra dashboard stop` and relaunch from the intended worktree. All worktrees in the repository share the server.
@@ -83,7 +85,8 @@ Field-by-field anatomy and body-section ownership: `references/task-file-contrac
 | Task companion-file classification, placement, reproducibility, promotion, and maturation | `../using-superra/references/task-companion-files.md` |
 | Objective writing, task splitting, placement, durable homes, update-task lifecycle, retroactive task-tree creation | `../superplan/references/task-tree-design.md` |
 | Migrate legacy `PLAN.md` + `RESULTS.md`, or upgrade `superRA/` v1 → v2 | `references/internals.md §Migration` |
-| Dashboard server mechanics (idempotent ensure-running, task URLs, artifact export) | `references/internals.md §Dashboard` |
-| Modify the skill itself (data layer, hooks, scripts) | `references/internals.md`; hook coverage details live in `§Hook Architecture` |
+| Change the CLI, data layer, reproduction runner or record formats | `references/internals.md` |
+| Change a hook, or check what one covers | `references/internals.md §Hook Architecture` |
+| Change the dashboard's server, page, offline export or remote access | `references/dashboard-internals.md` |
 
 Intentional task path changes go through `superra task move` (`task rename` for same-parent compatibility), never raw `mv` / `git mv`. It resolves the fallout — relative Markdown links, root-relative task paths, and sibling-only `depends_on` edges — so run the move directly rather than rewriting them by hand first. Mechanics and cross-parent dependency rules: `references/commands.md §Move / rename a task`.

@@ -7,7 +7,7 @@ through any tool — a Bash heredoc, `sed -i`, or a `git checkout` included —
 without parsing the command.
 
 Stdlib only. State lives beside the reminder markers in the project's
-gitignored `.superra-repro/` directory.
+reproduction state folder (`_repro_layout.state_dir`).
 """
 
 from __future__ import annotations

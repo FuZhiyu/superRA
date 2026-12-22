@@ -37,8 +37,8 @@ _REJECTED_OPENERS = {
 }
 
 # Implicit scalar typing, matching PyYAML's YAML 1.1 resolvers so the two
-# parsers agree on every value, not just on strings. Sexagesimals are the one
-# resolver left out — they are unreachable from path, command, and param text.
+# parsers agree on every value, not just on strings. Dates and sexagesimals
+# (`1994-01-01`, `12:30`) are left out: both stay strings.
 _NULL_RE = re.compile(r"^(?:~|null|Null|NULL)$")
 _BOOL_TRUE = {"yes", "Yes", "YES", "true", "True", "TRUE", "on", "On", "ON"}
 _BOOL_FALSE = {"no", "No", "NO", "false", "False", "FALSE", "off", "Off", "OFF"}

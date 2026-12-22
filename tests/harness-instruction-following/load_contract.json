@@ -622,7 +622,7 @@
         "hooks/hooks-codex.json",
         "hooks/agent-model-guard",
         "skills/agent-orchestration/SKILL.md#model-tier-selection",
-        "skills/task-tree/references/internals.md#L93-L115",
+        "skills/task-tree/references/internals.md#hook-architecture",
         "tests/check-harness-compatibility.sh"
       ],
       "trigger": "Plugin hook manifests are installed, a generic agent is dispatched, or task.md / markdown files are edited through harness tools.",
@@ -765,7 +765,7 @@
         "superRA/task-tree/agent-interface/agent-loading-tests/01-load-contract-audit/task.md",
         "hooks/hooks.json",
         "hooks/hooks-codex.json",
-        "skills/task-tree/references/internals.md#L93-L95"
+        "skills/task-tree/references/internals.md#hook-architecture"
       ],
       "finding": "The task objective names hook registries as hooks.json and hooks-codex.json, while committed registries live under hooks/hooks.json and hooks/hooks-codex.json.",
       "proposed_owner": "task-tree",
@@ -789,7 +789,7 @@
       "severity": "minor",
       "area": "codex-hook-enforcement-boundary",
       "source_paths": [
-        "skills/task-tree/references/internals.md#L113-L115",
+        "skills/task-tree/references/internals.md#hook-architecture",
         "hooks/hooks-codex.json#L24-L42"
       ],
       "finding": "Codex Bash hook coverage is documented as best-effort rather than a complete enforcement boundary.",
