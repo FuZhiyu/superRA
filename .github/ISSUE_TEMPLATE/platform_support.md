@@ -1,23 +1,14 @@
 ---
-name: IDE / Platform Support Request
-about: Request support for a new IDE, editor, or AI coding tool
+name: Harness Support Request
+about: Request support for another AI coding tool
 labels: platform-support
 ---
 
-<!--
-BEFORE FILING: Search existing issues — your IDE may already be
-requested or discussed.
--->
+superRA is tested in Claude Code and Codex. Other tools that support skills and subagents can install the same plugin sources.
 
-- [ ] I searched existing issues for this IDE/platform
+## Which tool?
+<!-- Name and link, and a link to its plugin or extension docs. -->
 
-## Which IDE or platform?
-<!-- Name and link -->
+## What happened when you installed the plugin sources?
 
-## Does this tool have a plugin or extension system?
-<!-- If yes, link to the docs. If no, explain how third-party
-     integrations typically work with this tool. -->
-
-## Have you tried manual installation?
-<!-- Many tools work with Superpowers through manual setup even without
-     official support. Did you try? What happened? -->
+- [ ] I searched open and closed issues for this tool

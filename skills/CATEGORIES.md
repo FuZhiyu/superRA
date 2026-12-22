@@ -1,6 +1,6 @@
 # Skill Categories
 
-superRA skills split into five categories. The directory layout stays flat (one `skills/<name>/SKILL.md` per skill) for compatibility with Claude Code, Copilot CLI, Gemini CLI, and Codex skill loaders. This file is the authoritative grouping index.
+superRA skills split into five categories. The directory layout stays flat (one `skills/<name>/SKILL.md` per skill) for compatibility with the Claude Code and Codex skill loaders. This file is the authoritative grouping index.
 
 For the runtime map agents actually load — universal principles plus the Stage/Domain skill-load tables — see `superRA:using-superra` §Skill-Load Manifest. This file groups skills for contributor navigation; `using-superra` is the agent-facing authority.
 
@@ -68,5 +68,5 @@ Agent-facing and standalone-invokable; called by workflow skills and role skills
 
 1. Decide the category above. If it doesn't fit cleanly, it may belong in two places — default to the category that matches its primary caller (workflow-skills are called by orchestrators; domain-skills are called by workflow-skills; utility-skills are called by role skills and by other skills).
 2. Create `skills/<name>/SKILL.md` — no nested folders.
-3. Add a row to the table above and to the matching table in `README.md`.
+3. Add a row to the table above and, for a domain or utility skill, a page under the matching section of `docs/site/`.
 4. For a domain skill, design its `references/` folder around workflow phases.
