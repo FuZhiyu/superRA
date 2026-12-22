@@ -23,6 +23,7 @@
      baseline. The (pointer: coarse) block floors these to 44px via min-height,
      which wins over this height — touch targets are unaffected. */
   --control-h: 28px;
+  --reader-btn-h: 30px;   /* 40px under a coarse pointer, set with the reader anatomy */
 
   --bg:        #faf9f7;
   --bg-alt:    #f2f0ec;
@@ -447,6 +448,7 @@ body {
 }
 .search-palette-results:empty { display: none; }
 .search-result {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -792,6 +794,8 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
   /* Scrolling to the end of the detail panel must not chain to the page body or
      trigger pull-to-refresh on a touch device (env() is inert on desktop). */
   overscroll-behavior: contain;
+  /* An anchor stops below the sticky title bar. */
+  scroll-padding-top: var(--dag-reader-offset, 60px);
 }
 .detail-panel > * {
   max-width: 1200px;
@@ -906,8 +910,9 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 /* ── Active-node card (the focused detail view) ── */
 .active-node-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 12px;
+  gap: 8px;
   margin-bottom: 14px;
 }
 .active-node-title {
@@ -917,6 +922,9 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
   line-height: 1.2;
   color: var(--text);
   margin: 0;
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .active-node-head .badge { align-self: center; }
 .lineage-btn { white-space: nowrap; }
@@ -1139,7 +1147,7 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 :is(.artifact-preview-body, .file-peek-text) .hljs-operator { color: var(--hl-symbol); }
 /* Keep the actions together beside the title, or below it when space runs out. */
 .active-node-head.attachment-active-head { align-items: center; }
-.active-node-head.attachment-active-head .active-node-title { flex: 1 1 auto; min-width: 0; }
+.active-node-head.attachment-active-head .active-node-title { flex: 1 1 auto; }
 .artifact-actions {
   display: flex;
   width: max-content;
@@ -1192,8 +1200,6 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
   border-radius: 6px;
   /* A page without theme tokens draws on white, like a standalone browser tab. */
   background: #fff;
-}
-.artifact-html-frame {
   display: block;
   height: max(480px, calc(100vh - 220px));
 }
@@ -1265,13 +1271,11 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
    with an [ERROR] finding is missing steps, so reviewing it silently would
    mislead. */
 .repro-findings {
-  margin-bottom: 12px;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--rp-failed-t);
+  padding: 8px;
   border-radius: 6px;
   background: var(--bg-card);
   font-size: var(--fs-meta);
+  line-height: 1.55;
   color: var(--text-mid);
 }
 .repro-findings ul { margin: 6px 0 0; padding-left: 18px; }
@@ -1299,7 +1303,9 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
   background: var(--bg-alt) radial-gradient(var(--border) .7px, transparent .7px) 0 0 / 20px 20px;
   padding: 0;
 }
-.repro-plot { position: absolute; transform-origin: 0 0; }
+/* --context-fade keeps every unrelated card readable and available for the next selection. */
+.repro-plot { position: absolute; transform-origin: 0 0; --context-fade: .62; }
+[data-theme="dark"] .repro-plot { --context-fade: .68; }
 .repro-edges {
   position: absolute;
   z-index: 1;
@@ -1452,7 +1458,7 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
   box-shadow:inset 0 0 0 1px var(--text-mid),0 1px 3px rgba(0,0,0,.16);
 }
 .ref:focus-visible { outline:2px solid var(--accent);outline-offset:1px; }
-.ref .rp-ft { margin:0; }
+.ref .rp-ft { width:1em;height:1em;min-width:12px;min-height:12px;margin:0; }
 .ref small { color:var(--text-mute);font-size:var(--fs-micro); }
 .ref .repro-cloud { font-size:.9em; }
 .ref-glyph { font:1em/1 var(--font-text);color:var(--text-mute); }
@@ -1947,7 +1953,6 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 #view-reproduction:not(.hidden) { display:flex;flex:1;flex-direction:column;min-width:0;max-width:none;margin:0;padding:14px 20px 8px;box-sizing:border-box; }
 .dag-mode > .detail-panel { position:relative;flex:0 0 var(--dag-preview-size,420px);width:var(--dag-preview-size,420px);height:auto;min-width:0;min-height:0;max-width:none;resize:none;overflow:auto;scroll-padding-top:var(--dag-reader-offset,100px);border-left:1px solid var(--border);padding:16px;box-sizing:border-box; }
 /* One reader in both layouts: a sticky title bar over the task, step, or file. */
-.detail-panel { scroll-padding-top:var(--dag-reader-offset,60px); }
 /* The bar covers the pane's 16px top padding so scrolled text never shows above it. */
 .reader-topline { position:sticky;top:-16px;z-index:8;display:flex;align-items:center;flex-wrap:nowrap;gap:2px 12px;padding:20px 0 4px;margin:-16px 0 12px;background:var(--bg);border-bottom:1px solid var(--border-lt); }
 .dag-mode .detail-panel > :is(.reader-topline,#active-node,#repro-detail,#repro-edge-detail) { max-width: min(100%, 50rem);margin-inline:auto; }
@@ -1965,10 +1970,8 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 #dag-reader-controls [hidden] { display:none; }
 .active-node-body .rendered-md :is(p,li) { overflow-wrap:anywhere; }
 .active-node-body .commentable-block:has(> table) { max-width:100%;overflow-x:auto; }
-.active-node-head .active-node-title { flex:1 1 100%;overflow-wrap:anywhere; }
 .step-reading #dag-task-relations { display:none; }
 
-#repro-detail { max-height:none;overflow:visible;position:static; }
 .dag-mode.dag-full-reader > .repro-view,.dag-mode.dag-reader-closed > .detail-panel { display:none !important; }
 .dag-mode.dag-full-reader > .detail-panel { width:100%;height:100%;max-width:100%;flex:1;resize:none; }
 .dag-mode .hc-btn,.dag-mode .hc-select { background:var(--bg-card);color:var(--text); }
@@ -1994,7 +1997,6 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .rp-diagnostics { position:static;max-height:none;overflow:visible; }
 .rp-diagnostics > summary { color:var(--rp-failed-t) !important; }
 .rp-diagnostics .rp-menu-body { width:min(520px,100%);left:0;right:auto; }
-.repro-findings { margin:0;border:0;padding:8px;line-height:1.55; }
 .repro-findings .hc-btn { height:auto;white-space:normal;overflow-wrap:anywhere; }
 .repro-legend + .repro-legend { margin-top:6px; }
 .rp-legend-menu .rp-menu-body { width:290px; }
@@ -2103,8 +2105,6 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .file-peek-text { max-height:240px;overflow:hidden;margin:4px 0 0;padding:8px;font-size:var(--fs-micro);line-height:1.5;white-space:pre; }
 .rp-task-meta .badge { font-size:9px;padding:1px 4px; }
 .rp-task-freshness { display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
-.active-node-head { flex-wrap:wrap;gap:8px; }
-.active-node-title { flex:1 1 100%;min-width:0; }
 .rp-task.is-selected { outline:2px solid var(--accent);outline-offset:2px; }
 .repro-edges .rp-wire { fill:none;stroke:var(--text-mute);stroke-width:1.5;pointer-events:stroke;cursor:pointer; }
 .repro-edges .rp-wire:hover,.repro-edges .rp-wire:focus,.repro-edges .rp-wire.is-lit { stroke:var(--accent);stroke-width:3; }
@@ -2169,9 +2169,6 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .rp-task.is-edge-endpoint,.repro-node.is-edge-endpoint { outline:3px solid var(--accent);outline-offset:3px; }
 .rp-task.is-cycle.is-edge-endpoint,.repro-node.is-cycle.is-edge-endpoint { outline-color:var(--accent); }
 .has-edge-focus .rp-wire:not(.is-edge-active) { opacity:.22; }
-/* Keep every unrelated card readable and available for the next selection. */
-.repro-plot { --context-fade:.62; }
-[data-theme="dark"] .repro-plot { --context-fade:.68; }
 .has-lineage:not(.has-file-focus) :is(.repro-node,.rp-task):not(.in-lineage),
 .has-file-focus :is(.repro-node,.rp-task):not(.is-file-end,.is-file-owner) { opacity:var(--context-fade);filter:saturate(.5); }
 .has-lineage:not(.has-file-focus) .rp-wire:not(.in-lineage,.is-edge-active) { opacity:.26; }
@@ -2209,13 +2206,12 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .workspace-filter-bar { flex:none;max-height:22dvh;overflow:auto;overscroll-behavior:contain;margin-inline:env(safe-area-inset-left) env(safe-area-inset-right);display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px 20px;border-bottom:1px solid var(--border);background:var(--bg-alt);font-size:12px; }
 .workspace-filter-bar[hidden],#selection-filter-notice[hidden] { display:none; }
 .wf-chip { display:inline-flex;align-items:stretch;max-width:100%;min-width:0;height:28px;border:1px solid var(--border);border-radius:6px;background:var(--bg-card);overflow:hidden; }
-.wf-chip.is-lineage { border-color:color-mix(in srgb,var(--accent) 40%,var(--border)); }
+.wf-chip.is-lineage { align-items:center;flex-wrap:wrap;height:auto;min-height:28px;border-color:color-mix(in srgb,var(--accent) 40%,var(--border)); }
 .wf-chip > button { display:inline-flex;align-items:center;gap:5px;min-width:0;padding:0 8px;border:0;background:none;color:var(--text);font:inherit;white-space:nowrap;cursor:pointer; }
 .wf-chip > button:hover,.wf-chip > button:focus-visible { background:var(--bg-hover); }
 .wf-chip > button:focus-visible,.wf-clear:focus-visible { outline:2px solid var(--accent);outline-offset:-2px; }
 .wf-chip > .wf-chip-edit { overflow:hidden; }
 .wf-chip > .wf-chip-x { flex:none;padding:0 7px;border-left:1px solid var(--border-lt);color:var(--text-mute);font-size:14px; }
-.wf-chip.is-lineage { align-items:center;height:auto;min-height:28px;flex-wrap:wrap; }
 .wf-chip-label { margin:4px 8px;white-space:nowrap;max-width:min(240px,60vw); }
 .wf-chip-directions { display:inline-flex;margin-left:auto;align-self:stretch; }
 .wf-chip-directions button { padding:3px 6px;border:0;border-left:1px solid var(--border-lt);background:none;color:var(--text-mid);font:inherit;cursor:pointer; }
@@ -2335,7 +2331,6 @@ body.sb-drawer-mode #navigation-toggle[aria-controls=sidebar], #nav-hamburger[hi
 }
 .rp-ft svg { vertical-align:top;width:100%;height:100%; }
 .rp-ft[data-online-only] path:first-child { stroke-dasharray:3.2 1.7;stroke-linecap:butt; }
-.ref .rp-ft { width:1em;height:1em;min-width:12px;min-height:12px; }
 .file-target .rp-ft { width:17px;height:17px;align-self:flex-start;margin-top:1px; }
 :is(.attachment-directory-row,.attachment-file-row) .rp-ft { margin:0; }
 .rp-ft[data-state=fresh] { --ft-ink:var(--rp-fresh-t); } .rp-ft[data-state=stale] { --ft-ink:var(--rp-stale-t); }
@@ -2381,7 +2376,6 @@ data-table-preview button { margin:6px 12px; }
 .rp-port-fold { flex:none;width:22px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--text-mute);font:inherit;cursor:pointer; }
 .rp-port-fold:hover,.rp-port-fold:focus-visible { background:var(--bg-hover);color:var(--text); }
 .rp-port-members { margin:0 0 4px 9px;padding-left:6px;border-left:1px solid var(--border); }
-.repro-file-rows { margin:10px 0 0;font:var(--fs-meta) var(--font-mono); }
 .repro-file-rows .rp-port-meta .repro-hint { margin:0; }
 .rp-port-more-steps { padding:1px 5px;border:0;border-radius:4px;background:transparent;color:var(--accent);font:inherit;cursor:pointer; }
 .rp-port-more-steps:hover,.rp-port-more-steps:focus-visible { background:var(--bg-hover); }
@@ -2406,7 +2400,6 @@ data-table-preview button { margin:6px 12px; }
 .rp-type-row .rp-ft { margin-right:0; }
 .rp-type-row b { font-weight:400;color:var(--text-mute); }
 .wf-v .rp-ft { margin-right:6px; }
-.search-result { position:relative; }
 .file-peek-text code { display:block;padding:0;background:none;font:inherit;white-space:inherit; }
 
 /* File relationships reuse the step reader’s sections and disclosures. */
@@ -2418,7 +2411,6 @@ data-table-preview button { margin:6px 12px; }
    title, slug or path, state), one action row in one button style, and one
    section heading with a count and one disclosure chevron. Scoped by ID so it
    outranks the older per-reader rules. */
-:root { --reader-btn-h: 30px; }
 @media (pointer:coarse) { :root { --reader-btn-h: 40px; } }
 .active-node-head.reader-head { display:block; }
 :is(#task-preview,#view-reproduction) .reader-head { margin:0 0 14px; }
@@ -2676,7 +2668,7 @@ task-graph-view { display:block;min-height:216px; }
 .file-identity { min-width:0; }
 .file-identity .rp-port-name { display:block;font-weight:500; }
 .rp-port-note { display:block;color:var(--text-mute);font:var(--fs-meta)/1.45 var(--font-text);overflow-wrap:anywhere; }
-.repro-file-rows { display:grid;grid-template-columns:minmax(0,1fr);gap:6px; }
+.repro-file-rows { display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin:10px 0 0;font:var(--fs-meta) var(--font-mono); }
 .repro-file-rows .rp-port-row { flex-wrap:wrap; }
 .repro-file-rows .rp-port { flex:1 1 190px; }
 .repro-file-rows .rp-port-meta {
