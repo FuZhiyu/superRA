@@ -441,7 +441,7 @@ def build_parser(*, server_child: bool = False) -> argparse.ArgumentParser:
         ),
     )
     dashboard.add_argument("--local", action="store_true", help="Use only the local dashboard, without Tailscale Serve")
-    dashboard.add_argument("--keep-alive", action="store_true", help="Disable the five-minute idle shutdown")
+    dashboard.add_argument("--keep-alive", action="store_true", help="Never stop on its own; by default the server stops after twelve hours with no open page and no build running")
     dashboard.add_argument("--no-open", action="store_true", help="Skip auto-opening the browser")
     dashboard.add_argument("--route", type=_dashboard_route, help="Open a dashboard fragment such as '#/01-sample' after pairing")
     dashboard.add_argument("--link", action="store_true",

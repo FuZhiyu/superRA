@@ -143,7 +143,7 @@ Ask the agent to "open the dashboard"; it starts a local server and refreshes as
 
 **A normal launch can make the dashboard available on Tailscale.** The local URL still works. When the host is connected to Tailscale and [Serve](https://tailscale.com/docs/features/tailscale-serve) can verify its HTTPS route, superRA also prints a private HTTPS URL. Only the host owner's Tailscale account can pair a browser. Tagged devices without a user identity cannot pair.
 
-1. On the host, run `./superRA/superra dashboard` from the project in a private terminal. Add `--keep-alive` to keep serving after five minutes without an open tab. The host must stay awake.
+1. On the host, run `./superRA/superra dashboard` from the project in a private terminal. It keeps serving for 12 hours after the last tab closes; add `--keep-alive` to remove the limit. The host must stay awake.
 2. Connect your other device to Tailscale with the same account and open the printed HTTPS link within five minutes. The browser pairs automatically and removes the token from the address bar. Bookmark the resulting dashboard URL. Safari needs site storage and service workers. Pairing worked in the iOS simulator. A physical iPhone remains untested.
 
 **Open a task directly.** Ask the agent for a private dashboard link to that task. Each handoff uses a fresh pairing link when Tailscale is available. To make one yourself, run `./superRA/superra dashboard --no-open --route '#/01-sample'` in a private terminal. Replace the quoted fragment with the part of the dashboard address beginning with `#/` to open a particular file or graph selection.

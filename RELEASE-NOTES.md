@@ -17,6 +17,7 @@
 
 ### Changed
 
+- **The dashboard server stays up for 12 hours** after the last tab closes, instead of five minutes, and always while a build runs.
 - **Agents read Zotero PDFs directly.** Mistral conversion is now only for scans and layouts that cannot be read, and the converted file is attached to the Zotero item for reuse.
 - **The Zotero script needs Python 3.11 or later**, because pyzotero 1.18 does.
 - **The dashboard reader is easier to scan.**

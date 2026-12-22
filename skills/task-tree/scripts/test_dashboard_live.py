@@ -685,6 +685,30 @@ class TestIdleShutdown:
             _dashboard_state._worktree_clients.clear()
             _dashboard_state._worktree_clients.update(saved_clients)
 
+    def test_the_server_waits_for_a_running_build(self, tmp_path, monkeypatch):
+        """With no page open, the idle clock starts only when the build ends."""
+        import asyncio
+        from types import SimpleNamespace
+        from _repro_store import ensure_state_dir, mutation_lock, runner_paths
+
+        fake = SimpleNamespace(should_exit=False)
+        state = SimpleNamespace(project_root=tmp_path, task_root=tmp_path / "superRA")
+        paths = runner_paths(tmp_path, state.task_root)
+        ensure_state_dir(paths)
+        monkeypatch.setattr(_dashboard_live, "_server", fake)
+        monkeypatch.setattr(_dashboard_state, "_worktree_clients", {})
+        monkeypatch.setattr(_dashboard_state, "_worktree_cache", {"wt-a": state})
+
+        async def scenario():
+            with mutation_lock(paths):
+                task = asyncio.create_task(_dashboard_live._idle_monitor(timeout=0.05, poll=0.01))
+                await asyncio.sleep(0.3)
+                assert not fake.should_exit and not task.done()
+            await asyncio.wait_for(task, 5)
+        asyncio.run(scenario())
+        assert fake.should_exit
+        assert _dashboard_live.IDLE_TIMEOUT >= 9 * 3600
+
     def test_monitor_exits_after_last_client_leaves(self):
         """Timer starts (or restarts) once the last client disconnects."""
         import asyncio
