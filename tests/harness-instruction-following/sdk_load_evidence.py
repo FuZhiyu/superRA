@@ -74,11 +74,11 @@ def normalize_skill_name(name: str) -> str:
     """Strip the ``superRA:`` (or any ``<plugin>:``) prefix from a skill name.
 
     The Skill-Load Manifest and the test tables name skills bare
-    (``result-protection``); the ``Skill`` tool records them plugin-qualified
-    (``superRA:result-protection``). Both spell the same skill, so every
+    (``semantic-merge``); the ``Skill`` tool records them plugin-qualified
+    (``superRA:semantic-merge``). Both spell the same skill, so every
     skill-name comparison normalizes both sides through this helper — a load
-    recorded as ``superRA:result-protection`` satisfies an expected
-    ``result-protection`` and vice versa. Only the leading ``<plugin>:`` segment
+    recorded as ``superRA:semantic-merge`` satisfies an expected
+    ``semantic-merge`` and vice versa. Only the leading ``<plugin>:`` segment
     is stripped (one colon), leaving any colon inside a name untouched.
     """
 
@@ -111,7 +111,7 @@ class SkillLoadEvidence:
 
         Plugin-prefix-stripped (via :func:`normalize_skill_name`) so membership
         tests against manifest-bare names match regardless of whether the load
-        was recorded as ``superRA:result-protection`` or ``result-protection``.
+        was recorded as ``superRA:semantic-merge`` or ``semantic-merge``.
         """
 
         return {normalize_skill_name(record.name) for record in self.skill_loads}
@@ -161,8 +161,8 @@ class SkillLoadEvidence:
     def first_load_index(self, skill_name: str) -> int | None:
         """Earliest event index at which ``skill_name`` was observed loading.
 
-        Plugin-prefix-insensitive: ``result-protection`` matches a load recorded
-        as ``superRA:result-protection`` and vice versa (see
+        Plugin-prefix-insensitive: ``semantic-merge`` matches a load recorded
+        as ``superRA:semantic-merge`` and vice versa (see
         :func:`normalize_skill_name`).
         """
 

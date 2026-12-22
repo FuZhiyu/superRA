@@ -216,14 +216,13 @@
       "area": "stage-protection",
       "source_paths": [
         "skills/using-superra/SKILL.md#L50-L50",
-        "skills/result-protection/SKILL.md#L10-L23",
-        "skills/reproducibility/SKILL.md#L26-L26"
+        "skills/reproducibility/references/protect-and-completion.md#L21-L28"
       ],
       "trigger": "Dispatch has Stage: protection.",
       "expected_evidence": [
-        "structured table parse confirms the manifest maps protection to result-protection and reproducibility",
+        "structured table parse confirms the manifest maps protection to reproducibility",
         "static parse confirms drift/regression reference routing for the active mechanism",
-        "live transcript shows result-protection and reproducibility loaded before writing or reviewing protection tests"
+        "live transcript shows reproducibility loaded before writing or reviewing protection tests"
       ],
       "classification": [
         "ci_safe_static",
@@ -231,15 +230,15 @@
       ],
       "covered_by": {
         "ci_safe_static": [
-          "test_contract.py::test_skill_load_manifest_tables_match_contract (protection -> result-protection + reproducibility row)"
+          "test_contract.py::test_skill_load_manifest_tables_match_contract (protection -> reproducibility row)"
         ],
         "fixture_unit": [
           "test_stage_loads_live.py (stage evaluator + schema/stage artifact)"
         ],
         "manual_live_claude": [
-          "stage_loads_live.py STAGE_ROWS[protection] (result-protection + reproducibility via Skill tool)"
+          "stage_loads_live.py STAGE_ROWS[protection] (reproducibility via Skill tool)"
         ],
-        "notes": "Claude live-verified: protection loads result-protection and reproducibility (reproducibility half confirmed 2026-09-29)."
+        "notes": "Claude live-verified: protection loads reproducibility (2026-09-29)."
       }
     },
     {
@@ -778,12 +777,11 @@
       "area": "stage-terminology",
       "source_paths": [
         "skills/using-superra/SKILL.md#L50-L50",
-        "skills/result-protection/SKILL.md#L16-L18",
         "skills/theory-modeling/SKILL.md#L17-L19",
         "skills/agent-orchestration/SKILL.md#L221-L224"
       ],
       "finding": "Current manifest uses Stage: protection, but several references still use drift-test as a stage name or parenthetical synonym.",
-      "proposed_owner": "using-superra / result-protection / theory-modeling / agent-orchestration",
+      "proposed_owner": "using-superra / reproducibility / theory-modeling / agent-orchestration",
       "test_implication": "Treat as static terminology lint/follow-up. Live harness tests should assert protection from the manifest, not drift-test behavior."
     },
     {

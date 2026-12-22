@@ -117,6 +117,19 @@ Each top-level `repro` fence in `## Details` declares one step. The table in `de
 
 **Existing tasks still work.** Keep the `steps:` list in a single `yaml` block under `## Reproduction`, even alongside new fences. Declare each step once. Upgrade all coauthors before using `repro` fences because older versions ignore them. See the [full syntax and build example](skills/task-tree/references/task-file-contract.md#reproduction-section).
 
+## Guard a key result
+
+A refactor can pass every test while a headline coefficient slides from 0.42 to 0.31. At the [Protect stage](#/04-workflows/03-integrate) the agent proposes what to keep and how to guard it; you choose for each key result.
+
+- **Permanent documentation** — the result recorded in its permanent home. Often enough on its own.
+- **Plus a drift test** — a check step that reads the saved output and fails when the value leaves a tolerance. Worth it for a headline number.
+  - Tolerances follow the quantity: a basis-point spread and a t-statistic get different bands, each with a stated reason.
+  - Each test is proven to fail when the protected value is perturbed.
+
+**A failing drift test waits for you.** Later integration runs the drift tests, and a failure blocks until resolved. If the result really moved, that is a research decision; the agent updates the expectation only after you make it.
+
+You can also ask at any time: "pin the spread in `analysis/term-structure` and guard it, tolerance 1 bp".
+
 ## Commands
 
 The agent runs these; you can run them through `./superRA/superra` to inspect or drive the graph:

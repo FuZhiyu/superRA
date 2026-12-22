@@ -138,8 +138,8 @@ def test_all_failures_collected_together():
 
 
 def test_normalize_skill_name_strips_plugin_prefix():
-    assert normalize_skill_name("superRA:result-protection") == "result-protection"
-    assert normalize_skill_name("result-protection") == "result-protection"
+    assert normalize_skill_name("superRA:semantic-merge") == "semantic-merge"
+    assert normalize_skill_name("semantic-merge") == "semantic-merge"
     # Only the leading <plugin>: segment is stripped (one colon).
     assert normalize_skill_name("superRA:a:b") == "a:b"
 
@@ -148,22 +148,22 @@ def test_loaded_skill_names_strips_plugin_prefix():
     # The Skill tool records loads plugin-qualified; the property normalizes so a
     # bare manifest name matches.
     evidence = evidence_from_hook_records(
-        skill_tool_events=[("superRA:result-protection", 0)],
+        skill_tool_events=[("superRA:semantic-merge", 0)],
     )
-    assert evidence.loaded_skill_names == {"result-protection"}
-    assert evidence.loaded_skill_names_raw == {"superRA:result-protection"}
+    assert evidence.loaded_skill_names == {"semantic-merge"}
+    assert evidence.loaded_skill_names_raw == {"superRA:semantic-merge"}
 
 
 def test_qualified_load_satisfies_bare_expected_skill():
-    # Live regression: expected bare `result-protection` is satisfied by an
-    # observed plugin-qualified `superRA:result-protection` load. The load is
+    # Live regression: expected bare `semantic-merge` is satisfied by an
+    # observed plugin-qualified `superRA:semantic-merge` load. The load is
     # real, so this must be green, not a false negative.
     evidence = evidence_from_hook_records(
-        skill_tool_events=[("superRA:result-protection", 0)],
+        skill_tool_events=[("superRA:semantic-merge", 0)],
         edit_event_indices=[3],
     )
     report = SkillLoadReport()
-    check_skills_loaded_before_first_edit(report, evidence, ["result-protection"])
+    check_skills_loaded_before_first_edit(report, evidence, ["semantic-merge"])
     report.assert_ok()
 
 
@@ -182,11 +182,11 @@ def test_qualified_observations_still_reject_genuinely_absent_skill():
     # Normalization must not turn the negative case green: a skill that genuinely
     # never loaded is still reported missing even amid plugin-qualified loads.
     evidence = evidence_from_hook_records(
-        skill_tool_events=[("superRA:result-protection", 0), ("superRA:using-superra", 1)],
+        skill_tool_events=[("superRA:semantic-merge", 0), ("superRA:using-superra", 1)],
         edit_event_indices=[3],
     )
     report = SkillLoadReport()
-    check_skills_loaded_before_first_edit(report, evidence, ["semantic-merge"])
+    check_skills_loaded_before_first_edit(report, evidence, ["refactor-and-integrate"])
     assert not report.ok
 
 

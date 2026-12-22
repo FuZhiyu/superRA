@@ -48,7 +48,7 @@ At each stage of superRA workflow, agents load additional skills along three axe
 |---|---|---|
 | `planning-review` | `superplan` | `skills/superplan/references/planning-review.md` |
 | `implementation` | `superimplement` | — |
-| `protection` | `superintegrate` Protect | `result-protection`, `reproducibility` |
+| `protection` | `superintegrate` Protect | `reproducibility` |
 | `sync` | `superintegrate` Sync | `semantic-merge` |
 | `integration` | `superintegrate` Integrate | `refactor-and-integrate` |
 | `maturation` | `superintegrate` Mature & Consolidate | `task-tree`, `superplan`, `academic-writing` (prose-heavy maturation) |

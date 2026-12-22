@@ -28,7 +28,7 @@ The agent also stops to confirm the base branch if no earlier decision recorded 
 ## Protection options
 
 - **Documentation alone** is valid protection for most results.
-- **Add a drift test** for a headline coefficient or another result worth guarding automatically: a check that fails when a later sync or refactor moves the saved value ([result-protection](#/03-utility-skills/04-result-protection)).
+- **Add a drift test** for a headline coefficient or another result worth guarding automatically: a check that fails when a later sync or refactor moves the saved value ([how drift tests work](#/03-utility-skills/02-reproducibility)).
 - **Name external inputs** — files no step produces, such as a vendor download ([reproducibility](#/03-utility-skills/02-reproducibility)).
 
 ## Changes after approval go back a step

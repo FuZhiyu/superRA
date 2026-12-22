@@ -182,6 +182,6 @@ You have run a full cycle. Start with the infrastructure everything above rests 
 Two further pieces of discipline each have a page — the domain skill that enforces the right protocol for each kind of research, and the utility skills the workflow leans on:
 
 - **[Domain Skills](#/02-domain-skills)** — what discipline superRA enforces for data analysis, theory, academic writing, and more, and how a domain skill loads on top of any phase.
-- **[Utility Skills](#/03-utility-skills)** — the domain-neutral tools the workflow reaches for: reproducibility, result protection, semantic merge, and others.
+- **[Utility Skills](#/03-utility-skills)** — the domain-neutral tools the workflow reaches for: reproducibility, semantic merge, and others.
 
 For more on the three phases — what each does for you and what you decide along the way — see the [Workflows](#/04-workflows) section. To open and click through the finished study this page walked you through — the live task tree with its regression tables and figures — go to the [Showcase](#/06-showcase).

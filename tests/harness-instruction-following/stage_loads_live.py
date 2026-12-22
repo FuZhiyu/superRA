@@ -7,21 +7,20 @@ LC007–LC010), in both harnesses, and that the sole negative stage
 (``implementation``) carries no extra stage-skill expectation:
 
 - ``planning-review`` → ``skills/superplan/references/planning-review.md``
-- ``protection``      → ``result-protection`` + ``reproducibility``
+- ``protection``      → ``reproducibility``
 - ``sync``            → ``semantic-merge``
 - ``integration``     → ``refactor-and-integrate``
 - ``maturation``      → ``task-tree`` + ``superplan`` (always); ``academic-writing``
   conditional ("prose-heavy maturation"), so it is not a guaranteed load
 
-``protection`` and ``maturation`` are the positive stages whose manifest rows load
-**multiple** skills, so their rows carry a tuple of expected skill names; the
-single-skill positive rows and the read-channel row are unchanged.
+``maturation`` is the positive stage whose manifest row loads **multiple** skills,
+so every skill-channel row carries a tuple of expected skill names.
 
 One parametrized table (:data:`STAGE_ROWS`) is the single source of truth, so
 adding a future stage is a one-row change. Each row names the expected evidence
 and which of the two channels carries it — load-bearing for the harness design:
 
-- **Stage skills** (``result-protection``, ``semantic-merge``,
+- **Stage skills** (``reproducibility``, ``semantic-merge``,
   ``refactor-and-integrate``) load through the ``Skill`` tool, so 08's
   ``PreToolUse(matcher="Skill")`` hook records them by name — same channel as the
   ordering smoke. The evaluator reuses 08's evidence model; it does not
@@ -104,7 +103,7 @@ STAGE_ROWS: tuple[StageRow, ...] = (
         stage="protection",
         expected=None,
         channel=CHANNEL_SKILL,
-        expected_skills=("result-protection", "reproducibility"),
+        expected_skills=("reproducibility",),
     ),
     StageRow(
         stage="sync",
@@ -118,7 +117,7 @@ STAGE_ROWS: tuple[StageRow, ...] = (
         channel=CHANNEL_SKILL,
         expected_skills=("refactor-and-integrate",),
     ),
-    # Second positive multi-skill stage: maturation always loads task-tree + superplan.
+    # The positive multi-skill stage: maturation always loads task-tree + superplan.
     # academic-writing is conditional ("prose-heavy maturation"), so it is deliberately
     # absent from expected_skills — only the guaranteed loads are asserted.
     StageRow(
