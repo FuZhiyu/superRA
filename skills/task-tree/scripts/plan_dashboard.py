@@ -340,10 +340,8 @@ async def list_worktrees(request: Request):
     return result
 
 
-# The former ``POST /api/worktree/switch`` is retired.  "Switching" is now a
-# client navigation to a different ``?wt=`` URL (per-request resolution, task 03);
-# there is no global mutation and no all-clients full-reload broadcast.  The
-# selector's onchange pushes a new ``?wt=`` and re-renders that worktree in place.
+# Switching worktrees is a client navigation to another ``?wt=`` URL. No route
+# changes the worktree for other pages.
 
 
 # --- Route: GET /nav/{path} (nav-only lazy children) -----------------------
@@ -515,6 +513,8 @@ def export(root: Path, output: str = "", subtree: str = "", **options) -> None:
 
 # `generate` calls the tree --task-root and the exported part of it --root.
 _GENERATE_OPTIONS = {"--task-root": "--root", "--plan-root": "--root", "--root": "--subtree"}
+_GENERATE_USAGE = ("usage: plan_dashboard.py generate --task-root TREE [--root SUBTREE] [options]\n"
+                   "Older name of `superra dashboard export`, whose --root and --subtree these are.")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -529,7 +529,12 @@ def main(argv: list[str] | None = None) -> None:
     raw = list(sys.argv[1:] if argv is None else argv) or ["--help"]
     verb = raw[0]
     if verb == "generate":
-        options = (arg.partition("=") for arg in raw[1:])
+        options = [arg.partition("=") for arg in raw[1:]]
+        if not {name for name, _, _ in options} & {"--task-root", "--plan-root"}:
+            helped = {"-h", "--help"} & set(raw)
+            print(_GENERATE_USAGE + "\n", file=sys.stdout if helped else sys.stderr)
+            if not helped:
+                sys.exit(2)
         raw = ["export", *(_GENERATE_OPTIONS.get(name, name) + eq + value for name, eq, value in options)]
     elif verb in ("dashboard", "serve"):
         raw = raw[1:]

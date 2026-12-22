@@ -277,3 +277,7 @@ def report(task_root: Path, *, category: str | None = None, as_json: bool = Fals
     else:
         print(format_text(findings, limit=None if show_all else OUTPUT_CAP))
     sys.exit(1 if findings else 0)
+
+
+if __name__ == "__main__":
+    raise SystemExit("This file is a library. Use: superra task check")

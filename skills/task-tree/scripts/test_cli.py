@@ -639,6 +639,29 @@ def test_dashboard_script_exports_under_its_current_and_older_names(task_root, t
     assert "First" in html and "02-second" not in html
 
 
+@pytest.mark.parametrize("argv, code", [(["--output", "x.html"], 2), (["--help"], 0)])
+def test_generate_needs_its_tree_and_explains_its_own_options(argv, code, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit) as excinfo:
+        plan_dashboard.main(["generate", *argv])
+    assert excinfo.value.code == code
+    shown = capsys.readouterr()
+    assert "generate --task-root TREE [--root SUBTREE]" in (shown.err if code else shown.out)
+    assert not list(tmp_path.iterdir())
+
+
+RETIRED_SCRIPTS = [*sorted(p.name for p in SCRIPTS_DIR.glob("task_*.py") if p.name != "task_hook.py"),
+                   "plan_migrate.py", "wrapper_resolver.py"]
+
+
+@pytest.mark.parametrize("script", RETIRED_SCRIPTS)
+def test_a_retired_script_fails_and_names_its_command(script):
+    result = subprocess.run([sys.executable, str(SCRIPTS_DIR / script), "--plan-root", "nope"],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 1
+    assert "Use: superra " in result.stderr
+
+
 def test_dashboard_missing_web_stack_exits_one(
     task_root: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -103,10 +103,6 @@ def iter_task_markdown_files(task_root: Path) -> list[Path]:
     return task_files
 
 
-def default_task_root() -> Path:
-    return Path(TASK_ROOT_DIRNAME)
-
-
 def _has_child_task_dir(directory: Path) -> bool:
     """True if *directory* holds at least one immediate subdir with a ``task.md``."""
     return any(

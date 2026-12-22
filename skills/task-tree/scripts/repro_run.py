@@ -16,7 +16,7 @@ needs ``tomllib``: then ``main`` re-execs this script through
 ``build`` runs the selected steps itself, in dependency order, one subprocess
 per step (threads under ``-j``). It decides run or skip per step with the
 ``compute_status`` rule ``status`` reports, and writes each successful step's
-entry into ``repro-lock.json`` as the step completes.
+entry into the lock (``superRA/.repro/lock.json``) as the step completes.
 """
 
 from __future__ import annotations
@@ -739,10 +739,11 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
+        "--root",
         "--task-root",
         "--plan-root",
-        "--root",
         dest="task_root",
+        metavar="ROOT",
         default=None,
         help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
     )

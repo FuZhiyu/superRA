@@ -103,3 +103,7 @@ def create_task(
     print_edit_notes(graph)
 
     return task_dir
+
+
+if __name__ == "__main__":
+    raise SystemExit("This file is a library. Use: superra task create")

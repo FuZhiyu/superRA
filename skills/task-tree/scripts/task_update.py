@@ -231,3 +231,7 @@ def propagate_all(task_root: Path) -> int:
             total_updated += 1
 
     return total_updated
+
+
+if __name__ == "__main__":
+    raise SystemExit("This file is a library. Use: superra task update or status")

@@ -256,3 +256,7 @@ def show_dag(task_root: Path, subtree: str = "", *, as_json: bool = False) -> No
         print(render_dag(root, subtree, graph=graph))
     if not graph.dependencies.valid:
         sys.exit(1)
+
+
+if __name__ == "__main__":
+    raise SystemExit("This file is a library. Use: superra task tree, frontier or dag")

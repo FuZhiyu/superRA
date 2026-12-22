@@ -130,3 +130,7 @@ def list_unresolved(task_root: Path, *, as_json: bool = False) -> None:
 
     for entry in entries:
         print(f"{entry['task_path']}: {entry['unresolved_count']} unresolved comments")
+
+
+if __name__ == "__main__":
+    raise SystemExit("This file is a library. Use: superra task comment")

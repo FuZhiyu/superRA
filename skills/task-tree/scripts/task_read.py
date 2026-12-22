@@ -499,3 +499,7 @@ def read_task(task_root: Path, path: str, *, show_ancestors: bool = True, as_jso
                            focused_tree=focused_tree, repro=repro, readiness=readiness))
         for finding in graph.findings:
             print(finding.to_text())
+
+
+if __name__ == "__main__":
+    raise SystemExit("This file is a library. Use: superra task read")

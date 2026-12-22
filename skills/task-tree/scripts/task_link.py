@@ -104,3 +104,7 @@ def link_task(
         write_task(task)
         print(f"Added dependency {depends_on} to {task_path}")
         print_edit_notes(graph)
+
+
+if __name__ == "__main__":
+    raise SystemExit("This file is a library. Use: superra task dep")

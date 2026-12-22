@@ -419,3 +419,7 @@ def write_hook_shim(path: Path) -> Path:
     path.write_text(render_hook_shim(), encoding="utf-8")
     _make_executable(path)
     return path
+
+
+if __name__ == "__main__":
+    raise SystemExit("This file is a library. Use: superra wrapper")

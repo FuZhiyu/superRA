@@ -404,3 +404,7 @@ def rename_task(task_root: Path, from_path: str, to_path: str) -> None:
             f"{_capped(touched, 'superra repro status .')}"
         )
     print_edit_notes(graph)
+
+
+if __name__ == "__main__":
+    raise SystemExit("This file is a library. Use: superra task move")

@@ -92,3 +92,7 @@ def add_result(
     task.body = body
     write_task(task)
     print(f"Updated results in {task_md}")
+
+
+if __name__ == "__main__":
+    raise SystemExit("This file is a library. Use: superra task result")

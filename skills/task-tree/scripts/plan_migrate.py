@@ -485,3 +485,7 @@ def upgrade_status(task_root: Path, dry_run: bool = False) -> list[Path]:
         print(f"\n{verb} {len(modified)} file(s).")
 
     return modified
+
+
+if __name__ == "__main__":
+    raise SystemExit("This file is a library. Use: superra task migrate")
