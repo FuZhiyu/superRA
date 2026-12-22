@@ -7,7 +7,8 @@ from urllib.parse import quote
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_readable_staleness_browser import browser, build_fixture, dashboard, serve
+from test_readable_staleness_browser import browser, build_fixture, serve
+import _dashboard_export
 
 
 @pytest.fixture(scope='module')
@@ -129,7 +130,7 @@ def test_task_order_and_direct_child_navigation(browser, site):
 @pytest.mark.parametrize('offline', [False, True])
 def test_grouped_lists_preserve_paths_late_exceptions_and_disclosures(browser, site, tmp_path, offline):
     page = browser.new_page(viewport={'width': 1360, 'height': 900})
-    url = dashboard.generate_dashboard(site['root'], tmp_path / 'lists.html').as_uri() if offline else site['url']
+    url = _dashboard_export.generate_dashboard(site['root'], tmp_path / 'lists.html').as_uri() if offline else site['url']
     visit(page, url, path='long-lists')
     card = page.locator('#step-compare-samples')
     card.locator('.step-files').first.wait_for()
@@ -243,8 +244,71 @@ def test_simultaneous_graphs(browser, site):
     page.close()
 
 
+def test_a_press_during_a_refresh_waits_for_it(browser, site):
+    page = browser.new_page(viewport={'width': 1400, 'height': 900})
+    visit(page, site['url'], 'graph')
+    local = page.locator('.task-graph')
+    page.locator('#step-count [data-rp-action=locate-step]').click()
+    fold = local.locator('.rp-task-fold')
+    fold.wait_for()
+    page.wait_for_function('!_reproPending && document.querySelector("task-graph-view").data === _reproData')
+    held = []
+    page.route('**/api/repro/graph*', lambda route: held.append(route))
+
+    def press_while_loading(control):
+        held.clear()
+        page.evaluate('onReproUpdated(false)')
+        control.press('Enter')
+        page.wait_for_function('!_reproData')
+        for _ in range(200):
+            if held:
+                return held[0]
+            page.wait_for_timeout(20)
+        raise AssertionError('the refresh never asked for the graph')
+
+    route = press_while_loading(fold)
+    assert fold.get_attribute('aria-expanded') == 'false'
+    route.continue_()
+    local.locator('[data-step=child]').wait_for()
+    assert local.locator('.rp-task-fold').get_attribute('aria-expanded') == 'true'
+    page.evaluate('document.querySelector("task-graph-view").draw()')
+    assert local.locator('.rp-task-fold:focus').count() == 1, 'a redraw keeps keyboard focus'
+    # Connections are drawn by position, and the refresh removes an earlier one.
+    pressed = local.locator('.rp-wire[data-from=count][data-to=verify]')
+    route = press_while_loading(pressed)
+    response = route.fetch()
+    graph = response.json()
+    kept = [e for e in graph['step_edges'] if (e['from'], e['to']) != ('count', 'record')]
+    assert len(kept) < len(graph['step_edges'])
+    route.fulfill(response=response, json={**graph, 'step_edges': kept})
+    local.locator('.rp-wire[aria-pressed=true]').wait_for()
+    assert pressed.get_attribute('aria-pressed') == 'true'
+    folded = 'v => document.querySelector(".task-graph .rp-task-fold")?.getAttribute("aria-expanded") === v && !_reproPending'
+    # Pressing again while waiting does not undo the first press.
+    page.wait_for_function(folded, arg='true')
+    route = press_while_loading(fold)
+    fold.press('Enter')
+    route.continue_()
+    page.wait_for_function(folded, arg='false')
+    # A failed load hands the press to the newer one.
+    press_while_loading(fold)
+    page.evaluate('onReproUpdated(false)')
+    for _ in range(200):
+        if len(held) == 2:
+            break
+        page.wait_for_timeout(20)
+    held[0].abort()
+    held[1].continue_()
+    page.wait_for_function(folded, arg='true')
+    title = local.locator('.rp-task-title').first
+    title.focus()
+    page.evaluate('document.querySelector("task-graph-view").draw()')
+    assert local.locator('.rp-task-title:focus').count() == 1, 'a redraw keeps focus on a task title'
+    page.close()
+
+
 def test_standalone_phone_and_cleanup(browser, site, tmp_path):
-    export = dashboard.generate_dashboard(site['root'], tmp_path / 'methods.html')
+    export = _dashboard_export.generate_dashboard(site['root'], tmp_path / 'methods.html')
     page = browser.new_page(viewport={'width': 390, 'height': 844}, has_touch=True)
     visit(page, export.as_uri())
     local = page.locator('.task-graph')

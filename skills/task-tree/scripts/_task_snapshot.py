@@ -6,7 +6,7 @@ import sys
 from _repro import build_graph
 from _repro_state import STALE_RULE
 from _task_dependencies import new_cycles, task_index, within
-from _task_io import compute_status, parse_task, walk_plan
+from _task_io import compute_status, parse_task, walk_tree
 
 INPUT_NOTE = "not blocking; decide before relying on it"
 CURRENT = {"fresh", "saved", "unverified"}  # a build never runs an unverified producer
@@ -33,7 +33,7 @@ def roll_up_ancestors(root, paths):
             node.status = compute_status(node)
 
 
-def preflight(plan_root, edit, *, moved=None, written=()):
+def preflight(task_root, edit, *, moved=None, written=()):
     """Validate an in-memory proposed tree before any filesystem mutation.
 
     Refuses only `depends_on` errors and task-level cycles the edit introduces;
@@ -41,11 +41,11 @@ def preflight(plan_root, edit, *, moved=None, written=()):
     the frontier. *moved* is a moved task's `(old, new)` path. *written* names the tasks
     whose ancestors the write rolls up, which can re-activate an archived group.
     """
-    before = build_graph(plan_root, resolve_vars=False)
-    root = walk_plan(plan_root)
+    before = build_graph(task_root, resolve_vars=False)
+    root = walk_tree(task_root)
     edit(root, task_index(root))
     roll_up_ancestors(root, written)
-    graph = build_graph(plan_root, root=root, resolve_vars=False)
+    graph = build_graph(task_root, root=root, resolve_vars=False)
     old = set(dependency_errors(before))
     new = [m for m in dependency_errors(graph) if m not in old]
     if new:
@@ -67,19 +67,19 @@ def preflight(plan_root, edit, *, moved=None, written=()):
     return graph
 
 
-def edit_adds_cycles(plan_root, overlays):
+def edit_adds_cycles(task_root, overlays):
     """Task-level cycles the `{task.md path: new text}` overlays would add.
 
     An edit to a task whose declarations do not parse adds none: the loops they
     hold are invisible to the comparison, so a repair would read as new. A new
     task's parent must already be a task, or this raises KeyError.
     """
-    before = build_graph(plan_root, resolve_vars=False)
-    root = walk_plan(plan_root)
+    before = build_graph(task_root, resolve_vars=False)
+    root = walk_tree(task_root)
     tasks = task_index(root)
     written = []
     for task_md, text in overlays.items():
-        edited = parse_task(task_md, plan_root, text=text)
+        edited = parse_task(task_md, task_root, text=text)
         written.append(edited.path)
         current = tasks.get(edited.path)
         if edited.path in before.unregistered or (current and current.parse_error):
@@ -89,7 +89,7 @@ def edit_adds_cycles(plan_root, overlays):
         else:
             current.status, current.depends_on, current.body = edited.status, edited.depends_on, edited.body
     roll_up_ancestors(root, written)
-    graph = build_graph(plan_root, root=root, resolve_vars=False)
+    graph = build_graph(task_root, root=root, resolve_vars=False)
     return new_cycles(before.dependencies, graph.dependencies)
 
 
@@ -99,14 +99,14 @@ def print_edit_notes(graph):
         print(note, file=sys.stderr if note.startswith("Warning:") else sys.stdout)
 
 
-def step_states(graph, plan_root, names):
+def step_states(graph, task_root, names):
     """Status entries for *names* and their producers, from one status pass."""
     from _repro_acceptance import lock_holder
     from _repro_state import ReproStateError, compute_status, runner_paths
     if not names:
         return {}, None
     targets = [f'{graph.step(n).task_path or "."}#{n}' for n in sorted(names)]
-    paths = runner_paths(plan_root.resolve().parent, plan_root.resolve())
+    paths = runner_paths(task_root.resolve().parent, task_root.resolve())
     try:
         report = compute_status(graph, paths, targets=targets, upstream=True, live_build=lock_holder(paths))
     except ReproStateError as exc:
@@ -160,11 +160,11 @@ def input_footer(task="<task>"):
             f"cause `superra repro explain {task}`.")
 
 
-def frontier_rows(graph, plan_root):
+def frontier_rows(graph, task_root):
     """Ready tasks, each with the inputs whose producer is stale, missing, or failed."""
     require_valid(graph)
     rows = graph.dependencies.frontier()
-    states, unavailable = step_states(graph, plan_root, input_producers(graph, [r["path"] for r in rows]))
+    states, unavailable = step_states(graph, task_root, input_producers(graph, [r["path"] for r in rows]))
     for row in rows:
         row["inputs"] = [i for i in task_inputs(graph, row["path"], states, unavailable)
                          if i["state"] not in CURRENT]

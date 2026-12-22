@@ -18,10 +18,11 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _dashboard_export  # noqa: E402
 import repro_run  # noqa: E402
 from test_dag_workspace_browser import _tiny_pdf  # noqa: E402
 from test_readable_staleness_browser import (  # noqa: E402,F401
-    TASKS, at_file, at_step, browser, build_fixture, dashboard, serve)
+    TASKS, at_file, at_step, browser, build_fixture, serve)
 
 VIEWPORTS = {'wide': (1400, 900), 'narrow': (390, 844)}
 EXPANDED = list(TASKS) + ['06-figure']
@@ -55,7 +56,7 @@ def site(tmp_path_factory):
                                             '  - name: verify-plot\n    kind: check\n    cmd: test -s out/plot.png\n'
                                             '    deps: [out/plot.png, Data/guide.pdf, Data/plot.png, Data/panel.arrow]\n```\n')
     try:
-        repro_run.main(['--plan-root', str(root), 'build', '--only', '06-figure#plot'])
+        repro_run.main(['--task-root', str(root), 'build', '--only', '06-figure#plot'])
     except SystemExit as exc:
         assert not exc.code
     # This output exists even though its step has no saved run.
@@ -405,7 +406,7 @@ def test_switching_files_discards_pending_preview_and_offers_retry_on_error(brow
 
 
 def test_standalone_export_says_no_preview_offline(browser, site, tmp_path):
-    export = dashboard.generate_dashboard(site['root'], tmp_path / 'dashboard.html')
+    export = _dashboard_export.generate_dashboard(site['root'], tmp_path / 'dashboard.html')
     page = browser.new_page(viewport={'width': 1400, 'height': 900})
     page.goto(export.as_uri() + '#/01-clean?repro=' + quote(json.dumps({'layout': 'tree', 'file': 'Data/survey.csv'})))
     at_file(page, 'Data/survey.csv')
@@ -622,7 +623,7 @@ def test_prose_and_card_open_the_same_file(browser, site, tmp_path):
     page.locator('#step-merge .file-target[data-value="out/clean.csv"]').click()
     at_file(page, 'out/clean.csv')
     page.close()
-    export = dashboard.generate_dashboard(site['root'], tmp_path / 'task.html', root='02-model')
+    export = _dashboard_export.generate_dashboard(site['root'], tmp_path / 'task.html', root='02-model')
     page = browser.new_page()
     page.goto(export.as_uri())
     link = page.locator('#active-node a.ref-file[data-ref-file="out/clean.csv"]')

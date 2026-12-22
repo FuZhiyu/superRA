@@ -1,16 +1,13 @@
-#!/usr/bin/env python3
 """Migrate a legacy PLAN.md + RESULTS.md pair into a task directory tree."""
 
 from __future__ import annotations
 
-import argparse
 import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from _task_io import (
-    TASK_ROOT_DIRNAME,
     iter_task_markdown_files,
     parse_frontmatter,
     serialize_frontmatter,
@@ -41,33 +38,6 @@ WORKFLOW_STATUS_SECTION_RE = re.compile(
     r"^## Workflow Status\s*\n(?:(?!^## ).)*",
     re.MULTILINE | re.DOTALL,
 )
-
-
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description=f"Migrate legacy PLAN.md + RESULTS.md into a {TASK_ROOT_DIRNAME}/ task tree, "
-        "or upgrade existing task files."
-    )
-    group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--plan-md", help=f"Path to PLAN.md (PLAN.md -> {TASK_ROOT_DIRNAME}/ migration)")
-    group.add_argument(
-        "--upgrade", action="store_true", default=False,
-        help="Upgrade existing task files from v1 to v2 format (headings, checkboxes)",
-    )
-    group.add_argument(
-        "--upgrade-status", action="store_true", default=False,
-        help="Consolidate review_status/integration_status into single status field",
-    )
-    parser.add_argument("--results-md", default="", help="Path to RESULTS.md (optional, for --plan-md)")
-    parser.add_argument(
-        "--output",
-        default="",
-        help=f"Output directory (for --plan-md; default: {TASK_ROOT_DIRNAME})",
-    )
-    parser.add_argument("--plan-root", default="", help="Plan root directory (for --upgrade/--upgrade-status)")
-    parser.add_argument("--dry-run", action="store_true", default=False,
-                        help="Show what would change without writing files (for --upgrade-status)")
-    return parser.parse_args(argv)
 
 
 def slugify(text: str) -> str:
@@ -397,14 +367,14 @@ def _upgrade_task_body(body: str) -> tuple[str, bool]:
     return body, changed
 
 
-def upgrade_v1_to_v2(plan_root: Path) -> list[Path]:
+def upgrade_v1_to_v2(task_root: Path) -> list[Path]:
     """Walk a task-tree directory and upgrade all v1 task files to v2 format.
 
     Returns the list of files that were modified.
     """
     modified: list[Path] = []
 
-    for task_md in iter_task_markdown_files(plan_root):
+    for task_md in iter_task_markdown_files(task_root):
         text = task_md.read_text(encoding="utf-8")
         fm, body = parse_frontmatter(text)
 
@@ -440,10 +410,10 @@ def _apply_migration_mapping(
     return status
 
 
-def upgrade_status(plan_root: Path, dry_run: bool = False) -> list[Path]:
+def upgrade_status(task_root: Path, dry_run: bool = False) -> list[Path]:
     """Consolidate review_status/integration_status into the single status field.
 
-    Walks all task.md files under plan_root and for each:
+    Walks all task.md files under task_root and for each:
     - Reads the (status, review_status, integration_status) triple from frontmatter
     - Applies migration mapping to determine the unified status
     - Removes review_status and integration_status lines from frontmatter
@@ -454,7 +424,7 @@ def upgrade_status(plan_root: Path, dry_run: bool = False) -> list[Path]:
     """
     modified: list[Path] = []
 
-    for task_md in iter_task_markdown_files(plan_root):
+    for task_md in iter_task_markdown_files(task_root):
         text = task_md.read_text(encoding="utf-8")
         fm, body = parse_frontmatter(text)
 
@@ -517,28 +487,5 @@ def upgrade_status(plan_root: Path, dry_run: bool = False) -> list[Path]:
     return modified
 
 
-def main(argv: list[str] | None = None) -> None:
-    args = parse_args(argv)
-
-    if args.upgrade:
-        if not args.plan_root:
-            print("Error: --plan-root is required with --upgrade", file=sys.stderr)
-            sys.exit(1)
-        upgrade_v1_to_v2(Path(args.plan_root))
-    elif args.upgrade_status:
-        if not args.plan_root:
-            print("Error: --plan-root is required with --upgrade-status", file=sys.stderr)
-            sys.exit(1)
-        upgrade_status(Path(args.plan_root), dry_run=args.dry_run)
-    else:
-        output = args.output or TASK_ROOT_DIRNAME
-        results_path = Path(args.results_md) if args.results_md else None
-        try:
-            migrate(Path(args.plan_md), results_path, Path(output))
-        except ValueError as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            sys.exit(1)
-
-
 if __name__ == "__main__":
-    main()
+    raise SystemExit("This file is a library. Use: superra task migrate")

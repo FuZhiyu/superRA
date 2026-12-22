@@ -119,10 +119,10 @@ def _matches(candidate: str, declared: str) -> bool:
 
 
 def _declared_paths(graph) -> tuple[list[str], list[str]]:
-    """(every out, every dep) an active step declares, as resolved paths."""
+    """(every declared out and dep, the directories outs are written into), as resolved paths."""
     outs = [out.path.resolved for step in graph.steps for out in step.outs]
     deps = [dep.resolved for step in graph.steps for dep in step.deps]
-    return outs, deps
+    return [*outs, *deps], _output_dirs(outs)
 
 
 def _output_dirs(outs: list[str]) -> list[str]:
@@ -148,17 +148,17 @@ def iter_links(text: str):
             yield match.group(2).strip("<>")
 
 
-def uncovered_results_files(graph, task: Task, project_root: Path) -> list[str]:
+def uncovered_results_files(graph, task: Task, project_root: Path, declared=None) -> list[str]:
     """Generated-looking files a task's `## Results` links that no step covers.
 
     Covered means some active step declares the file as an out (directly or
     inside a directory out) or reads it as a dep, boundary input included. A
-    file that is not on disk is left to the link checkers.
+    file that is not on disk is left to the link checkers. A caller checking many
+    tasks passes one `_declared_paths(graph)` as *declared*.
     """
     if not task.results.strip():
         return []
-    outs, deps = _declared_paths(graph)
-    output_dirs = _output_dirs(outs)
+    paths, output_dirs = declared or _declared_paths(graph)
     root = Path(project_root).resolve()
     found: list[str] = []
     for target in iter_links(task.results):
@@ -179,7 +179,7 @@ def uncovered_results_files(graph, task: Task, project_root: Path) -> list[str]:
             continue
         if _is_scratch(rel) or rel in found or not absolute.is_file():
             continue
-        if any(_matches(rel, d) for d in (*outs, *deps)):
+        if any(_matches(rel, d) for d in paths):
             continue
         found.append(rel)
     return found
@@ -199,6 +199,7 @@ def check_results_coverage(graph, root: Task, project_root: Path) -> list[Findin
     from _task_dependencies import archived_paths
 
     archived = archived_paths(root)
+    declared = _declared_paths(graph)
     findings: list[Finding] = []
     pending = [root]
     while pending:
@@ -206,7 +207,7 @@ def check_results_coverage(graph, root: Task, project_root: Path) -> list[Findin
         pending.extend(task.children)
         if task.path in archived:
             continue
-        for rel in uncovered_results_files(graph, task, project_root):
+        for rel in uncovered_results_files(graph, task, project_root, declared):
             findings.append(Finding(
                 task_path=task.path,
                 category=CATEGORY,

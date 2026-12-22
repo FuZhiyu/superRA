@@ -17,7 +17,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_dag_workspace_browser import UNLINKED_NAMES  # noqa: E402
 from test_readable_staleness_browser import (  # noqa: E402,F401
-    SENTENCES, at_file, at_step, browser, dashboard, site)
+    SENTENCES, at_file, at_step, browser, site)
+import _dashboard_export  # noqa: E402
 
 VIEWPORTS = {'wide': (1400, 900), 'narrow': (390, 844)}
 REFERENCE_ACTIONS = ('related', 'file-open', 'file-step', 'back-to-file')
@@ -230,7 +231,7 @@ def test_hover_card_and_exports_render_chips(browser, site, tmp_path):
     assert card.locator('.hc-btn[data-rp-action=related], .hc-btn[data-rp-action=file-open]').count() == 0
     page.close()
     for doc_mode in (False, True):
-        export = dashboard.generate_dashboard(site['root'], tmp_path / f'dashboard-{doc_mode}.html', doc_mode=doc_mode)
+        export = _dashboard_export.generate_dashboard(site['root'], tmp_path / f'dashboard-{doc_mode}.html', doc_mode=doc_mode)
         page = browser.new_page(viewport={'width': 1400, 'height': 900})
         page.goto(export.as_uri() + '#/01-clean?repro=' + quote(json.dumps({'layout': 'tree', 'file': 'Data/survey.csv'})))
         at_file(page, 'Data/survey.csv')

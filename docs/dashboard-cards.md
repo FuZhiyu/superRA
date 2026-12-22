@@ -26,10 +26,17 @@ A hover preview supplements the corresponding control. A tap reaches the full re
 | Step | Freshness glyph | Authored title when available | Stable monospace `name`, Build step or Check step, state in words |
 | File | File type icon in state color | Monospace filename | Folder, change or online-only tag, connected steps where relevant |
 
-Use the [existing state model](../skills/task-tree/references/internals.md#dashboard-plan_dashboardpy) for every form. The state label and glyph report what a build would do. A tint, plain surface or hatch distinguishes local evidence, upstream influence and online-only files. Reserve dashed card edges for checks. Keep selection and keyboard focus distinct from freshness.
+Mark state the same way in every form. Keep selection and keyboard focus distinct from freshness.
+
+- **Border, glyph and label** show the state a build acts on.
+- **The fill** shows the step's own evidence: a tint in the state's color when the two agree, a plain surface when the state comes from an upstream step (`stale · upstream`), and hatching when the step cannot be checked because its files are online-only here.
+- **An unverified step names its reason:** `online-only`, `not on disk` or `unreadable`. Only the first is hatched. When an upstream state takes the label of a hatched step, a cloud beside its name marks the online-only files.
+- **A task card or Tree row** counts its steps by reported state, and is hatched when all of them are.
+- **Dashed** card edges mean a check. Dashed arrows mean a `depends_on` prerequisite with no file behind it.
 
 - **Step cards** follow declaration order. A description states the purpose. The separate cause explains the current state. **Command** reveals the logical command. The step reader carries the ID, full resolved command and parameters. Omit empty output groups.
 - **File groups** keep Inputs and Outputs separate. Label the types only when the list mixes them. Within each type, keep declaration order and distinguish identical names by folder. Step cards and the step reader’s Outputs show the first three of each type. Keep focused, changed, missing and unavailable files visible beyond that limit. Expanding a group reveals the other rows in place. Give the longer list more room on wide cards and stack the columns on narrow cards.
+- **Causes** list this step's own changes apart from those of an upstream step. Show the first four and fold the rest.
 - **Compact cards** use the shared `.record-card` surface, 1 px border and 8 px radius. Use the same `.record-row` for a single record and a group. The owning task leads in the larger semibold type. Steps follow in body type. Align both status badges, moving them below their titles on narrow screens. Wrap titles and expose full file paths to assistive technology.
 - **File actions** use the shared `.reader-btn` preset for both links and buttons. Build the group with `artifactActionRow` and `addArtifactAction`. Keep the buttons together beside the filename, moving the group below it when space runs out.
 - **Touch and keyboard** use native buttons, links and disclosures. Keep standalone touch targets at least 40 px tall and inline chips within the line height. Never put a button inside another button.
@@ -52,15 +59,35 @@ Use the [existing state model](../skills/task-tree/references/internals.md#dashb
 
 On a phone, open the map at full height. Selecting a task, step or file opens its details. A direct step or file link opens the same record. Drag the divider to share the screen between the map and the reader. Closing details keeps the map position, zoom and filters.
 
+The map opens on the selected step or task at 80%, or fitted when all of it fits at 80% or more. **Fit** and **Project overview** fit it on request. Overview also clears the filters and folds the groups.
+
+A selection lights its direct connections and fades the rest without moving the map. A folded task stays lit when it holds a lit step.
+
 Show the selection name and, for a subset, the number of highlighted steps out of those in view. Hover over **Status key** or focus it with the keyboard to see the counts by state. Escape dismisses it. On touch screens, tap the key. **Files** filters connections by the file types they carry. It leaves the file lists and steps available.
 
 In **Connections**, count files once on the disclosure for each list. On the map, show up to five files per side. Use the reader’s type headings on mixed lists. Let each heading and each **Reads** or **Writes** card fold independently. Start open on a new selection and keep the folds through refreshes. Reserve space for the open cards so folding leaves the map in place. Flag additional exceptions on **View all**.
 
 Show **Offline copy** once in the shared header of an export.
 
-Keep the links from a file to its source and uses in **Freshness**. Group the steps under the task that owns them. **Task** carries its review or workflow status. **Step** carries its own freshness. A graph summary counts the steps in a task’s subtree. Approval stays independent of those counts. Describe differences relative to each saved run. Keep exact hashes and run records under **Technical details** or **Run & evidence**.
+Keep the links from a file to its source and uses in **Freshness**. Group the steps under the task that owns them. With more than six readers or writers, lead with the exceptions, fold the rest by task and offer a search. **Task** carries its review or workflow status. **Step** carries its own freshness. A graph summary counts the steps in a task’s subtree. Approval stays independent of those counts. Describe differences relative to each saved run. Keep exact hashes and run records under **Technical details** or **Run & evidence**.
 
 ![An approved task with a stale step. The script changed after the saved run.](assets/dashboard-source-card.png)
+
+## Filter Tree and Graph
+
+Both layouts share one filter bar, shown while a filter is active. It holds a chip per filter, the count of matching tasks and steps, and **Clear**. Facets narrow each other. Values within a facet add up.
+
+| Facet | Matches |
+| --- | --- |
+| Task status | Tasks with, or without, the chosen workflow states |
+| Step state | The state on the step's label, so `stale · upstream` counts as stale. Tree keeps the tasks that own a match. |
+| Subtree | Tasks inside any **In** root and outside every **Not in** root |
+| Dependencies | Everything upstream, downstream or both ways of the chosen tasks, steps and files. A task or step starts downstream and a file starts both ways. |
+
+- **Counts predict the click.** Count each value under the other active facets. Keep a value with no matches in the list, dimmed.
+- **The picker** lists facets and quick filters when empty, and matching states, tasks, steps and files once the reader types.
+- **The row menu** opens on right-click, `⋯`, Shift+F10 or a half-second press, which moving or scrolling cancels. Touch opens it as a bottom sheet.
+- **The address** holds the layout, selection, filters and open record, so a copied link restores them. Back retraces records and keeps the current layout. Switching layouts keeps the passage being read in view.
 
 ## File icons
 
@@ -73,11 +100,11 @@ File chips use the same freshness colors for the icon and a light background tin
   <img width="640" src="assets/dashboard-file-icons.png" alt="Six file types side by side in compact cards and inline links">
 </picture>
 
-Online-only files have a dashed icon outline and a cloud. Keep the interior strokes of outlined icons solid. Availability is independent of freshness. The graph hatches a step whose local check needs online-only files. Its border and glyph still show the reported state.
+Online-only files have a dashed icon outline and a cloud. Keep the interior strokes of outlined icons solid. Availability is independent of freshness.
 
 <img width="365" src="assets/dashboard-cloud-file.png" alt="Online-only data file with a dashed table outline, cloud, size and directory">
 
-The graph’s status key uses gray for missing and purple for unverified. A question mark on a neutral surface means the dashboard has no status data.
+A question mark on a neutral surface means the dashboard has no status data.
 
 <img width="290" src="assets/dashboard-graph-key.png" alt="Graph status key showing the five states, fill patterns and connection types">
 
@@ -98,21 +125,19 @@ The [step contract](../skills/task-tree/references/task-file-contract.md#reprodu
 | Cite a section | `[Sampling rules](attachments/notes.md#sampling-rules)` | Open the attachment at the heading |
 | Cite a specific line | `[estimator](../../Code/model.jl#L42)` | Jump to the line in the source preview |
 
-The `"embed"` title asks the dashboard to show content inline. Other Markdown readers keep a clickable source link. Image syntax asks those readers to decode the file as an image.
-
 Resolve relative file links from the document’s directory. Match a declared path or an unambiguous resolved path. Open ordinary project files and attachments in the reader. Keep heading and line references in the URL. Reserve the local application for explicit **Open** actions. A modified click follows the link destination. Keep external URLs, offline fallbacks and sandboxed HTML handling intact.
 
 On a live dashboard, saving an embedded image, PDF, table or HTML attachment updates just that item. Keep other previews and the reader in place. A refreshed PDF stays on its current page when possible. Switching back to a hidden page picks up edits made while it was away. An offline copy keeps its exported content.
 
 ## Inline PDFs
 
-Use the link title `"embed"` to place the figure after its paragraph or list item. Select the link to open the full reader. A single page needs no controls. For a longer PDF, keep **Previous page**, **Page 1 of 2** and **Next page** above the figure. Each document has its own page position.
+A single page needs no controls. For a longer PDF, keep **Previous page**, **Page 1 of 2** and **Next page** above the figure. Each document has its own page position.
 
 Live dashboards can read relative project files. Put the PDF in the task’s `attachments/` directory for offline use. A file outside the preview or export limits keeps its link and displays a short explanation.
 
 ## Inline LaTeX tables
 
-Use the [Markdown embed convention](../skills/communicate/references/markdown.md#inline-small-tables-link-large-ones) for a table the reader needs to interpret the result. A relative project path works in the live dashboard. Standalone exports carry tables in the task’s `attachments/` directory.
+[When to embed a table](../skills/communicate/references/markdown.md#inline-small-tables-link-large-ones) is an authoring choice.
 
 <img width="660" src="assets/dashboard-tex-table.png" alt="CAPM and FF3 estimates with F and p-value grouped under GRS joint test, and mean absolute alpha in a separate column">
 
@@ -120,7 +145,7 @@ Keep the source link in its sentence, including any file chip and freshness stat
 
 ## Inline data tables
 
-Show the sample below its citation when readers need the rows to interpret the text. Use the same card as a LaTeX table. Keep column names and types visible while scrolling. Right-align numeric columns in embedded tables, hover previews and the file reader. Preserve precision and leading zeros. Use muted `null` for missing values and keep empty strings blank.
+Use the same card as a LaTeX table. Keep column names and types visible while scrolling. Right-align numeric columns in embedded tables, hover previews and the file reader. Preserve precision and leading zeros. Use muted `null` for missing values and keep empty strings blank.
 
 <img width="660" src="assets/dashboard-data-table.png" alt="Sample CSV with five monthly returns, right-aligned numeric columns and inferred types under each column name">
 
@@ -132,8 +157,7 @@ Selecting a file or following its link loads the preview automatically in Tree a
 
 Center the whole image or the current PDF page. Fit it to the reader width and the space below the controls, keeping its proportions. Keep small raster images at their original size. Recalculate when the pane changes size. Scrolling leaves the figure steady. Short text and tables take their natural height. Long samples scroll inside the preview. A selected or hovered `.tex` file renders as a table through the [inline LaTeX table](#inline-latex-tables) renderer and falls back to its source text.
 
-For a PDF, show page one immediately. Only a document with more than one page gets previous and next buttons. Keep the page in view across unrelated updates. An offline export can display a PDF included as a task attachment. A regular Markdown link to the PDF opens that reader. Use image syntax for raster images or SVG.
-
+For a PDF, show page one immediately. Only a document with more than one page gets previous and next buttons. Keep the page in view across unrelated updates. An offline export can display a PDF included as a task attachment.
 ## Preview on hover and keyboard focus
 
 On touch screens, hold a file button for half a second for a quick look. Moving or scrolling cancels the hold. A short tap still opens the reader.
@@ -144,10 +168,10 @@ For CSV, Arrow, Feather, Parquet and Stata, show column names, types and up to f
 
 <img width="630" src="assets/dashboard-arrow-hover.png" alt="Fresh monthly returns link with an Arrow preview showing five rows and three typed columns">
 
-Leaving the link, moving focus or pressing Escape cancels the hover. Reuse recent samples without the initial delay after checking the current file. See [preview limits](../skills/task-tree/references/internals.md#dashboard-plan_dashboardpy).
+Leaving the link, moving focus or pressing Escape cancels the hover. Reuse recent samples without the initial delay after checking the current file. The byte and time limits are constants in [`_data_preview.py`](../skills/task-tree/scripts/_data_preview.py).
 
 ## Maintain the design
 
-Change [the renderer](../skills/task-tree/scripts/templates/dashboard.js) and [styles](../skills/task-tree/scripts/templates/dashboard.css) alongside this spec. Use `reproTaskLink`, `reproStepLink` and `proseRecordRef` for inline references. `taskCardButton` and `stepCardButton` own the compact rows, including the header in `stepCardHTML`. Use `readerFileButton` for files and `readerHeadHTML` for detail headers. The [showcase analysis](../superRA/showcase-analysis/02-analysis/task.md#details) exercises builds, checks and long output lists.
+Architecture and invariants are in the [dashboard internals](../skills/task-tree/references/dashboard-internals.md). Change the [reader](../skills/task-tree/scripts/templates/dashboard-reader.js), [graph](../skills/task-tree/scripts/templates/dashboard-graph.js) and [styles](../skills/task-tree/scripts/templates/dashboard.css) alongside this spec. Use `reproTaskLink`, `reproStepLink` and `proseRecordRef` for inline references. `taskCardButton` and `stepCardButton` own the compact rows, including the header in `stepCardHTML`. Use `readerFileButton` for files and `readerHeadHTML` for detail headers. The [showcase analysis](../superRA/showcase-analysis/02-analysis/task.md#details) exercises builds, checks and long output lists.
 
 Run the [task graph](../skills/task-tree/scripts/tests/test_task_graph_browser.py), [reader](../skills/task-tree/scripts/tests/test_reader_anatomy_browser.py), [chip](../skills/task-tree/scripts/tests/test_reference_chips_browser.py) and [navigation](../skills/task-tree/scripts/tests/test_dag_workspace_browser.py) checks with `uv run --script tests/run_tests.py`. Inspect Tree, a narrow Graph reader and a 390 px phone in both themes. Check Back, keyboard focus, source comments, unavailable data and standalone export.

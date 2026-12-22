@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>{{ root_task.title or 'Plan Dashboard' }}</title>
+<title>{{ root_task.title or 'Task Dashboard' }}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -202,12 +202,12 @@
 window.STANDALONE = {{ 'true' if standalone else 'false' }};
 {% if standalone %}
 {# Standalone export: pre-rendered server fragments + figures the fetch shim in
-   dashboard.js resolves offline (see its "STANDALONE MODE" banner comment). #}
+   dashboard-live.js resolves offline (see its "STANDALONE MODE" banner comment). #}
 var STANDALONE_FRAGMENTS = {{ standalone_fragments | tojson }};
 {# Relative directory (from the dashboard file) holding the embedded task tree,
    used to resolve task-relative <img> sources to a file:// path that resolves
    offline. Empty string keeps image sources task-relative to the file. #}
-var STANDALONE_PLAN_DIR = {{ standalone_plan_dir | tojson }};
+var STANDALONE_TREE_DIR = {{ standalone_tree_dir | tojson }};
 {# { client-key -> data:URI } for every relative figure referenced in a task
    body, base64-embedded at build time so figures render from a moved/offline
    file. The key matches the string the img[src] loop computes (taskPath + '/'

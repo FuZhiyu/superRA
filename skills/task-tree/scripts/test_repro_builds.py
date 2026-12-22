@@ -52,9 +52,9 @@ def test_explain_compares_the_lock_builders_environment(clones, capsys, monkeypa
     assert env["status"] == "same" and env["where"] == f"lock {rebuilt}"
     assert env["record"]["platform"] == here
 
-    monkeypatch.setattr(_repro_builds, "platform_name", lambda: "Linux x86_64")
+    monkeypatch.setattr(_repro_builds, "platform_name", lambda: "Another platform")
     out = explain(b, capsys, "01-est#est")
-    assert f"env: differs — platform ({here} there, Linux x86_64 here)" in out
+    assert f"env: differs — platform ({here} there, Another platform here)" in out
 
     # A source-file input has no build behind it, so its row carries no environment.
     b.write("Code/style.py", b.read("Code/style.py") + "# local\n")

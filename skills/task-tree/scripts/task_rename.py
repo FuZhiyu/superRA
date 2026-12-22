@@ -1,9 +1,7 @@
-#!/usr/bin/env python3
 """Move or rename a task directory while preserving task-tree invariants."""
 
 from __future__ import annotations
 
-import argparse
 import os
 import subprocess
 import sys
@@ -14,7 +12,6 @@ from _repro_state import is_online_only
 from _task_snapshot import preflight, print_edit_notes
 from _task_dependencies import task_index
 from _task_io import (
-    TASK_ROOT_DIRNAME,
     TASK_ROOT_DIRNAMES,
     _contained_regular_relative,
     _read_contained_bytes,
@@ -25,7 +22,6 @@ from _task_io import (
     parse_task,
     propagate_parent_status,
     resolve_path,
-    resolve_plan_root_arg,
     task_path_pattern,
     task_path_rewriter,
     write_task,
@@ -44,18 +40,6 @@ SOURCE_NAMES = frozenset({
     ".gitattributes", ".gitignore", "Dockerfile", "GNUmakefile", "Justfile",
     "Makefile", "Snakefile", "justfile", "makefile",
 })
-
-
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Move or rename a task and update safe references.")
-    parser.add_argument(
-        "--plan-root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
-    parser.add_argument("--from", required=True, dest="from_path", help="Current task path")
-    parser.add_argument("--to", required=True, dest="to_path", help="New task path")
-    return parser.parse_args(argv)
 
 
 def _die(message: str) -> None:
@@ -80,10 +64,10 @@ def _precheck_same_parent_rename(from_dir: Path) -> None:
 
 
 def _precheck_status_ancestors(
-    plan_root: Path, start_dir: Path, *, side: str
+    task_root: Path, start_dir: Path, *, side: str
 ) -> None:
     """Validate each structural ancestor that status propagation will parse."""
-    root = plan_root.resolve()
+    root = task_root.resolve()
     current = start_dir
     while True:
         task_md = current / "task.md"
@@ -167,8 +151,8 @@ def _apply_dep_drops(
     return warnings
 
 
-def _tracked_sources(plan_root: Path) -> tuple[Path, list[Path]] | None:
-    """The git worktree holding *plan_root* and its tracked source files, if any.
+def _tracked_sources(task_root: Path) -> tuple[Path, list[Path]] | None:
+    """The git worktree holding *task_root* and its tracked source files, if any.
 
     A repo can hold several projects. A file inside another one is left out: its
     `superRA/...` paths name that project's tree.
@@ -182,7 +166,7 @@ def _tracked_sources(plan_root: Path) -> tuple[Path, list[Path]] | None:
             return None
         return done.stdout if done.returncode == 0 else None
 
-    root = plan_root.resolve()
+    root = task_root.resolve()
     top_line = git("rev-parse", "--show-toplevel", cwd=root)
     if top_line is None:
         return None
@@ -194,9 +178,9 @@ def _tracked_sources(plan_root: Path) -> tuple[Path, list[Path]] | None:
     projects = set()
     for path in paths:
         parts = path.relative_to(top).parts
-        task_root = next((i for i, part in enumerate(parts[:-1]) if part in TASK_ROOT_DIRNAMES), None)
-        if path.name == "task.md" and task_root is not None:
-            projects.add(top.joinpath(*parts[:task_root]))
+        root_at = next((i for i, part in enumerate(parts[:-1]) if part in TASK_ROOT_DIRNAMES), None)
+        if path.name == "task.md" and root_at is not None:
+            projects.add(top.joinpath(*parts[:root_at]))
 
     def owner(path: Path) -> Path | None:
         return max((p for p in projects if path.is_relative_to(p)), key=lambda p: len(p.parts), default=None)
@@ -210,7 +194,7 @@ def _tracked_sources(plan_root: Path) -> tuple[Path, list[Path]] | None:
 
 
 def _project_path_rewrites(
-    plan_root: Path, from_dir: Path, to_dir: Path, old_path: str
+    task_root: Path, from_dir: Path, to_dir: Path, old_path: str
 ) -> tuple[Path, dict[Path, str], int, list[Path]] | None:
     """Tracked sources hard-coding the moved task's path, as ``{post_move_path: text}``.
 
@@ -220,13 +204,13 @@ def _project_path_rewrites(
     *old_path*), and the files still citing the task after the rewrite. Returns None
     outside git.
     """
-    tracked = _tracked_sources(plan_root)
+    tracked = _tracked_sources(task_root)
     if tracked is None:
         return None
     top, sources = tracked
-    root = plan_root.resolve()
-    rewrite = task_path_rewriter(plan_root, from_dir, to_dir)
-    citation = task_path_pattern(plan_root, from_dir)
+    root = task_root.resolve()
+    rewrite = task_path_rewriter(task_root, from_dir, to_dir)
+    citation = task_path_pattern(task_root, from_dir)
     rewrites: dict[Path, str] = {}
     unchecked = 0
     still_citing: list[Path] = []
@@ -279,15 +263,15 @@ def _steps_touched(graph, rewrite, rewritten_files: set[Path], project_root: Pat
     return sorted(touched)
 
 
-def rename_task(plan_root: Path, from_path: str, to_path: str) -> None:
+def rename_task(task_root: Path, from_path: str, to_path: str) -> None:
     try:
-        from_dir = resolve_path(plan_root, from_path)
-        to_dir = resolve_path(plan_root, to_path)
+        from_dir = resolve_path(task_root, from_path)
+        to_dir = resolve_path(task_root, to_path)
     except ValueError as exc:
         _die(str(exc))
-    plan_root_resolved = plan_root.resolve()
-    from_status_path = from_dir.relative_to(plan_root_resolved).as_posix()
-    to_status_path = to_dir.relative_to(plan_root_resolved).as_posix()
+    task_root_resolved = task_root.resolve()
+    from_status_path = from_dir.relative_to(task_root_resolved).as_posix()
+    to_status_path = to_dir.relative_to(task_root_resolved).as_posix()
 
     if not from_dir.exists():
         _die(f"source not found: {from_dir}")
@@ -300,7 +284,7 @@ def rename_task(plan_root: Path, from_path: str, to_path: str) -> None:
         _die(f"destination already exists: {to_dir}")
     if not to_dir.parent.exists():
         _die(f"destination parent does not exist: {to_dir.parent}")
-    if to_dir.parent != plan_root_resolved and not (to_dir.parent / "task.md").exists():
+    if to_dir.parent != task_root_resolved and not (to_dir.parent / "task.md").exists():
         _die(f"destination parent is not a task directory: {to_dir.parent}")
     try:
         to_dir.resolve().relative_to(from_dir.resolve())
@@ -320,9 +304,9 @@ def rename_task(plan_root: Path, from_path: str, to_path: str) -> None:
     if from_parent == to_parent:
         _precheck_same_parent_rename(from_dir)
     else:
-        _precheck_status_ancestors(plan_root_resolved, from_parent, side="source")
+        _precheck_status_ancestors(task_root_resolved, from_parent, side="source")
         _precheck_status_ancestors(
-            plan_root_resolved, to_parent, side="destination"
+            task_root_resolved, to_parent, side="destination"
         )
         try:
             sibling_drops, moved_drops = _collect_cross_parent_dep_drops(from_dir, to_dir)
@@ -344,24 +328,24 @@ def rename_task(plan_root: Path, from_path: str, to_path: str) -> None:
             moving.depends_on = [d for d in moving.depends_on if d not in moved_drops]
         for old_path, node in task_index(moving).items():
             node.path = to_status_path + old_path[len(from_status_path):]
-            node.dir_path = plan_root / node.path
+            node.dir_path = task_root / node.path
     try:
         graph = preflight(
-            plan_root, proposed, moved=(from_status_path, to_status_path),
+            task_root, proposed, moved=(from_status_path, to_status_path),
             written=() if from_parent == to_parent else (from_status_path, to_status_path),
         )
     except ValueError as exc:
         _die(str(exc))
 
     # Computed before the rename, while the moved subtree is readable at from_dir.
-    link_rewrites = compute_move_link_rewrites(plan_root, from_dir, to_dir, moved_root=from_dir)
-    old_path = f"{plan_root_resolved.name}/{from_status_path}"
-    project_sweep = _project_path_rewrites(plan_root, from_dir, to_dir, old_path)
+    link_rewrites = compute_move_link_rewrites(task_root, from_dir, to_dir, moved_root=from_dir)
+    old_path = f"{task_root_resolved.name}/{from_status_path}"
+    project_sweep = _project_path_rewrites(task_root, from_dir, to_dir, old_path)
     project_top, project_rewrites, unchecked, still_citing = project_sweep or (None, {}, 0, [])
     from_dir.rename(to_dir)
     try:
         apply_move_link_rewrites(
-            project_top if project_rewrites else plan_root,
+            project_top if project_rewrites else task_root,
             {**link_rewrites, **project_rewrites},
         )
     except (OSError, ValueError) as exc:
@@ -381,8 +365,8 @@ def rename_task(plan_root: Path, from_path: str, to_path: str) -> None:
     else:
         for warning in _apply_dep_drops(to_dir, sibling_drops, moved_drops):
             print(f"Warning: {warning}", file=sys.stderr)
-        updated = propagate_parent_status(plan_root, from_status_path)
-        updated += propagate_parent_status(plan_root, to_status_path)
+        updated = propagate_parent_status(task_root, from_status_path)
+        updated += propagate_parent_status(task_root, to_status_path)
         if updated:
             print(f"  Updated status rollup in {updated} ancestor task(s)")
     if link_rewrites:
@@ -409,9 +393,9 @@ def rename_task(plan_root: Path, from_path: str, to_path: str) -> None:
         )
     touched = _steps_touched(
         graph,
-        task_path_rewriter(plan_root, from_dir, to_dir),
+        task_path_rewriter(task_root, from_dir, to_dir),
         set(project_rewrites),
-        plan_root_resolved.parent,
+        task_root_resolved.parent,
     )
     if touched:
         print(
@@ -422,14 +406,5 @@ def rename_task(plan_root: Path, from_path: str, to_path: str) -> None:
     print_edit_notes(graph)
 
 
-def main(argv: list[str] | None = None) -> None:
-    args = parse_args(argv)
-    plan_root = resolve_plan_root_arg(args.plan_root)
-    if plan_root is None:
-        print("Error: could not auto-detect task root. Use --plan-root.", file=sys.stderr)
-        sys.exit(1)
-    rename_task(plan_root, args.from_path, args.to_path)
-
-
 if __name__ == "__main__":
-    main()
+    raise SystemExit("This file is a library. Use: superra task move")

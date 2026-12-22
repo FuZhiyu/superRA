@@ -63,11 +63,11 @@ def _write_task_md(task_dir: Path, title: str, status: str = "not-started",
 
 
 @pytest.fixture
-def plan_root(tmp_path):
-    """A minimal plan tree: root + one leaf task with a multi-block Objective."""
+def task_root(tmp_path):
+    """A minimal task tree: root + one leaf task with a multi-block Objective."""
     root = tmp_path / "superRA"
     _write_task_md(root, "Test Project", "in-progress",
-                   objective="A test plan.")
+                   objective="A test tree.")
 
     objective = (
         "First paragraph anchor target.\n"
@@ -108,8 +108,8 @@ def _mk_comment(section: str, block_index: int, preview: str,
 # ---------------------------------------------------------------------------
 
 class TestAnchoredBlock:
-    def test_in_block_returns_full_block(self, plan_root):
-        body = _task_body(plan_root / "01-task")
+    def test_in_block_returns_full_block(self, task_root):
+        body = _task_body(task_root / "01-task")
         # Pin to block 1 (the second paragraph), preview is a substring.
         c = _mk_comment("Objective", 1, "Second paragraph")
         block = anchored_block(c, body)
@@ -117,8 +117,8 @@ class TestAnchoredBlock:
             "Second paragraph that we will pin a comment to with full detail."
         )
 
-    def test_block_moved_then_reanchored(self, plan_root):
-        body = _task_body(plan_root / "01-task")
+    def test_block_moved_then_reanchored(self, task_root):
+        body = _task_body(task_root / "01-task")
         # Comment was anchored at index 0, but its preview matches block 2.
         # anchored_block must scan and re-anchor to the moved block, returning
         # the *full* text of the block the preview now lives in.
@@ -138,14 +138,14 @@ class TestAnchoredBlock:
         assert block == "Guidance paragraph target."
         assert c.orphaned is False
 
-    def test_orphaned_section_removed_returns_none(self, plan_root):
-        body = _task_body(plan_root / "01-task")
+    def test_orphaned_section_removed_returns_none(self, task_root):
+        body = _task_body(task_root / "01-task")
         c = _mk_comment("Nonexistent Section", 0, "Second paragraph")
         assert anchored_block(c, body) is None
         assert c.orphaned is True
 
-    def test_orphaned_preview_no_match_returns_none(self, plan_root):
-        body = _task_body(plan_root / "01-task")
+    def test_orphaned_preview_no_match_returns_none(self, task_root):
+        body = _task_body(task_root / "01-task")
         c = _mk_comment("Objective", 0, "text that appears nowhere at all")
         assert anchored_block(c, body) is None
         assert c.orphaned is True
@@ -155,30 +155,29 @@ class TestAnchoredBlock:
 # task_read surfacing (task 02)
 # ---------------------------------------------------------------------------
 
-def _read_json(plan_root: Path, path: str) -> dict:
+def _read_json(task_root: Path, path: str) -> dict:
     import json
     buf = io.StringIO()
     with redirect_stdout(buf):
-        task_read.main(["--plan-root", str(plan_root), "--path", path,
-                        "--json"])
+        task_read.read_task(task_root, path, as_json=True)
     return json.loads(buf.getvalue())
 
 
 class TestTaskReadSurfacing:
-    def test_json_resolved_excluded(self, plan_root):
-        c = add_comment(plan_root / "01-task", "Objective", 1,
+    def test_json_resolved_excluded(self, task_root):
+        c = add_comment(task_root / "01-task", "Objective", 1,
                         "Second paragraph", "already handled",
                         author="reviewer")
         # Mark resolved by rewriting the sidecar.
         c.resolved = True
-        save_comments(plan_root / "01-task", [c])
-        assert _read_json(plan_root, "01-task")["open_comments"] == []
+        save_comments(task_root / "01-task", [c])
+        assert _read_json(task_root, "01-task")["open_comments"] == []
 
-    def test_json_carries_full_block(self, plan_root):
-        add_comment(plan_root / "01-task", "Objective", 1,
+    def test_json_carries_full_block(self, task_root):
+        add_comment(task_root / "01-task", "Objective", 1,
                     "Second paragraph", "Tighten this sentence.",
                     author="reviewer")
-        data = _read_json(plan_root, "01-task")
+        data = _read_json(task_root, "01-task")
         assert "open_comments" in data
         assert len(data["open_comments"]) == 1
         entry = data["open_comments"][0]
@@ -189,18 +188,18 @@ class TestTaskReadSurfacing:
         assert entry["orphaned"] is False
         assert entry["degraded"] is None
 
-    def test_json_orphaned_shape_block_null(self, plan_root):
-        add_comment(plan_root / "01-task", "Objective", 0,
+    def test_json_orphaned_shape_block_null(self, task_root):
+        add_comment(task_root / "01-task", "Objective", 0,
                     "preview-that-matches-nothing", "stale",
                     author="reviewer")
-        data = _read_json(plan_root, "01-task")
+        data = _read_json(task_root, "01-task")
         entry = data["open_comments"][0]
         assert entry["block"] is None
         assert entry["orphaned"] is True
         assert entry["preview"] == "preview-that-matches-nothing"
 
-    def test_json_empty_when_no_unresolved(self, plan_root):
-        data = _read_json(plan_root, "01-task")
+    def test_json_empty_when_no_unresolved(self, task_root):
+        data = _read_json(task_root, "01-task")
         assert data["open_comments"] == []
 
 
@@ -253,7 +252,7 @@ def restore_modules():
 
 
 class TestNoPyyamlReliability:
-    def test_legacy_sidecar_raises_only_without_yaml(self, plan_root,
+    def test_legacy_sidecar_raises_only_without_yaml(self, task_root,
                                                      monkeypatch,
                                                      restore_modules):
         # Direct unit check: load_comments raises LegacyCommentFormatError on a
@@ -269,31 +268,31 @@ class TestNoPyyamlReliability:
             "    text_preview: First paragraph\n"
             "  body: legacy\n"
         )
-        (plan_root / "01-task" / "comments.yaml").write_text(
+        (task_root / "01-task" / "comments.yaml").write_text(
             legacy, encoding="utf-8")
 
         fresh_comments, _ = _reload_comment_modules_without_yaml(monkeypatch)
         with pytest.raises(fresh_comments.LegacyCommentFormatError):
-            fresh_comments.load_comments(plan_root / "01-task")
+            fresh_comments.load_comments(task_root / "01-task")
 
 
 # ---------------------------------------------------------------------------
 # Enriched CLI (task 03) — task_comment list
 # ---------------------------------------------------------------------------
 
-def _comment_cli(plan_root: Path, *args: str) -> str:
+def _list_json(task_root: Path, path: str) -> str:
     buf = io.StringIO()
     with redirect_stdout(buf):
-        task_comment.main(["--plan-root", str(plan_root), *args])
+        task_comment.list_comments(task_root, path, as_json=True)
     return buf.getvalue()
 
 
 class TestTaskCommentList:
-    def test_json_full_block_parity(self, plan_root):
+    def test_json_full_block_parity(self, task_root):
         import json
-        add_comment(plan_root / "01-task", "Objective", 1,
+        add_comment(task_root / "01-task", "Objective", 1,
                     "Second paragraph", "CLI fix me", author="reviewer")
-        out = _comment_cli(plan_root, "list", "01-task", "--json")
+        out = _list_json(task_root, "01-task")
         data = json.loads(out)
         assert len(data) == 1
         assert data[0]["block"] == (
@@ -301,12 +300,12 @@ class TestTaskCommentList:
         )
         assert data[0]["orphaned"] is False
 
-    def test_json_orphaned_shape(self, plan_root):
+    def test_json_orphaned_shape(self, task_root):
         import json
-        add_comment(plan_root / "01-task", "Objective", 0,
+        add_comment(task_root / "01-task", "Objective", 0,
                     "preview-that-matches-nothing", "stale",
                     author="reviewer")
-        out = _comment_cli(plan_root, "list", "01-task", "--json")
+        out = _list_json(task_root, "01-task")
         data = json.loads(out)
         assert data[0]["block"] is None
         assert data[0]["orphaned"] is True

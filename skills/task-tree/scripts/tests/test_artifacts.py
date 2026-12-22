@@ -7,6 +7,7 @@ import asyncio
 import base64
 import json
 import re
+import shutil
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -19,6 +20,11 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 import _artifacts
 import _task_io
 import _task_validate
+import _dashboard_export
+import _dashboard_files
+import _dashboard_live
+import _dashboard_render
+import _dashboard_state
 import plan_dashboard
 import plan_migrate
 import task_create
@@ -27,7 +33,7 @@ import task_link
 import task_read
 import task_rename
 import task_update
-from _task_io import walk_plan
+from _task_io import walk_tree
 from conftest import _write_task_md, _write_tiny_png
 
 
@@ -42,7 +48,7 @@ def _tree(tmp_path: Path, root_name: str = "superRA") -> Path:
 
 
 def _task(root: Path, path: str = ""):
-    tree = walk_plan(root)
+    tree = walk_tree(root)
     if not path:
         return tree
     return next(task for task in tree.children if task.path == path)
@@ -51,10 +57,10 @@ def _task(root: Path, path: str = ""):
 def _client_for(root: Path):
     from starlette.testclient import TestClient
 
-    plan_dashboard.PLAN_ROOT = root
-    plan_dashboard._worktree_cache.clear()
-    plan_dashboard._jinja_env = None
-    plan_dashboard.rebuild_tree()
+    _dashboard_state.TASK_ROOT = root
+    _dashboard_state._worktree_cache.clear()
+    _dashboard_render._jinja_env = None
+    _dashboard_state.rebuild_tree()
     return TestClient(plan_dashboard.app, raise_server_exceptions=True)
 
 
@@ -88,7 +94,7 @@ class TestArtifactDiscovery:
         (root / "attachments" / ".ipynb_checkpoints").mkdir()
         (root / "attachments" / ".ipynb_checkpoints" / "x.ipynb").write_text("{}")
 
-        tree = walk_plan(root)
+        tree = walk_tree(root)
         assert [child.path for child in tree.children] == ["child"]
         manifest = _artifacts.build_manifest(root, tree)
         by_path = {entry["path"]: entry for entry in manifest["files"]}
@@ -283,7 +289,7 @@ Do not rewrite.
             root,
             root / "child",
         ]
-        assert _task_validate.validate_plan(root) == []
+        assert _task_validate.validate_tree(walk_tree(root)) == []
         with pytest.raises(ValueError, match="reserved attachments"):
             _task_io.parse_task(asset_md, root)
         assert "attachments" not in task_read._sibling_map(root, _task(root, "child"))
@@ -296,8 +302,8 @@ Do not rewrite.
             tmp_path,
             _task_io,
         ) is None
-        assert plan_dashboard.rebuild_state_task(
-            plan_dashboard._build_worktree_state("wt", root),
+        assert _dashboard_state.rebuild_state_task(
+            _dashboard_state._build_worktree_state("wt", root),
             "attachments",
         ) == (None, False)
 
@@ -496,7 +502,7 @@ class TestArtifactAPI:
         (root_b / "attachments" / "note.md").write_text("from-b", encoding="utf-8")
 
         with _client_for(root_a) as client:
-            plan_dashboard._worktree_cache["other"] = plan_dashboard._build_worktree_state(
+            _dashboard_state._worktree_cache["other"] = _dashboard_state._build_worktree_state(
                 "other", root_b
             )
             assert client.get(
@@ -660,7 +666,7 @@ class TestHtmlArtifactFrame:
                 assert direct.headers["content-disposition"].startswith("attachment")
             files = client.get(f"/files/{root.name}/attachments/page.html")
         policy = files.headers["content-security-policy"]
-        assert policy == plan_dashboard.FILES_SANDBOX
+        assert policy == _dashboard_files.FILES_SANDBOX
         assert "allow-same-origin" not in policy
 
     def test_project_file_peek_of_html_stays_a_text_peek(self, tmp_path):
@@ -676,7 +682,7 @@ class TestHtmlArtifactFrame:
 
     def test_standalone_export_carries_the_same_frame_policy(self, tmp_path):
         root = _html_tree(tmp_path)
-        html = plan_dashboard.render_standalone_html(root)
+        html = _dashboard_export.render_standalone_html(root)
         match = re.search(r"var HTML_FRAME = (.*?);\n", html)
         frame = json.loads(match.group(1))
         assert set(frame["sandbox"].split()) == CONVENTION_SANDBOX
@@ -707,14 +713,25 @@ class TestHtmlArtifactFrame:
 class TestArtifactWatcher:
     def _events(self, state, changes):
         broadcaster = AsyncMock()
-        with patch.object(plan_dashboard, "_broadcast", broadcaster):
-            asyncio.run(plan_dashboard._rebuild_and_broadcast(state, changes))
+        with patch.object(_dashboard_state, "_broadcast", broadcaster):
+            asyncio.run(_dashboard_live._rebuild_and_broadcast(state, changes))
         return [(call.args[0], call.args[1], call.args[2]) for call in broadcaster.await_args_list]
+
+    def test_a_new_task_folder_is_found_wherever_the_project_lives(self, tmp_path):
+        watchfiles = pytest.importorskip("watchfiles")
+        root = _tree(tmp_path / "attachments" / "project")
+        state = _dashboard_state._build_worktree_state("chosen", root)
+        shutil.copytree(root / "child", root / "new")
+        outside = tmp_path / "outside"
+        shutil.copytree(root / "child", outside)
+        assert self._events(state, {(watchfiles.Change.added, str(outside))}) == []
+        events = self._events(state, {(watchfiles.Change.added, str(root / "new"))})
+        assert "full-reload" in [event[0] for event in events]
 
     def test_add_modify_delete_emit_owner_only_without_global_reload(self, tmp_path):
         watchfiles = pytest.importorskip("watchfiles")
         root = _tree(tmp_path)
-        state = plan_dashboard._build_worktree_state("chosen", root)
+        state = _dashboard_state._build_worktree_state("chosen", root)
         attachment_dir = root / "child" / "attachments"
         attachment_dir.mkdir()
         note = attachment_dir / "note.md"
@@ -743,7 +760,7 @@ class TestArtifactWatcher:
     def test_task_md_inside_attachments_is_artifact_not_subtask(self, tmp_path):
         watchfiles = pytest.importorskip("watchfiles")
         root = _tree(tmp_path)
-        state = plan_dashboard._build_worktree_state("wt", root)
+        state = _dashboard_state._build_worktree_state("wt", root)
         embedded = root / "child" / "attachments" / "bundle" / "task.md"
         embedded.parent.mkdir(parents=True)
         embedded.write_text("asset", encoding="utf-8")
@@ -785,7 +802,7 @@ class TestArtifactWatcher:
             assert response.status_code == 200
             assert response.content == raw
 
-        state = plan_dashboard._build_worktree_state("deep-wt", root)
+        state = _dashboard_state._build_worktree_state("deep-wt", root)
         events = self._events(
             state,
             {(watchfiles.Change.modified, str(deepest))},
@@ -797,7 +814,7 @@ class TestArtifactWatcher:
         }
 
         payload = _standalone_payload(
-            plan_dashboard.render_standalone_html(root, root="child")
+            _dashboard_export.render_standalone_html(root, root="child")
         )
         assert relative_path in {
             entry["path"]
@@ -839,7 +856,7 @@ class TestStandaloneArtifacts:
             ),
         )
 
-        html = plan_dashboard.render_standalone_html(
+        html = _dashboard_export.render_standalone_html(
             root,
             root="child",
             repo_file_base="https://github.example/repo/blob/deadbeef",
@@ -887,7 +904,7 @@ class TestStandaloneArtifacts:
         )
 
         payload = _standalone_payload(
-            plan_dashboard.render_standalone_html(root)
+            _dashboard_export.render_standalone_html(root)
         )
         entries = {
             entry["path"]: entry
@@ -922,7 +939,7 @@ class TestStandaloneArtifacts:
         original_open_artifact_file = _artifacts.open_artifact_file
         failed_figure_read = False
 
-        def selective_open_artifact_file(plan_root, task, requested_path):
+        def selective_open_artifact_file(task_root, task, requested_path):
             nonlocal failed_figure_read
             if (
                 requested_path == "attachments/unreadable.png"
@@ -931,7 +948,7 @@ class TestStandaloneArtifacts:
                 failed_figure_read = True
                 raise OSError("simulated image read failure")
             return original_open_artifact_file(
-                plan_root,
+                task_root,
                 task,
                 requested_path,
             )
@@ -942,7 +959,7 @@ class TestStandaloneArtifacts:
             selective_open_artifact_file,
         )
         payload = _standalone_payload(
-            plan_dashboard.render_standalone_html(root, root="child")
+            _dashboard_export.render_standalone_html(root, root="child")
         )
         entries = {
             entry["path"]: entry
@@ -980,9 +997,9 @@ class TestStandaloneArtifacts:
         original_resolve = _artifacts.resolve_artifact
         swapped = False
 
-        def swap_after_resolve(plan_root, task, requested_path):
+        def swap_after_resolve(task_root, task, requested_path):
             nonlocal swapped
-            resolved = original_resolve(plan_root, task, requested_path)
+            resolved = original_resolve(task_root, task, requested_path)
             if (
                 not swapped
                 and requested_path == "attachments/nested/figure.png"
@@ -993,7 +1010,7 @@ class TestStandaloneArtifacts:
             return resolved
 
         monkeypatch.setattr(_artifacts, "resolve_artifact", swap_after_resolve)
-        html = plan_dashboard.render_standalone_html(root, root="child")
+        html = _dashboard_export.render_standalone_html(root, root="child")
 
         assert base64.b64encode(secret).decode("ascii") not in html
 
@@ -1030,6 +1047,6 @@ class TestStandaloneArtifacts:
         monkeypatch.setattr(
             _artifacts, "open_regular_file_nofollow", swap_before_open
         )
-        html = plan_dashboard.render_standalone_html(root, root="child")
+        html = _dashboard_export.render_standalone_html(root, root="child")
 
         assert base64.b64encode(secret).decode("ascii") not in html

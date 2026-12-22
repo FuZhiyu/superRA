@@ -22,7 +22,7 @@ esac
 _superra_script_dir="$(cd "$_superra_script_dir" && pwd)"
 
 # The shim ships inside the plugin: its parent dir is the plugin root.
-if [ -f "${_superra_script_dir%/hooks}/skills/task-tree/scripts/cli.py" ] || [ -f "${_superra_script_dir%/hooks}/skills/task-system/scripts/cli.py" ]; then
+if [ -f "${_superra_script_dir%/hooks}/skills/task-tree/scripts/cli.py" ]; then
   SUPERRA_REPO_ROOT="${_superra_script_dir%/hooks}"
   export SUPERRA_REPO_ROOT
 fi
@@ -39,7 +39,6 @@ _superra_pick_highest_semver() {
   while IFS= read -r dir; do
     [ -n "$dir" ] || continue
     v="${dir%/skills/task-tree}"
-    v="${v%/skills/task-system}"
     v="${v##*/}"
     if [ -z "$best" ]; then
       best="$dir"; best_v="$v"
@@ -92,20 +91,12 @@ _superra_resolve_source() {
       printf 'DIR:%s\n' "$env_root/skills/task-tree"
       return 0
     fi
-    if [ -f "$env_root/skills/task-system/scripts/cli.py" ]; then
-      printf 'DIR:%s\n' "$env_root/skills/task-system"
-      return 0
-    fi
   fi
 
   # 2. Local checkout (preferred over caches so dev edits win).
   if [ -n "${SUPERRA_REPO_ROOT:-}" ]; then
     if [ -f "$SUPERRA_REPO_ROOT/skills/task-tree/scripts/cli.py" ]; then
       printf 'DIR:%s\n' "$SUPERRA_REPO_ROOT/skills/task-tree"
-      return 0
-    fi
-    if [ -f "$SUPERRA_REPO_ROOT/skills/task-system/scripts/cli.py" ]; then
-      printf 'DIR:%s\n' "$SUPERRA_REPO_ROOT/skills/task-system"
       return 0
     fi
   fi
@@ -118,10 +109,6 @@ _superra_resolve_source() {
       printf 'DIR:%s\n' "$claude_path/skills/task-tree"
       return 0
     fi
-    if [ -f "$claude_path/skills/task-system/scripts/cli.py" ]; then
-      printf 'DIR:%s\n' "$claude_path/skills/task-system"
-      return 0
-    fi
   fi
 
   # 4. Codex cache (bounded depth-3 glob; highest semver; slug-case agnostic).
@@ -129,7 +116,7 @@ _superra_resolve_source() {
   if [ -d "$codex_cache" ]; then
     local picked
     picked="$(
-      for d in "$codex_cache"/*/*/*/skills/task-tree "$codex_cache"/*/*/*/skills/task-system; do
+      for d in "$codex_cache"/*/*/*/skills/task-tree; do
         [ -f "$d/scripts/cli.py" ] && printf '%s\n' "$d"
       done | _superra_pick_highest_semver
     )"

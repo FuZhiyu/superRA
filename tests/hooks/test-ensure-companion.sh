@@ -130,7 +130,7 @@ run_case "V1 non-Skill Bash"             expect-silent "Bash"  ""
 run_case "V1 non-Skill Read"             expect-silent "Read"  ""
 
 # V2: Skill tool, non-workflow skill -> silent
-run_case "V2 Skill handoff-doc"          expect-silent "Skill" "superRA:handoff-doc"
+run_case "V2 Skill communicate"          expect-silent "Skill" "superRA:communicate"
 run_case "V2 Skill using-superra itself" expect-silent "Skill" "superRA:using-superra"
 run_case "V2 Skill agent-orchestration"  expect-silent "Skill" "superRA:agent-orchestration"
 run_case "V2 Skill empty"                expect-silent "Skill" ""

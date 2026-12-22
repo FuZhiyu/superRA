@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from _config import CONFIG_FILENAME, YamlSubsetError, parse_yaml_subset, read_section
-from _task_io import VALID_STATUSES, Task, markdown_fences, parse_body_sections, walk_plan
+from _task_io import VALID_STATUSES, Task, markdown_fences, parse_body_sections, walk_tree
 from _task_dependencies import Dependencies, archived_paths, compose, cycle_path, cyclic_components, within
 from _task_validate import Finding
 from _online_only import is_online_only, path_online_only
@@ -811,9 +811,9 @@ def interpolate(text: str, variables: dict[str, str]) -> tuple[str, list[str]]:
 # Config loading
 # ---------------------------------------------------------------------------
 
-def load_project_config(plan_root: Path) -> tuple[dict, list[str]]:
+def load_project_config(task_root: Path) -> tuple[dict, list[str]]:
     """Effective reproduction settings only, for build and acceptance guards."""
-    section = read_section(plan_root, CONFIG_KEY, CONFIG_KEYS, RETIRED_CONFIG_KEYS)
+    section = read_section(task_root, CONFIG_KEY, CONFIG_KEYS, RETIRED_CONFIG_KEYS)
     return section.values, section.errors
 
 
@@ -1025,7 +1025,7 @@ def _expand_deps(
 # ---------------------------------------------------------------------------
 
 def build_graph(
-    plan_root: Path,
+    task_root: Path,
     *,
     project_root: Path | None = None,
     root: Task | None = None,
@@ -1046,9 +1046,9 @@ def build_graph(
     the placeholder text (so it matches no real file) instead of raising the
     usual unknown-variable finding.
     """
-    plan_root = Path(plan_root)
-    project_root = Path(project_root) if project_root else plan_root.resolve().parent
-    tree = root if root is not None else walk_plan(plan_root)
+    task_root = Path(task_root)
+    project_root = Path(project_root) if project_root else task_root.resolve().parent
+    tree = root if root is not None else walk_tree(task_root)
     archived = archived_paths(tree)
 
     graph = Graph()
@@ -1063,12 +1063,12 @@ def build_graph(
             )
         )
 
-    leftovers = root_leftovers(project_root, plan_root)
+    leftovers = root_leftovers(project_root, task_root)
     if leftovers:
         _finding("", "warning", f"{', '.join(leftovers)} at the project root: not read, since the reproduction records "
-                 f"live in {project_ref(project_root, repro_home(project_root, plan_root))}/. Run `superra repro "
+                 f"live in {project_ref(project_root, repro_home(project_root, task_root))}/. Run `superra repro "
                  "migrate` to move what it can, then remove the rest.")
-    section = read_section(plan_root, CONFIG_KEY, CONFIG_KEYS, RETIRED_CONFIG_KEYS)
+    section = read_section(task_root, CONFIG_KEY, CONFIG_KEYS, RETIRED_CONFIG_KEYS)
     raw_config = section.values
     for message in section.errors:
         _finding("", "error", message)
@@ -1182,7 +1182,7 @@ def build_graph(
             step.details_index = source.details_index
             step.cleaners = step_cleaners(step.outs, graph.config.normalize, project_root)
             if step.kind == "check":
-                step.stamp = f"{stamps_ref(project_root, plan_root)}/{step.name}.stamp"
+                step.stamp = f"{stamps_ref(project_root, task_root)}/{step.name}.stamp"
             graph.steps.append(step)
 
     graph.unregistered = {p: outs for p, outs in graph.unregistered.items() if p not in archived}

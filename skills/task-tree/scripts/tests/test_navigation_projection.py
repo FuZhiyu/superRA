@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from test_dashboard import _extract_js_defs
+from dashboard_fixtures import _extract_js_defs
 
 NODE = shutil.which('node')
 pytestmark = pytest.mark.skipif(not NODE, reason='Node required')
@@ -264,7 +264,7 @@ assert.equal(files['figs/*.pdf'].type,'figure');
 """)
 
 
-def test_hash_round_trips_and_legacy_forms_load():
+def test_hash_round_trips_and_v05_links_load():
     filter_run("""
 var f=normalizeWorkspaceFilters({status:{neg:true,values:['postponed','bogus']},steps:['stale','nope'],scope:{in:['model/fit','model'],out:['model/fit/x']},lineage:[{task:'docs',direction:'up'},{step:'fit'},{task:'docs'},{task:''}]});
 assert.deepEqual(f,{status:{neg:true,values:['postponed']},steps:['stale'],scope:{in:['model'],out:['model/fit/x']},lineage:[{task:'docs',direction:'up'},{step:'fit',direction:'both'}]});
@@ -277,7 +277,6 @@ var all=SEARCH_INDEX.map(t=>t.path);
 assert.deepEqual(normalizeWorkspaceFilters({tasks:all.filter(p=>!p.startsWith('model'))}).scope,{in:[],out:['model']});
 assert.deepEqual(normalizeWorkspaceFilters({tasks:['model/fit','model/report']}).scope,{in:['model/fit','model/report'],out:[]});
 assert.deepEqual(normalizeWorkspaceFilters({tasks:all}).scope,{in:[],out:[]},'a full selection is no filter');
-assert.deepEqual(normalizeWorkspaceFilters({hidden:['docs','notes']}).scope,{in:[],out:['docs','notes']},'a hidden list maps to Not in');
 assert.deepEqual(workspaceFiltersForHash(normalizeWorkspaceFilters({scope:{out:['docs']}})),{scope:{in:[],out:['docs']}});
 var v=use({tasks:['model/fit','model/report']});
 assert(v.visible.has('model')&&!v.matches.has('model'),'an unselected parent of a selected child shows as context');

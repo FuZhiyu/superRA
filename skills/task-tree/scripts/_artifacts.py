@@ -253,12 +253,12 @@ def classify(path: Path) -> tuple[str, str, bool]:
     return kind, mime, safe_inline
 
 
-def _task_dir_is_secure(plan_root: Path, task: Task) -> bool:
-    """Return whether *task* is a real, symlink-free task inside *plan_root*."""
+def _task_dir_is_secure(task_root: Path, task: Task) -> bool:
+    """Return whether *task* is a real, symlink-free task inside *task_root*."""
     task_md = task.dir_path / "task.md"
     if task_md.is_symlink() or not task_md.is_file():
         return False
-    root_abs = plan_root.absolute()
+    root_abs = task_root.absolute()
     task_abs = task.dir_path.absolute()
     try:
         rel = task_abs.relative_to(root_abs)
@@ -275,7 +275,7 @@ def _task_dir_is_secure(plan_root: Path, task: Task) -> bool:
             return False
 
     try:
-        return task.dir_path.resolve().is_relative_to(plan_root.resolve())
+        return task.dir_path.resolve().is_relative_to(task_root.resolve())
     except OSError:
         return False
 
@@ -347,7 +347,7 @@ def _attachment_candidates(
 
 
 def build_manifest(
-    plan_root: Path,
+    task_root: Path,
     task: Task,
     *,
     limits: ArtifactLimits | None = None,
@@ -355,7 +355,7 @@ def build_manifest(
     """Return the bounded attachment manifest for one real task."""
     active_limits = limits or DEFAULT_ARTIFACT_LIMITS
     traversal = _TraversalState(active_limits.max_traversal_entries)
-    if not _task_dir_is_secure(plan_root, task):
+    if not _task_dir_is_secure(task_root, task):
         return {
             "task": task.path,
             "files": [],
@@ -431,9 +431,9 @@ def _validated_parts(requested_path: str) -> tuple[str, ...]:
     return parts
 
 
-def resolve_artifact(plan_root: Path, task: Task, requested_path: str) -> Path:
+def resolve_artifact(task_root: Path, task: Task, requested_path: str) -> Path:
     """Resolve one artifact without following a symlink or leaving its task."""
-    if not _task_dir_is_secure(plan_root, task):
+    if not _task_dir_is_secure(task_root, task):
         raise ArtifactSecurityError("Owning task is unavailable")
     parts = _validated_parts(requested_path)
     candidate = task.dir_path.joinpath(*parts)
@@ -453,7 +453,7 @@ def resolve_artifact(plan_root: Path, task: Task, requested_path: str) -> Path:
     except OSError as exc:
         raise FileNotFoundError(requested_path) from exc
     task_resolved = task.dir_path.resolve()
-    root_resolved = plan_root.resolve()
+    root_resolved = task_root.resolve()
     if not resolved.is_relative_to(task_resolved) or not resolved.is_relative_to(root_resolved):
         raise ArtifactSecurityError("Artifact escapes its owning task")
     try:
@@ -547,19 +547,19 @@ def open_regular_file_nofollow(root_path: Path, parts: tuple[str, ...]) -> Binar
 
 
 def open_artifact_file(
-    plan_root: Path,
+    task_root: Path,
     task: Task,
     requested_path: str,
 ) -> BinaryIO:
     """Open an artifact by walking from a stable task-root descriptor."""
-    if not _task_dir_is_secure(plan_root, task):
+    if not _task_dir_is_secure(task_root, task):
         raise ArtifactSecurityError("Owning task is unavailable")
     parts = _validated_parts(requested_path)
     try:
         task_parts = task.dir_path.absolute().relative_to(
-            plan_root.absolute()
+            task_root.absolute()
         ).parts
-        root_path = plan_root.resolve(strict=True)
+        root_path = task_root.resolve(strict=True)
     except (OSError, ValueError) as exc:
         raise ArtifactSecurityError("Owning task is unavailable") from exc
     return open_regular_file_nofollow(root_path, (*task_parts, *parts))
@@ -579,14 +579,14 @@ def iter_artifact_file(
 
 
 def read_artifact_bytes(
-    plan_root: Path,
+    task_root: Path,
     task: Task,
     requested_path: str,
     *,
     max_bytes: int,
 ) -> bytes:
     """Read at most *max_bytes* through a no-follow regular-file descriptor."""
-    with open_artifact_file(plan_root, task, requested_path) as handle:
+    with open_artifact_file(task_root, task, requested_path) as handle:
         raw = handle.read(max_bytes + 1)
     if len(raw) > max_bytes:
         raise ArtifactTooLargeError(f"Artifact exceeds {max_bytes} bytes")
@@ -594,12 +594,12 @@ def read_artifact_bytes(
 
 
 def artifact_owner_for_change(
-    plan_root: Path,
+    task_root: Path,
     task_index: dict[str, Task],
     changed_path: str | Path,
 ) -> str | None:
     """Return the owning task path for a watcher event, or ``None`` if ignored."""
-    root_abs = plan_root.absolute()
+    root_abs = task_root.absolute()
     path_abs = Path(changed_path).absolute()
     try:
         rel = path_abs.relative_to(root_abs)
@@ -617,7 +617,7 @@ def artifact_owner_for_change(
     owner_path = PurePosixPath(*parts[:marker]).as_posix() if marker else ""
 
     owner = task_index.get(owner_path)
-    if owner is None or not _task_dir_is_secure(plan_root, owner):
+    if owner is None or not _task_dir_is_secure(task_root, owner):
         return None
 
     current = root_abs
@@ -632,7 +632,7 @@ def artifact_owner_for_change(
 
 
 def build_standalone_artifacts(
-    plan_root: Path,
+    task_root: Path,
     scoped_root: Task,
     *,
     repo_file_base: str = "",
@@ -648,11 +648,11 @@ def build_standalone_artifacts(
     embedded_bytes = 0
 
     for task in [scoped_root, *collect_all_tasks(scoped_root)]:
-        manifest = build_manifest(plan_root, task, limits=active_limits)
+        manifest = build_manifest(task_root, task, limits=active_limits)
         manifests[task.path] = manifest
         task_contents: dict[str, dict[str, str]] = {}
         try:
-            original_task_rel = task.dir_path.resolve().relative_to(plan_root.resolve()).as_posix()
+            original_task_rel = task.dir_path.resolve().relative_to(task_root.resolve()).as_posix()
         except (OSError, ValueError):
             original_task_rel = ""
         if original_task_rel == ".":
@@ -696,7 +696,7 @@ def build_standalone_artifacts(
 
             try:
                 raw = read_artifact_bytes(
-                    plan_root,
+                    task_root,
                     task,
                     relative,
                     max_bytes=active_limits.max_export_file_bytes,

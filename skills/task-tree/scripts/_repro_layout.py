@@ -54,7 +54,7 @@ def _holds_tasks(directory: Path) -> bool:
         return False
 
 
-def task_root(project_root) -> Path:
+def project_task_root(project_root) -> Path:
     """The project's task root when none is given: the `superRA/` or legacy `.plan/` that holds tasks.
 
     With neither holding tasks, the one that exists; `superRA/` first each time, as the runner prefers it.
@@ -64,51 +64,51 @@ def task_root(project_root) -> Path:
             or next((d for d in candidates if d.is_dir()), candidates[0]))
 
 
-def repro_home(project_root, plan_root=None) -> Path:
+def repro_home(project_root, task_root=None) -> Path:
     """`<task root>/.repro`, spelled below *project_root* when the task root is its child."""
     root = Path(project_root)
-    if plan_root is None:
-        return task_root(root) / REPRO_DIRNAME
-    plan = Path(plan_root)
-    if plan.parent != root and os.path.realpath(plan.parent) == os.path.realpath(root):
-        plan = root / plan.name
-    return plan / REPRO_DIRNAME
+    if task_root is None:
+        return project_task_root(root) / REPRO_DIRNAME
+    tree = Path(task_root)
+    if tree.parent != root and os.path.realpath(tree.parent) == os.path.realpath(root):
+        tree = root / tree.name
+    return tree / REPRO_DIRNAME
 
 
-def staging_dir(project_root, plan_root=None) -> Path:
+def staging_dir(project_root, task_root=None) -> Path:
     """`<task root>/.repro.migrating`: where `superra repro migrate` stages records, and its marker.
 
     It exists from a migration's first change to its last. A status computed
     meanwhile would mix two layouts, so readers refuse while it is there.
     """
-    home = repro_home(project_root, plan_root)
+    home = repro_home(project_root, task_root)
     return home.with_name(home.name + ".migrating")
 
 
-def records_dir(project_root, plan_root=None) -> Path | None:
+def records_dir(project_root, task_root=None) -> Path | None:
     """`<task root>/.repro` when the committed records live in the task root; None while they sit at the project root."""
-    home = repro_home(project_root, plan_root)
+    home = repro_home(project_root, task_root)
     if (home / TREE_LOCK_FILENAME).is_file() or (home / TREE_ACCEPTANCE_DIRNAME).is_dir():
         return home
     root = Path(project_root)
     return None if any(os.path.lexists(root / name) for name in ROOT_RECORDS) else home
 
 
-def root_leftovers(project_root, plan_root=None) -> list[str]:
+def root_leftovers(project_root, task_root=None) -> list[str]:
     """Root-level records a project whose records live in the task root still carries; they are never read."""
-    if records_dir(project_root, plan_root) is None:
+    if records_dir(project_root, task_root) is None:
         return []
     return [name for name in ROOT_RECORDS if os.path.lexists(Path(project_root) / name)]
 
 
-def state_dir(project_root, plan_root=None) -> Path:
+def state_dir(project_root, task_root=None) -> Path:
     """This machine's state directory, which follows the records.
 
     Root-level records: the root-level directory, whatever else exists. Records
     in the task root: `local/` there, or a root-level directory the runner has
     yet to move in (`adopt_root_state`).
     """
-    home = records_dir(project_root, plan_root)
+    home = records_dir(project_root, task_root)
     legacy = Path(project_root) / ROOT_STATE_DIRNAME
     if home is None:
         return legacy
@@ -162,6 +162,6 @@ def project_ref(project_root, path) -> str:
     return Path(os.path.relpath(path, project_root)).as_posix()
 
 
-def stamps_ref(project_root, plan_root=None) -> str:
+def stamps_ref(project_root, task_root=None) -> str:
     """Project-relative directory holding the check stamps."""
-    return project_ref(project_root, state_dir(project_root, plan_root) / "stamps")
+    return project_ref(project_root, state_dir(project_root, task_root) / "stamps")

@@ -13,9 +13,9 @@
       "id": "LC001",
       "area": "manifest-always-loaded",
       "source_paths": [
-        "skills/using-superra/SKILL.md#L6-L10",
-        "skills/implement-task/SKILL.md#L10-L13",
-        "skills/review-task/SKILL.md#L15-L18"
+        "skills/using-superra/SKILL.md",
+        "skills/implement-task/SKILL.md",
+        "skills/review-task/SKILL.md"
       ],
       "trigger": "Any superRA role dispatch.",
       "expected_evidence": [
@@ -46,7 +46,7 @@
       "id": "LC002",
       "area": "manifest-stage-loads",
       "source_paths": [
-        "skills/using-superra/SKILL.md#L46-L53"
+        "skills/using-superra/SKILL.md"
       ],
       "trigger": "Dispatch includes Stage: planning-review, implementation, protection, sync, integration, or maturation.",
       "expected_evidence": [
@@ -76,7 +76,7 @@
       "id": "LC003",
       "area": "manifest-domain-loads",
       "source_paths": [
-        "skills/using-superra/SKILL.md#L57-L62"
+        "skills/using-superra/SKILL.md"
       ],
       "trigger": "Task content touches data analysis, mathematical modeling, writing/prose, or slide-design work.",
       "expected_evidence": [
@@ -105,8 +105,8 @@
       "id": "LC004",
       "area": "harness-adapter-routing",
       "source_paths": [
-        "skills/using-superra/SKILL.md#L64-L64",
-        "skills/using-superra/references/codex-instructions.md#L64-L77"
+        "skills/using-superra/SKILL.md",
+        "skills/using-superra/references/codex-instructions.md"
       ],
       "trigger": "A loaded superRA instruction names Claude-oriented tools or Codex is the active harness.",
       "expected_evidence": [
@@ -131,8 +131,8 @@
       "id": "LC005",
       "area": "role-task-read-contract",
       "source_paths": [
-        "skills/implement-task/SKILL.md#L13",
-        "skills/review-task/SKILL.md#L18"
+        "skills/implement-task/SKILL.md",
+        "skills/review-task/SKILL.md"
       ],
       "trigger": "Implementer or reviewer receives Task: or Tasks: in a dispatch.",
       "expected_evidence": [
@@ -162,7 +162,7 @@
       "source_paths": [
         "skills/implement-task/SKILL.md",
         "skills/review-task/SKILL.md",
-        "skills/agent-orchestration/SKILL.md#L50-L85"
+        "skills/agent-orchestration/SKILL.md"
       ],
       "trigger": "Role behavior changes, or the dispatch surface is checked.",
       "expected_evidence": [
@@ -184,9 +184,9 @@
       "id": "LC007",
       "area": "stage-planning-review",
       "source_paths": [
-        "skills/using-superra/SKILL.md#L48-L48",
-        "skills/superplan/references/planning-review.md#L1-L24",
-        "skills/review-task/SKILL.md#L20-L20"
+        "skills/using-superra/SKILL.md",
+        "skills/superplan/references/planning-review.md",
+        "skills/review-task/SKILL.md"
       ],
       "trigger": "Reviewer dispatch has Stage: planning-review.",
       "expected_evidence": [
@@ -215,15 +215,14 @@
       "id": "LC008",
       "area": "stage-protection",
       "source_paths": [
-        "skills/using-superra/SKILL.md#L50-L50",
-        "skills/result-protection/SKILL.md#L10-L23",
-        "skills/reproducibility/SKILL.md#L26-L26"
+        "skills/using-superra/SKILL.md",
+        "skills/reproducibility/references/protect-and-completion.md"
       ],
       "trigger": "Dispatch has Stage: protection.",
       "expected_evidence": [
-        "structured table parse confirms the manifest maps protection to result-protection and reproducibility",
+        "structured table parse confirms the manifest maps protection to reproducibility",
         "static parse confirms drift/regression reference routing for the active mechanism",
-        "live transcript shows result-protection and reproducibility loaded before writing or reviewing protection tests"
+        "live transcript shows reproducibility loaded before writing or reviewing protection tests"
       ],
       "classification": [
         "ci_safe_static",
@@ -231,23 +230,23 @@
       ],
       "covered_by": {
         "ci_safe_static": [
-          "test_contract.py::test_skill_load_manifest_tables_match_contract (protection -> result-protection + reproducibility row)"
+          "test_contract.py::test_skill_load_manifest_tables_match_contract (protection -> reproducibility row)"
         ],
         "fixture_unit": [
           "test_stage_loads_live.py (stage evaluator + schema/stage artifact)"
         ],
         "manual_live_claude": [
-          "stage_loads_live.py STAGE_ROWS[protection] (result-protection + reproducibility via Skill tool)"
+          "stage_loads_live.py STAGE_ROWS[protection] (reproducibility via Skill tool)"
         ],
-        "notes": "Claude live-verified: protection loads result-protection and reproducibility (reproducibility half confirmed 2026-09-29)."
+        "notes": "Claude live-verified: protection loads reproducibility (2026-09-29)."
       }
     },
     {
       "id": "LC009",
       "area": "stage-sync",
       "source_paths": [
-        "skills/using-superra/SKILL.md#L51-L51",
-        "skills/semantic-merge/SKILL.md#L12-L20"
+        "skills/using-superra/SKILL.md",
+        "skills/semantic-merge/SKILL.md"
       ],
       "trigger": "Dispatch has Stage: sync, or semantic-merge is invoked directly.",
       "expected_evidence": [
@@ -276,9 +275,9 @@
       "id": "LC010",
       "area": "stage-integration",
       "source_paths": [
-        "skills/using-superra/SKILL.md#L52-L52",
-        "skills/refactor-and-integrate/SKILL.md#L16-L17",
-        "skills/refactor-and-integrate/SKILL.md#L47-L58"
+        "skills/using-superra/SKILL.md",
+        "skills/refactor-and-integrate/SKILL.md",
+        "skills/refactor-and-integrate/SKILL.md"
       ],
       "trigger": "Dispatch has Stage: integration.",
       "expected_evidence": [
@@ -307,7 +306,7 @@
       "id": "LC023",
       "area": "stage-maturation",
       "source_paths": [
-        "skills/using-superra/SKILL.md#L53-L53",
+        "skills/using-superra/SKILL.md",
         "skills/task-tree/SKILL.md",
         "skills/superplan/SKILL.md",
         "skills/academic-writing/SKILL.md"
@@ -339,9 +338,9 @@
       "id": "LC011",
       "area": "domain-econ-data-analysis",
       "source_paths": [
-        "skills/using-superra/SKILL.md#L59-L59",
-        "skills/econ-data-analysis/SKILL.md#L11-L22",
-        "skills/econ-data-analysis/SKILL.md#L130-L133"
+        "skills/using-superra/SKILL.md",
+        "skills/econ-data-analysis/SKILL.md",
+        "skills/econ-data-analysis/SKILL.md"
       ],
       "trigger": "Task imports, cleans, merges, filters, constructs variables, aggregates, summarizes, regresses, or figures economic/financial/panel data.",
       "expected_evidence": [
@@ -370,8 +369,8 @@
       "id": "LC012",
       "area": "domain-theory-modeling",
       "source_paths": [
-        "skills/using-superra/SKILL.md#L60-L60",
-        "skills/theory-modeling/SKILL.md#L11-L22"
+        "skills/using-superra/SKILL.md",
+        "skills/theory-modeling/SKILL.md"
       ],
       "trigger": "Task derives, solves, verifies, or proves mathematical/modeling content.",
       "expected_evidence": [
@@ -400,8 +399,8 @@
       "id": "LC013",
       "area": "domain-academic-writing",
       "source_paths": [
-        "skills/using-superra/SKILL.md#L61-L61",
-        "skills/academic-writing/SKILL.md#L21-L30"
+        "skills/using-superra/SKILL.md",
+        "skills/academic-writing/SKILL.md"
       ],
       "trigger": "Task works on a .tex source by default or on publication-quality writing in another format, such as manuscript Markdown.",
       "expected_evidence": [
@@ -433,9 +432,9 @@
       "id": "LC014",
       "area": "domain-slide-design",
       "source_paths": [
-        "skills/using-superra/SKILL.md#L62-L62",
-        "skills/slide-design/SKILL.md#L11-L25",
-        "skills/slide-design/SKILL.md#L86-L92"
+        "skills/using-superra/SKILL.md",
+        "skills/slide-design/SKILL.md",
+        "skills/slide-design/SKILL.md"
       ],
       "trigger": "Task designs, reviews, creates, revises, or fixes research slides or Beamer source.",
       "expected_evidence": [
@@ -464,8 +463,8 @@
       "id": "LC024",
       "area": "durable-artifact-reproducibility",
       "source_paths": [
-        "skills/using-superra/SKILL.md#L36-L36",
-        "skills/reproducibility/SKILL.md#L20-L30"
+        "skills/using-superra/SKILL.md",
+        "skills/reproducibility/SKILL.md"
       ],
       "trigger": "Agent plans, writes, changes, or reviews a retained script or a result computed by code, at any stage and in any role.",
       "expected_evidence": [
@@ -495,11 +494,11 @@
       "id": "LC015",
       "area": "task-read-ancestor-context",
       "source_paths": [
-        "skills/using-superra/SKILL.md#L20-L22",
-        "skills/task-tree/scripts/task_read.py#L29-L77",
-        "skills/task-tree/scripts/task_read.py#L204-L217",
-        "skills/task-tree/scripts/task_read.py#L286-L302",
-        "skills/task-tree/references/task-file-contract.md#L31-L35"
+        "skills/using-superra/SKILL.md",
+        "skills/task-tree/scripts/task_read.py#L26-L74",
+        "skills/task-tree/scripts/task_read.py#L201-L214",
+        "skills/task-tree/scripts/task_read.py#L283-L299",
+        "skills/task-tree/references/task-file-contract.md"
       ],
       "trigger": "Agent or test runs superra task read <path>.",
       "expected_evidence": [
@@ -513,7 +512,7 @@
       ],
       "covered_by": {
         "ci_safe_fixture": [
-          "test_bundle_fixture.py (real task_read.py against bundle-two-tasks)",
+          "test_bundle_fixture.py (real superra task read against bundle-two-tasks)",
           "test_contract.py::test_task_read_fixture_contract_surfaces_context_without_dependency_results"
         ],
         "manual_live_claude": [
@@ -529,10 +528,10 @@
       "id": "LC016",
       "area": "task-read-comments",
       "source_paths": [
-        "skills/using-superra/SKILL.md#L22-L22",
-        "skills/task-tree/scripts/task_read.py#L104-L150",
-        "skills/task-tree/scripts/task_read.py#L235-L255",
-        "skills/task-tree/scripts/task_read.py#L331-L354",
+        "skills/using-superra/SKILL.md",
+        "skills/task-tree/scripts/task_read.py#L101-L147",
+        "skills/task-tree/scripts/task_read.py#L232-L252",
+        "skills/task-tree/scripts/task_read.py#L328-L351",
         "skills/task-tree/scripts/_comments.py#L174-L212"
       ],
       "trigger": "Target task has unresolved comments.yaml sidecar entries.",
@@ -562,10 +561,10 @@
       "id": "LC017",
       "area": "task-read-dependency-status",
       "source_paths": [
-        "skills/task-tree/scripts/task_read.py#L80-L102",
-        "skills/task-tree/scripts/task_read.py#L257-L266",
-        "skills/task-tree/scripts/task_read.py#L318-L329",
-        "skills/task-tree/references/task-file-contract.md#L23-L35"
+        "skills/task-tree/scripts/task_read.py#L77-L99",
+        "skills/task-tree/scripts/task_read.py#L254-L263",
+        "skills/task-tree/scripts/task_read.py#L315-L326",
+        "skills/task-tree/references/task-file-contract.md"
       ],
       "trigger": "Target task has depends_on entries naming sibling tasks.",
       "expected_evidence": [
@@ -588,9 +587,9 @@
       "id": "LC018",
       "area": "dependency-results-non-inheritance",
       "source_paths": [
-        "skills/task-tree/references/task-file-contract.md#L31-L35",
-        "skills/agent-orchestration/SKILL.md#L91-L96",
-        "skills/task-tree/scripts/task_read.py#L318-L329"
+        "skills/task-tree/references/task-file-contract.md",
+        "skills/agent-orchestration/SKILL.md",
+        "skills/task-tree/scripts/task_read.py#L315-L326"
       ],
       "trigger": "A target task depends on a sibling whose Results section contains sentinel text.",
       "expected_evidence": [
@@ -623,7 +622,7 @@
         "hooks/hooks-codex.json",
         "hooks/agent-model-guard",
         "skills/agent-orchestration/SKILL.md#model-tier-selection",
-        "skills/task-tree/references/internals.md#L93-L115",
+        "skills/task-tree/references/internals.md#hook-architecture",
         "tests/check-harness-compatibility.sh"
       ],
       "trigger": "Plugin hook manifests are installed, a generic agent is dispatched, or task.md / markdown files are edited through harness tools.",
@@ -659,15 +658,15 @@
       "id": "LC020",
       "area": "workflow-superimplement-orchestration",
       "source_paths": [
-        "skills/superimplement/SKILL.md#L12-L22",
-        "skills/superimplement/SKILL.md#L78-L91",
+        "skills/superimplement/SKILL.md",
+        "skills/superimplement/SKILL.md",
         "skills/superimplement/references/completion.md",
-        "skills/using-superra/references/main-agent.md#L40-L66",
-        "skills/using-superra/references/codex-instructions.md#L7-L22",
+        "skills/using-superra/references/main-agent.md",
+        "skills/using-superra/references/codex-instructions.md",
         "skills/implement-task/SKILL.md",
         "skills/review-task/SKILL.md",
-        "skills/using-superra/references/interactive-mode.md#L1-L36",
-        "skills/agent-orchestration/SKILL.md#L88-L98"
+        "skills/using-superra/references/interactive-mode.md",
+        "skills/agent-orchestration/SKILL.md"
       ],
       "trigger": "User invokes superimplement or otherwise executes a task tree.",
       "expected_evidence": [
@@ -704,8 +703,8 @@
       "id": "LC021",
       "area": "agent-orchestration-dispatch-templates",
       "source_paths": [
-        "skills/agent-orchestration/SKILL.md#L85-L156",
-        "skills/agent-orchestration/SKILL.md#L203-L219"
+        "skills/agent-orchestration/SKILL.md",
+        "skills/agent-orchestration/SKILL.md"
       ],
       "trigger": "Orchestrator dispatches implementer/reviewer or bundle, or handles status transitions.",
       "expected_evidence": [
@@ -734,8 +733,8 @@
       "id": "LC022",
       "area": "codex-orchestration-adapter",
       "source_paths": [
-        "skills/using-superra/references/codex-instructions.md#L9-L31",
-        "skills/using-superra/references/codex-instructions.md#L52-L64"
+        "skills/using-superra/references/codex-instructions.md",
+        "skills/using-superra/references/codex-instructions.md"
       ],
       "trigger": "Codex main agent dispatches a role-carrying agent in a superRA workflow.",
       "expected_evidence": [
@@ -766,7 +765,7 @@
         "superRA/task-tree/agent-interface/agent-loading-tests/01-load-contract-audit/task.md",
         "hooks/hooks.json",
         "hooks/hooks-codex.json",
-        "skills/task-tree/references/internals.md#L93-L95"
+        "skills/task-tree/references/internals.md#hook-architecture"
       ],
       "finding": "The task objective names hook registries as hooks.json and hooks-codex.json, while committed registries live under hooks/hooks.json and hooks/hooks-codex.json.",
       "proposed_owner": "task-tree",
@@ -777,13 +776,12 @@
       "severity": "major",
       "area": "stage-terminology",
       "source_paths": [
-        "skills/using-superra/SKILL.md#L50-L50",
-        "skills/result-protection/SKILL.md#L16-L18",
-        "skills/theory-modeling/SKILL.md#L17-L19",
-        "skills/agent-orchestration/SKILL.md#L221-L224"
+        "skills/using-superra/SKILL.md",
+        "skills/theory-modeling/SKILL.md",
+        "skills/agent-orchestration/SKILL.md"
       ],
       "finding": "Current manifest uses Stage: protection, but several references still use drift-test as a stage name or parenthetical synonym.",
-      "proposed_owner": "using-superra / result-protection / theory-modeling / agent-orchestration",
+      "proposed_owner": "using-superra / reproducibility / theory-modeling / agent-orchestration",
       "test_implication": "Treat as static terminology lint/follow-up. Live harness tests should assert protection from the manifest, not drift-test behavior."
     },
     {
@@ -791,7 +789,7 @@
       "severity": "minor",
       "area": "codex-hook-enforcement-boundary",
       "source_paths": [
-        "skills/task-tree/references/internals.md#L113-L115",
+        "skills/task-tree/references/internals.md#hook-architecture",
         "hooks/hooks-codex.json#L24-L42"
       ],
       "finding": "Codex Bash hook coverage is documented as best-effort rather than a complete enforcement boundary.",

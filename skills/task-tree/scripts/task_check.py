@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Read-only diagnostic tool for task tree integrity.
 
 Checks:
@@ -22,7 +21,6 @@ Exit code 0 if clean, 1 if issues found.
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
 import sys
@@ -33,13 +31,11 @@ from _repro import build_graph, check_external_globs
 from _repro_signals import check_results_coverage
 from _step_links import check_step_links
 from _task_io import (
-    TASK_ROOT_DIRNAME,
     VALID_STATUSES,
     Task,
     compute_status,
     parse_frontmatter,
-    resolve_plan_root_arg,
-    walk_plan,
+    walk_tree,
 )
 from _task_validate import (
     OUTPUT_CAP,
@@ -53,15 +49,15 @@ from _task_validate import (
 # Check 1: Status validity
 # ---------------------------------------------------------------------------
 
-def check_status_validity(root: Task, plan_root: Path) -> list[Finding]:
+def check_status_validity(root: Task, task_root: Path) -> list[Finding]:
     """Check all tasks have valid status values and no stale fields."""
     findings: list[Finding] = []
-    _check_status_recursive(root, plan_root, findings)
+    _check_status_recursive(root, task_root, findings)
     return findings
 
 
 def _check_status_recursive(
-    task: Task, plan_root: Path, findings: list[Finding]
+    task: Task, task_root: Path, findings: list[Finding]
 ) -> None:
     # Check the status value itself
     if task.status not in VALID_STATUSES:
@@ -110,7 +106,7 @@ def _check_status_recursive(
                 ))
 
     for child in task.children:
-        _check_status_recursive(child, plan_root, findings)
+        _check_status_recursive(child, task_root, findings)
 
 
 # ---------------------------------------------------------------------------
@@ -199,56 +195,31 @@ def _check_sync_impact_recursive(task: Task, findings: list[Finding]) -> None:
 # CLI
 # ---------------------------------------------------------------------------
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Diagnostic tool for task tree integrity (read-only)."
-    )
-    parser.add_argument(
-        "--plan-root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
-    parser.add_argument(
-        "--json", action="store_true", dest="as_json",
-        help="Output findings as JSON",
-    )
-    parser.add_argument(
-        "--category",
-        choices=["status", "dependency", "rollup", "sync-impact", "reproduction", "links"],
-        help="Only run a specific check category",
-    )
-    parser.add_argument(
-        "--all", action="store_true", dest="show_all",
-        help=f"List every finding (default text output lists {OUTPUT_CAP} per category and severity)",
-    )
-    return parser.parse_args(argv)
-
-
 def run_checks(
-    plan_root: Path,
+    task_root: Path,
     category: str | None = None,
 ) -> list[Finding]:
     """Run all (or filtered) checks and return findings."""
-    root = walk_plan(plan_root)
+    root = walk_tree(task_root)
     findings: list[Finding] = []
 
     if category is None or category == "status":
-        findings.extend(check_status_validity(root, plan_root))
+        findings.extend(check_status_validity(root, task_root))
 
     if category is None or category == "rollup":
         findings.extend(check_rollup_consistency(root))
     if category is None or category == "sync-impact":
         findings.extend(check_sync_impact(root))
     if category is None or category in {"dependency", "reproduction", "links"}:
-        graph = build_graph(plan_root, root=root)
+        graph = build_graph(task_root, root=root)
         if category != "links":
             findings.extend(graph.findings)
         if category is None or category == "reproduction":
-            project_root = plan_root.resolve().parent
+            project_root = task_root.resolve().parent
             findings.extend(check_external_globs(graph, project_root))
             findings.extend(check_results_coverage(graph, root, project_root))
         if category is None or category == "links":
-            findings.extend(check_step_links(plan_root, graph))
+            findings.extend(check_step_links(task_root, graph))
 
     return findings
 
@@ -298,26 +269,15 @@ def format_json(findings: list[Finding]) -> str:
     )
 
 
-def main(argv: list[str] | None = None) -> None:
-    args = parse_args(argv)
-    plan_root = resolve_plan_root_arg(args.plan_root)
-    if plan_root is None:
-        print("Error: could not auto-detect task root. Use --plan-root.", file=sys.stderr)
-        sys.exit(1)
-
-    if not plan_root.exists():
-        print(f"Error: plan root not found: {plan_root}", file=sys.stderr)
-        sys.exit(1)
-
-    findings = run_checks(plan_root, category=args.category)
-
-    if args.as_json:
+def report(task_root: Path, *, category: str | None = None, as_json: bool = False, show_all: bool = False) -> None:
+    """Print the findings; exit 1 if there are any."""
+    findings = run_checks(task_root, category=category)
+    if as_json:
         print(format_json(findings))
     else:
-        print(format_text(findings, limit=None if args.show_all else OUTPUT_CAP))
-
+        print(format_text(findings, limit=None if show_all else OUTPUT_CAP))
     sys.exit(1 if findings else 0)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit("This file is a library. Use: superra task check")

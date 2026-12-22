@@ -12,7 +12,7 @@ Load `superplan/references/task-tree-design.md` and `superplan/references/consol
    - the form and durable home of the final user-facing documentation and result files;
    - the durable task home and consolidation disposition per affected subtree;
    - the protection mechanism per key result: documentation alone, documentation plus a drift test, or another existing mechanism appropriate to the artifact;
-   - which inputs are external (`reproducibility/references/protect-and-completion.md` §Reproduction choices at Protect).
+   - which inputs are external (`reproducibility/references/protect-and-completion.md` §Protect).
 3. **Ask the researcher before permanent documentation is written**, with concrete options:
    ```text
    Proposed permanent record and protection:

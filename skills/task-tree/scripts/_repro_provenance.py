@@ -5,8 +5,8 @@ step definition) changed, an output holds another recorded build, or an output
 matches nothing recorded. Everything finer is a source fact on the row, found
 in the local receipt, the acceptance ledger, the committed lock history and the
 git blob history of tracked files on HEAD and local and remote-tracking branches
-(one `git log` pass per call, cached per refs in `.superra-repro/history.json`;
-each lock revision parsed once into `.superra-repro/lock-index/`), and Dropbox
+(one `git log` pass per call, cached per refs in the state folder's `history.json`;
+each lock revision parsed once into its `lock-index/`), and Dropbox
 conflicted copies. Only changed nodes are resolved; git is optional. Stdlib only.
 """
 from __future__ import annotations
@@ -131,7 +131,7 @@ class Git:
 def lock_commit(paths, memo) -> str | None:
     """Short sha of the last commit touching the lock, if the working lock is that commit's.
 
-    Cached by lock content in `.superra-repro/lock-commit.json`, so `status` spawns git
+    Cached by lock content in the state folder's `lock-commit.json`, so `status` spawns git
     only for lock bytes it has not seen committed.
     """
     if 'lock_commit' not in memo:
@@ -216,7 +216,7 @@ class History:
 
     The pass walks HEAD's history, then the local and remote-tracking branches outside it, so each
     revision is known to be on HEAD or not without a `rev-list` of all of HEAD. The result is kept in
-    `.superra-repro/history.json` keyed on HEAD and every branch tip; a repeat call with the same refs
+    the state folder's `history.json`, keyed on HEAD and every branch tip; a repeat call with the same refs
     and paths walks nothing. Blob digests are content-addressed and outlive a ref change.
     """
 
@@ -418,9 +418,9 @@ class LockHistory:
 # ---------------------------------------------------------------------------
 
 class Resolver:
-    def __init__(self, report, paths, cache, *, full_diff=False, plan_name='superRA'):
+    def __init__(self, report, paths, cache, *, full_diff=False, task_root_name='superRA'):
         self.report, self.graph, self.paths, self.cache = report, report.graph, paths, cache
-        self.full_diff, self.plan_name = full_diff, plan_name
+        self.full_diff, self.task_root_name = full_diff, task_root_name
         self.git = Git(paths.project_root)
         self.store = History(paths, self.git)
         self._history = None
@@ -656,9 +656,9 @@ class Resolver:
         rec_git, cur_git = _first(row['recorded_sources'], 'git'), _first(row['current_sources'], 'git')
         if row['cause'] == 'input-changed':
             if row['kind'] == 'spec':
-                task_md = f"{self.plan_name}/{step.task_path + '/' if step.task_path else ''}task.md"
+                task_md = f"{self.task_root_name}/{step.task_path + '/' if step.task_path else ''}task.md"
                 rev = _first(row['recorded_sources'], 'lock')
-                return f"git diff {rev['rev'] + ' ' if rev else ''}-- {shlex.quote(task_md)} {self.plan_name}/config.yaml"
+                return f"git diff {rev['rev'] + ' ' if rev else ''}-- {shlex.quote(task_md)} {self.task_root_name}/config.yaml"
             if rec_git:
                 return f"git diff {rec_git['rev']} {cur_git['rev'] + ' ' if cur_git else ''}-- {shlex.quote(path)}"
             producer = self.graph.producers.get(path or '')
@@ -879,8 +879,8 @@ def path_target(graph, target, project_root):
                 writers=[graph.step(name) for name in writers])
 
 
-def explain(report, paths, cache, kind, value, *, full_diff=False, plan_name='superRA') -> dict:
-    resolver = Resolver(report, paths, cache, full_diff=full_diff, plan_name=plan_name)
+def explain(report, paths, cache, kind, value, *, full_diff=False, task_root_name='superRA') -> dict:
+    resolver = Resolver(report, paths, cache, full_diff=full_diff, task_root_name=task_root_name)
     if kind == 'path':
         result = _explain_path(resolver, value)
         names = [s.name for s in ([value['producer']] if value['producer'] else []) + value['consumers']]

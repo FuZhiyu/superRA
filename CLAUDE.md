@@ -19,6 +19,8 @@ uv run --script skills/task-tree/scripts/plan_dashboard.py dashboard
 uv run --script tests/run_tests.py skills/task-tree/scripts
 ```
 
+- **Performance:** `uv run --locked --script tests/benchmark.py` times the CLI, the task hook and the dashboard on generated projects of 100 to 1,000 tasks. Run it before and after a change to tree walking, the graph or the hook.
+- **CI:** `.github/workflows/tests.yml` runs every pytest file and the hook scripts it lists; add a new offline hook test to that list.
 - **uv-free fallback:** `python3 skills/task-tree/scripts/cli.py …` — the core is stdlib-only.
 - **Dependency locks:** every shipped or development entry script with inline dependencies has a sidecar `<script>.lock` and a fixed `exclude-newer` under `[tool.uv]` in its block; the fixed date stops a user-level `exclude-newer` from rewriting the lock. After changing a dependency block, or to take newer versions (move `exclude-newer` forward and add `--upgrade`), relock and commit the script and its lock together:
   ```bash
@@ -115,6 +117,6 @@ One source of truth per concern; other mentions point to it. Skill-level groupin
 - **Frontmatter descriptions state trigger conditions explicitly** — Codex and other harnesses discover skills by metadata.
 - **Add a reference only with a clear load condition** from its `SKILL.md`; keep domain and utility skills standalone.
 - **A new domain vertical** is `skills/<vertical>/SKILL.md` with its gates and stage-scoped references for the stages it touches; workflow, role, and orchestration skills carry over unchanged.
-- **Keep inventories in sync** when adding, renaming, or removing a skill: `skills/CATEGORIES.md`, `README.md`, and, for domain skills, the manifest Domain table.
+- **Keep inventories in sync** when adding, renaming, or removing a skill: `skills/CATEGORIES.md`, the skill lists in `docs/site/`, and, for domain skills, the manifest Domain table.
 - **Lock every package a skill or hook installs.** A new or changed script dependency ships with its relocked sidecar (§Developing Locally). A package with no wheel is named in the script's `no-binary-package`, with its build backend pinned in `build-constraint-dependencies`.
 - **Bound any new hook message or CLI default output** per §Bounded Agent-Facing Output.

@@ -17,6 +17,8 @@ pytest.importorskip('playwright.sync_api')
 from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import _dashboard_export
+import _dashboard_state
 import plan_dashboard as dashboard
 import uvicorn
 
@@ -57,9 +59,9 @@ def workspace(tmp_path_factory):
         owner.mkdir(parents=True, exist_ok=True)
         name = path.replace('/', '-')
         (owner / 'task.md').write_text(f'---\ntitle: {path}\nstatus: in-progress\n---\n\n## Objective\n\nInspect nested work.\n\n## Reproduction\n\n```yaml\nsteps:\n  - name: {name}\n    cmd: echo nested\n    outs: [out/{name}.txt]\n```\n')
-    previous = dashboard.PLAN_ROOT
-    dashboard.PLAN_ROOT = root
-    dashboard.rebuild_tree()
+    previous = _dashboard_state.TASK_ROOT
+    _dashboard_state.TASK_ROOT = root
+    _dashboard_state.rebuild_tree()
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
@@ -73,11 +75,11 @@ def workspace(tmp_path_factory):
     yield {'url': f'http://127.0.0.1:{port}', 'base': base}
     server.should_exit = True
     thread.join(5)
-    dashboard.PLAN_ROOT = previous
+    _dashboard_state.TASK_ROOT = previous
 
 
 def enter(page, url, nav=None):
-    url += '#/analysis-0?repro=' + quote(json.dumps(nav or {'roots': [], 'view': 'graph'}))
+    url += '#/analysis-0?repro=' + quote(json.dumps(nav or {'layout': 'graph'}))
     page.goto(url)
     page.wait_for_selector('.rp-task')
     page.evaluate('fetchWorktrees()')
@@ -127,10 +129,15 @@ def test_task_title_and_step_inspect_and_disclosure_expands(browser, workspace, 
                       {..._reproViewport}, canvas.scrollLeft, canvas.scrollTop];
             }""")
 
-        before = geometry()
+        def heights():
+            return page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('body *')]
+              .filter(el => el.offsetHeight && !el.closest('.repro-canvas, #active-node'))
+              .map((el, i) => [i + ' ' + el.tagName + '#' + el.id + '.' + el.className, el.getBoundingClientRect().height]))""")
+
+        before, rows = geometry(), heights()
         row.click()
         assert page.locator('.repro-file-detail .repro-detail-name').inner_text() == filename
-        assert geometry() == before
+        assert geometry() == before, {k: (rows.get(k), v) for k, v in heights().items() if rows.get(k) != v}
         page.locator('[data-rp-action=file-close]').click()
         assert geometry() == before
 
@@ -338,7 +345,7 @@ def test_one_reader_grouped_file_names_its_tasks_as_links(browser, tmp_path):
     for name, steps in tasks.items():
         (root / name).mkdir()
         (root / name / 'task.md').write_text(f'---\ntitle: {name.title()} task\nstatus: in-progress\n---\n\n## Objective\n\nx\n\n## Reproduction\n\n```yaml\n' + yaml.safe_dump({'steps': steps}) + '```\n')
-    export = dashboard.generate_dashboard(root)
+    export = _dashboard_export.generate_dashboard(root)
     for layout in ('tree', 'graph'):
         page = browser.new_page(viewport={'width': 1400, 'height': 900})
         page.goto(export.as_uri() + '#/writer?repro=' + quote(json.dumps({'file': 'shared.txt', 'layout': layout})))
@@ -803,6 +810,11 @@ def test_tree_row_menu_by_mouse_and_keyboard(browser, workspace):
     assert more.is_visible() and row.locator('.badge').bounding_box()['x'] == width, 'the ⋯ overlays the row end'
     more.click()
     assert 'is-sheet' not in menu.get_attribute('class') and more.get_attribute('aria-expanded') == 'true'
+    page.evaluate('document.activeElement.blur()')
+    page.keyboard.press('Escape')
+    assert menu.count() == 0 and page.evaluate('document.activeElement.closest(".task-node").dataset.path') == 'analysis-1'
+    row.hover()
+    more.click()
     menu.locator('[data-row-action=out]').click()
     assert chips(page) == ['Not in Analysis 1 with a readable research question'] and 'analysis-1' not in matched(page)
     page.locator('.wf-clear').click()
@@ -1138,7 +1150,7 @@ def test_standalone_export_keeps_editor_links(browser, tmp_path):
     (root / 'a').mkdir(parents=True)
     (root / 'task.md').write_text('---\ntitle: Export\nstatus: in-progress\n---\n\n## Objective\n\nx\n')
     (root / 'a' / 'task.md').write_text('---\ntitle: A\nstatus: in-progress\n---\n\n## Objective\n\n[table](../../figs/t.csv)\n')
-    out = dashboard.generate_dashboard(root)
+    out = _dashboard_export.generate_dashboard(root)
     page = browser.new_page()
     page.goto(out.as_uri() + '#/a')
     link = page.locator('#active-node a:has-text("table")')

@@ -669,13 +669,13 @@ run_s6() {
   new_tmp_cwd "${FUNCNAME[0]#run_}"; cwd="$TMP_CWD"
   sid=$(uuidgen | tr '[:upper:]' '[:lower:]')
   out="$cwd/s6.ndjson"
-  # Invoke a non-workflow Skill. handoff-doc is always safe to load.
+  # Invoke a non-workflow Skill. communicate is always safe to load.
   local sys_prompt
-  sys_prompt='You are a conformance probe. For your first tool call, invoke Skill(skill="superRA:handoff-doc") once. After it returns, reply with exactly the word ok. Do not invoke any other tools or read any files.'
+  sys_prompt='You are a conformance probe. For your first tool call, invoke Skill(skill="superRA:communicate") once. After it returns, reply with exactly the word ok. Do not invoke any other tools or read any files.'
   run_claude "$out" "$cwd" "$sid" \
     --no-session-persistence \
     --append-system-prompt "$sys_prompt" \
-    -- "Probe: load handoff-doc."
+    -- "Probe: load communicate."
   local cost; cost=$(report_cost "$out")
   # Guard: the model must actually have invoked a Skill for this assertion
   # to carry weight.

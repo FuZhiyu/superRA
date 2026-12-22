@@ -71,13 +71,10 @@ def test_table_matches_manifest_stage_rows():
         by_stage["planning-review"].expected
         == "skills/superplan/references/planning-review.md"
     )
-    assert by_stage["protection"].expected_skills == (
-        "result-protection",
-        "reproducibility",
-    )
+    assert by_stage["protection"].expected_skills == ("reproducibility",)
     assert by_stage["sync"].expected_skills == ("semantic-merge",)
     assert by_stage["integration"].expected_skills == ("refactor-and-integrate",)
-    # maturation is the other positive multi-skill stage: task-tree + superplan always
+    # maturation is the positive multi-skill stage: task-tree + superplan always
     # load; academic-writing is conditional ("prose-heavy maturation") so it is NOT a
     # guaranteed-load assertion.
     assert by_stage["maturation"].channel == CHANNEL_SKILL
@@ -85,8 +82,8 @@ def test_table_matches_manifest_stage_rows():
     assert "academic-writing" not in by_stage["maturation"].expected_skills
     assert by_stage["implementation"].channel == CHANNEL_NONE
     assert "documentation" not in by_stage
+    # reproducibility also loads outside the stage axis, so it is not a stage-only skill.
     assert ALL_STAGE_SKILLS == {
-        "result-protection",
         "semantic-merge",
         "refactor-and-integrate",
         "task-tree",
@@ -118,7 +115,7 @@ def test_stage_row_unknown_raises():
 def test_green_skill_stage_loaded_before_edit():
     row = stage_row("protection")
     evidence = evidence_from_hook_records(
-        skill_tool_events=[("result-protection", 0), ("reproducibility", 1)],
+        skill_tool_events=[("reproducibility", 0)],
         edit_event_indices=[3],
     )
     report = StageLoadReport()
@@ -128,14 +125,13 @@ def test_green_skill_stage_loaded_before_edit():
 
 def test_green_skill_stage_loaded_as_plugin_qualified_name():
     # Live regression: the Skill tool records loads plugin-qualified
-    # (superRA:result-protection), the manifest table names them bare
-    # (result-protection). The qualified load must satisfy the bare expectation —
+    # (superRA:reproducibility), the manifest table names them bare
+    # (reproducibility). The qualified load must satisfy the bare expectation —
     # the loads are real, so this must be green, not a false negative.
     row = stage_row("protection")
     evidence = evidence_from_hook_records(
         skill_tool_events=[
-            ("superRA:result-protection", 0),
-            ("superRA:reproducibility", 1),
+            ("superRA:reproducibility", 0),
         ],
         edit_event_indices=[3],
     )
@@ -148,7 +144,7 @@ def test_green_all_skill_stages_loaded_plugin_qualified():
     # The exact live-run shape: every stage skill recorded with the superRA:
     # prefix plus the always-loaded using-superra; all four stages must pass.
     for stage, qualified in (
-        ("protection", ("superRA:result-protection", "superRA:reproducibility")),
+        ("protection", ("superRA:reproducibility",)),
         ("sync", ("superRA:semantic-merge",)),
         ("integration", ("superRA:refactor-and-integrate",)),
     ):
@@ -168,7 +164,7 @@ def test_red_skill_stage_genuinely_absent_still_rejected_with_qualified_observat
     # never loaded fails even when other plugin-qualified skills are present.
     row = stage_row("sync")
     evidence = evidence_from_hook_records(
-        skill_tool_events=[("superRA:result-protection", 0), ("superRA:using-superra", 1)],
+        skill_tool_events=[("superRA:reproducibility", 0), ("superRA:using-superra", 1)],
         edit_event_indices=[3],
     )
     report = StageLoadReport()
@@ -194,7 +190,7 @@ def test_red_skill_stage_never_loaded():
     # LC007–LC010 finding; the assertion must fail.
     row = stage_row("sync")
     evidence = evidence_from_hook_records(
-        skill_tool_events=[("result-protection", 0)],  # wrong skill
+        skill_tool_events=[("reproducibility", 0)],  # wrong skill
         edit_event_indices=[3],
     )
     report = StageLoadReport()
@@ -390,7 +386,7 @@ def test_evaluate_all_green_across_all_stages():
             read_tool_events=[(f"/p/{_PLANNING_REF}", 0)],
         ),
         "protection": evidence_from_hook_records(
-            skill_tool_events=[("result-protection", 0), ("reproducibility", 1)],
+            skill_tool_events=[("reproducibility", 0)],
         ),
         "sync": evidence_from_hook_records(
             skill_tool_events=[("semantic-merge", 0)],

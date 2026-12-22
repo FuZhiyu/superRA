@@ -56,4 +56,4 @@ A failure matching one of these is usually the refactor, not the result — conf
 
 ## Generic Integrity Rules
 
-See `result-protection/references/drift-test-quality.md` §Cross-Cutting Red Flags.
+See `reproducibility/references/drift-test-quality.md` §Cross-Cutting Red Flags.

@@ -1,4 +1,4 @@
-# Incidental uv / Python artifacts under skills/task-system (no installable
+# Incidental uv / Python artifacts under skills/task-tree (no installable
 # package here — scripts run via `uv run --script`).
 .venv/
 __pycache__/

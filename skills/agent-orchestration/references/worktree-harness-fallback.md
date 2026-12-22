@@ -53,7 +53,7 @@ Before first use of a project-local directory, verify it is gitignored:
 git check-ignore -q .worktrees 2>/dev/null || echo "NOT IGNORED — add to .gitignore first"
 ```
 
-Global-location worktrees (e.g. `~/.config/superpowers/worktrees/<project>/`) live outside the project and need no gitignore entry.
+Global-location worktrees (e.g. `~/.config/superra/worktrees/<project>/`) live outside the project and need no gitignore entry.
 
 **Cloud-synced repos** (Dropbox, iCloud): prefer global-location worktrees — sibling-directory worktrees conflict across machines.
 

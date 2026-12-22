@@ -9,7 +9,7 @@ user-invocable: true
 ## Core Concepts
 
 - **Task** — an immediate subdirectory of a task directory or the rootless `./superRA` forest that contains `task.md`. `attachments/` is always an asset container, never a task. A leaf task has no child task directories.
-- **Filesystem hierarchy is the task hierarchy.** `walk_plan()` discovers children by scanning subdirectories.
+- **Filesystem hierarchy is the task hierarchy.** `walk_tree()` discovers children by scanning subdirectories.
 - Retained files are companions, not task nodes — classification, placement, and lifecycle in `../using-superra/references/task-companion-files.md`.
 - **`depends_on` decides readiness; file dependencies inform.** `depends_on` names sibling directories; a task can start once each one, own or inherited, is `implemented`, `approved`, or `revise`. File edges between steps order builds and are reported as inputs, never gating: [Effective Dependencies](references/task-file-contract.md#effective-dependencies).
 - **Parent status rolls up** from children automatically — `approved` only when all active (non-parked) children are `approved`; `archived` and `postponed` children are excluded.
@@ -40,6 +40,8 @@ Run the committed `./superRA/superra` wrapper created above — contributors ins
 **Start or reuse** the dashboard in the background with `./superRA/superra dashboard --no-open </dev/null`. Keep the listener on loopback and respect project restrictions on Tailscale Serve.
 
 **For a [private handoff](../using-superra/references/main-agent.md#surfacing-the-live-dashboard), run `./superRA/superra dashboard --no-open --link` just before sending.** Add `--route '#/<task-path>'` for a task or pass the dashboard’s complete `#/…` fragment for a selection. Each new pairing link cancels the previous unused one.
+
+**Share a snapshot** as one HTML file with `./superRA/superra dashboard export --output <file>`; `dashboard artifact setup` publishes one per push through GitHub Actions.
 
 **Missing Tailscale URL?** Check `./superRA/superra dashboard --help` for `pair`. A project plugin can override the user version. Check `dashboard.tailscale` and whether the server started with `--local`.
 
@@ -83,7 +85,8 @@ Field-by-field anatomy and body-section ownership: `references/task-file-contrac
 | Task companion-file classification, placement, reproducibility, promotion, and maturation | `../using-superra/references/task-companion-files.md` |
 | Objective writing, task splitting, placement, durable homes, update-task lifecycle, retroactive task-tree creation | `../superplan/references/task-tree-design.md` |
 | Migrate legacy `PLAN.md` + `RESULTS.md`, or upgrade `superRA/` v1 → v2 | `references/internals.md §Migration` |
-| Dashboard server mechanics (idempotent ensure-running, task URLs, artifact export) | `references/internals.md §Dashboard` |
-| Modify the skill itself (data layer, hooks, scripts) | `references/internals.md`; hook coverage details live in `§Hook Architecture` |
+| Change the CLI, data layer, reproduction runner or record formats | `references/internals.md` |
+| Change a hook, or check what one covers | `references/internals.md §Hook Architecture` |
+| Change the dashboard's server, page, offline export or remote access | `references/dashboard-internals.md` |
 
 Intentional task path changes go through `superra task move` (`task rename` for same-parent compatibility), never raw `mv` / `git mv`. It resolves the fallout — relative Markdown links, root-relative task paths, and sibling-only `depends_on` edges — so run the move directly rather than rewriting them by hand first. Mechanics and cross-parent dependency rules: `references/commands.md §Move / rename a task`.

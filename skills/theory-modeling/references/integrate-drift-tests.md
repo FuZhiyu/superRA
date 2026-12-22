@@ -55,4 +55,4 @@ A failure matching one of these is usually the refactor, not the result — conf
 
 ## Generic Integrity Red Flags
 
-See `result-protection/references/drift-test-quality.md` §Cross-cutting Red Flags — drift test integrity.
+See `reproducibility/references/drift-test-quality.md` §Cross-cutting Red Flags — drift test integrity.

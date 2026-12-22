@@ -32,8 +32,8 @@ class WorktreeInfo:
     path: str
     branch: str | None
     head: str
-    plan_root: str | None
-    plan_title: str | None
+    task_root: str | None
+    tree_title: str | None
     is_current: bool
     is_locked: bool
     is_prunable: bool
@@ -79,7 +79,7 @@ def _get_current_worktree_path() -> str | None:
     return str(Path(raw).resolve())
 
 
-def _parse_plan_title(task_md_path: Path) -> str | None:
+def _parse_tree_title(task_md_path: Path) -> str | None:
     """Extract the title from a task.md's YAML frontmatter."""
     try:
         text = task_md_path.read_text(encoding="utf-8", errors="replace")
@@ -169,7 +169,7 @@ def _is_task_root(candidate: Path) -> bool:
     )
 
 
-def _find_plan_root(worktree_path: str, preferred_dirname: str) -> tuple[Path, str | None] | tuple[None, None]:
+def _find_task_root(worktree_path: str, preferred_dirname: str) -> tuple[Path, str | None] | tuple[None, None]:
     dirnames = [preferred_dirname]
     for dirname in (TASK_ROOT_DIRNAME, LEGACY_TASK_ROOT_DIRNAME):
         if dirname not in dirnames:
@@ -181,7 +181,7 @@ def _find_plan_root(worktree_path: str, preferred_dirname: str) -> tuple[Path, s
     return None, None
 
 
-def discover_worktrees(plan_dirname: str = TASK_ROOT_DIRNAME) -> list[WorktreeInfo]:
+def discover_worktrees(task_root_dirname: str = TASK_ROOT_DIRNAME) -> list[WorktreeInfo]:
     """Discover all worktrees of the current git repo.
 
     Returns a list of ``WorktreeInfo`` for every worktree reported by
@@ -222,21 +222,21 @@ def discover_worktrees(plan_dirname: str = TASK_ROOT_DIRNAME) -> list[WorktreeIn
             branch = raw_branch.removeprefix("refs/heads/")
 
         # Task-root check — skip for paths that don't exist on disk
-        plan_root: str | None = None
-        plan_title: str | None = None
+        task_root: str | None = None
+        tree_title: str | None = None
         if not is_prunable and os.path.isdir(wt_path):
-            task_root, _ = _find_plan_root(wt_path, plan_dirname)
-            if task_root is not None:
-                plan_root = str(task_root.resolve())
-                plan_title = _parse_plan_title(task_root / "task.md")
+            found, _ = _find_task_root(wt_path, task_root_dirname)
+            if found is not None:
+                task_root = str(found.resolve())
+                tree_title = _parse_tree_title(found / "task.md")
 
         worktrees.append(
             WorktreeInfo(
                 path=resolved_path,
                 branch=branch,
                 head=head_sha,
-                plan_root=plan_root,
-                plan_title=plan_title,
+                task_root=task_root,
+                tree_title=tree_title,
                 is_current=(current_path is not None and resolved_path == current_path),
                 is_locked=is_locked,
                 is_prunable=is_prunable,
@@ -264,9 +264,9 @@ def filter_worktrees(
     worktrees: list[WorktreeInfo],
     *,
     include_prunable: bool = False,
-    require_plan: bool = True,
+    require_tree: bool = True,
 ) -> list[WorktreeInfo]:
-    """Filter worktrees by prunable status and plan availability.
+    """Filter worktrees by prunable status and task-tree availability.
 
     Default: exclude prunable, require a valid task root with ``task.md``.
     Agent worktrees are never filtered out — the ``is_agent`` flag is
@@ -276,7 +276,7 @@ def filter_worktrees(
     for w in worktrees:
         if not include_prunable and w.is_prunable:
             continue
-        if require_plan and w.plan_root is None:
+        if require_tree and w.task_root is None:
             continue
         out.append(w)
     return out

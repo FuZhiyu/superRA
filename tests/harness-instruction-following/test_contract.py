@@ -11,7 +11,7 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parents[1]
 FIXTURE_ROOT = REPO_ROOT / "tests" / "fixtures" / "task-trees" / "bundle-two-tasks"
-PLAN_ROOT = FIXTURE_ROOT / "superRA"
+TASK_ROOT = FIXTURE_ROOT / "superRA"
 SAMPLES = SCRIPT_DIR / "samples"
 
 sys.path.insert(0, str(SCRIPT_DIR))
@@ -84,11 +84,12 @@ def hook_matchers_for(manifest: dict, event: str) -> set[str]:
 def run_task_read(path: str, *, as_json: bool = False) -> str:
     cmd = [
         sys.executable,
-        str(REPO_ROOT / "skills" / "task-tree" / "scripts" / "task_read.py"),
-        "--plan-root",
-        str(PLAN_ROOT),
-        "--path",
+        str(REPO_ROOT / "skills" / "task-tree" / "scripts" / "cli.py"),
+        "task",
+        "read",
         path,
+        "--root",
+        str(TASK_ROOT),
     ]
     if as_json:
         cmd.append("--json")
@@ -171,7 +172,7 @@ def test_skill_load_manifest_tables_match_contract():
     assert stage_loads == {
         "planning-review": ("skills/superplan/references/planning-review.md",),
         "implementation": (),
-        "protection": ("result-protection", "reproducibility"),
+        "protection": ("reproducibility",),
         "sync": ("semantic-merge",),
         "integration": ("refactor-and-integrate",),
         "maturation": ("task-tree", "superplan", "academic-writing"),

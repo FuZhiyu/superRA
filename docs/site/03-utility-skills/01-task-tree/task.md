@@ -119,23 +119,23 @@ Ask the agent to "open the dashboard"; it starts a local server and refreshes as
 - **The sidebar is the task hierarchy** with status pills: green `approved`, yellow `implemented`, red `revise`, blue `in-progress`, grey `not-started`. Each row counts its reproduction steps by state.
 - **The reading pane renders the task file** — math, tables, embedded figures — and its attachments.
 - **Details** shows step cards beside the methods they implement. Expand **YAML declaration** to inspect the source.
-- **Reproduction** maps the task’s part of the project graph. Expand it to explore the same task at a larger size. Use **Show in graph** and **Show step card** to move between a step and its place in the method.
-- **Link a declared file** with ordinary Markdown such as `[monthly estimates](../../out/estimates.csv)` relative to the task file. Hover or focus the chip to preview up to five rows and five columns of a table. A dashed file icon and cloud mark an online-only file. The preview leaves it online. Click or tap to inspect its producers and readers.
-- **Search and filters** narrow the tree by text, task, or status. The address bar tracks the open task, so a link opens that task.
+- **Reproduction** maps the task’s part of the project graph. **Show in graph** and **Show step card** move between a step and its place in the method.
+- **Link a declared file** with ordinary Markdown such as `[monthly estimates](../../out/estimates.csv)` relative to the task file. Hover over the chip for a quick look, or click it to inspect the file's producers and readers. A cloud marks an online-only file, which a preview never downloads.
+- **Search and filters** narrow both views by text, task status, step state, subtree, or dependencies. Right-click a row to filter from it. The address bar tracks the selection and filters, so a copied link restores them.
 
 ### Graph view: see what produces what
 
 ![The live Graph view after an edit to 02_analysis.py: build-panel reads fresh, estimate-test-plot reads stale with a hover card naming the changed file, and check-grs-headline reads stale through it. Task and step cards carry Build buttons; the analysis task's figures fill the reading pane.](../../01-quickstart/attachments/showcase-graph.webp)
 
-- **Select a task or step** to see its inputs and outputs beside it on the map. The reading pane shows the selected task record or step details. Use the task’s expand control to see its children and steps.
-- **Choose a file** to highlight its connections on the map. The reading pane shows the file's state, a preview that loads as soon as you select it, and the steps that write and read it, with their owning tasks. Widely used files group readers by task. Search the readers to find one inside a collapsed group. Select a reader to inspect its inputs and outputs, then choose **Explore downstream** to follow its results.
-- **Select an arrow** to see the files passed between steps in the reading pane. A dashed arrow marks a `depends_on` prerequisite.
+- **Select a task or step** to see its inputs and outputs beside it on the map. The reading pane opens its record. Expand a task to see its children and steps.
+- **Choose a file** to highlight its connections on the map. The reading pane shows its state, a preview, and the steps that write and read it. Select a reader, then **Explore downstream** to follow its results.
+- **Select an arrow** to see the files passed between steps in the reading pane.
 - **Hover a step that is not fresh** to see why; select it for its inputs, outputs, last run, and any acceptance reason.
 
 ### Steer and act from the live page
 
 - **Pin a comment.** The `+` beside any block of a task opens a comment — a correction, question, or constraint. The next agent on that task sees it inline when it reads the task; resolve it once addressed.
-- **Open files.** On your own machine, **Open** and ordinary file links launch the default application. File chips open the dashboard reader. **VS Code** opens the task’s `task.md` (set `SUPERRA_EDITOR`, for example to `cursor`, for a VS Code fork).
+- **Open files.** On your own machine, **Open** launches a file in its default application. Links and file chips open it in the reading pane. **VS Code** opens the task’s `task.md` (set `SUPERRA_EDITOR`, for example to `cursor`, for a VS Code fork).
 - **Build.** The task and step readers have a **Build** button that reruns what is out of date, showing the command and a time estimate from past runs first.
 
 ### Open the dashboard from another device
@@ -185,11 +185,7 @@ Each **step** runs a command to build an output or check a result. superRA recor
 - **The state is separate from workflow status,** so an `approved` task can hold a stale step.
 - **Nothing reruns until you or the agent asks.** The agent rebuilds cheap steps, asks before costly ones, and can accept a result without rerunning when the diff cannot move it, such as a comment-only edit.
 
-On a step card, the border and label show the state a build acts on; the fill shows the step's own evidence:
-
-- **Tinted:** the step's own files changed, so the tint marks where staleness starts.
-- **Empty:** stale only through an upstream step (labelled `stale · upstream`); it reruns only if rebuilding its producers changes its inputs.
-- **Hatched:** some of its files are online-only here, so it reads `unverified`.
+**To find where staleness starts,** look for the tinted stale cards. A card labelled `stale · upstream` reruns only if rebuilding its producers changes its inputs. The [card guide](docs/dashboard-cards.md#keep-the-same-identity-across-forms) explains every mark.
 
 The [reproducibility page](#/03-utility-skills/02-reproducibility) walks through an edit to the example study, what a build runs, and when a result is accepted; the [`reproducibility`](skills/reproducibility/SKILL.md) skill owns when to register, rerun, or accept a step.
 

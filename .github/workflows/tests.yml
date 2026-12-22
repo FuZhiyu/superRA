@@ -1,0 +1,62 @@
+name: Tests
+
+# The offline suite: Python and browser tests, then the hook scripts. The
+# publish workflow calls this one, so nothing is published untested.
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Install the tools tests call
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qpdf
+          uv python install 3.10
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.com"
+          git config --global init.defaultBranch main
+
+      - name: Install the locked test browser
+        run: |
+          uv sync --locked --script tests/run_tests.py
+          "$(uv python find --script tests/run_tests.py)" -m playwright install --with-deps chromium
+
+      - name: Run the test suite
+        run: uv run --locked --script tests/run_tests.py -q --strict-skips skills tests
+
+      - name: Run the offline hook tests
+        run: |
+          status=0
+          for test in tests/check-harness-compatibility.sh \
+              tests/hooks/test-agent-model-guard.sh \
+              tests/hooks/test-claude-agent-model-hook.sh \
+              tests/hooks/test-autoload-superra.sh \
+              tests/hooks/test-codex-hooks.sh \
+              tests/hooks/test-ensure-communicate.sh \
+              tests/hooks/test-ensure-companion.sh \
+              tests/hooks/test-guard-task-approval.sh \
+              tests/hooks/test-guard-task-cycles.sh; do
+            echo "::group::$test"
+            bash "$test" || { status=1; echo "::error::$test failed"; }
+            echo "::endgroup::"
+          done
+          exit "$status"

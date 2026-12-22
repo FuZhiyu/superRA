@@ -24,7 +24,7 @@ each one mutates worktree A and asserts B is UNCHANGED, so collapsing the
 per-worktree state/SSE/watcher back into module singletons fails them.
 
 The ``_write_task_md`` helper and the per-worktree state plumbing
-(``_worktree_cache``, ``_build_worktree_state``, ``_worktree_id_for_plan_root``)
+(``_worktree_cache``, ``_build_worktree_state``, ``_worktree_id_for_task_root``)
 are reused from ``test_dashboard.py`` / ``plan_dashboard`` rather than re-built.
 """
 
@@ -41,10 +41,13 @@ import pytest
 SCRIPTS_DIR = Path(__file__).parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
+import _dashboard_live
+import _dashboard_render
+import _dashboard_state
 import plan_dashboard
 from _comments import add_comment
 from _worktree_discovery import WorktreeInfo
-from test_dashboard import _write_task_md
+from conftest import _write_task_md
 
 
 # ---------------------------------------------------------------------------
@@ -93,26 +96,26 @@ def two_worktrees(tmp_path):
     def _info(root: Path, branch: str) -> WorktreeInfo:
         return WorktreeInfo(
             path=str(root.parent), branch=branch, head="0" * 40,
-            plan_root=str(root), plan_title=None, is_current=False,
+            task_root=str(root), tree_title=None, is_current=False,
             is_locked=False, is_prunable=False, is_agent=False,
             last_activity=1000.0,
         )
 
     infos = [_info(root_a, "a"), _info(root_b, "b")]
 
-    plan_dashboard._jinja_env = None
-    plan_dashboard._worktree_cache.clear()
-    plan_dashboard._worktree_clients.clear()
-    plan_dashboard._worktree_watchers.clear()
-    plan_dashboard._worktree_stop_events.clear()
-    plan_dashboard._worktree_locks.clear()
+    _dashboard_render._jinja_env = None
+    _dashboard_state._worktree_cache.clear()
+    _dashboard_state._worktree_clients.clear()
+    _dashboard_state._worktree_watchers.clear()
+    _dashboard_state._worktree_stop_events.clear()
+    _dashboard_state._worktree_locks.clear()
 
-    with patch.object(plan_dashboard, "discover_worktrees", return_value=infos):
+    with patch.object(_dashboard_state, "discover_worktrees", return_value=infos):
         # Launch worktree = A; rebuild_tree seeds it and sets _launch_wt_id.
-        plan_dashboard.PLAN_ROOT = root_a
-        plan_dashboard.rebuild_tree()
-        wt_a = plan_dashboard._launch_wt_id
-        wt_b = plan_dashboard._worktree_id_for_plan_root(root_b)
+        _dashboard_state.TASK_ROOT = root_a
+        _dashboard_state.rebuild_tree()
+        wt_a = _dashboard_state._launch_wt_id
+        wt_b = _dashboard_state._worktree_id_for_task_root(root_b)
         assert wt_a != wt_b
 
         # A loopback Host, as a browser on this machine sends: the comment
@@ -122,11 +125,11 @@ def two_worktrees(tmp_path):
         try:
             yield client, wt_a, wt_b
         finally:
-            plan_dashboard._worktree_cache.clear()
-            plan_dashboard._worktree_clients.clear()
-            plan_dashboard._worktree_watchers.clear()
-            plan_dashboard._worktree_stop_events.clear()
-            plan_dashboard._worktree_locks.clear()
+            _dashboard_state._worktree_cache.clear()
+            _dashboard_state._worktree_clients.clear()
+            _dashboard_state._worktree_watchers.clear()
+            _dashboard_state._worktree_stop_events.clear()
+            _dashboard_state._worktree_locks.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -217,11 +220,11 @@ class TestMutationIsolation:
         b_node_before = client.get(f"/node/01-first?wt={wt_b}").text
 
         # Edit A's task body on disk, then invalidate only A's cached state.
-        state_a = asyncio.run(plan_dashboard.resolve_worktree(_req(f"wt={wt_a}")))
-        task_md = state_a.plan_root / "01-first" / "task.md"
+        state_a = asyncio.run(_dashboard_state.resolve_worktree(_req(f"wt={wt_a}")))
+        task_md = state_a.task_root / "01-first" / "task.md"
         task_md.write_text(task_md.read_text().replace("Step one in A.",
                                                        "Mutated step in A."))
-        plan_dashboard.rebuild_worktree_state(wt_a)
+        _dashboard_live.rebuild_worktree_state(wt_a)
 
         # A picks up the edit; B is byte-for-byte unchanged.
         assert "Mutated step in A." in client.get(f"/node/01-first?wt={wt_a}").text
@@ -254,12 +257,12 @@ class TestSSEScopingAcrossWorktrees:
     def _two_states_and_clients(self, two_worktrees):
         """Resolve both worktree states and register one queue per worktree."""
         client, wt_a, wt_b = two_worktrees
-        state_a = asyncio.run(plan_dashboard.resolve_worktree(_req(f"wt={wt_a}")))
-        state_b = asyncio.run(plan_dashboard.resolve_worktree(_req(f"wt={wt_b}")))
+        state_a = asyncio.run(_dashboard_state.resolve_worktree(_req(f"wt={wt_a}")))
+        state_b = asyncio.run(_dashboard_state.resolve_worktree(_req(f"wt={wt_b}")))
         qa: asyncio.Queue[str] = asyncio.Queue(maxsize=256)
         qb: asyncio.Queue[str] = asyncio.Queue(maxsize=256)
-        plan_dashboard._worktree_clients[wt_a] = {qa}
-        plan_dashboard._worktree_clients[wt_b] = {qb}
+        _dashboard_state._worktree_clients[wt_a] = {qa}
+        _dashboard_state._worktree_clients[wt_b] = {qb}
         return state_a, state_b, qa, qb
 
     def test_content_edit_event_scoped_to_a(self, two_worktrees):
@@ -270,10 +273,10 @@ class TestSSEScopingAcrossWorktrees:
         loop = asyncio.new_event_loop()
         try:
             state_a, state_b, qa, qb = self._two_states_and_clients(two_worktrees)
-            edited = state_a.plan_root / "01-first" / "task.md"
+            edited = state_a.task_root / "01-first" / "task.md"
             changes = {(watchfiles.Change.modified, str(edited))}
             loop.run_until_complete(
-                plan_dashboard._rebuild_and_broadcast(state_a, changes)
+                _dashboard_live._rebuild_and_broadcast(state_a, changes)
             )
             events = _drain(qa)
             assert any(e.startswith("event: task:01-first\n") for e in events)
@@ -290,14 +293,14 @@ class TestSSEScopingAcrossWorktrees:
         loop = asyncio.new_event_loop()
         try:
             state_a, state_b, qa, qb = self._two_states_and_clients(two_worktrees)
-            new_dir = state_a.plan_root / "02-new"
+            new_dir = state_a.task_root / "02-new"
             new_dir.mkdir()
             _write_task_md(new_dir / "task.md", "New A", "not-started",
                            objective="added")
             added = new_dir / "task.md"
             changes = {(watchfiles.Change.added, str(added))}
             loop.run_until_complete(
-                plan_dashboard._rebuild_and_broadcast(state_a, changes)
+                _dashboard_live._rebuild_and_broadcast(state_a, changes)
             )
             events = _drain(qa)
             assert any(e.startswith("event: full-reload\n") for e in events)
@@ -314,13 +317,13 @@ class TestSSEScopingAcrossWorktrees:
         loop = asyncio.new_event_loop()
         try:
             state_a, state_b, qa, qb = self._two_states_and_clients(two_worktrees)
-            edit_a = state_a.plan_root / "01-first" / "task.md"
-            edit_b = state_b.plan_root / "01-first" / "task.md"
+            edit_a = state_a.task_root / "01-first" / "task.md"
+            edit_b = state_b.task_root / "01-first" / "task.md"
 
             async def _both():
-                await plan_dashboard._rebuild_and_broadcast(
+                await _dashboard_live._rebuild_and_broadcast(
                     state_a, {(watchfiles.Change.modified, str(edit_a))})
-                await plan_dashboard._rebuild_and_broadcast(
+                await _dashboard_live._rebuild_and_broadcast(
                     state_b, {(watchfiles.Change.modified, str(edit_b))})
 
             loop.run_until_complete(_both())
@@ -357,25 +360,25 @@ class TestWatcherLifecycleMultiplexed:
     def test_independent_start_and_stop(self, two_worktrees):
         client, wt_a, wt_b = two_worktrees
         # Both states must exist in the cache so the watcher coroutine finds them.
-        asyncio.run(plan_dashboard.resolve_worktree(_req(f"wt={wt_a}")))
-        asyncio.run(plan_dashboard.resolve_worktree(_req(f"wt={wt_b}")))
+        asyncio.run(_dashboard_state.resolve_worktree(_req(f"wt={wt_a}")))
+        asyncio.run(_dashboard_state.resolve_worktree(_req(f"wt={wt_b}")))
 
         loop = asyncio.new_event_loop()
 
         async def _test():
-            await plan_dashboard._ensure_watcher(wt_a)
-            await plan_dashboard._ensure_watcher(wt_b)
-            assert wt_a in plan_dashboard._worktree_watchers
-            assert wt_b in plan_dashboard._worktree_watchers
-            wb = plan_dashboard._worktree_watchers[wt_b]
+            await _dashboard_live._ensure_watcher(wt_a)
+            await _dashboard_live._ensure_watcher(wt_b)
+            assert wt_a in _dashboard_state._worktree_watchers
+            assert wt_b in _dashboard_state._worktree_watchers
+            wb = _dashboard_state._worktree_watchers[wt_b]
 
             # Dropping A's last client stops A's watcher; B's keeps running.
-            await plan_dashboard._stop_watcher(wt_a)
-            assert wt_a not in plan_dashboard._worktree_watchers
-            assert plan_dashboard._worktree_watchers.get(wt_b) is wb
+            await _dashboard_live._stop_watcher(wt_a)
+            assert wt_a not in _dashboard_state._worktree_watchers
+            assert _dashboard_state._worktree_watchers.get(wt_b) is wb
             assert not wb.done()
 
-            await plan_dashboard._stop_watcher(wt_b)
+            await _dashboard_live._stop_watcher(wt_b)
 
         try:
             loop.run_until_complete(_test())
@@ -384,31 +387,31 @@ class TestWatcherLifecycleMultiplexed:
 
     def test_crashed_a_watcher_respawns_without_touching_b(self, two_worktrees):
         client, wt_a, wt_b = two_worktrees
-        asyncio.run(plan_dashboard.resolve_worktree(_req(f"wt={wt_a}")))
-        asyncio.run(plan_dashboard.resolve_worktree(_req(f"wt={wt_b}")))
+        asyncio.run(_dashboard_state.resolve_worktree(_req(f"wt={wt_a}")))
+        asyncio.run(_dashboard_state.resolve_worktree(_req(f"wt={wt_b}")))
 
         loop = asyncio.new_event_loop()
 
         async def _test():
-            await plan_dashboard._ensure_watcher(wt_b)
-            wb = plan_dashboard._worktree_watchers[wt_b]
+            await _dashboard_live._ensure_watcher(wt_b)
+            wb = _dashboard_state._worktree_watchers[wt_b]
 
             # A present-but-done() task stands in for a crashed A watcher.
             async def _noop():
                 return None
             dead = asyncio.create_task(_noop())
             await dead
-            plan_dashboard._worktree_watchers[wt_a] = dead
+            _dashboard_state._worktree_watchers[wt_a] = dead
 
-            await plan_dashboard._ensure_watcher(wt_a)
-            fresh = plan_dashboard._worktree_watchers[wt_a]
+            await _dashboard_live._ensure_watcher(wt_a)
+            fresh = _dashboard_state._worktree_watchers[wt_a]
             assert fresh is not dead and not fresh.done()
             # B's watcher was never disturbed by A's respawn.
-            assert plan_dashboard._worktree_watchers[wt_b] is wb
+            assert _dashboard_state._worktree_watchers[wt_b] is wb
             assert not wb.done()
 
-            await plan_dashboard._stop_watcher(wt_a)
-            await plan_dashboard._stop_watcher(wt_b)
+            await _dashboard_live._stop_watcher(wt_a)
+            await _dashboard_live._stop_watcher(wt_b)
 
         try:
             loop.run_until_complete(_test())
@@ -439,7 +442,7 @@ class TestWatcherLifecycleMultiplexed:
         import anyio.to_thread
 
         client, wt_a, wt_b = two_worktrees
-        asyncio.run(plan_dashboard.resolve_worktree(_req(f"wt={wt_a}")))
+        asyncio.run(_dashboard_state.resolve_worktree(_req(f"wt={wt_a}")))
 
         orig_run_sync = anyio.to_thread.run_sync
         active = {"n": 0}
@@ -460,14 +463,14 @@ class TestWatcherLifecycleMultiplexed:
         loop = asyncio.new_event_loop()
 
         async def _test():
-            await plan_dashboard._ensure_watcher(wt_a)
-            task = plan_dashboard._worktree_watchers[wt_a]
+            await _dashboard_live._ensure_watcher(wt_a)
+            task = _dashboard_state._worktree_watchers[wt_a]
             # Let the native fsevents watch thread actually spin up.
             await asyncio.sleep(0.8)
             with lock:
                 assert active["n"] >= 1, "native watcher thread never started"
 
-            await plan_dashboard._stop_watcher(wt_a)
+            await _dashboard_live._stop_watcher(wt_a)
 
             # Cooperative stop: the awatch task reached its clean return (running
             # RustNotify.__exit__), so it is *done but not cancelled*, and no
@@ -480,8 +483,8 @@ class TestWatcherLifecycleMultiplexed:
             )
             with lock:
                 assert active["n"] == 0, "native watch() thread leaked past teardown"
-            assert wt_a not in plan_dashboard._worktree_watchers
-            assert wt_a not in plan_dashboard._worktree_stop_events
+            assert wt_a not in _dashboard_state._worktree_watchers
+            assert wt_a not in _dashboard_state._worktree_stop_events
 
         try:
             with patch.object(anyio.to_thread, "run_sync", _counting_run_sync):
@@ -508,14 +511,14 @@ class TestDiscoveryDrivenResolve:
         triggers a lazy build via ``discover_worktrees`` -> ``resolve_worktree``."""
         client, wt_a, wt_b = two_worktrees
         # Drop any cached B state so this resolve must rebuild from discovery.
-        plan_dashboard._worktree_cache.pop(wt_b, None)
-        assert wt_b not in plan_dashboard._worktree_cache
+        _dashboard_state._worktree_cache.pop(wt_b, None)
+        assert wt_b not in _dashboard_state._worktree_cache
 
         resp = client.get(f"/node/01-first?wt={wt_b}")
         assert resp.status_code == 200
         assert "Step one in B." in resp.text
         # The lazy build populated the cache for the next request.
-        assert wt_b in plan_dashboard._worktree_cache
+        assert wt_b in _dashboard_state._worktree_cache
 
     def test_unknown_wt_not_in_discovery_is_404(self, two_worktrees):
         """A ``?wt=`` that is neither the launch worktree nor any discovered one
@@ -558,29 +561,29 @@ class TestDiscoveryDrivenResolve:
         def _info(root: Path, branch: str) -> WorktreeInfo:
             return WorktreeInfo(
                 path=str(root.parent), branch=branch, head="0" * 40,
-                plan_root=str(root), plan_title=None, is_current=False,
+                task_root=str(root), tree_title=None, is_current=False,
                 is_locked=False, is_prunable=False, is_agent=False,
                 last_activity=1000.0,
             )
 
         infos = [_info(root_x, "x"), _info(root_y, "y")]
 
-        plan_dashboard._jinja_env = None
-        plan_dashboard._worktree_cache.clear()
-        plan_dashboard._worktree_clients.clear()
-        plan_dashboard._worktree_watchers.clear()
-        plan_dashboard._worktree_stop_events.clear()
-        plan_dashboard._worktree_locks.clear()
+        _dashboard_render._jinja_env = None
+        _dashboard_state._worktree_cache.clear()
+        _dashboard_state._worktree_clients.clear()
+        _dashboard_state._worktree_watchers.clear()
+        _dashboard_state._worktree_stop_events.clear()
+        _dashboard_state._worktree_locks.clear()
 
-        with patch.object(plan_dashboard, "discover_worktrees", return_value=infos):
+        with patch.object(_dashboard_state, "discover_worktrees", return_value=infos):
             # Launch in X; both ids must be disambiguated suffixes, not "shared".
-            plan_dashboard.PLAN_ROOT = root_x
-            plan_dashboard.rebuild_tree()
-            wt_map = plan_dashboard._discovered_worktree_map()
+            _dashboard_state.TASK_ROOT = root_x
+            _dashboard_state.rebuild_tree()
+            wt_map = _dashboard_state._discovered_worktree_map()
             ids = set(wt_map)
             assert "shared" not in ids, f"collision not disambiguated: {ids}"
-            id_x = plan_dashboard._worktree_id_for_plan_root(root_x)
-            id_y = plan_dashboard._worktree_id_for_plan_root(root_y)
+            id_x = _dashboard_state._worktree_id_for_task_root(root_x)
+            id_y = _dashboard_state._worktree_id_for_task_root(root_y)
             assert id_x != id_y
             assert id_x.endswith("shared") and id_y.endswith("shared")
 
@@ -592,4 +595,4 @@ class TestDiscoveryDrivenResolve:
                 assert "Step one in X." in x.text and "Step one in Y." not in x.text
                 assert "Step one in Y." in y.text and "Step one in X." not in y.text
             finally:
-                plan_dashboard._worktree_cache.clear()
+                _dashboard_state._worktree_cache.clear()

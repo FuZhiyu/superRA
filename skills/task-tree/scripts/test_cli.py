@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,7 @@ SKILL_DIR = SCRIPTS_DIR.parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 import cli
+import plan_dashboard
 
 
 def _write_task_md(
@@ -525,28 +527,6 @@ def test_every_script_parses_on_python_3_10() -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_backward_compatible_direct_script_query(
-    task_root: Path,
-) -> None:
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(SCRIPTS_DIR / "task_query.py"),
-            "--plan-root",
-            str(task_root),
-            "--tree",
-            "--json",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)["title"] == "Root"
-
-
 def test_task_dashboard_is_not_registered() -> None:
     with pytest.raises(SystemExit) as excinfo:
         cli.main(["task", "dashboard", "--help"])
@@ -614,32 +594,89 @@ def test_generated_wrapper_and_hook_are_valid_bash() -> None:
         assert result.returncode == 0, result.stderr
 
 
-def test_dashboard_forwards_the_quoted_reader_route(task_root, monkeypatch):
-    captured = []
-    monkeypatch.setattr(cli, "_module_main", lambda module, argv: captured.append((module, argv)))
+def test_dashboard_launches_with_the_given_options(task_root, monkeypatch):
+    launched = []
+    monkeypatch.setattr(plan_dashboard, "launch", lambda root, **options: launched.append((root, options)))
     route = "#/01-study?attachment=attachments%2Fsample.pdf"
-    cli.main(["dashboard", "--root", str(task_root), "--no-open", "--route", route])
-    assert captured == [("plan_dashboard", ["serve", "--root", str(task_root), "--no-open", "--route", route])]
+    cli.main(["dashboard", "--root", str(task_root), "--no-open", "--route", route, "--link"])
+    [(root, options)] = launched
+    assert root == task_root
+    assert (options["no_open"], options["route"], options["link"]) == (True, route, True)
+    assert (options["host"], options["foreground"], options["repo_id"]) == ("127.0.0.1", False, None)
 
 
-def test_dashboard_forwards_the_link_request(task_root, monkeypatch):
-    captured = []
-    monkeypatch.setattr(cli, "_module_main", lambda module, argv: captured.append((module, argv)))
-    cli.main(["dashboard", "--root", str(task_root), "--no-open", "--link"])
-    assert captured == [("plan_dashboard", ["serve", "--root", str(task_root), "--no-open", "--link"])]
+@pytest.mark.parametrize("command", ["export", "stop", "browsers"])
+@pytest.mark.parametrize("before", [True, False])
+def test_dashboard_root_works_before_and_after_the_subcommand(tmp_path, monkeypatch, command, before):
+    roots = []
+    handler = "manage_browsers" if command == "browsers" else command
+    monkeypatch.setattr(plan_dashboard, handler, lambda root, *args, **options: roots.append(root))
+    option = ["--root", str(tmp_path)]
+    cli.main(["dashboard", *(option if before else []), command, *([] if before else option)])
+    assert roots == [tmp_path]
+
+
+def test_dashboard_server_options_stay_off_the_public_command(task_root, monkeypatch):
+    launched = []
+    monkeypatch.setattr(plan_dashboard, "launch", lambda root, **options: launched.append(options))
+    internal = ["--root", str(task_root), "--idle-timeout", "0.5", "--repo-id", "r1"]
+    plan_dashboard.main(["serve", *internal])
+    assert (launched[0]["idle_timeout"], launched[0]["repo_id"]) == (0.5, "r1")
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["dashboard", *internal])
+    assert excinfo.value.code == 2
+
+
+@pytest.mark.parametrize("argv", [
+    ["dashboard", "export", "--root", "{root}", "--subtree", "01-first"],
+    ["generate", "--task-root", "{root}", "--root", "01-first"],
+    ["generate", "--plan-root={root}", "--root=01-first"],
+])
+def test_dashboard_script_exports_under_its_current_and_older_names(task_root, tmp_path, argv):
+    output = tmp_path / "part.html"
+    plan_dashboard.main([arg.format(root=task_root) for arg in argv] + ["--output", str(output)])
+    html = output.read_text(encoding="utf-8")
+    assert "First" in html and "02-second" not in html
+
+
+@pytest.mark.parametrize("argv, code", [(["--output", "x.html"], 2), (["--help"], 0)])
+def test_generate_needs_its_tree_and_explains_its_own_options(argv, code, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit) as excinfo:
+        plan_dashboard.main(["generate", *argv])
+    assert excinfo.value.code == code
+    shown = capsys.readouterr()
+    assert "generate --task-root TREE [--root SUBTREE]" in (shown.err if code else shown.out)
+    assert not list(tmp_path.iterdir())
+
+
+RETIRED_SCRIPTS = [*sorted(p.name for p in SCRIPTS_DIR.glob("task_*.py") if p.name != "task_hook.py"),
+                   "plan_migrate.py", "wrapper_resolver.py"]
+
+
+@pytest.mark.parametrize("script", RETIRED_SCRIPTS)
+def test_a_retired_script_fails_and_names_its_command(script):
+    result = subprocess.run([sys.executable, str(SCRIPTS_DIR / script), "--plan-root", "nope"],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 1
+    assert "Use: superra " in result.stderr
 
 
 def test_dashboard_missing_web_stack_exits_one(
     task_root: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     def _raise(*_args, **_kwargs):
         raise ModuleNotFoundError("No module named 'fastapi'", name="fastapi")
 
-    monkeypatch.setattr(cli, "_module_main", _raise)
+    monkeypatch.setattr(cli, "_load", _raise)
+    argv = ["dashboard", "export", "--root", str(task_root)]
     with pytest.raises(SystemExit) as excinfo:
-        cli.main(["dashboard", "export", "--root", str(task_root)])
+        cli.main(argv)
     assert excinfo.value.code == 1
+    # The suggested command is one plan_dashboard.py accepts.
+    assert f"plan_dashboard.py {shlex.join(argv)}" in capsys.readouterr().err
 
 
 def test_committed_hook_shim_matches_generator() -> None:

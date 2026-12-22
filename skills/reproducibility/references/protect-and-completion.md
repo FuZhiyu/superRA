@@ -18,6 +18,11 @@ A failure blocks the completion menu:
 - **The build succeeded and status is still not `fresh`:** [diagnosing.md](diagnosing.md).
 - **A result has no producer:** register one, or agree with the researcher that its input is external.
 
-## Reproduction choices at Protect
+## Protect
 
-Fold one reproduction decision into the protection proposal the researcher answers: which inputs are external.
+Guard key results against unintended changes. Permanent results documentation suffices when the researcher chooses it; [drift tests](drift-test-quality.md), registered as [check steps](designing-the-graph.md#what-earns-a-step), and other checks add automated protection where useful.
+
+- `[BLOCKING]` Protect researcher-confirmed key results, not every intermediate number.
+- `[BLOCKING]` Record a protection mechanism and durable home for every researcher-confirmed key result.
+- `[BLOCKING]` A protection update that changes expected results requires the same escalation as a meaningful result change.
+- **Fold one reproduction decision into the protection proposal the researcher answers:** which inputs are external.

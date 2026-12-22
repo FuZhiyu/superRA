@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -446,6 +447,20 @@ def var_project(project):
 
 
 class TestEveryProducerEdit:
+    def test_a_project_opened_through_a_symlink_keeps_a_reactivated_steps_reminder(self, var_project):
+        """The tool call spells the root one way and detection another; both see the new status."""
+        task_md = var_project / "superRA/03-pipeline/task.md"
+        for path in (var_project / "superRA").rglob("task.md"):
+            path.write_text(re.sub(r"status: .*", "status: archived", path.read_text()), encoding="utf-8")
+        linked = var_project.parent / "linked"
+        linked.symlink_to(var_project, target_is_directory=True)
+        _bash(linked)
+        task_md.write_text(task_md.read_text().replace("archived", "in-progress"), encoding="utf-8")
+        edit = {"tool_name": "Edit", "tool_input": {"file_path": str(linked / "superRA/03-pipeline/task.md")}}
+        assert _hook(linked, edit).returncode == 0
+        (var_project / "Code/lib/helper.jl").write_text("# changed\n", encoding="utf-8")
+        assert "Reproduction" in _bash(linked)
+
     def test_shell_variable_is_never_run(self, var_project):
         marker = var_project / "ran"
         (var_project / "superRA" / "config.yaml").write_text(
@@ -545,12 +560,12 @@ class TestBaseline:
         assert _edit_detect.detect(project / "superRA", "s", lambda: []) == []
         assert not _repro_layout.state_dir(project).exists()
 
-    def test_plan_root_lookup_stops_at_a_repository_top(self, tmp_path):
+    def test_task_root_lookup_stops_at_a_repository_top(self, tmp_path):
         (tmp_path / "superRA").mkdir()
         repo = tmp_path / "repo"
         (repo / ".git").mkdir(parents=True)
         (repo / "src").mkdir()
-        assert _edit_detect.plan_roots(repo / "src", [], "") == []
+        assert _edit_detect.task_roots(repo / "src", [], "") == []
 
 
 class TestSlowCallGuard:
@@ -563,7 +578,7 @@ class TestSlowCallGuard:
         import task_hook
         monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project))
         monkeypatch.chdir(project)
-        monkeypatch.setattr(task_hook, "_RECONCILED", False)
+        monkeypatch.setattr(task_hook, "_WROTE", False)
         payload = {"session_id": "s1", "cwd": str(project), "hook_event_name": "PostToolUse",
                    "tool_name": "Bash", "tool_input": {"command": command}}
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))

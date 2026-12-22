@@ -31,28 +31,28 @@ ATTACHMENTS_DIRNAME = "attachments"
 SKIP_DIRS = frozenset({"__pycache__", "node_modules", "venv", "site-packages"})
 
 
-def is_opaque_task_path(path: Path, plan_root: Path) -> bool:
+def is_opaque_task_path(path: Path, task_root: Path) -> bool:
     """Return whether *path* lexically or canonically enters ``attachments/``."""
     try:
-        lexical_relative = path.absolute().relative_to(plan_root.absolute())
+        lexical_relative = path.absolute().relative_to(task_root.absolute())
     except ValueError:
         return False
     if ATTACHMENTS_DIRNAME in lexical_relative.parts:
         return True
     try:
-        canonical_relative = path.resolve().relative_to(plan_root.resolve())
+        canonical_relative = path.resolve().relative_to(task_root.resolve())
     except (OSError, ValueError):
         return False
     return ATTACHMENTS_DIRNAME in canonical_relative.parts
 
 
-def has_symlink_task_component(path: Path, plan_root: Path) -> bool:
+def has_symlink_task_component(path: Path, task_root: Path) -> bool:
     """Return whether a task-root-relative component of *path* is a symlink."""
     try:
-        relative = path.absolute().relative_to(plan_root.absolute())
+        relative = path.absolute().relative_to(task_root.absolute())
     except ValueError:
         return False
-    current = plan_root.absolute()
+    current = task_root.absolute()
     for part in relative.parts:
         current /= part
         try:
@@ -87,12 +87,12 @@ def iter_child_task_dirs(directory: Path) -> list[Path]:
         return []
 
 
-def iter_task_markdown_files(plan_root: Path) -> list[Path]:
+def iter_task_markdown_files(task_root: Path) -> list[Path]:
     """Return structural ``task.md`` files without entering ancillary directories."""
-    if plan_root.is_symlink():
+    if task_root.is_symlink():
         return []
     task_files: list[Path] = []
-    pending = [plan_root]
+    pending = [task_root]
     while pending:
         directory = pending.pop()
         task_md = directory / "task.md"
@@ -101,10 +101,6 @@ def iter_task_markdown_files(plan_root: Path) -> list[Path]:
         children = iter_child_task_dirs(directory)
         pending.extend(reversed(children))
     return task_files
-
-
-def default_plan_root() -> Path:
-    return Path(TASK_ROOT_DIRNAME)
 
 
 def _has_child_task_dir(directory: Path) -> bool:
@@ -131,7 +127,7 @@ def _is_task_root_dir(directory: Path) -> bool:
     )
 
 
-def autodetect_plan_root(start: Path | None = None) -> Path | None:
+def autodetect_task_root(start: Path | None = None) -> Path | None:
     """Walk up from *start* and find the active task root.
 
     Recognizes both layouts: an umbrella ``<root>/task.md`` (single tree) and a
@@ -159,11 +155,11 @@ def autodetect_plan_root(start: Path | None = None) -> Path | None:
         current = parent
 
 
-def resolve_plan_root_arg(plan_root: str | Path | None, start: Path | None = None) -> Path | None:
+def resolve_task_root_arg(task_root: str | Path | None, start: Path | None = None) -> Path | None:
     """Resolve an optional CLI task-root argument, auto-detecting when omitted."""
-    if plan_root is not None:
-        return Path(plan_root)
-    return autodetect_plan_root(start)
+    if task_root is not None:
+        return Path(task_root)
+    return autodetect_task_root(start)
 
 
 @dataclass
@@ -531,19 +527,19 @@ def _to_list(val: str | list[str]) -> list[str]:
 
 
 def parse_task(
-    task_md_path: Path, plan_root: Path | None = None, *, text: str | None = None
+    task_md_path: Path, task_root: Path | None = None, *, text: str | None = None
 ) -> Task:
     """Parse a task.md file into a Task object; *text* stands in for its contents.
 
-    ``path`` is always relative to the *resolved task root*. Pass ``plan_root``
+    ``path`` is always relative to the *resolved task root*. Pass ``task_root``
     when the caller already resolved it (every tree walk and CLI command does) so
-    the path is computed as ``task_dir.relative_to(plan_root)`` — never re-derived
-    by descending the directory tree. When ``plan_root`` is omitted (a bare-path
-    parse), it is inferred via ``_find_plan_root``, which returns the nearest
+    the path is computed as ``task_dir.relative_to(task_root)`` — never re-derived
+    by descending the directory tree. When ``task_root`` is omitted (a bare-path
+    parse), it is inferred via ``_find_task_root``, which returns the nearest
     task-root directory so a standalone parse agrees with a known-root walk.
     """
     task_dir = task_md_path.parent
-    root = plan_root if plan_root is not None else _find_plan_root(task_dir)
+    root = task_root if task_root is not None else _find_task_root(task_dir)
     path = ""
     if root is not None:
         if task_md_path.is_symlink() or has_symlink_task_component(task_dir, root):
@@ -555,7 +551,7 @@ def parse_task(
             rel = task_dir.resolve().relative_to(root.resolve())
         except ValueError:
             raise ValueError(
-                f"Task dir {task_dir} is outside the supplied plan root {root}; "
+                f"Task dir {task_dir} is outside the supplied task root {root}; "
                 f"refusing to parse it as the root task"
             ) from None
         if ATTACHMENTS_DIRNAME in rel.parts:
@@ -754,9 +750,9 @@ def _rewrite_relative_links(
     return "".join(rewritten_lines)
 
 
-def _contained_regular_relative(path: Path, plan_root: Path) -> Path:
+def _contained_regular_relative(path: Path, task_root: Path) -> Path:
     """Return a safe root-relative path or raise without following symlinks."""
-    root = plan_root.resolve(strict=True)
+    root = task_root.resolve(strict=True)
     candidate = path.absolute()
     try:
         relative = candidate.relative_to(root)
@@ -786,10 +782,10 @@ def _contained_regular_relative(path: Path, plan_root: Path) -> Path:
 
 
 def _open_contained_regular(
-    path: Path, plan_root: Path, flags: int
+    path: Path, task_root: Path, flags: int
 ) -> int:
     """Open a contained regular file without following any path symlink."""
-    root = plan_root.resolve(strict=True)
+    root = task_root.resolve(strict=True)
     relative = _contained_regular_relative(path, root)
     if (
         flags & os.O_ACCMODE
@@ -823,14 +819,14 @@ def _open_contained_regular(
     return file_fd
 
 
-def _read_contained_bytes(path: Path, plan_root: Path) -> bytes:
-    fd = _open_contained_regular(path, plan_root, os.O_RDONLY)
+def _read_contained_bytes(path: Path, task_root: Path) -> bytes:
+    fd = _open_contained_regular(path, task_root, os.O_RDONLY)
     with os.fdopen(fd, "rb") as handle:
         return handle.read()
 
 
-def _read_contained_markdown(path: Path, plan_root: Path) -> str:
-    return _read_contained_bytes(path, plan_root).decode("utf-8")
+def _read_contained_markdown(path: Path, task_root: Path) -> str:
+    return _read_contained_bytes(path, task_root).decode("utf-8")
 
 
 def _write_fd_bytes(fd: int, payload: bytes) -> None:
@@ -862,14 +858,14 @@ def _close_rewrite_fds(fds: list[int]) -> list[tuple[int, Exception]]:
 
 
 def _restore_rewrite_paths(
-    plan_root: Path, prepared: list[tuple[Path, bytes, bytes]]
+    task_root: Path, prepared: list[tuple[Path, bytes, bytes]]
 ) -> list[str]:
     """Best-effort restoration through fresh descriptors after finalization fails."""
     restore_fds: list[tuple[int, Path, bytes]] = []
     errors: list[str] = []
     for path, _new_bytes, original_bytes in prepared:
         try:
-            fd = _open_contained_regular(path, plan_root, os.O_WRONLY)
+            fd = _open_contained_regular(path, task_root, os.O_WRONLY)
         except Exception as exc:
             errors.append(f"reopen {path}: {exc}")
             continue
@@ -889,15 +885,15 @@ def _restore_rewrite_paths(
     return errors
 
 
-def _iter_contained_markdown(root: Path, plan_root: Path):
+def _iter_contained_markdown(root: Path, task_root: Path):
     """Yield regular Markdown files without entering symlinked directories."""
-    task_root = plan_root.resolve(strict=True)
+    resolved_root = task_root.resolve(strict=True)
     scan_root = root.absolute()
     try:
-        scan_root.relative_to(task_root)
+        scan_root.relative_to(resolved_root)
     except ValueError:
         return
-    if has_symlink_task_component(scan_root, task_root) or not scan_root.is_dir():
+    if has_symlink_task_component(scan_root, resolved_root) or not scan_root.is_dir():
         return
 
     for directory, dirnames, filenames in os.walk(scan_root, followlinks=False):
@@ -912,7 +908,7 @@ def _iter_contained_markdown(root: Path, plan_root: Path):
             if candidate.suffix.lower() != ".md":
                 continue
             try:
-                _contained_regular_relative(candidate, task_root)
+                _contained_regular_relative(candidate, resolved_root)
             except ValueError:
                 continue
             yield candidate
@@ -979,9 +975,9 @@ def _rebased(
     return prefix, not reaches
 
 
-def task_path_pattern(plan_root: Path, directory: Path) -> re.Pattern[str]:
+def task_path_pattern(task_root: Path, directory: Path) -> re.Pattern[str]:
     """Match a citation of *directory*'s task path, with the path text before it."""
-    root = plan_root.resolve()
+    root = task_root.resolve()
     old = f"{root.name}/{directory.resolve().relative_to(root).as_posix()}"
     return re.compile(
         rf"(?<!{_PATH_CHARS})(?P<prefix>{_PATH_CHARS}*?){re.escape(old)}(?![\w-]|\.\w)"
@@ -989,7 +985,7 @@ def task_path_pattern(plan_root: Path, directory: Path) -> re.Pattern[str]:
 
 
 def task_path_rewriter(
-    plan_root: Path, from_dir: Path, to_dir: Path
+    task_root: Path, from_dir: Path, to_dir: Path
 ) -> Callable[..., str]:
     """Return ``rewrite(text, base_dir=None)``, re-pointing ``superRA/<from>`` to ``<to>``.
 
@@ -999,11 +995,11 @@ def task_path_rewriter(
     ``new_base_dir`` is where a moved file will live: its own ``.``/``..`` prefix is
     rebuilt from there; ``rewrite.stranded`` reports any other prefix it could not.
     """
-    root = plan_root.resolve()
+    root = task_root.resolve()
     project_root = root.parent
     old = f"{root.name}/{from_dir.resolve().relative_to(root).as_posix()}"
     new = f"{root.name}/{to_dir.resolve().relative_to(root).as_posix()}"
-    pattern = task_path_pattern(plan_root, from_dir)
+    pattern = task_path_pattern(task_root, from_dir)
 
     def rewrite(
         text: str, base_dir: Path | None = None, new_base_dir: Path | None = None
@@ -1031,7 +1027,7 @@ def task_path_rewriter(
 
 
 def compute_move_link_rewrites(
-    plan_root: Path, from_dir: Path, to_dir: Path, *, moved_root: Path
+    task_root: Path, from_dir: Path, to_dir: Path, *, moved_root: Path
 ) -> dict[Path, str]:
     """Compute every Move rewrite a move from ``from_dir`` to ``to_dir`` needs
     so relative links keep resolving and root-relative task paths, ``## Reproduction``
@@ -1042,25 +1038,25 @@ def compute_move_link_rewrites(
 
     Returns ``{post_move_path: new_text}``: the moved subtree's own files (keyed by
     their destination paths, outbound links re-expressed from the new depth) plus
-    every other file in ``plan_root`` that points into the moved subtree (keyed by
+    every other file in ``task_root`` that points into the moved subtree (keyed by
     their unchanged paths). Unaffected files are omitted.
     """
-    plan_root = plan_root.resolve(strict=True)
+    task_root = task_root.resolve(strict=True)
     rewrites: dict[Path, str] = {}
     from_dir_resolved = from_dir.resolve()
     to_dir_resolved = to_dir.resolve()
-    rewrite_paths = task_path_rewriter(plan_root, from_dir, to_dir)
+    rewrite_paths = task_path_rewriter(task_root, from_dir, to_dir)
 
-    for src_md in _iter_contained_markdown(moved_root, plan_root):
+    for src_md in _iter_contained_markdown(moved_root, task_root):
         rel = src_md.relative_to(moved_root)
-        original = _read_contained_markdown(src_md, plan_root)
+        original = _read_contained_markdown(src_md, task_root)
         rewritten = rewrite_paths(_rewrite_relative_links(
             original, from_dir / rel, to_dir / rel, from_dir, to_dir
         ), (from_dir / rel).parent, (to_dir / rel).parent)
         if rewritten != original:
             rewrites[to_dir / rel] = rewritten
 
-    for md in _iter_contained_markdown(plan_root, plan_root):
+    for md in _iter_contained_markdown(task_root, task_root):
         md_resolved = md.resolve()
         in_subtree = False
         for boundary in (from_dir_resolved, to_dir_resolved):
@@ -1072,7 +1068,7 @@ def compute_move_link_rewrites(
             break
         if in_subtree:
             continue  # part of the moved subtree (pre- or post-move) — handled above
-        original = _read_contained_markdown(md, plan_root)
+        original = _read_contained_markdown(md, task_root)
         rewritten = rewrite_paths(_rewrite_relative_links(
             original, md, md, from_dir, to_dir, only_into_subtree=True
         ), md.parent)
@@ -1082,15 +1078,15 @@ def compute_move_link_rewrites(
 
 
 def apply_move_link_rewrites(
-    plan_root: Path, rewrites: dict[Path, str]
+    task_root: Path, rewrites: dict[Path, str]
 ) -> None:
     """Apply a rewrite queue transactionally through contained regular files."""
     ordered = sorted(rewrites.items(), key=lambda item: str(item[0]))
     prepared: list[tuple[Path, bytes, bytes]] = []
     for path, content in ordered:
-        _contained_regular_relative(path, plan_root)
+        _contained_regular_relative(path, task_root)
         prepared.append(
-            (path, content.encode("utf-8"), _read_contained_bytes(path, plan_root))
+            (path, content.encode("utf-8"), _read_contained_bytes(path, task_root))
         )
 
     write_fds: list[int] = []
@@ -1102,7 +1098,7 @@ def apply_move_link_rewrites(
         # Open every destination before changing bytes. Permission/path failures
         # therefore leave the whole queue untouched.
         for path, _new_bytes, _original_bytes in prepared:
-            write_fds.append(_open_contained_regular(path, plan_root, os.O_WRONLY))
+            write_fds.append(_open_contained_regular(path, task_root, os.O_WRONLY))
         for fd, (path, new_bytes, original_bytes) in zip(write_fds, prepared):
             touched.append((fd, path, original_bytes))
             _write_fd_bytes(fd, new_bytes)
@@ -1119,7 +1115,7 @@ def apply_move_link_rewrites(
         # A close error means the new bytes were never fully committed. Some
         # original descriptors may already be closed, so restore every path
         # through a fresh no-follow descriptor before reporting the failure.
-        rollback_errors.extend(_restore_rewrite_paths(plan_root, prepared))
+        rollback_errors.extend(_restore_rewrite_paths(task_root, prepared))
 
     # A failed close may have left its descriptor open. Retry only after byte
     # restoration, while still attempting every failed descriptor in order.
@@ -1135,7 +1131,7 @@ def apply_move_link_rewrites(
         raise OSError("Move rewrite transaction failed: " + "; ".join(details))
 
 
-def _find_plan_root(task_dir: Path) -> Path | None:
+def _find_task_root(task_dir: Path) -> Path | None:
     """Walk up from a task directory to find the resolved task root.
 
     The task root is the nearest ancestor (or ``task_dir`` itself) whose basename
@@ -1146,7 +1142,7 @@ def _find_plan_root(task_dir: Path) -> Path | None:
     ``TASK_ROOT_DIRNAMES`` member (e.g. ``--root superRA/01-intermediary-cost``): a
     bare parse climbs past it to ``superRA/`` and keeps the extra prefix, while the
     known-root walk drops it. That divergence is harmless today because every
-    path-sensitive consumer threads ``plan_root`` into ``parse_task``/``walk_plan``
+    path-sensitive consumer threads ``task_root`` into ``parse_task``/``walk_tree``
     rather than relying on a bare parse.
 
     Falls back to the legacy heuristic (topmost task-bearing ancestor) only when
@@ -1175,23 +1171,23 @@ def _find_plan_root(task_dir: Path) -> Path | None:
 SYNTHETIC_ROOT_TITLE = "(no root task.md)"
 
 
-def walk_plan(plan_root: Path) -> Task:
-    """Recursively walk a plan directory and build the task tree.
+def walk_tree(task_root: Path) -> Task:
+    """Recursively walk a task root and build the task tree.
 
     Returns the root Task with children populated. A rootless forest (no
     umbrella ``task.md``) gets a synthetic placeholder root carrying
     ``SYNTHETIC_ROOT_TITLE``.
     """
-    root_task_md = plan_root / "task.md"
+    root_task_md = task_root / "task.md"
     if not root_task_md.is_symlink() and root_task_md.exists():
         try:
-            root = parse_task(root_task_md, plan_root)
+            root = parse_task(root_task_md, task_root)
         except (OSError, UnicodeDecodeError) as exc:
-            root = Task(path="", dir_path=plan_root, title="(unreadable root)", parse_error=str(exc))
+            root = Task(path="", dir_path=task_root, title="(unreadable root)", parse_error=str(exc))
     else:
-        root = Task(path="", dir_path=plan_root, title=SYNTHETIC_ROOT_TITLE)
+        root = Task(path="", dir_path=task_root, title=SYNTHETIC_ROOT_TITLE)
 
-    root.children = _walk_children(plan_root, plan_root)
+    root.children = _walk_children(task_root, task_root)
     return root
 
 
@@ -1239,7 +1235,7 @@ def _topological_sort(tasks: list[Task]) -> list[Task]:
     return result
 
 
-def _walk_children(directory: Path, plan_root: Path) -> list[Task]:
+def _walk_children(directory: Path, task_root: Path) -> list[Task]:
     """Find and parse child task directories, sorted topologically by depends_on.
 
     Per-file errors (``OSError``, ``UnicodeDecodeError``) are caught, warned,
@@ -1251,22 +1247,22 @@ def _walk_children(directory: Path, plan_root: Path) -> list[Task]:
     parsed: list[Task] = []
     for subdir in subdirs:
         try:
-            child = parse_task(subdir / "task.md", plan_root)
+            child = parse_task(subdir / "task.md", task_root)
         except (OSError, UnicodeDecodeError) as exc:
             warnings.warn(
                 f"Unreadable {subdir / 'task.md'}: {exc}; "
                 f"run `superra task check` to diagnose.",
                 stacklevel=2,
             )
-            child = Task(path=subdir.relative_to(plan_root).as_posix(), dir_path=subdir,
+            child = Task(path=subdir.relative_to(task_root).as_posix(), dir_path=subdir,
                          title=subdir.name, parse_error=str(exc))
-        child.children = _walk_children(subdir, plan_root)
+        child.children = _walk_children(subdir, task_root)
         parsed.append(child)
 
     return _topological_sort(parsed)
 
 
-def strip_root_prefix(plan_root: Path, task_path: str) -> str:
+def strip_root_prefix(task_root: Path, task_path: str) -> str:
     """Drop a redundant leading task-root segment from a task path.
 
     Task paths are relative to the task root and omit the root prefix (e.g.
@@ -1283,12 +1279,12 @@ def strip_root_prefix(plan_root: Path, task_path: str) -> str:
     if not task_path:
         return task_path
     segments = task_path.strip("/").split("/")
-    if len(segments) > 1 and segments[0] == plan_root.name and segments[0] in TASK_ROOT_DIRNAMES:
+    if len(segments) > 1 and segments[0] == task_root.name and segments[0] in TASK_ROOT_DIRNAMES:
         return "/".join(segments[1:])
     return task_path
 
 
-def resolve_path(plan_root: Path, task_path: str) -> Path:
+def resolve_path(task_root: Path, task_path: str) -> Path:
     """Resolve a task ID (relative path) to its directory on disk.
 
     Tolerates a redundant leading task-root segment via
@@ -1296,30 +1292,30 @@ def resolve_path(plan_root: Path, task_path: str) -> Path:
     (``superRA/task-tree/planning-redesign``) resolves to the same task as the
     canonical task-root-relative form.
 
-    Raises ValueError if the resolved path escapes the plan root.
+    Raises ValueError if the resolved path escapes the task root.
     """
     if not task_path:
-        return plan_root
-    task_path = strip_root_prefix(plan_root, task_path)
+        return task_root
+    task_path = strip_root_prefix(task_root, task_path)
     requested = Path(task_path)
     if requested.is_absolute() or ".." in requested.parts:
         raise ValueError(
-            f"Task path {task_path!r} escapes plan root {plan_root}"
+            f"Task path {task_path!r} escapes task root {task_root}"
         )
     if ATTACHMENTS_DIRNAME in requested.parts:
         raise ValueError(
             f"Task path {task_path!r} enters reserved {ATTACHMENTS_DIRNAME}/"
         )
-    candidate = plan_root / requested
-    if has_symlink_task_component(candidate, plan_root):
+    candidate = task_root / requested
+    if has_symlink_task_component(candidate, task_root):
         raise ValueError(f"Task path {task_path!r} contains a symlink component")
     resolved = candidate.resolve()
-    root_resolved = plan_root.resolve()
+    root_resolved = task_root.resolve()
     try:
         canonical_relative = resolved.relative_to(root_resolved)
     except ValueError:
         raise ValueError(
-            f"Task path {task_path!r} escapes plan root {plan_root}"
+            f"Task path {task_path!r} escapes task root {task_root}"
         ) from None
     if ATTACHMENTS_DIRNAME in canonical_relative.parts:
         raise ValueError(
@@ -1336,7 +1332,7 @@ def compute_status(task: Task) -> str:
 
 
 def propagate_parent_status(
-    plan_root: Path, task_path: str, feedback: list[str] | None = None
+    task_root: Path, task_path: str, feedback: list[str] | None = None, root: Task | None = None
 ) -> int:
     """Walk from task_path up to the root, recomputing parent statuses.
 
@@ -1346,9 +1342,10 @@ def propagate_parent_status(
     ``[BLOCKING]``: the current status is held and a warning is appended to
     ``feedback`` when a list is passed.
 
-    Each task.md is parsed at most once: the topmost existing ancestor's subtree
-    is walked once (plus any ancestor a directory without ``task.md`` cuts off
-    from it) and every ancestor rolls up from that in-memory tree.
+    The topmost existing ancestor's subtree is walked once (plus any ancestor a
+    directory without ``task.md`` cuts off from it) and every ancestor rolls up
+    from that in-memory tree, whose statuses follow the writes. *root* supplies
+    an already walked tree.
 
     Returns the number of ancestor tasks updated.
     """
@@ -1357,16 +1354,19 @@ def propagate_parent_status(
     ancestors = ["/".join(parts[:i]) for i in range(len(parts) - 1, -1, -1)]
 
     walked: dict[str, Task] = {}
+    if root is not None:
+        walked[""] = root
+        walked.update((t.path, t) for t in collect_all_tasks(root))
     for ancestor_path in reversed(ancestors):
-        ancestor_dir = plan_root / ancestor_path if ancestor_path else plan_root
+        ancestor_dir = task_root / ancestor_path if ancestor_path else task_root
         task_md = ancestor_dir / "task.md"
         if ancestor_path in walked or not task_md.exists():
             continue
         if ancestor_path:
-            subtree = parse_task(task_md, plan_root)
-            subtree.children = _walk_children(ancestor_dir, plan_root)
+            subtree = parse_task(task_md, task_root)
+            subtree.children = _walk_children(ancestor_dir, task_root)
         else:
-            subtree = walk_plan(plan_root)
+            subtree = walk_tree(task_root)
         walked[ancestor_path] = subtree
         walked.update((t.path, t) for t in collect_all_tasks(subtree))
 
@@ -1393,7 +1393,11 @@ def roll_up_status(task: Task, feedback: list[str] | None = None) -> bool:
     rolled_status = compute_status(task)
     if task.status == rolled_status:
         return False
-    if approval_blocked(rolled_status, task.review_notes):
+    # Another agent may have edited the file since the tree was read.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        current = parse_task(task_md)
+    if approval_blocked(rolled_status, current.review_notes):
         if feedback is not None:
             prefix = task.path or "(root)"
             feedback.append(
@@ -1401,8 +1405,9 @@ def roll_up_status(task: Task, feedback: list[str] | None = None) -> bool:
                 "carry [BLOCKING]; clear or re-review"
             )
         return False
+    current.status = rolled_status
+    write_task(current)
     task.status = rolled_status
-    write_task(task)
     return True
 
 

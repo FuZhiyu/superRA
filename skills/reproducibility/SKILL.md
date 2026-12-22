@@ -1,6 +1,6 @@
 ---
 name: reproducibility
-description: Register and verify task-declared reproduction graphs. Use when planning, producing, changing, recording, or reviewing retained results that depend on executable steps, writing drift tests or validation scripts, adopting reproduction, deciding external inputs at Protect, or judging whether to rerun or accept a stale result.
+description: Register and verify task-declared reproduction graphs, and protect key results with permanent documentation, drift tests, or other checks. Use when planning, producing, changing, recording, or reviewing retained results that depend on executable steps, choosing how to protect or guard a result, writing or reviewing drift tests or validation scripts, adopting reproduction, deciding external inputs at Protect, or judging whether to rerun or accept a stale result.
 ---
 
 # Reproducibility
@@ -57,7 +57,8 @@ Other flags: `superra repro <command> --help`.
 |---|---|
 | [designing-the-graph.md](references/designing-the-graph.md) | Writing or registering retained code, including drift tests and validation scripts; planning, moving, or retiring steps. |
 | [rerun-or-accept.md](references/rerun-or-accept.md) | A step is not `fresh`, including an input that `task read` or `task frontier` flags before you build on it. |
-| [protect-and-completion.md](references/protect-and-completion.md) | The IMPLEMENT completion check, or `Stage: protection`. |
+| [protect-and-completion.md](references/protect-and-completion.md) | The IMPLEMENT completion check, `Stage: protection`, or choosing or changing how a key result is protected. |
+| [drift-test-quality.md](references/drift-test-quality.md) | Writing, refreshing, or reviewing a drift or regression test. |
 | [diagnosing.md](references/diagnosing.md) | A state you did not expect. |
 | [adoption.md](references/adoption.md) | Adopting reproduction: a whole existing project, or a first one-task trial. |
 | [online-only-files.md](references/online-only-files.md) | A file a step reads or writes is online-only on this machine (Dropbox, Google Drive, Box, iCloud), or you are about to download one. |

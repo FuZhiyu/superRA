@@ -1,16 +1,7 @@
-#!/usr/bin/env python3
-# /// script
-# requires-python = ">=3.10"
-# dependencies = ["pyyaml"]
-#
-# [tool.uv]
-# exclude-newer = "2026-10-10T00:00:00Z"
-# ///
-"""Agent CLI for reading and resolving task comments."""
+"""Read and resolve task comments (`superra task comment`). Reading them needs pyyaml, which cli.py declares."""
 
 from __future__ import annotations
 
-import argparse
 import json
 import sys
 from pathlib import Path
@@ -18,42 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _comments import anchored_block, load_comments, resolve_anchors, resolve_comment
-from _task_io import TASK_ROOT_DIRNAME, collect_all_tasks, resolve_path, walk_plan
-
-
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        prog="task-comment",
-        description="Read and resolve task comments.",
-    )
-    parser.add_argument(
-        "--plan-root",
-        default=TASK_ROOT_DIRNAME,
-        help=f"Path to the task root directory (default: {TASK_ROOT_DIRNAME})",
-    )
-
-    sub = parser.add_subparsers(dest="command", required=True)
-
-    # --- list ---
-    p_list = sub.add_parser("list", help="List comments for a task")
-    p_list.add_argument("task_path", help="Task path (relative to plan root)")
-    p_list.add_argument("--all", action="store_true", dest="show_all",
-                        help="Show resolved comments too")
-    p_list.add_argument("--json", action="store_true", dest="as_json",
-                        help="Output as JSON")
-
-    # --- resolve ---
-    p_resolve = sub.add_parser("resolve", help="Toggle resolved status")
-    p_resolve.add_argument("task_path", help="Task path")
-    p_resolve.add_argument("comment_id", type=int, help="Comment ID")
-
-    # --- list-tree ---
-    p_tree = sub.add_parser("list-tree",
-                            help="Show unresolved comment counts across the plan")
-    p_tree.add_argument("--json", action="store_true", dest="as_json",
-                        help="Output as JSON")
-
-    return parser.parse_args(argv)
+from _task_io import collect_all_tasks, resolve_path, walk_tree
 
 
 def _comment_to_json(c, body: str) -> dict:
@@ -74,10 +30,9 @@ def _comment_to_json(c, body: str) -> dict:
     }
 
 
-def cmd_list(args: argparse.Namespace) -> None:
-    plan_root = Path(args.plan_root)
+def list_comments(task_root: Path, task_path: str, *, show_all: bool = False, as_json: bool = False) -> None:
     try:
-        task_dir = resolve_path(plan_root, args.task_path)
+        task_dir = resolve_path(task_root, task_path)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -99,10 +54,10 @@ def cmd_list(args: argparse.Namespace) -> None:
         body = fm_match.group(1) if fm_match else body_text
         comments = resolve_anchors(comments, body)
 
-    if not args.show_all:
+    if not show_all:
         comments = [c for c in comments if not c.resolved]
 
-    if args.as_json:
+    if as_json:
         print(json.dumps([_comment_to_json(c, body) for c in comments], indent=2))
         return
 
@@ -129,17 +84,16 @@ def cmd_list(args: argparse.Namespace) -> None:
         print()
 
 
-def cmd_resolve(args: argparse.Namespace) -> None:
-    plan_root = Path(args.plan_root)
+def toggle_resolved(task_root: Path, task_path: str, comment_id: int) -> None:
     try:
-        task_dir = resolve_path(plan_root, args.task_path)
+        task_dir = resolve_path(task_root, task_path)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
 
-    result = resolve_comment(task_dir, args.comment_id)
+    result = resolve_comment(task_dir, comment_id)
     if result is None:
-        print(f"Error: comment #{args.comment_id} not found.", file=sys.stderr)
+        print(f"Error: comment #{comment_id} not found.", file=sys.stderr)
         sys.exit(1)
 
     if result.resolved:
@@ -148,13 +102,12 @@ def cmd_resolve(args: argparse.Namespace) -> None:
         print(f"Unresolved comment #{result.id}")
 
 
-def cmd_list_tree(args: argparse.Namespace) -> None:
-    plan_root = Path(args.plan_root)
-    if not plan_root.exists():
-        print(f"Error: plan root not found: {plan_root}", file=sys.stderr)
+def list_unresolved(task_root: Path, *, as_json: bool = False) -> None:
+    if not task_root.exists():
+        print(f"Error: task root not found: {task_root}", file=sys.stderr)
         sys.exit(1)
 
-    root = walk_plan(plan_root)
+    root = walk_tree(task_root)
     all_tasks = collect_all_tasks(root)
 
     entries: list[dict] = []
@@ -167,28 +120,17 @@ def cmd_list_tree(args: argparse.Namespace) -> None:
                 "unresolved_count": len(unresolved),
             })
 
-    if args.as_json:
+    if as_json:
         print(json.dumps(entries, indent=2))
         return
 
     if not entries:
-        print("No unresolved comments in the plan tree.")
+        print("No unresolved comments in the task tree.")
         return
 
     for entry in entries:
         print(f"{entry['task_path']}: {entry['unresolved_count']} unresolved comments")
 
 
-def main(argv: list[str] | None = None) -> None:
-    args = parse_args(argv)
-
-    if args.command == "list":
-        cmd_list(args)
-    elif args.command == "resolve":
-        cmd_resolve(args)
-    elif args.command == "list-tree":
-        cmd_list_tree(args)
-
-
 if __name__ == "__main__":
-    main()
+    raise SystemExit("This file is a library. Use: superra task comment")

@@ -28,6 +28,7 @@ HEARTBEAT_SECONDS = 10.0
 
 
 def source_snapshots(step, paths, state):
+    """Small UTF-8 dependency texts for `explain --diff`. They stay in the local receipt, never in a committed record."""
     snapshots = {}
     remaining = 1024 * 1024
     for dep in step.deps:
@@ -50,6 +51,7 @@ def source_snapshots(step, paths, state):
 
 
 def capture_receipt(graph, step, paths, before, cache):
+    """What a successful run read and wrote. Refuses when a dependency or saved input changed since *before*."""
     state = current_state(graph, step, paths, cache, entry=None)
     if state['deps'] != before['deps']:
         raise ReproStateError(f'{step.name}: dependencies changed during execution; rerun')

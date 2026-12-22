@@ -23,6 +23,7 @@ import httpx
 import pytest
 
 import dashboard_auth
+import _dashboard_launch
 import plan_dashboard as pd
 from conftest import _write_task_md
 import dashboard_remote as remote
@@ -131,7 +132,9 @@ def https_dashboard(tmp_path, monkeypatch):
                 connection.close()
         def log_message(self, *args):
             pass
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+    class Server(ThreadingHTTPServer):
+        request_queue_size = 128  # a page opens more connections at once than the default 5
+    server = Server(("127.0.0.1", 0), Proxy)
     certificate, key = tmp_path / "cert.pem", tmp_path / "key.pem"
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
                     "-keyout", str(key), "-out", str(certificate), "-subj", "/CN=localhost"],
@@ -154,6 +157,7 @@ import os, sys
 from pathlib import Path
 from types import SimpleNamespace
 sys.path.insert(0, sys.argv.pop(1))
+import _dashboard_launch
 import plan_dashboard as pd
 import dashboard_tailscale as ts
 os.environ.pop("SUPERRA_DASHBOARD_LOCAL", None)
@@ -166,7 +170,7 @@ def start(candidate, listener):
 ts.start = start
 pd.main()
 """
-    repo_id = pd._repo_id(str(repo / ".git"), root)
+    repo_id = _dashboard_launch._repo_id(str(repo / ".git"), root)
     process = subprocess.Popen([sys.executable, "-c", program, str(Path(pd.__file__).resolve().parent),
                                 origin, str(target), "dashboard", "--foreground", "--root", str(root),
                                 "--port", str(backend), "--keep-alive", "--no-open"], cwd=repo,
@@ -238,7 +242,7 @@ def test_local_and_remote_are_separate(https_dashboard):
 def _launch_link(fixture, monkeypatch, *, interactive=True, new=False, route="", stdin=True, hint=False, link=False):
     # Keep disposable pairing links in memory, including on assertion failures.
     repo_id, pid = fixture["descriptor"].stem.split("-")
-    target = pd._dashboard_url(8080, fixture["worktree"] / "superRA", route=route)
+    target = _dashboard_launch._dashboard_url(8080, fixture["worktree"] / "superRA", route=route)
     with monkeypatch.context() as ctx:
         ctx.delenv("SUPERRA_DASHBOARD_LOCAL", raising=False)
         output = io.StringIO()
