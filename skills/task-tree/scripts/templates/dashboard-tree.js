@@ -751,17 +751,17 @@ function syncTreeRollups(nodes) {
   if (!index) return;
   var statuses = reproStatusIndex(_reproData);
   (nodes || document.querySelectorAll('#nav-tree .task-node')).forEach(function(node) {
-    var names = index.byTask[node.dataset.path];
+    var names = index.under.get(node.dataset.path);
     var row = node.querySelector(':scope > .task-row');
     var badge = row.querySelector(':scope > .nav-repro-rollup');
     if (!names) { if (badge) badge.remove(); return; }
     var rollup = reproRollup(names, statuses);
     if (!badge) {
       badge = document.createElement('span');
-      row.insertBefore(badge, row.querySelector(':scope > .badge'));
+      row.insertBefore(badge, row.querySelector(':scope > .task-row-more'));
     }
-    badge.className = 'nav-repro-rollup' + (rollup.hatched ? ' rp-hatched' : '');
-    badge.innerHTML = rollup.compact;
-    badge.title = names.length + ' steps: ' + rollup.text;
+    badge.className = 'nav-repro-rollup';
+    badge.innerHTML = rollup.html;
+    badge.title = names.length + (names.length === 1 ? ' step: ' : ' steps: ') + rollup.all;
   });
 }

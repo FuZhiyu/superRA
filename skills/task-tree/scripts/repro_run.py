@@ -42,6 +42,7 @@ from _repro import Graph, Out, Step, build_graph, step_errors  # noqa: E402
 from _repro_acceptance import capture_receipt, check_sources, current_state, mutation_lock, supersede  # noqa: E402
 from _repro_builds import platform_name  # noqa: E402
 from _repro_scope import boundary_inputs, record_verified_inputs  # noqa: E402
+from _repro_render import DISPLAY_STATES, display_state  # noqa: E402
 from _repro_normalize import CleanerFailed, Outcome, clean, out_files, step_cleaners, step_env  # noqa: E402
 from _repro_state import (  # noqa: E402
     BLOCKING,
@@ -51,7 +52,6 @@ from _repro_state import (  # noqa: E402
     LockEntry,
     ReproStateError,
     RunnerPaths,
-    STATUSES,
     StatusReport,
     absolute,
     capped,
@@ -457,7 +457,7 @@ def _attempt(build: Build, step: Step) -> tuple[str, str]:
         return "failed", f"{type(exc).__name__}: {exc}"
 
 
-_MARKS = {"executed": "✓", "unchanged": "·", "unverified": "○", "blocked": "⊘", "would execute": "~", "failed": "✗",
+_MARKS = {"executed": "✓", "unchanged": "·", "unverified": "?", "blocked": "⊘", "would execute": "~", "failed": "✗",
           "skipped": "-"}
 
 
@@ -480,20 +480,19 @@ def _will_run(build: Build) -> tuple[list[str], StatusReport]:
 
 
 def _scope_line(build: Build, report: StatusReport) -> str:
-    """The selection counted by status; only steps not plainly fresh are named.
+    """The selection counted by status; only steps with work to do are named.
 
     An interrupted or failed forced run already reads `failed`, so `forced` marks a fresh step `--force` reruns.
     """
     groups: dict[str, list[str]] = {}
     for name in build.names:
-        status = report.entry(name).status
-        groups.setdefault("forced" if status == "fresh" and name in build.forced else status, []).append(name)
+        entry = report.entry(name)
+        state = "forced" if entry.status == "fresh" and name in build.forced else display_state(entry)
+        groups.setdefault(state, []).append(name)
     command = build.command("status", "--json")
-    lifted = sum(report.entry(name).local_status != "stale" for name in groups.get("stale", []))
-    label = {"stale": f"stale ({lifted} via upstream)"} if lifted else {}
-    parts = [f"{len(groups.pop('fresh'))} fresh"] if "fresh" in groups else []
-    parts += [f"{len(groups[k])} {label.get(k, k)}: {capped_join(groups[k], command)}"
-              for k in ("forced", *STATUSES) if k in groups]
+    parts = [f"{len(groups[k])} {k}" for k in ("fresh", "passed", "accepted") if k in groups]
+    parts += [f"{len(groups[k])} {k}: {capped_join(groups[k], command)}"
+              for k in ("forced", *DISPLAY_STATES) if k in groups and k not in ("fresh", "passed", "accepted")]
     return f"Execution scope: {len(build.names)} step(s): " + "; ".join(parts)
 
 
@@ -670,7 +669,7 @@ def format_accept(result: dict) -> str:
     rows = result["steps"]
     written = sum(row["record"] is not None for row in rows)
     lines = [
-        f"Accepted {written} step(s) as the reviewed baseline."
+        f"Accepted {written} step(s) without running them."
         if result.get("applied") else
         f"Would accept {written} step(s); no record was written."
     ]
@@ -790,7 +789,7 @@ def build_parser() -> argparse.ArgumentParser:
     impact.add_argument("--scope", action="append", default=[], help="Repeatable task or task#step selection")
     impact.add_argument("--json", action="store_true", dest="as_json")
 
-    accept = _sub(sub, "accept", "Record the current results as the reviewed baseline", [
+    accept = _sub(sub, "accept", "Accept the current results, with a reason, without running them", [
         "superra repro accept 02-merge --reason 'Ran interactively and reviewed the panel'",
         "superra repro accept 02-merge --dry-run    # preview; writes nothing",
     ])
@@ -1134,7 +1133,7 @@ def main(argv: list[str] | None = None, *, build_result: dict | None = None) -> 
         print(format_status(report))
         if behind:
             print(f"{len(behind)} producer(s) behind the selection not fresh; drop --only to assess them: "
-                  + capped_join([f"{e.step.name} ({e.status})" for e in behind],
+                  + capped_join([f"{e.step.name} ({display_state(e)})" for e in behind],
                                 repro_command("status", args.targets, "--json")))
     sys.exit(report.exit_code or (3 if behind else 0))
 

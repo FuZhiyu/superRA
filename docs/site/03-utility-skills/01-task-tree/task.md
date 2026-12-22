@@ -186,7 +186,7 @@ Each **step** runs a command to build an output or check a result. superRA recor
 - **The state is separate from workflow status,** so an `approved` task can hold a stale step.
 - **Nothing reruns until you or the agent asks.** The agent rebuilds cheap steps, asks before costly ones, and can accept a result without rerunning when the diff cannot move it, such as a comment-only edit.
 
-**To find where staleness starts,** look for the tinted stale cards. A card labelled `stale · upstream` reruns only if rebuilding its producers changes its inputs. The [card guide](docs/dashboard-cards.md#keep-the-same-identity-across-forms) explains every mark.
+**To find where a change starts,** look for the filled cards marked `stale`. A white card marked `affected` names the step that affects it, and reruns only if rebuilding that step changes its inputs. The [card guide](docs/dashboard-cards.md#keep-the-same-identity-across-forms) explains every mark.
 
 The [reproducibility page](#/03-utility-skills/02-reproducibility) walks through an edit to the example study, what a build runs, and when a result is accepted; the [`reproducibility`](skills/reproducibility/SKILL.md) skill owns when to register, rerun, or accept a step.
 

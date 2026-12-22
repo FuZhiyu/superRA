@@ -23,16 +23,26 @@ A hover preview supplements the corresponding control. A tap reaches the full re
 | Record | Marker | Primary label | Secondary information |
 | --- | --- | --- | --- |
 | Task | Workflow status bar | Task title | Task path and workflow badge |
-| Step | Freshness glyph | Authored title when available | Stable monospace `name`, Build step or Check step, state in words |
+| Step or check | State mark: round for a step, a box for a check | Authored title when available | Stable monospace `name`, Build step or Check step, state in words |
 | File | File type icon in state color | Monospace filename | Folder, change or online-only tag, connected steps where relevant |
 
-Mark state the same way in every form. Keep selection and keyboard focus distinct from freshness.
+Mark state the same way in every form. Keep selection and keyboard focus distinct from state. **Give each fact one signal:** the word names the state, and the mark, edge and fill all agree with it.
 
-- **Border, glyph and label** show the state a build acts on.
-- **The fill** shows the step's own evidence: a tint in the state's color when the two agree, a plain surface when the state comes from an upstream step (`stale · upstream`), and hatching when the step cannot be checked because its files are online-only here.
-- **An unverified step names its reason:** `online-only`, `not on disk` or `unreadable`. Only the first is hatched. When an upstream state takes the label of a hatched step, a cloud beside its name marks the online-only files.
-- **A task card or Tree row** counts its steps by reported state, and is hatched when all of them are.
-- **Dashed** card edges mean a check. Dashed arrows mean a `depends_on` prerequisite with no file behind it.
+| Word | Marks | Meaning | What to do |
+| --- | --- | --- | --- |
+| **fresh** | Filled circle (steps) | The outputs match the current code and data | Nothing |
+| **passed** | Ticked box (checks) | The check held on the current files | Nothing |
+| **stale** | Half-filled circle or box | This step or check changed itself: its script, inputs, command or outputs | Build, or accept with a reason |
+| **affected** | Empty circle or box | Nothing here changed, but an earlier step is out of date. It may turn out current. | Go to the step it names |
+| **failed** | Cross, or a crossed box | The script stopped with an error, or the check did not hold | Read the log |
+| **accepted** | Dash in a circle or box | Kept with a reason, not run on the current files | Run it if in doubt |
+
+- **Rarer states** keep a word and a mark of their own: **missing** (an output is not here), **never run**, **unverified** (this computer cannot read one of the files) and **running**. A status the dashboard does not recognize reads **unknown**, never fresh, passed or accepted.
+- **Fill a card when its state is its own.** Leave an affected card white, because nothing in it changed.
+- **An affected step names its cause** with a link. One with changes of its own as well reads stale.
+- **An unverified step gives its reason:** `online-only`, `not on disk` or `unreadable`. A cloud is the one mark for online-only files, whatever the state.
+- **A task card or Tree row** counts what is out of date in words, such as `1 stale, 4 affected`.
+- **A dashed line** means one thing: a link between tasks with no file behind it.
 
 - **Step cards** follow declaration order. A description states the purpose. The separate cause explains the current state. **Command** reveals the logical command. The step reader carries the ID, full resolved command and parameters. Omit empty output groups.
 - **File groups** keep Inputs and Outputs separate. Label the types only when the list mixes them. Within each type, keep declaration order and distinguish identical names by folder. Step cards and the step reader’s Outputs show the first three of each type. Keep focused, changed, missing and unavailable files visible beyond that limit. Expanding a group reveals the other rows in place. Give the longer list more room on wide cards and stack the columns on narrow cards.
@@ -80,7 +90,7 @@ Both layouts share one filter bar, shown while a filter is active. It holds a ch
 | Facet | Matches |
 | --- | --- |
 | Task status | Tasks with, or without, the chosen workflow states |
-| Step state | The state on the step's label, so `stale · upstream` counts as stale. Tree keeps the tasks that own a match. |
+| Step state | The word on the step's or check's card. **Needs a rebuild** picks what is stale, missing, failed or never run, and then what those affect. Tree keeps the tasks that own a match. |
 | Subtree | Tasks inside any **In** root and outside every **Not in** root |
 | Dependencies | Everything upstream, downstream or both ways of the chosen tasks, steps and files. A task or step starts downstream and a file starts both ways. |
 
@@ -93,20 +103,18 @@ Both layouts share one filter bar, shown while a filter is active. It holds a ch
 
 Use the same six icons from `REPRO_FILE_TYPES` in cards, prose, filters, attachments and the graph. A table grid identifies data, a landscape identifies figures, lines identify text and angle brackets identify code. Reserve the tabbed folder for directories and the folded page for other files. Check that the icons remain distinct in monochrome at inline size.
 
-File chips use the same freshness colors for the icon and a light background tint. Green means fresh, amber means stale, red means failed and purple means unverified. Use **missing** for a file known to be absent. Use **no saved run** when the file exists but its source step has no saved result. An external input with no recorded change stays neutral. Spell out the state on hover or focus. Align the label with the surrounding text baseline within 1 px.
+File chips use the same freshness colors for the icon and a light background tint. Green means fresh, amber means stale, red means failed and purple means unverified. A file whose step is only affected keeps the amber icon on a plain background. Use **missing** for a file known to be absent. Use **no saved run** when the file exists but its source step has no saved result. An external input with no recorded change stays neutral. Spell out the state on hover or focus. Align the label with the surrounding text baseline within 1 px.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-file-icons-dark.png">
   <img width="640" src="assets/dashboard-file-icons.png" alt="Six file types side by side in compact cards and inline links">
 </picture>
 
-Online-only files have a dashed icon outline and a cloud. Keep the interior strokes of outlined icons solid. Availability is independent of freshness.
+Online-only files have a cloud beside their name or size. Availability is independent of freshness.
 
-<img width="365" src="assets/dashboard-cloud-file.png" alt="Online-only data file with a dashed table outline, cloud, size and directory">
+<img width="365" src="assets/dashboard-cloud-file.png" alt="Online-only data file with its size and directory">
 
-A question mark on a neutral surface means the dashboard has no status data.
-
-<img width="290" src="assets/dashboard-graph-key.png" alt="Graph status key showing the five states, fill patterns and connection types">
+<img width="290" src="assets/dashboard-graph-key.png" alt="Status key: each word with its marks, its meaning and what to do">
 
 ## Author once in Markdown
 

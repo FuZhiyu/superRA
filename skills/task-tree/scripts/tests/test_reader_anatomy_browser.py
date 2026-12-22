@@ -186,7 +186,7 @@ def test_readers_share_one_header_action_row_and_section_style(browser, site, la
         assert one(card['button']) == button
         title = one(seen['step']['title'])
         assert one(card['title']) == {k: title[k] for k in ('fontFamily', 'fontWeight', 'color')}
-        assert page.locator('#rp-explain-card .reader-meta .repro-step-state').inner_text().split() == ['◐', 'stale', '·', 'upstream']
+        assert page.locator('#rp-explain-card .reader-meta .repro-step-state').inner_text().split() == ['affected', '·', 'online-only']
         page.close()
 
 
@@ -731,14 +731,14 @@ def test_leaving_slow_hover_releases_reader_and_discards_result(browser, site, m
     page.close()
 
 
-def test_online_only_file_uses_dashes_without_decoding(browser, site):
+def test_online_only_file_shows_a_cloud_without_decoding(browser, site):
     page = open_page(browser, site['url'], '02-model')
     requests = []
     page.on('request', lambda req: requests.append(req.url))
     link = page.locator('a.ref-file[data-ref-file="Data/vendor.csv"]')
     for el in [link, page.locator('#step-vendor-join .file-target[data-value="Data/vendor.csv"]')]:
-        icon = el.locator('.rp-ft[data-online-only] path:first-child')
-        assert icon.evaluate('e => getComputedStyle(e).strokeDasharray') != 'none'
+        assert el.locator('.repro-cloud').count() == 1
+        assert el.locator('.rp-ft path').first.evaluate('e => getComputedStyle(e).strokeDasharray') == 'none'
     assert not page.locator('a.ref-file[data-ref-file="out/clean.csv"] [data-online-only]').count()
     link.hover()
     page.locator('#file-peek .repro-hint:has-text("Online-only here")').wait_for()

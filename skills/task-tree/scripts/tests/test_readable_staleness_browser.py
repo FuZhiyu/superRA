@@ -63,15 +63,15 @@ DATALESS = ('Data/vendor.csv', 'Data/archive.csv')  # vendor.csv is unhashed her
 ACCEPT_REASON = 'Relabelled codebook leaves the row count unchanged'
 SENTENCES = {
     'clean': ['survey.csv differs from the version used for this step.'],
-    'merge': ['survey.csv differs from the version used by clean.'],
-    'report': ['survey.csv differs from the version used by clean.'],
-    'vendor-join': ['survey.csv differs from the version used by clean.', 'vendor.csv is online-only here (2.3 MiB).'],
+    'merge': ['Affected by clean: survey.csv differs from the version that step used.'],
+    'report': ['Affected by clean: survey.csv differs from the version that step used.'],
+    'vendor-join': ['Affected by clean: survey.csv differs from the version that step used.', 'vendor.csv is online-only here (2.3 MiB).'],
     'tables': ['Output tables.txt is missing here.'],
-    'summary': ['The existing result was accepted after review without rerunning this step.'],
+    'summary': [f'Accepted: not run on the current files. Reason given: “{ACCEPT_REASON}”'],
     'appendix': ['There’s no saved run for this step.'],
     'appendix-index': ['There’s no saved run for this step.'],
-    'gone-rows': ['External input gone.csv is missing here.'],
-    'archive-rows': ['Up to date.'],
+    'gone-rows': ['Input gone.csv is missing here.'],
+    'archive-rows': ['The outputs match the current code and data.'],
 }
 ROW_EVIDENCE = {
     'Data/survey.csv': {'clean': None},
@@ -85,9 +85,9 @@ ROW_EVIDENCE = {
 
 LINKS = {  # what each step's sentences link: (action, value)
     'clean': [('file-open', 'Data/survey.csv')],
-    'merge': [('file-open', 'Data/survey.csv'), ('related', 'clean')],
-    'report': [('file-open', 'Data/survey.csv'), ('related', 'clean')],
-    'vendor-join': [('file-open', 'Data/survey.csv'), ('related', 'clean'), ('file-open', 'Data/vendor.csv')],
+    'merge': [('related', 'clean'), ('file-open', 'Data/survey.csv')],
+    'report': [('related', 'clean'), ('file-open', 'Data/survey.csv')],
+    'vendor-join': [('related', 'clean'), ('file-open', 'Data/survey.csv'), ('file-open', 'Data/vendor.csv')],
     'tables': [('file-open', 'out/tables.txt')],
     'gone-rows': [('file-open', 'Data/gone.csv')],
 }
@@ -266,11 +266,11 @@ def test_file_groups_and_evidence_use_only_the_status_payload(browser, site, tmp
             ['code', 0, [['run.jl', False]]], ['folder', 0, [['out', False]]]],
         'evidence': {'first': 'used this version', 'both': 'used a different version', 'last': 'used this version'},
         'label': 'unverified',
-        'check': [['There’s no saved confirmation for this check.']],
-        'unknown': [['The last run of ', {'step': 'start'}, ' failed.'],
+        'check': [['There’s no saved result for this check.']],
+        'unknown': [['Affected by ', {'step': 'start'}, ', whose last run failed.'],
                     ['This computer can’t verify all the files for this step.']],
         'missing': [['No status is available for this step.']],
-        'origin': [[{'file': 'Data/survey.csv'}, ' differs from the version used by ', {'step': 'clean'}, '.']],
+        'origin': [['Affected by ', {'step': 'clean'}, ': ', {'file': 'Data/survey.csv'}, ' differs from the version that step used.']],
     }
     assert requests == []
     page.close()
@@ -371,21 +371,20 @@ def test_freshness_reads_each_readers_own_evidence(browser, site):
 
 
 def test_unverified_labels_name_their_cause(browser, site):
-    """A deleted external input reads `unverified · not on disk`, unhatched; online-only files keep their label and hatch."""
+    """A deleted external input reads `unverified · not on disk`; online-only files keep their label and cloud."""
     page = open_page(browser, site['url'], '05-cloud', file='Data/gone.csv')
     at_file(page, 'Data/gone.csv')
     reader = page.locator('#repro-detail .fn-out .fn-row', has=page.locator('[data-value="gone-rows"]'))
     assert reader.locator('.repro-step-state').inner_text() == 'unverified · not on disk'
-    assert 'rp-hatched' not in reader.locator('.repro-step-state').get_attribute('class')
     page.evaluate("revealReproStep('gone-rows')")
     at_step(page, 'gone-rows')
-    assert ' '.join(page.locator('#repro-detail .reader-head .repro-step-state').inner_text().split()).endswith(' unverified · not on disk')
+    assert ' '.join(page.locator('#repro-detail .reader-head .repro-step-state').inner_text().split()) == 'unverified · not on disk'
     page.close()
     page = open_page(browser, site['url'], '05-cloud', layout='graph')
     gone = page.locator('#repro-node-gone-rows')
     gone.wait_for()
-    assert 'unverified · not on disk' in gone.inner_text() and 'rp-hatched' not in gone.get_attribute('class')
-    assert 'rp-hatched' in page.locator('#repro-node-vendor-join').get_attribute('class')
+    assert 'unverified · not on disk' in gone.inner_text() and not gone.locator('.repro-cloud').count()
+    assert 'affected · online-only' in page.locator('#repro-node-vendor-join').inner_text()
     assert page.locator('#repro-node-vendor-join .repro-cloud-tag').count() == 1
     page.close()
 
@@ -555,7 +554,7 @@ def test_reader_comparisons_keep_their_files_and_baselines(browser, comparisons,
     expect(detail.locator('.repro-freshness')).not_to_contain_text('differs from the version used by each step')
     page.evaluate("inspectFile('kept.csv', true)")
     at_file(page, 'kept.csv')
-    expect(detail.locator('.fn-in .fn-causes')).to_contain_text('accepted after review')
+    expect(detail.locator('.fn-in .fn-causes')).to_contain_text('Accepted: not run on the current files.')
     page.evaluate("inspectFile('output/missing-record.csv', true)")
     at_file(page, 'output/missing-record.csv')
     expect(detail.locator('.reader-head .reader-state')).to_have_text('file or record missing')

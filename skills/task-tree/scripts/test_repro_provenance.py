@@ -126,7 +126,7 @@ def test_explain_names_each_cause_across_two_clones(clones, capsys):
     assert b.status(".").entry("check-paper").status == "fresh"
     assert b.status(".").entry("check-paper").reason == reason
     out = explain(b, capsys, "02-paper#check-paper")
-    assert f"check-paper  [fresh]  {reason}" in out
+    assert f"check-paper  [passed]  {reason}" in out
     assert "input-changed" not in out and "other-build" not in out
 
     # Coauthor: rebuild est, edit a docstring, build panel on a merged side branch, rebuild robust.

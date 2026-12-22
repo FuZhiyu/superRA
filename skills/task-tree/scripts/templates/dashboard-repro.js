@@ -18,43 +18,94 @@
 
 var REPRO_SECTION = 'Reproduction';
 
-/* Every state ships its glyph and its word beside the colour: the palette's
-   own comment names the pairs a red-green reader cannot separate by hue.
-   U+FE0E keeps the cloud a text glyph, not an emoji. */
+/* The text variation selector keeps the cloud a text glyph, not an emoji. It is the one online-only mark. */
 var REPRO_CLOUD = '\u2601\uFE0E', REPRO_CLOUD_HTML = '<span class="repro-cloud" aria-hidden="true">' + REPRO_CLOUD + '</span>';
-var REPRO_STATES = [
-  { key: 'fresh',      glyph: '●' },
-  { key: 'stale',      glyph: '◐' },
-  { key: 'missing',    glyph: '○' },
-  { key: 'failed',     glyph: '✕' },
-  { key: 'unverified', glyph: REPRO_CLOUD },
-  { key: 'unknown',    glyph: '?' }
-];
-var REPRO_GLYPHS = {};
-REPRO_STATES.forEach(function(s) { REPRO_GLYPHS[s.key] = s.glyph; });
 
-/* A card's two channels. Border, glyph and label carry the reported state; the
-   fill carries the step's own: its tint when the two agree, empty when the
-   staleness is inherited from upstream, hatched when its files are online-only.
-   `cloud` marks an own-unverified step whose label names another state. */
-/* A task's steps counted per reported state, in REPRO_STATES order; hatched
-   when every step's own state is `unverified`. */
-function reproRollup(steps, statuses) {
-  var counts = {}, unverified = 0;
-  steps.forEach(function(s) { var ch = reproChannels(statuses[typeof s === 'string' ? s : s.name]); counts[ch.state] = (counts[ch.state] || 0) + 1; if (ch.cls.indexOf('rp-hatched') >= 0) unverified++; });
-  var present = REPRO_STATES.filter(function(s) { return counts[s.key]; });
-  return { counts: counts, hatched: steps.length > 0 && unverified === steps.length,
-    text: present.map(function(s) { return s.glyph + ' ' + s.key + (steps.length===1?'':' ' + counts[s.key]); }).join(' · '),
-    html: present.map(function(s) { return '<span class="rp-' + s.key + '"><span class="repro-glyph">' + s.glyph + '</span> ' + s.key + (steps.length===1?'':' ' + counts[s.key]) + '</span>'; }).join(' · '),
-    compact: present.map(function(s) { return '<span class="rp-' + s.key + '"><span class="repro-glyph">' + s.glyph + '</span>' + counts[s.key] + '</span>'; }).join(' ') };
+/* ── State words and marks ──
+   One word per state, everywhere: graph, tree, chips, readers, filters, counts
+   and the Status key. A step's mark is a ring and a check's a box, and what is
+   inside says the state, so neither rides on colour alone. `_repro_render.py`
+   gives `superra repro status` the same words. */
+var REPRO_RING = '<circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/>';
+var REPRO_BOX = '<rect x="1.5" y="1.5" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/>';
+function reproMarkLine(d, width) { return '<path d="' + d + '" fill="none" stroke="currentColor" stroke-width="' + width + '" stroke-linecap="round" stroke-linejoin="round"/>'; }
+function reproMarkFill(d) { return '<path d="' + d + '" fill="currentColor"/>'; }
+var REPRO_STATES = [
+  { key: 'fresh',      step: '<circle cx="7" cy="7" r="5.5" fill="currentColor"/>' },
+  { key: 'passed',     check: REPRO_BOX + reproMarkLine('M4 7.2l2.2 2.2L10.4 4.6', 1.8) },
+  { key: 'stale',      step: REPRO_RING + reproMarkFill('M7 2a5 5 0 0 0 0 10z'), check: REPRO_BOX + reproMarkFill('M7 1.5H3.5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2H7z') },
+  { key: 'affected',   step: REPRO_RING, check: REPRO_BOX },
+  { key: 'failed',     step: reproMarkLine('M3 3l8 8M11 3l-8 8', 2), check: REPRO_BOX + reproMarkLine('M4.5 4.5l5 5M9.5 4.5l-5 5', 1.6) },
+  { key: 'accepted',   mark: reproMarkLine('M4.6 7h4.8', 1.8) },
+  { key: 'missing',    mark: reproMarkLine('M4.4 9.6l5.2-5.2', 1.6) },
+  { key: 'never-run',  mark: '<circle cx="7" cy="7" r="1.7" fill="currentColor"/>' },
+  { key: 'unverified', mark: reproMarkLine('M5.6 5.7a1.5 1.5 0 1 1 2.2 1.3c-.5.3-.8.5-.8 1', 1.3) + '<circle cx="7" cy="9.8" r=".8" fill="currentColor"/>' },
+  { key: 'running',    mark: reproMarkFill('M5.6 4.5v5L9.9 7z') },
+  { key: 'unknown',    mark: reproMarkLine('M4.6 7h.01M7 7h.01M9.4 7h.01', 1.6) }
+];
+var REPRO_STATE_BY_KEY = new Map(REPRO_STATES.map(function(s) { return [s.key, s]; }));
+/* Nothing to do: a successful run or a review covers the current files. */
+var REPRO_SETTLED = ['fresh', 'passed', 'accepted'];
+/* The order a count names the rest: what to fix first, then what follows from it. */
+var REPRO_OPEN_STATES = ['failed', 'stale', 'missing', 'never-run', 'affected', 'running', 'unverified', 'unknown'];
+function reproSettled(state) { return REPRO_SETTLED.indexOf(state) >= 0; }
+function reproStateWord(state) { return state.replace('-', ' '); }
+function reproStateMark(state, check, cls) {
+  var def = REPRO_STATE_BY_KEY.get(state) || REPRO_STATE_BY_KEY.get('unknown');
+  var body = def.mark ? (check ? REPRO_BOX : REPRO_RING) + def.mark : check ? def.check || def.step : def.step || def.check;
+  return '<span class="rp-mark' + (cls ? ' ' + cls : '') + '" data-state="' + def.key + '" aria-hidden="true"><svg viewBox="0 0 14 14">' + body + '</svg></span>';
 }
-function reproChannels(entry) {
-  var state = reproStateOf(entry), own = (entry && entry.local_status) || state;
+/* The state a step or check shows. `local_status` is its own evidence and
+   `status` adds upstream trouble. Its own failure, missing output or change comes
+   first; it is `affected` only when the trouble is all upstream. A status this
+   page does not know reads `unknown`. */
+function reproDisplayState(entry, check) {
+  if (!entry) return 'unknown';
+  if (entry.running) return 'running';
+  var own = entry.local_status || entry.status, lifted = entry.status;
+  if (own === 'failed' || own === 'stale') return own;
+  if (own === 'missing') return entry.changes && entry.changes.length ? 'missing' : 'never-run';
+  if (own !== 'fresh' && own !== 'unverified') return 'unknown';
+  if (lifted === 'stale' || lifted === 'missing' || lifted === 'failed') return 'affected';
+  if (own === 'unverified' || lifted === 'unverified') return 'unverified';
+  if (lifted !== 'fresh') return 'unknown';
+  return entry.acceptance ? 'accepted' : check ? 'passed' : 'fresh';
+}
+/* What a card shows for one entry. Mark, edge and word all carry `state`; the
+   fill follows it too, and stays white when the entry is only affected. `own` is
+   the entry's evidence without its upstream, and `cloud` marks files that are
+   online-only here. */
+function reproChannels(entry, check) {
+  if (check === undefined) check = !!entry && entry.kind === 'check';
+  var state = reproDisplayState(entry, check), own = entry && (entry.local_status || entry.status) || 'unknown';
   var why = own === 'unverified' ? reproUnverifiedCause(entry) : '';
-  var fill = why === 'online-only' ? ' rp-hatched' : own !== state ? ' rp-inherited' : '';
-  var label = state === 'unverified' && why ? 'unverified · ' + why : own !== state ? state + ' · upstream' : state;
-  return { state: state, own: own, cls: 'rp-' + state + fill, glyph: REPRO_GLYPHS[state] || '?', label: label,
-    cloud: why === 'online-only' && state !== 'unverified' };
+  return { state: state, own: own, check: check, cls: 'rp-' + state, mark: reproStateMark(state, check),
+    label: reproStateWord(state) + (own === 'unverified' && (state === 'unverified' || state === 'affected') ? why ? ' · ' + why : state === 'affected' ? ' · unverified' : '' : ''), cloud: why === 'online-only' };
+}
+/* A task's steps and checks counted in words. `html` and `text` name only what is
+   not settled, "1 stale, 4 affected"; `all` names every state. */
+function reproRollup(steps, statuses) {
+  var counts = {}, checks = {};
+  steps.forEach(function(s) {
+    if (typeof s === 'string') s = workspaceStepIndex().byName[s];
+    var check = s.kind === 'check', state = reproDisplayState(statuses[s.name], check);
+    counts[state] = (counts[state] || 0) + 1;
+    if (check) checks[state] = (checks[state] || 0) + 1;
+  });
+  function parts(states) {
+    var out = [];
+    states.forEach(function(state) {
+      var n = counts[state] || 0, c = checks[state] || 0;
+      if (state === 'failed' && c) {
+        if (n > c) out.push({ state: state, text: (n - c) + ' failed' });
+        out.push({ state: state, check: true, text: c + (c === 1 ? ' check failed' : ' checks failed') });
+      } else if (n) out.push({ state: state, check: n === c, text: n + ' ' + reproStateWord(state) });
+    });
+    return out;
+  }
+  var open = parts(REPRO_OPEN_STATES), words = function(list) { return list.map(function(p) { return p.text; }).join(', '); };
+  return { counts: counts, text: words(open), all: words(open.concat(parts(REPRO_SETTLED))),
+    html: open.map(function(p) { return '<span class="rp-count" data-state="' + p.state + '">' + reproStateMark(p.state, p.check) + p.text + '</span>'; }).join(', ') };
 }
 /* Only name a cause when the comparison identifies it. */
 function reproUnverifiedCause(entry) {
@@ -74,7 +125,7 @@ function reproAbsentExternal(node) {
 var REPRO_CAUSE_CAP = 4, REPRO_CHANGE_TAGS = { changed: 'changed', missing: 'missing', added: 'new input', unbaselined: 'needs baseline' };
 /* ── One inline reference for steps, files and tasks ──
    A soft token that opens its record: a kind marker, then the name. A step
-   leads with its state glyph, a file with its type icon in its state's ink,
+   leads with its state mark, a file with its type icon in its state's ink,
    a task with a status bar in the status ink. Record lists lead their rows
    with the same markers (reproStepMark, reproFileTypeTag, reproTaskMark). */
 function reproRef(kind, action, value, mark, name, o) {
@@ -86,23 +137,23 @@ function reproRef(kind, action, value, mark, name, o) {
     + (o.label ? ' aria-label="' + escapeAttr(o.label) + '"' : '') + (o.noTooltip ? '' : ' title="' + escapeAttr(o.title || name) + '"') + (o.attrs || '') + '>'
     + nameHTML + '</button>';
 }
-function reproStepMark(state) { return '<span class="ref-mark ref-glyph" data-state="' + state + '" aria-hidden="true">' + (REPRO_GLYPHS[state] || '?') + '</span>'; }
+function reproStepMark(state, check) { return reproStateMark(state, check, 'ref-mark ref-glyph'); }
 function reproTaskMark(status) { return '<span class="ref-mark ref-status" data-status="' + escapeAttr(status) + '" aria-hidden="true"></span>'; }
 /* A step reference; *action* and *value* default to opening the step. */
 function reproStepLink(name, action, value, o) {
   var index = workspaceStepIndex();
   if (!index || !Object.prototype.hasOwnProperty.call(index.state, name)) return '<code>' + escapeHtml(name) + '</code>';
   var state = index.state[name], title = index.byName[name].title;
-  return reproRef('step', action || 'related', value != null ? value : name, reproStepMark(state), workspaceStepLabel(name),
-    Object.assign({ state: state, title: name + ' · ' + state, cls: title ? 'has-title' : '' }, o));
+  return reproRef('step', action || 'related', value != null ? value : name, reproStepMark(state, index.byName[name].kind === 'check'), workspaceStepLabel(name),
+    Object.assign({ state: state, title: name + ' · ' + reproStateWord(state), cls: title ? 'has-title' : '' }, o));
 }
-/* A declared file's state: whether a build would redo it. An output takes its
-   writer's state when that state rewrites it (`stale`, `missing`, `failed`);
-   otherwise its own check: `unverified` when no status entry can read it here,
-   else `fresh`. An external input stays neutral ('none') unless a status entry
-   names it changed or it is missing. *tag* is the change tag, *cloud* an
-   online-only file row. */
-var _reproFileStateMemo = null, REPRO_REWRITES = ['failed', 'missing', 'stale'], REPRO_TAG_RANK = ['missing', 'file or record missing', 'verification differs', 'review differs', 'changed', 'new input', 'needs baseline'];
+/* A declared file's state. An output takes its writer's state while a build may
+   rewrite it, so one whose writer is only affected reads `affected`, and
+   `accepted` when a review rather than a run covers it; otherwise its own check:
+   `unverified` when no status entry can read it here, else `fresh`. An input no
+   step writes stays neutral ('none') unless a status entry names it changed or
+   it is missing. *tag* is the change tag, *cloud* an online-only file row. */
+var _reproFileStateMemo = null, REPRO_REWRITES = ['failed', 'missing', 'never-run', 'stale', 'affected', 'running'], REPRO_TAG_RANK = ['missing', 'file or record missing', 'verification differs', 'review differs', 'changed', 'new input', 'needs baseline'];
 function reproFileState(path) {
   if (!_reproFileStateMemo || _reproFileStateMemo.data !== _reproData) {
     var tags = {}, cloud = {}, unread = {};
@@ -118,8 +169,9 @@ function reproFileState(path) {
   var key=f?.record || path, tag=memo.tags[key] || '', state='none';
   if (f && f.producers.length) {
     var writers = f.producers.map(function(n) { return states[n] || 'unknown'; });
-    state = writers.find(function(s) { return REPRO_REWRITES.indexOf(s) >= 0; })
-      || (writers.indexOf('unknown') >= 0 ? 'unknown' : memo.unread[key] ? 'unverified' : 'fresh');
+    state = REPRO_REWRITES.find(function(s) { return writers.indexOf(s) >= 0; })
+      || (writers.indexOf('unknown') >= 0 ? 'unknown' : memo.unread[key] ? 'unverified' : writers.indexOf('accepted') >= 0 ? 'accepted' : 'fresh');
+    if (state === 'never-run') state = 'missing';
   } else if (tag) state = tag === 'missing' ? 'missing' : 'stale';
   return { state: state, tag: tag, cloud: memo.cloud[key], unavailable: !!(memo.unread[key] || memo.cloud[key]) };
 }
@@ -157,7 +209,7 @@ function reproDeclaredPath(entry, node, role) {
   var dep=(entry.deps||[]).find(d=>(files?.[d.logical]?.record || d.logical)===node);
   return dep ? dep.logical : node;
 }
-function reproChangeParts(change, entry, origin) {
+function reproChangeParts(change, entry, upstream) {
   var review=entry.review_changed && change.kind!=='boundary';
   if (change.kind === 'spec') {
     var what=change.change==='cleaners' ? 'The output cleaning rules differ' :
@@ -174,30 +226,30 @@ function reproChangeParts(change, entry, origin) {
   }
   if (change.change==='added') return [file, ' isn’t listed among the saved inputs.'];
   if (change.change==='unbaselined') return ['There’s no saved version of ', file, ' to compare.'];
-  var prefix=origin ? ['For ',origin,', '] : [];
-  if (change.change!=='changed') return prefix.concat([file,' could not be compared with the saved record.']);
-  if (sidecar) return prefix.concat([file,review ? ' differs from its reviewed record.' : ' has a different verification record.']);
-  if (review) return prefix.concat([file, row?.outcome==='matches'
-    ? ' matches the saved run but differs from the reviewed version.' : ' differs from the reviewed version.']);
-  if (row?.outcome!=='changed') return prefix.concat([file,' differs from the recorded comparison.']);
-  if (origin) return [file, out ? ' differs from the output recorded by ' : ' differs from the version used by ',origin,'.'];
+  if (change.change!=='changed') return [file,' could not be compared with the saved record.'];
+  if (sidecar) return [file,review ? ' differs from its reviewed record.' : ' has a different verification record.'];
+  if (review) return [file, row?.outcome==='matches'
+    ? ' matches the saved run but differs from the reviewed version.' : ' differs from the reviewed version.'];
+  if (row?.outcome!=='changed') return [file,' differs from the recorded comparison.'];
+  if (upstream) return [file, out ? ' differs from the output that step recorded.' : ' differs from the version that step used.'];
   return [file, out ? ' differs from the output this step recorded.' : ' differs from the version used for this step.'];
 }
+/* An affected entry names the step that changed, then what changed there. */
 function reproReasonParts(entry, statuses) {
   if (!entry) return [['No status is available for this step.']];
-  var own = reproChannels(entry).own, changes = entry.changes || [], reasons = [];
-  if (entry.running) reasons.push(['Building now.']);
+  var own = reproChannels(entry).own, check = entry.kind === 'check', changes = entry.changes || [], reasons = [];
+  if (entry.running) reasons.push(['Running now.']);
   if (entry.origin) {
-    var upstream = statuses[entry.origin], ref = {step: entry.origin};
+    var upstream = statuses[entry.origin], lead = ['Affected by ', {step: entry.origin}];
     var state = reproChannels(upstream).own;
     var change = upstream && (upstream.changes || []).find(c => c.kind !== 'spec' && c.change === 'changed');
-    if (state === 'failed') reasons.push(['The last run of ', ref, ' failed.']);
-    else if (state === 'missing') reasons.push(['The required step ', ref, ' has no current result.']);
-    else if (change) reasons.push(reproChangeParts(change, upstream, ref));
-    else reasons.push(['This step depends on ', ref, state === 'stale' ? ', which is out of date.' : ', whose results need checking.']);
+    if (state === 'failed') reasons.push(lead.concat([', whose last run failed.']));
+    else if (state === 'missing') reasons.push(lead.concat([', which has no current result.']));
+    else if (change) reasons.push(lead.concat([': '], reproChangeParts(change, upstream, true)));
+    else reasons.push(lead.concat([state === 'stale' ? ', which is out of date.' : ', whose results need checking.']));
   }
-  if (own === 'failed') reasons.push(['The last run failed.']);
-  if (own === 'missing' && entry.kind === 'check') reasons.push(['There’s no saved confirmation for this check.']);
+  if (own === 'failed') reasons.push([check ? 'The check did not hold, or its script stopped with an error.' : 'The last run failed.']);
+  if (own === 'missing' && check) reasons.push(['There’s no saved result for this check.']);
   else if (own === 'missing' && !changes.length) reasons.push(['There’s no saved run for this step.']);
   else changes.forEach(c => reasons.push(reproChangeParts(c,entry)));
   if (own === 'unverified') {
@@ -207,13 +259,15 @@ function reproReasonParts(entry, statuses) {
       var file = {file:reproDeclaredPath(entry,row.node,row.role)};
       if (row.online_only && reproFiles()?.[row.node]?.sidecar) reasons.push([file, ' or its verification file is online-only here.']);
       else if (row.online_only) reasons.push([file, ' is online-only here' + (row.size != null ? ' (' + formatArtifactBytes(row.size) + ')' : '') + '.']);
-      else if (reproAbsentExternal(row.node)) reasons.push(['External input ', file, ' is missing here.']);
+      else if (reproAbsentExternal(row.node)) reasons.push(['Input ', file, ' is missing here.']);
       else reasons.push(['This computer can’t verify ', file, '.']);
     });
     if (reasons.length === before) reasons.push(['This computer can’t verify all the files for this step.']);
   }
-  if (entry.acceptance) reasons.push(['The existing result was accepted after review without rerunning this step.']);
-  if (!reasons.length) reasons.push([own === 'fresh' ? 'Up to date.' : own === 'stale' ? 'The saved run is out of date.' : 'No comparison is available.']);
+  if (entry.acceptance) reasons.push(['Accepted: not run on the current files.' + (entry.acceptance.reason ? ' Reason given: “' + entry.acceptance.reason + '”' : '')]);
+  if (!reasons.length) reasons.push([own === 'stale' ? 'The saved run is out of date.' : own !== 'fresh' ? 'No comparison is available.'
+    : !check ? 'The outputs match the current code and data.'
+    : /not run here$/.test(entry.reason || '') ? 'Passed on these files on another computer, not run here.' : 'Passed on the current files.']);
   return reasons;
 }
 
@@ -568,8 +622,6 @@ function reproStatusIndex(data) {
   }
   return reproStatusIndex.byName;
 }
-
-function reproStateOf(entry) { return entry ? entry.status : 'unknown'; }
 
 function reproTaskTitle(path) {
   if (path === '') return pathTitles[''] || 'Root';

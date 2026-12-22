@@ -135,8 +135,10 @@ assert.deepEqual(sorted(union.steps),['fit','other','raw','report','tidy']);
 """)
 
 
-FILTER_DEFS = ['reproWithin', 'reproTasks', 'reproLineageKey', 'reproLineage', 'parentPath', 'REPRO_CLOUD', 'REPRO_STATES', 'REPRO_GLYPHS',
-    'reproStatusIndex', 'reproStateOf', 'reproChannels', 'reproUnverifiedCause', 'reproAbsentExternal', 'reproTaskTitle', 'WORKSPACE_STATUSES', 'emptyWorkspaceFilters',
+FILTER_DEFS = ['reproWithin', 'reproTasks', 'reproLineageKey', 'reproLineage', 'parentPath', 'REPRO_CLOUD',
+    'REPRO_RING', 'REPRO_BOX', 'reproMarkLine', 'reproMarkFill', 'REPRO_STATES', 'REPRO_STATE_BY_KEY', 'REPRO_SETTLED', 'REPRO_OPEN_STATES',
+    'reproStateWord', 'reproStateMark', 'reproDisplayState', 'WORKSPACE_LINK_STATES', 'workspaceStatesFromLink',
+    'reproStatusIndex', 'reproChannels', 'reproUnverifiedCause', 'reproAbsentExternal', 'reproTaskTitle', 'WORKSPACE_STATUSES', 'emptyWorkspaceFilters',
     'workspaceStrings', 'workspaceScopeRoots', 'workspaceScopeFromSelection', 'normalizeWorkspaceFilters', 'workspaceAnchorKey',
     'normalizeLineageFilter', 'workspaceFilterCount', 'workspaceFiltersForHash', 'workspaceLineage', 'workspaceStepIndex',
     'lineageAnchorLabel', 'workspaceStepLabel', 'workspaceTaskTitle', 'workspaceScopeAdd', 'workspaceTaskIndex', 'workspaceTasks', 'workspaceStepMatches',
@@ -144,8 +146,8 @@ FILTER_DEFS = ['reproWithin', 'reproTasks', 'reproLineageKey', 'reproLineage', '
     'REPRO_FILE_TYPES', 'REPRO_TYPE_OF', 'reproLeaf', 'reproFileType', '_reproFilesMemo', 'reproFiles', 'reproEdgeCarries',
     'LINEAGE_DIRECTIONS', 'lineageAnchorLead', 'reproFileTypeTag']
 
-# Statuses and reported step states over the LINEAGE graph. `fit` and `report`
-# are stale only through `tidy`; their own state is fresh.
+# Statuses and step states over the LINEAGE graph. `fit` and `report` are
+# affected by `tidy`; nothing in them changed.
 FILTER_FIXTURE = """
 var statusOf={data:'approved',clean:'implemented',model:'in-progress','model/fit':'revise','model/report':'not-started',docs:'approved',notes:'postponed',other:'archived'};
 tasks.forEach(t=>{t.status=statusOf[t.path];});
@@ -184,18 +186,29 @@ assert.deepEqual(workspaceFacetCounts('status'),{'in-progress':1,revise:1},'stat
 assert.deepEqual(workspaceFacetCounts('scope-in'),{'model/fit':1,model:1,'':1},'each subtree list skips only itself');
 use({status:{values:['not-started','revise']},scope:{in:['model'],out:['model/report']}});
 assert.deepEqual(workspaceFacetCounts('scope-out'),{'model/fit':1,'model/report':1,model:2,'':2});
-assert.deepEqual(workspaceFacetCounts('steps'),{stale:1});
-use({steps:['failed']});
-assert.deepEqual(workspaceFacetCounts('steps'),{fresh:1,stale:3,missing:1,failed:1,unverified:1});
+assert.deepEqual(workspaceFacetCounts('steps'),{affected:1});
+use({states:['failed']});
+assert.deepEqual(workspaceFacetCounts('steps'),{fresh:1,stale:1,affected:2,'never-run':1,failed:1,unverified:1});
 assert.deepEqual(workspaceFacetCounts('status'),{postponed:1},'a zero-count value is absent');
 """)
 
 
-def test_step_state_matches_the_reported_state():
+def test_step_state_matches_the_word_on_the_card():
     filter_run("""
-assert.deepEqual(matched({steps:['stale']}),['clean','model/fit','model/report'],'a step stale through its producer matches stale');
+assert.deepEqual(matched({states:['stale']}),['clean'],'stale means the step itself changed');
+assert.deepEqual(matched({states:['affected']}),['model/fit','model/report']);
+assert.deepEqual(matched({states:['never-run']}),['docs']);
+var quick=emptyWorkspaceFilters();WORKSPACE_QUICK_FILTERS.find(q=>q.label==='Needs a rebuild').apply(quick);
+assert.deepEqual(quick.steps.slice().sort(),['affected','failed','missing','never-run','stale']);
+""", extra_defs=['WORKSPACE_QUICK_FILTERS'])
+
+
+def test_a_steps_filter_from_an_older_link_matches_the_same_steps():
+    filter_run("""
+assert.deepEqual(matched({steps:['stale']}),['clean','model/fit','model/report'],'stale in an older link counted what upstream lifted');
 assert.deepEqual(workspaceGraph(graph).steps.map(s=>s.name).sort(),['fit','report','tidy'],'Graph drops steps outside the states');
 assert.deepEqual(matched({steps:['fresh']}),['data']);
+assert.deepEqual(normalizeWorkspaceFilters({steps:['fresh','missing']}).steps,['accepted','fresh','missing','never-run','passed']);
 assert.deepEqual(matched({steps:['stale'],lineage:[{step:'tidy',direction:'up'}]}),['clean'],'the owned step must also pass the dependency filter');
 assert.equal(workspaceResultCount(use({steps:['stale','missing']})),'<b>4</b> of 9 tasks · <b>4</b> of 7 steps');
 _reproData=null;_workspaceStepMemo=null;
@@ -267,7 +280,8 @@ assert.equal(files['figs/*.pdf'].type,'figure');
 def test_hash_round_trips_and_v05_links_load():
     filter_run("""
 var f=normalizeWorkspaceFilters({status:{neg:true,values:['postponed','bogus']},steps:['stale','nope'],scope:{in:['model/fit','model'],out:['model/fit/x']},lineage:[{task:'docs',direction:'up'},{step:'fit'},{task:'docs'},{task:''}]});
-assert.deepEqual(f,{status:{neg:true,values:['postponed']},steps:['stale'],scope:{in:['model'],out:['model/fit/x']},lineage:[{task:'docs',direction:'up'},{step:'fit',direction:'both'}]});
+assert.deepEqual(f,{status:{neg:true,values:['postponed']},steps:['affected','stale'],scope:{in:['model'],out:['model/fit/x']},lineage:[{task:'docs',direction:'up'},{step:'fit',direction:'both'}]});
+assert.deepEqual(workspaceFiltersForHash(f).states,['affected','stale']);
 assert.deepEqual(normalizeWorkspaceFilters(JSON.parse(JSON.stringify(workspaceFiltersForHash(f)))),f);
 assert.equal(workspaceFiltersForHash(emptyWorkspaceFilters()),undefined);
 var legacy=normalizeWorkspaceFilters({statuses:['revise'],tasks:null,lineage:{anchors:[{step:'fit'},{task:'docs'}],direction:'up'}});
@@ -329,7 +343,7 @@ _workspaceFilters=normalizeWorkspaceFilters({lineage:[{step:'raw',direction:'dow
 renderWorkspaceFilterBar();
 assert(!host.hidden&&host.innerHTML.includes('graph unavailable')&&host.innerHTML.includes('Downstream of'));
 assert(host.innerHTML.includes('<b>9</b> of 9 tasks')&&!host.innerHTML.includes('steps'));
-""", extra_defs=['LINEAGE_DIRECTIONS', 'LINEAGE_ARROWS', 'workspaceSummarize', 'workspaceGlyphHTML', 'workspaceStateHTML',
+""", extra_defs=['LINEAGE_DIRECTIONS', 'LINEAGE_ARROWS', 'workspaceSummarize', 'workspaceGlyphHTML', 'workspaceStepGlyphHTML', 'workspaceStateHTML',
                  'workspaceChipHTML', 'reproStepMark', 'renderWorkspaceFilterBar'])
 
 

@@ -377,7 +377,7 @@ function proseRecordRef(a, kind, key) {
   a.classList.add('ref', 'ref-' + kind);
   if (kind === 'step') {
     a.dataset.refStep = key;
-    a.innerHTML = reproStepMark('unknown') + ' ';
+    a.innerHTML = '<span class="ref-mark"></span> ';
   } else {
     a.dataset.refTask = key;
     a.innerHTML = reproTaskMark('') + ' ';
@@ -390,9 +390,9 @@ function updateProseRecord(a) {
   if (a.dataset.refStep) {
     var name = a.dataset.refStep, index = workspaceStepIndex(), step = index?.byName[name];
     var state = index?.state[name] || 'unknown';
-    a.dataset.state = mark.dataset.state = state;
-    mark.textContent = REPRO_GLYPHS[state] || '?';
-    a.title = [step?.title, name, state, step?.description].filter(Boolean).join(' · ');
+    a.dataset.state = state;
+    mark.outerHTML = reproStepMark(state, step?.kind === 'check');
+    a.title = [step?.title, name, reproStateWord(state), step?.description].filter(Boolean).join(' · ');
     if (label) label.textContent = workspaceStepLabel(name);
     a.classList.toggle('has-title', !!(label && step?.title));
   } else {

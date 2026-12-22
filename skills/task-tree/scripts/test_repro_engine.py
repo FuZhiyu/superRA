@@ -369,7 +369,7 @@ def test_scoped_status_exits_3_for_a_fresh_selection_behind_a_producer_that_is_n
     assert project.run("status", "02-b") == 3
     out = capsys.readouterr().out
     assert "1 producer(s) behind them: 1 stale" in out
-    assert re.search(r"~ build-a\s+stale\s+dependency Code/a.sh changed", out)
+    assert re.search(r"◐ build-a\s+stale\s+dependency Code/a.sh changed", out)
     assert project.run("status", "02-b", "--only") == 3
     assert ("1 producer(s) behind the selection not fresh; drop --only to assess them: build-a (stale)"
             in capsys.readouterr().out)

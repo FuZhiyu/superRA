@@ -149,37 +149,37 @@ def classes(page, selector):
     return set(page.locator(selector).get_attribute('class').split())
 
 
-def test_graph_cards_carry_the_reported_state_on_the_border_and_their_own_on_the_fill(browser, states):
+def test_graph_cards_fill_only_their_own_state(browser, states):
     page = open_view(browser, states)
     page.wait_for_selector('#repro-node-vendor-rows')
-    assert {'rp-stale'} <= classes(page, '#repro-node-clean') and 'rp-inherited' not in classes(page, '#repro-node-clean')
+    fill = lambda name: page.locator(f'#repro-node-{name}').evaluate('e => getComputedStyle(e).backgroundColor')
+    assert 'rp-stale' in classes(page, '#repro-node-clean')
     for name in ('merge', 'report'):
-        assert {'rp-stale', 'rp-inherited'} <= classes(page, f'#repro-node-{name}')
-        assert 'stale · upstream' in page.locator(f'#repro-node-{name}').inner_text()
-    assert {'rp-stale', 'rp-hatched'} <= classes(page, '#repro-node-vendor-join')
+        assert 'rp-affected' in classes(page, f'#repro-node-{name}')
+        assert 'affected' in page.locator(f'#repro-node-{name}').inner_text()
+        assert fill(name) != fill('clean')
+    assert 'rp-affected' in classes(page, '#repro-node-vendor-join')
     assert 'online-only' in page.locator('#repro-node-vendor-join .repro-cloud-tag').inner_text()
-    assert {'rp-unverified', 'rp-hatched'} <= classes(page, '#repro-node-vendor-rows')
+    assert 'rp-unverified' in classes(page, '#repro-node-vendor-rows')
     assert 'unverified · online-only' in page.locator('#repro-node-vendor-rows').inner_text()
-    assert {'rp-fresh', 'is-check'} <= classes(page, '#repro-node-codebook-check')
-    assert 'rp-hatched' in classes(page, '.rp-task[data-task="03-vendor-archive"]')
-    assert 'rp-hatched' not in classes(page, '.rp-task[data-task="02-panel-model"]')
+    assert {'rp-passed', 'is-check'} <= classes(page, '#repro-node-codebook-check')
     legend = page.locator('[data-rp-menu=legend] .rp-menu-body').text_content()
     assert 'unverified' in legend and 'external' not in legend
-    for line in ("tinted the step's own state", 'empty inherited from upstream', 'hatched online-only here'):
-        assert line in ' '.join(legend.split())
+    for word in ('fresh', 'passed', 'stale', 'affected', 'failed', 'accepted'):
+        assert word in legend
     page.close()
 
 
-def test_tree_rows_count_states_beside_the_status_badge(browser, states):
+def test_tree_rows_count_states_after_the_status_badge(browser, states):
     page = open_view(browser, states, '02-panel-model', layout='tree')
     rollup = page.locator('#nav-tree .task-node[data-path="02-panel-model"] > .task-row > .nav-repro-rollup')
     rollup.wait_for()
-    assert rollup.text_content().split() == ['◐3', '○1', '✕1']
-    assert 'rp-hatched' in classes(page, '#nav-tree .task-node[data-path="03-vendor-archive"] > .task-row > .nav-repro-rollup')
-    # The rollup leads the row's trailing badges and shares their line; steps stay out of the tree.
+    assert rollup.text_content().split() == '1 failed, 1 never run, 3 affected'.split()
+    # The counts follow the status and stay whole inside the row; steps stay out of the tree.
     assert page.evaluate('''() => Array.from(document.querySelectorAll('#nav-tree .nav-repro-rollup')).every(badge => {
-      const status = badge.nextElementSibling, a = badge.getBoundingClientRect(), b = status.getBoundingClientRect();
-      return status.classList.contains('badge') && Math.abs((a.top + a.bottom) - (b.top + b.bottom)) < 2; })''')
+      const status = badge.previousElementSibling, a = badge.getBoundingClientRect(), b = status.getBoundingClientRect();
+      return status.classList.contains('badge') && a.top > b.top - 4
+        && a.right <= badge.parentElement.getBoundingClientRect().right && badge.scrollWidth <= badge.clientWidth; })''')
     assert page.locator('#nav-tree [data-tree-step]').count() == 0
     page.close()
 
@@ -189,7 +189,7 @@ def test_panel_names_the_own_evidence_the_origin_and_each_online_only_file(brows
     page.wait_for_selector('#repro-detail[data-step="vendor-join"] .repro-status-line')
     assert page.locator('#repro-detail .repro-own-line').count() == 0
     causes = page.locator('#repro-detail .repro-status-line .rp-causes li').evaluate_all(f'els => els.map({REF_TEXT})')
-    assert causes == ['survey.csv differs from the version used by clean.', 'vendor.csv is online-only here (2.3 MiB).']
+    assert causes == ['Affected by clean: survey.csv differs from the version that step used.', 'vendor.csv is online-only here (2.3 MiB).']
     assert page.locator('#repro-detail .repro-status-line [data-rp-action=related] .ref-name').inner_text() == 'clean'
     summary = page.locator('#repro-detail .repro-online-summary').inner_text()
     assert '1 file online-only here (2.3 MiB).' in summary
@@ -210,7 +210,7 @@ def test_panel_names_the_own_evidence_the_origin_and_each_online_only_file(brows
     page.mouse.move(2, 2)
     page.evaluate("revealReproStep('merge')")
     page.wait_for_selector('#repro-detail[data-step="merge"] .repro-own-line')
-    assert page.locator('#repro-detail .repro-own-line').inner_text() == "This step still matches its saved run."
+    assert page.locator('#repro-detail .repro-own-line').inner_text() == "Nothing here has changed."
     assert page.locator('#repro-detail .repro-online-summary').count() == 0
     page.close()
 

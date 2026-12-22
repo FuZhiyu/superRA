@@ -27,7 +27,7 @@ from _repro_evidence import (
 )
 from _repro_layout import absolute
 from _repro_records import current_state, read_ledger, read_receipt, state_differences
-from _repro_render import _stamp
+from _repro_render import _stamp, display_state
 from _repro_store import (
     LEGACY_BUILDS_FILENAME, LEGACY_LOCK_FILENAME, LOCK_FILENAME, ReproStateError, atomic_json,
     convert_legacy, lock_entry, parse_lock, read_lock_document, stamp_ref, tomllib,
@@ -932,6 +932,7 @@ def _explain_path(resolver, target) -> dict:
 
 def format_explain(result, report, *, full_diff=False) -> str:
     lines = []
+    word = lambda row: display_state(report.entry(row['name']))
     if result['kind'] == 'path':
         now = (result['here'] if result.get('here') else 'missing here' if result['current'] is None else
                f"now {short(result['current'])}  {label(result['current_sources'])}")
@@ -943,7 +944,7 @@ def format_explain(result, report, *, full_diff=False) -> str:
         lines += render_groups(result['groups'], with_step=True)
     elif result['kind'] == 'step':
         step = result['steps'][0]
-        lines.append(f"{step['name']}  [{step['status']}]  {step['reason']}")
+        lines.append(f"{step['name']}  [{word(step)}]  {step['reason']}")
         lines += _step_header(report.entry(step['name']), report)
         if step['status'] == 'fresh':
             lines.append('  nothing changed since the recorded build or acceptance')
@@ -955,10 +956,10 @@ def format_explain(result, report, *, full_diff=False) -> str:
         other = [s for s in stale if not s['rows'] or s['status'] == 'failed']
         if other:
             lines.append('  status (no hash to resolve):')
-            lines += [f"    {s['name']}  [{s['status']}]  {s['reason']}" for s in other]
+            lines += [f"    {s['name']}  [{word(s)}]  {s['reason']}" for s in other]
         notes = [s for s in result['steps'] if s['status'] == 'fresh'
                  and s['reason'] not in ('up to date', 'reviewed baseline')]
-        lines += [f"  note: {s['name']} fresh — {s['reason']}" for s in notes]
+        lines += [f"  note: {s['name']} {word(s)} — {s['reason']}" for s in notes]
     if result['errors']:
         lines.append('  graph errors on these steps; `build` refuses them:')
         lines += [f"    [{f['severity'].upper()}] {f['task_path'] or '(root)'}: {f['message']}" for f in result['errors']]
@@ -980,11 +981,11 @@ def _step_header(entry, report) -> list[str]:
     if run:
         lines.append('  ' + ' · '.join(run))
     if entry.acceptance:
-        lines.append(f"  reviewed acceptance: {entry.acceptance['reason']}")
+        lines.append(f"  accepted, not run on the current files: {entry.acceptance['reason']}")
     upstream = sorted({src for src, dst, _ in report.graph.step_edges if dst == step.name})
     if upstream:
         lines.append('  upstream: ' + ', '.join(
-            f"{name} {report.entry(name).status if report.entry(name) else 'unknown'}" for name in upstream))
+            f"{name} {display_state(report.entry(name)) if report.entry(name) else 'unknown'}" for name in upstream))
     if entry.external_consumers:
         lines.append(f"  outs read outside {owner}: {', '.join(entry.external_consumers)}")
     else:

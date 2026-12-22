@@ -607,7 +607,7 @@ def test_selection_traces_dependencies_and_the_filter_keeps_them(browser, worksp
     assert '5 of 19 steps' in scope.inner_text()
     assert page.evaluate('window._layouts') <= 2, 'only the changed selection needs a new port footprint'
     page.locator('.rp-legend-menu summary').hover()
-    assert page.locator('.rp-legend-menu .repro-legend-item.rp-missing .repro-count').inner_text() == '5'
+    assert page.locator('.rp-legend-menu .repro-legend-item[data-state=missing] .repro-count').inner_text() == '5'
 
     page.locator('#active-node .lineage-btn').click()
     page.wait_for_function("!document.querySelector('.rp-task[data-task=\"analysis-0\"]')")
@@ -697,22 +697,24 @@ def test_filter_bar_facets_filter_tree_and_graph(browser, workspace):
     page.locator('[data-wf-remove=status]').click()
     assert page.locator('#workspace-filter-bar').is_hidden()
 
-    # Step state: the group toggle, then one value; a typed state adds another. Inherited staleness matches stale.
+    # Step state: the group toggle, then one value; a typed state adds another. Affected steps are a state of their own.
     open_add(page)
     page.locator('#wf-pop [data-wf-item]:has-text("Step state")').click()
-    attention = page.locator('[data-wf-group="steps|stale,missing,failed"]')
+    attention = page.locator('[data-wf-group="steps|stale,missing,failed,never-run"]')
     attention.click()
-    assert chips(page) == ['Steps are stale, missing, failed'] and attention.inner_text() == 'none'
+    assert chips(page) == ['Steps are failed, stale, missing, never run'] and attention.inner_text() == 'none'
     attention.click()
     assert page.locator('#workspace-filter-bar').is_hidden() and attention.inner_text() == 'all'
     page.locator('input[data-wf-value="steps|stale"]').check()
     assert chips(page) == ['Steps are stale'] and matched(page) == ['analysis-1']
+    assert page.locator('#workspace-filter-bar .wf-count').inner_text() == '1 of 8 tasks · 1 of 19 steps'
+    page.locator('input[data-wf-value="steps|affected"]').check()
     assert page.locator('#workspace-filter-bar .wf-count').inner_text() == '1 of 8 tasks · 2 of 19 steps'
     page.keyboard.press('Escape')
     open_add(page)
     page.keyboard.type('failed')
     page.keyboard.press('Enter')
-    assert chips(page) == ['Steps are stale, failed'] and matched(page) == ['analysis-1', 'analysis-3']
+    assert chips(page) == ['Steps are failed, stale, affected'] and matched(page) == ['analysis-1', 'analysis-3']
     page.locator('#btn-reproduction').click()
     page.evaluate("reproNavigate({expanded:['analysis-1','analysis-3']},false)")
     page.wait_for_selector('#repro-node-step-3-0')
@@ -1213,7 +1215,7 @@ def test_selection_reuses_sidebar_badges_and_refresh_updates_both_views(browser,
     badge = '#task-analysis-0 .nav-repro-rollup'
     page.wait_for_selector(badge)
     page.evaluate("""() => {
-        window.originalGlyph = document.querySelector('#task-analysis-0 .nav-repro-rollup .repro-glyph');
+        window.originalGlyph = document.querySelector('#task-analysis-0 .nav-repro-rollup .rp-mark');
         setActive('analysis-1');
         return _lastSidebarUpdate;
     }""")
@@ -1224,6 +1226,6 @@ def test_selection_reuses_sidebar_badges_and_refresh_updates_both_views(browser,
         'steps': [{'name': 'step-0-0', 'status': 'failed'}]
     }))
     page.evaluate("onReproUpdated()")
-    page.wait_for_selector('.rp-task[data-task="analysis-0"] .rp-failed')
-    assert page.locator(badge + ' .rp-failed').count() == 1
+    page.wait_for_selector('.rp-task[data-task="analysis-0"] .rp-count[data-state=failed]')
+    assert page.locator(badge + ' .rp-count[data-state=failed]').count() == 1
     page.close()

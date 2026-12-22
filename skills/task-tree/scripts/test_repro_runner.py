@@ -531,8 +531,8 @@ def test_status_and_explain_name_consumers_outside_the_owning_task(project, caps
 
     assert project.run("status", ".") == 1
     text = capsys.readouterr().out
-    assert re.search(r"build-a\s+missing\s+outside readers: 1", text)
-    assert re.search(r"build-x\s+missing\s+outside readers: 0", text)
+    assert re.search(r"build-a\s+never run\s+outside readers: 1", text)
+    assert re.search(r"build-x\s+never run\s+outside readers: 0", text)
     # A check with no cross-task consumer gets the fact, never a significance verdict.
     assert not re.search(r"task-local|\bshared\b", text)
 

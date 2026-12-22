@@ -22,7 +22,6 @@ import _dashboard_export  # noqa: E402
 
 VIEWPORTS = {'wide': (1400, 900), 'narrow': (390, 844)}
 REFERENCE_ACTIONS = ('related', 'file-open', 'file-step', 'back-to-file')
-CLOUD = chr(0x2601) + chr(0xFE0E)
 
 # Contrast, height and baseline of every visible chip; each probe is an empty
 # inline-block, whose bottom edge sits on its line's baseline.
@@ -31,12 +30,10 @@ CHIP_AUDIT = r"""async () => {
   const selector = '#task-preview .ref, #rp-explain-card .ref';
   await Promise.allSettled([...document.querySelectorAll(selector)].flatMap(
     chip => chip.getAnimations().map(animation => animation.finished)));
-  const hex = h => 'rgb(' + [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).join(',') + ')';
   const lum = c => { const v = c.match(/[\d.]+/g).slice(0, 3).map(Number).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; });
     return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
-  const ink = m => { const s = getComputedStyle(m), ft = s.getPropertyValue('--ft-ink').trim();
-    return m.classList.contains('rp-ft') ? (ft.startsWith('#') ? hex(ft) : ft) : m.classList.contains('ref-status') ? s.backgroundColor : s.color; };
+  const ink = m => { const s = getComputedStyle(m); return m.classList.contains('ref-status') ? s.backgroundColor : s.color; };
   const probe = () => { const p = document.createElement('span'); p.style.cssText = 'display:inline-block;width:0;height:0'; return p; };
   const out = [];
   document.querySelectorAll(selector).forEach(chip => {
@@ -136,7 +133,7 @@ STEP_KINDS = """() => {
     const data = JSON.parse(JSON.stringify(saved)), entry = data.status.steps.find(e => e.name === 'merge');
     entry.status = entry.local_status = state; _reproData = data;
     const box = document.createElement('div'); box.innerHTML = reproStepLink('merge');
-    const chip = box.firstChild; out[state] = [chip.dataset.state, chip.querySelector('.ref-glyph').textContent, chip.textContent];
+    const chip = box.firstChild; out[state] = [chip.dataset.state, chip.querySelector('.ref-glyph').dataset.state, chip.title];
   });
   _reproData = saved;
   return out;
@@ -149,8 +146,9 @@ FILE_KINDS = r"""paths => paths.map(p => { const box = document.createElement('d
 def test_each_kind_shows_its_marker_and_state(browser, site):
     page = open_page(browser, site['url'], '02-model')
     page.wait_for_selector('#active-node .repro-steps')
-    assert page.evaluate(STEP_KINDS) == {state: [state, glyph, glyph + ' merge'] for state, glyph in [
-        ('fresh', '●'), ('stale', '◐'), ('missing', '○'), ('failed', '✕'), ('unverified', CLOUD)]}
+    assert page.evaluate(STEP_KINDS) == {status: [state, state, f'merge · {word}'] for status, state, word in [
+        ('fresh', 'fresh', 'fresh'), ('stale', 'stale', 'stale'), ('missing', 'never-run', 'never run'),
+        ('failed', 'failed', 'failed'), ('unverified', 'unverified', 'unverified')]}
     files = page.evaluate(FILE_KINDS, ['out/archive-rows.txt', 'out/clean.csv', 'out/tables.txt', 'out/appendix.txt',
                                        'Data/survey.csv', 'Data/notes.csv', 'Data/gone.csv', 'Data/vendor.csv'])
     assert [f[1:6] for f in files] == [
@@ -171,22 +169,23 @@ def test_each_kind_shows_its_marker_and_state(browser, site):
     # A step citation in task prose renders as a step chip that keeps its link.
     prose = page.evaluate("""() => { const box = document.createElement('div');
       box.innerHTML = renderMarkdown('See [the merge](#step-merge).', 'Objective', '02-model'); const a = box.querySelector('a');
-      return [a.className, a.getAttribute('href'), a.dataset.state, a.querySelector('.ref-glyph').textContent, a.querySelector('.ref-name').textContent]; }""")
-    assert prose == ['task-link ref ref-step', '#/02-model?step=merge', 'stale', '◐', 'the merge']
+      return [a.className, a.getAttribute('href'), a.dataset.state, a.querySelector('.ref-glyph').dataset.state, a.querySelector('.ref-name').textContent]; }""")
+    assert prose == ['task-link ref ref-step', '#/02-model?step=merge', 'affected', 'affected', 'the merge']
     page.close()
 
 
 FILE_REDO = r"""() => {
   const saved = _reproData, path = 'out/archive-rows.txt', writer = reproFiles()[path].producers[0], out = {};
-  const run = (state, row) => {
+  const run = (state, row, own) => {
     const data = JSON.parse(JSON.stringify(saved)), entry = data.status.steps.find(e => e.name === writer);
-    entry.status = entry.local_status = state;
+    entry.status = state; entry.local_status = own || state;
     if (row) entry.files = (entry.files || []).filter(r => r.node !== path).concat([Object.assign({ node: path, role: 'output' }, row)]);
     _reproData = data; const s = reproFileState(path); return [s.state, !!s.cloud];
   };
   out.unverifiedWriter = run('unverified', { outcome: 'matches', online_only: false });
   out.unreadOutput = run('unverified', { outcome: 'unknown', online_only: true, size: 10 });
   out.staleWriter = run('stale', { outcome: 'matches', online_only: false });
+  out.affectedWriter = run('stale', { outcome: 'matches', online_only: false }, 'fresh');
   out.failedWriter = run('failed');
   _reproData = saved;
   return out;
@@ -201,6 +200,7 @@ def test_file_state_says_whether_a_build_would_redo_it(browser, site):
         'unverifiedWriter': ['fresh', False],    # checked here, and a build leaves it as it is
         'unreadOutput': ['unverified', True],    # the output itself is online-only
         'staleWriter': ['stale', False],         # matches its record, but a build rewrites it
+        'affectedWriter': ['affected', False],   # unchanged itself, and never called fresh
         'failedWriter': ['failed', False],
     }
     page.close()

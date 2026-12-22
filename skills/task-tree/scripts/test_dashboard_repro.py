@@ -880,8 +880,9 @@ class TestReproLockWatch:
 
 def _run_repro_render_node(harness_body):
     defs = _extract_js_defs([
-        "REPRO_STATES", "REPRO_GLYPHS", "REPRO_CLOUD",
-        "reproStatusIndex", "reproStateOf", "reproChannels", "reproUnverifiedCause", "reproAbsentExternal", "reproRollup", "reproTaskTitle", "reproHeadHTML",
+        "REPRO_RING", "REPRO_BOX", "reproMarkLine", "reproMarkFill", "REPRO_STATES", "REPRO_STATE_BY_KEY", "REPRO_SETTLED", "REPRO_OPEN_STATES",
+        "reproSettled", "reproStateWord", "reproStateMark", "reproDisplayState", "REPRO_CLOUD",
+        "reproStatusIndex", "reproChannels", "reproUnverifiedCause", "reproAbsentExternal", "reproRollup", "reproTaskTitle", "reproHeadHTML",
         "reproProject", "reproWithin", "reproButton", "workspaceGraph", "workspaceTaskMatches", "workspaceLineage",
         "workspaceFilterCount", "workspaceStepIndex", "workspaceStepMatches", "workspaceFiltersForHash", "reproScopeHTML", "workspaceStepLabel", "reproStepMark", "reproStepLink",
         "reproTasks", "reproStronglyConnected", "reproCycleMembers", "reproHierarchy",
@@ -890,7 +891,7 @@ def _run_repro_render_node(harness_body):
         "reproRef", "reproTaskMark", "reproTaskStatus", "reproTaskLink", "navRowStatus", "navNodeId", "workspaceTaskIndex", "workspaceTaskTitle",
         "onReproClick", "reproNavigate", "reproHash", "fileFocusAnchor", "_projectMap",
         "_reproBuild", "reproActionsOn", "reproExplainable", "reproStepTarget", "reproTaskTarget",
-        "reproIsRunning", "reproNodeMeta", "reproChipHTML", "reproBuildStatusHTML",
+        "reproIsRunning", "reproNodeText", "REPRO_KEY", "reproChipHTML", "reproBuildStatusHTML",
         "REPRO_FILE_TYPES", "REPRO_TYPE_OF", "reproLeaf", "reproFileType", "reproFileTypeTag",
         "_reproFilesMemo", "reproFiles", "reproEdgeCarries", "_reproHiddenTypes", "reproEdgeTypes", "reproTypeFilter", "reproTypeMenuHTML", "reproStepCode",
         "escapeHtml", "escapeAttr",
@@ -1139,9 +1140,8 @@ class TestReproStatusBudget:
 
 
 class TestReproStateChannels:
-    def test_cards_split_reported_and_own_state_and_the_legend_explains_both(self):
-        """Border and label carry the reported state, the fill the step's own:
-        tinted where they agree, empty when inherited, hatched when online-only."""
+    def test_each_card_carries_one_state_and_the_key_explains_every_word(self):
+        """Mark, edge, fill and word agree; only a cloud says online-only."""
         out = _run_repro_render_node(
             "var box={innerHTML:'',querySelector:function(){return null;}};"
             "var steps=['clean','merge','join','rows','gate'].map(function(n){return {name:n,task:n==='rows'?'cloud':'est',kind:n==='gate'?'check':'build',deps:[],outs:[]};});"
@@ -1154,17 +1154,15 @@ class TestReproStateChannels:
             "console.log(JSON.stringify({html: box.innerHTML}));"
         )
         html = out["html"]
-        assert 'class="repro-node rp-stale" ' in html
-        assert 'class="repro-node rp-stale rp-inherited"' in html and "stale · upstream" in html
-        assert 'class="repro-node rp-stale rp-hatched"' in html and 'repro-cloud-tag' in html
-        assert 'class="repro-node rp-unverified rp-hatched"' in html and "unverified · online-only" in html
-        assert 'class="repro-node rp-fresh is-check"' in html
-        assert 'class="rp-task rp-hatched' in html and html.count('class="rp-task rp-hatched') == 1
-        assert "external" not in html
-        assert "Fill · the step's own evidence" in html
-        for fill in ("tinted", "empty", "hatched"):
-            assert f"<strong>{fill}</strong>" in html
-        assert 'repro-legend-item rp-unverified"' in html and "rp-unknown" not in html
+        cards = {name: cls for cls, name in re.findall(r'class="repro-node ([^"]*)"[^>]*data-step="([^"]*)"', html)}
+        assert cards == {"clean": "rp-stale", "merge": "rp-affected", "join": "rp-affected", "rows": "rp-unverified",
+                         "gate": "rp-passed is-check"}
+        assert "affected · online-only" in html and "repro-cloud-tag" in html
+        assert "unverified · online-only" in html
+        assert "external" not in html and "upstream" not in html
+        for word in ("fresh", "passed", "stale", "affected", "failed", "accepted", "unverified"):
+            assert f'data-state="{word}"' in html
+        assert "rp-unknown" not in html
 
 
 @pytest.mark.skipif(_NODE is None, reason="node not available")

@@ -8,7 +8,7 @@ var _reproBuildTimer = null, _reproExplainCache = {}, _reproExplainTimer = null,
 var REPRO_BUILD_POLL_MS = 1500, REPRO_EXPLAIN_DELAY_MS = 350, REPRO_BUILD_RECENT_S = 900;
 
 function reproActionsOn() { return !!window.REPRO_ACTIONS && !window.STANDALONE; }
-function reproExplainable(state) { return ['stale', 'missing', 'failed', 'unverified'].indexOf(state) >= 0; }
+function reproExplainable(state) { return !reproSettled(state) && state !== 'unknown' || state === 'accepted'; }
 function reproStepTarget(step) { return (step.task || '.') + '#' + step.name; }
 function reproTaskTarget(path) { return path || '.'; }
 function reproShellWord(word) { return /^[A-Za-z0-9_.\/-]+$/.test(word) ? word : "'" + word.replace(/'/g, "'\\''") + "'"; }
@@ -16,12 +16,13 @@ function reproBuildCommand(target, mode) {
   return 'superra repro build ' + reproShellWord(target) + (mode === 'only' ? ' --only' : mode === 'force' ? ' --force' : '');
 }
 function reproIsRunning(name, entry) { return !!_reproBuild.steps[name] || !!(entry && entry.running); }
-function reproNodeMeta(name, entry) {
+/* A live build outranks the state in the last status payload. */
+function reproNodeText(base, name, entry) {
   if (reproIsRunning(name, entry)) {
     var started = (_reproBuild.steps[name] || {}).started_at || (entry && entry.started_at);
-    return ' · building' + (started ? ' ' + reproDuration(Math.max(0, Math.round(Date.now() / 1000 - started))) : '');
+    return 'running' + (started ? ' · ' + reproDuration(Math.max(0, Math.round(Date.now() / 1000 - started))) : '');
   }
-  return entry && entry.duration != null ? ' · ' + reproDuration(entry.duration) : '';
+  return base + (entry && entry.duration != null ? ' · ' + reproDuration(entry.duration) : '');
 }
 function reproChipHTML(target, label, cls, name, style) {
   if (!reproActionsOn()) return '';
@@ -303,9 +304,14 @@ function reproPaintBuild() {
   if (!container || !_reproData) return;
   var statuses = reproStatusIndex(_reproData), job = _reproBuild.job;
   container.querySelectorAll('.repro-node[data-step]').forEach(function(node) {
-    var name = node.dataset.step, entry = statuses[name], state = node.querySelector('.repro-node-label');
-    node.classList.toggle('is-running', reproIsRunning(name, entry));
-    if (state) state.textContent = state.dataset.base + reproNodeMeta(name, entry);
+    var name = node.dataset.step, entry = statuses[name], label = node.querySelector('.repro-node-label');
+    var running = reproIsRunning(name, entry), ch = reproChannels(entry, node.classList.contains('is-check'));
+    node.classList.toggle('is-running', running);
+    node.classList.toggle('rp-running', running);
+    node.classList.toggle(ch.cls, !running || ch.state === 'running');
+    var mark = node.querySelector('.repro-node-state .rp-mark'), state = running ? 'running' : ch.state;
+    if (mark.dataset.state !== state) mark.outerHTML = reproStateMark(state, ch.check);
+    label.textContent = reproNodeText(label.dataset.base, name, entry);
   });
   document.querySelectorAll('.rp-build-chip').forEach(function(chip) {
     var building = _reproBuild.running && job && job.alive && job.target === chip.dataset.value;
@@ -404,7 +410,7 @@ function reproRenderExplain(card, result) {
       + '<div class="rp-explain-reason">' + reproCausesHTML(entry, pinned, statuses) + '</div>';
   } else {
     var path = target === '.' ? '' : target, steps = (_reproData.graph.steps || []).filter(function(s) { return reproWithin(s.task, path); });
-    var stale = steps.filter(function(s) { return reproStateOf(statuses[s.name]) !== 'fresh'; }), status = reproTaskStatus(path);
+    var stale = steps.filter(function(s) { return !reproSettled(reproDisplayState(statuses[s.name], s.kind === 'check')); }), status = reproTaskStatus(path);
     head = readerHeadHTML('Task', reproTaskTitle(path), path, status && !window.DOC_MODE ? '<span class="badge badge-' + escapeAttr(status) + '">' + escapeHtml(status) + '</span>' : '', { card: true, cls: 'reader-head-card' })
       + (stale.length?'<div class="rp-explain-reason">'+reproStepLink(stale[0].name)+reproCausesHTML(statuses[stale[0].name],false,statuses)+'</div>':'');
   }
@@ -415,7 +421,7 @@ function reproRenderExplain(card, result) {
       return '<section><h4>' + escapeHtml(group.hint || group.cause) + '</h4><ul>' + group.rows.map(row=>reproExplainRow(row,hash<0)).join('') + '</ul></section>';
     }).join('');
     var bare = (result.steps || []).filter(s=>s.status!=='fresh' && (!s.rows.length || s.status==='failed'));
-    if (hash < 0 && bare.length) body += '<section><h4>Step status</h4><ul>' + bare.map(function(s) { return '<li>' + reproStepLink(s.name) + ' <span class="repro-hint">' + escapeHtml(s.status) + '</span>' + reproCausesHTML(statuses[s.name]||s,true,statuses) + '</li>'; }).join('') + '</ul></section>';
+    if (hash < 0 && bare.length) body += '<section><h4>Step status</h4><ul>' + bare.map(function(s) { return '<li>' + reproStepLink(s.name) + ' <span class="repro-hint">' + escapeHtml(reproChannels(statuses[s.name]||s).label) + '</span>' + reproCausesHTML(statuses[s.name]||s,true,statuses) + '</li>'; }).join('') + '</ul></section>';
     if (result.errors?.length) body += '<section><h4>Graph errors</h4><ul>' + result.errors.map(f=>'<li>'+escapeHtml(f.message)+'</li>').join('') + '</ul></section>';
     if (!body) body = '<p class="repro-hint">No further file differences recorded.</p>';
   }
