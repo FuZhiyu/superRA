@@ -4585,58 +4585,81 @@ function onlineOnlyNote(peek) {
   return REPRO_CLOUD + ' Online-only here' + (peek.size != null ? ' (' + formatArtifactBytes(peek.size) + ')' : '')
     + '. Preview unavailable until downloaded.';
 }
+/* How every surface shows a file: the hover card, the step reader, an attachment
+   or project file page, and an embedded PDF. *file* is a /api/file-peek answer or
+   a manifest entry. *view* is the surface:
+     body, url   where the preview goes, and the file's bytes
+     note(text)  shows one line instead of a preview
+     table       the project path to sample rows from; without it a table is text
+     hover       the hover card, when the surface is one
+     image(img)  adapts the image to the surface
+     pdf()       the element holding the page controls and, last, the page
+     read()      shows text: an excerpt in a card, the document on a page
+   Returns false for a file with no preview, which each surface words itself. */
+function showFile(file, view) {
+  if (file.exists === false) return view.note('Not built yet.');
+  if (file.online_only) return view.note(onlineOnlyNote(file));
+  if (file.size == null) return false;
+  if (view.table && readerTableType(view.table)) return addDataPreview(view.body, view.table, file, view.hover);
+  if (!file.previewable && (file.kind === 'image' || file.kind === 'pdf')) return view.note(artifactUnavailableReason(file));
+  if (file.kind === 'image') {
+    var img = document.createElement('img');
+    view.image(img);
+    img.src = view.url;
+    view.body.appendChild(img);
+    return;
+  }
+  if (file.kind === 'pdf') {
+    // An export holds a file's bytes or nothing; it never fetches them.
+    if (window.STANDALONE && !view.url.startsWith('data:')) return view.note(standaloneOmittedReason(file));
+    var slot = view.pdf();
+    return filePeekPdf(slot, slot.lastChild, view.url);
+  }
+  if (!file.previewable && file.head == null) return false;
+  return view.read();
+}
+/* A project file in the hover card or the step reader: its type and size, then the preview. */
 function filePeekRender(card, path, peek) {
-  var body = card.lastChild, url = projectFileUrl(path, peek.mtime_ns);
+  var body = card.lastChild, hover = card._anchor && card;
   body.innerHTML = '';
   function note(text) { var p = document.createElement('p'); p.className = 'repro-hint'; p.textContent = text; body.appendChild(p); }
-  if (!peek.exists) { note('Not built yet.'); return; }
-  if (peek.online_only) {
-    if (card._anchor) {
-      var badge = card.querySelector('.reader-state');
-      if (badge) badge.remove();
-      card.classList.add('is-online-only');
+  if (hover && peek.online_only) {
+    card.querySelector('.reader-state')?.remove();
+    card.classList.add('is-online-only');
+  } else if (peek.exists && !peek.online_only) {
+    var format = peek.size != null && readerTableType(path);
+    var meta = format ? format + ' · ' + formatArtifactBytes(peek.size) : projectFileMeta(peek);
+    if (hover) {
+      note(meta);
+      if (format) card.classList.add('table-peek');
+    } else {
+      var label = card.querySelector('.reader-preview-meta');
+      if (peek.size != null) label.textContent = label.textContent.split(' · ')[0] + ' · ' + formatArtifactBytes(peek.size);
+      if (peek.mtime_ns) label.title = 'Modified ' + new Date(peek.mtime_ns / 1e6).toLocaleString();
+      if (peek.kind === 'directory') label.textContent = meta;
     }
-    note(onlineOnlyNote(peek));
-    return;
   }
-  var format = readerTableType(path);
-  var meta = format && peek.size != null ? format + ' · ' + formatArtifactBytes(peek.size) : projectFileMeta(peek);
-  if (card._anchor) {
-    note(meta);
-  } else {
-    var label = card.querySelector('.reader-preview-meta');
-    if (peek.size != null) label.textContent = label.textContent.split(' · ')[0] + ' · ' + formatArtifactBytes(peek.size);
-    if (peek.mtime_ns) label.title = 'Modified ' + new Date(peek.mtime_ns / 1e6).toLocaleString();
-    if (peek.kind === 'directory') label.textContent = meta;
-  }
-  if (format && peek.size != null && peek.kind !== 'directory') {
-    if (card._anchor) card.classList.add('table-peek');
-    addDataPreview(body, path, peek, card._anchor ? card : null);
-    return;
-  }
-  if (peek.head != null) {
-    var language = FILE_PEEK_LANGUAGES[path.slice(path.lastIndexOf('.') + 1).toLowerCase()];
-    body.appendChild(textFilePreview(path, peek, peek.head + (peek.truncated ? '\n…' : ''), language, card));
-  } else if ((peek.kind === 'image' || peek.kind === 'pdf') && !peek.previewable) {
-    note(artifactUnavailableReason(peek));
-  } else if (peek.kind === 'image') {
-    var img = document.createElement('img');
-    img.alt = path;
-    img.onload = function() {
-      if (card._anchor) filePeekPlace(card, card._anchor);
-      else if (/\.svg$/i.test(path) && img.naturalHeight) {
-        img.className = 'preview-vector';
-        img.style.setProperty('--vector-ratio', img.naturalWidth / img.naturalHeight);
-      }
-    };
-    img.onerror = function() { if (img.isConnected) { img.remove(); note('Image preview unavailable.'); } };
-    img.src = url;
-    body.appendChild(img);
-  } else if (peek.kind === 'pdf') {
-    filePeekPdf(card, body, url);
-  } else if (!card._anchor && peek.kind !== 'directory') {
-    note('No preview is available for this file type.');
-  }
+  var shown = showFile(peek, {
+    body: body, url: projectFileUrl(path, peek.mtime_ns), note: note, table: path, hover: hover,
+    pdf: function() { return card; },
+    image: function(img) {
+      img.alt = path;
+      img.onload = function() {
+        if (hover) filePeekPlace(card, card._anchor);
+        else if (/\.svg$/i.test(path) && img.naturalHeight) {
+          img.className = 'preview-vector';
+          img.style.setProperty('--vector-ratio', img.naturalWidth / img.naturalHeight);
+        }
+      };
+      img.onerror = function() { if (img.isConnected) { img.remove(); note('Image preview unavailable.'); } };
+    },
+    read: function() {
+      if (peek.head == null) return false;
+      var language = FILE_PEEK_LANGUAGES[path.slice(path.lastIndexOf('.') + 1).toLowerCase()];
+      body.appendChild(textFilePreview(path, peek, peek.head + (peek.truncated ? '\n…' : ''), language, card));
+    }
+  });
+  if (shown === false && !hover && peek.kind !== 'directory') note('No preview is available for this file type.');
 }
 function base64Bytes(encoded) {
   var binary = atob(encoded), bytes = new Uint8Array(binary.length);
@@ -4775,7 +4798,6 @@ async function filePeekPdf(card, body, url) {
 
 /* The transient hover and the full reader have separate request lifetimes. */
 function addDataPreview(body, path, peek, hover) {
-  if (!peek.exists || peek.online_only || peek.size == null || !readerTableType(path)) return false;
   var status = document.createElement('p');
   status.className = 'repro-hint';
   status.setAttribute('role', 'status');
@@ -4808,7 +4830,6 @@ function addDataPreview(body, path, peek, hover) {
     }
   }
   loadRows();
-  return true;
 }
 
 async function fetchDataPreview(path, signal, hover = false) {
@@ -6538,9 +6559,39 @@ function revealArtifactAnchor(body, anchor, focus) {
   });
 }
 
+/* The body of an attachment or project file page. *entry* has a `url` when it is a
+   project file: only those sample table rows, and only an attachment renders HTML. */
 function renderActiveArtifactBody(taskPath, entry, body, token) {
+  var shown = showFile(entry, {
+    body: body, url: entry.url || artifactResourceUrl(taskPath, entry.path),
+    table: entry.url && entry.path.slice(1),
+    note: function(text) { body.appendChild(artifactStateNote(text)); },
+    image: function(img) {
+      img.className = 'artifact-image-preview';
+      img.alt = entry.name;
+    },
+    pdf: function() {
+      var slot = document.createElement('div');
+      slot.className = 'reader-preview artifact-pdf-preview';
+      slot.dataset.logical = entry.path;
+      slot._abort = new AbortController();
+      slot.innerHTML = '<div class="reader-preview-head"></div><div class="file-peek-body"></div>';
+      slot.firstChild.appendChild(body.previousElementSibling);
+      body.appendChild(slot);
+      fitReaderPreview(slot);
+      return slot;
+    },
+    read: function() { readArtifactDocument(taskPath, entry, body, token); }
+  });
+  if (shown === false) {
+    body.appendChild(artifactStateNote(entry.size == null
+      ? 'Folders and special files have no preview.' : artifactUnavailableReason(entry)));
+  }
+}
+
+function readArtifactDocument(taskPath, entry, body, token) {
   var languages = { python: 'python', julia: 'julia', r: 'r' };
-  if (!entry.previewable && entry.head != null) {
+  if (!entry.previewable) {
     var partial = document.createElement('p');
     partial.className = 'artifact-state';
     partial.textContent = 'Showing the first ' + formatArtifactBytes(new Blob([entry.head]).size) + ' of '
@@ -6549,41 +6600,10 @@ function renderActiveArtifactBody(taskPath, entry, body, token) {
     body.appendChild(renderArtifactCode(entry.head, languages[entry.kind] || ''));
     return;
   }
-  if (!entry.previewable) {
-    var unavailable = document.createElement('p');
-    unavailable.className = 'artifact-state artifact-state-unavailable';
-    unavailable.textContent = artifactUnavailableReason(entry);
-    body.appendChild(unavailable);
-    return;
-  }
   if (entry.kind === 'html') {
-    renderHtmlArtifact(taskPath, entry, body, token);
-    return;
-  }
-  if (entry.kind === 'image') {
-    var image = document.createElement('img');
-    image.className = 'artifact-image-preview';
-    image.src = entry.url || artifactResourceUrl(taskPath, entry.path);
-    image.alt = entry.name;
-    body.appendChild(image);
-    return;
-  }
-  if (entry.kind === 'pdf') {
-    var url = window.STANDALONE ? standaloneArtifactDataUrl(taskPath, entry)
-      : entry.url || artifactResourceUrl(taskPath, entry.path);
-    if (!url) {
-      body.appendChild(artifactStateNote(standaloneOmittedReason(entry)));
-      return;
-    }
-    var slot = document.createElement('div');
-    slot.className = 'reader-preview artifact-pdf-preview';
-    slot.dataset.logical = entry.path;
-    slot._abort = new AbortController();
-    slot.innerHTML = '<div class="reader-preview-head"></div><div class="file-peek-body"></div>';
-    slot.firstChild.appendChild(body.previousElementSibling);
-    body.appendChild(slot);
-    fitReaderPreview(slot);
-    filePeekPdf(slot, slot.lastChild, url);
+    openHtmlFrame(taskPath, entry, 'HTML attachment: ' + entry.name)
+      .catch(function(error) { return artifactStateNote(error.message); })
+      .then(function(shown) { if (token === _artifactPreviewToken) body.appendChild(shown); });
     return;
   }
   var focusAnchor = _moveFocusOnLoad;
@@ -6613,8 +6633,7 @@ function renderActiveArtifactBody(taskPath, entry, body, token) {
     if (activeArtifactAnchor) revealArtifactAnchor(body, activeArtifactAnchor, focusAnchor);
   }).catch(function(error) {
     if (token !== _artifactPreviewToken) return;
-    body.innerHTML = '<p class="artifact-state artifact-state-unavailable"></p>';
-    body.firstChild.textContent = error.message;
+    body.replaceChildren(artifactStateNote(error.message));
   });
 }
 
@@ -6640,24 +6659,8 @@ function loadHtmlFrame(frame, taskPath, path, version) {
   });
 }
 
-function renderHtmlArtifact(taskPath, entry, body, token) {
-  var frame = createHtmlFrame(taskPath, entry, 'HTML attachment: ' + entry.name);
-  if (!window.STANDALONE) {
-    loadHtmlFrame(frame, taskPath, entry.path, entry.mtime_ns);
-    body.appendChild(frame);
-    return;
-  }
-  standaloneArtifactText(taskPath, entry).then(function(text) {
-    if (token !== _artifactPreviewToken) return;
-    frame.srcdoc = srcdocWithFramePolicy(text);
-    body.appendChild(frame);
-  }).catch(function() {
-    if (token !== _artifactPreviewToken) return;
-    body.appendChild(artifactStateNote(standaloneOmittedReason(entry)));
-  });
-}
-
-function createHtmlFrame(taskPath, entry, title) {
+/* A frame holding one HTML attachment, for a page or an embed. */
+async function openHtmlFrame(taskPath, entry, title) {
   var frame = document.createElement('iframe');
   frame.className = 'artifact-html-frame';
   frame.setAttribute('sandbox', HTML_FRAME.sandbox);
@@ -6667,6 +6670,15 @@ function createHtmlFrame(taskPath, entry, title) {
   frame.dataset.mtime = String(entry.mtime_ns);
   /* A toggle between the src request and the page's load is caught up here. */
   frame.addEventListener('load', function() { postHtmlFrameTheme(frame); });
+  if (!window.STANDALONE) {
+    loadHtmlFrame(frame, taskPath, entry.path, entry.mtime_ns);
+    return frame;
+  }
+  try {
+    frame.srcdoc = srcdocWithFramePolicy(await standaloneArtifactText(taskPath, entry));
+  } catch (_) {
+    throw new Error(standaloneOmittedReason(entry));
+  }
   return frame;
 }
 
@@ -6851,15 +6863,16 @@ customElements.define('inline-pdf', class extends DeferredFilePreview {
       if (signal.aborted) return;
       var meta = window.STANDALONE ? entry : await readerPeek(file, signal);
       if (signal.aborted) return;
-      if (meta.online_only) throw new Error(onlineOnlyNote(meta));
-      if (meta.kind !== 'pdf') throw new Error('PDF unavailable.');
-      if (!meta.previewable) throw new Error(artifactUnavailableReason(meta));
-      var url = entry ? artifactResourceUrl(slot.dataset.artifactOwner, entry.path)
-        : projectFileUrl(file, meta.mtime_ns);
-      if (window.STANDALONE && !url.startsWith('data:')) throw new Error(standaloneOmittedReason(entry));
-      this.lastChild.replaceChildren();
-      fitReaderPreview(this);
-      await filePeekPdf(this, this.lastChild, url);
+      if (meta.kind !== 'pdf' && !meta.online_only) throw new Error('PDF unavailable.');
+      await showFile(meta, {
+        url: entry ? artifactResourceUrl(slot.dataset.artifactOwner, entry.path) : projectFileUrl(file, meta.mtime_ns),
+        note: function(text) { throw new Error(text); },
+        pdf: () => {
+          this.lastChild.replaceChildren();
+          fitReaderPreview(this);
+          return this;
+        }
+      });
       if (!signal.aborted) slot.dataset.embedState = this.querySelector('canvas') ? 'shown' : 'failed';
     } catch (error) {
       if (signal.aborted) return;
@@ -6883,17 +6896,9 @@ function hydrateHtmlEmbed(slot) {
     entry = artifactManifestEntry(owner, path);
     if (!entry) throw new Error('This attachment is unavailable.');
     if (entry.kind !== 'html' || !entry.previewable) throw new Error(artifactUnavailableReason(entry));
-    var frame = createHtmlFrame(owner, entry, 'Interactive page: ' + slot.dataset.label);
-    frame.classList.add('artifact-embed-frame');
-    if (!window.STANDALONE) {
-      loadHtmlFrame(frame, owner, path, entry.mtime_ns);
-      return frame;
-    }
-    return standaloneArtifactText(owner, entry).then(function(text) {
-      frame.srcdoc = srcdocWithFramePolicy(text);
-      return frame;
-    }, function() { throw new Error(standaloneOmittedReason(entry)); });
+    return openHtmlFrame(owner, entry, 'Interactive page: ' + slot.dataset.label);
   }).then(function(frame) {
+    frame.classList.add('artifact-embed-frame');
     slot.innerHTML = '';
     slot.appendChild(frame);
     slot.appendChild(htmlEmbedActions(owner, entry));
@@ -6994,8 +6999,7 @@ function buildArtifactPageHead(taskPath, entry) {
 function showArtifactLoadError(region, token, error) {
   if (token !== _artifactPreviewToken) return;
   releaseReaderPreview(region.querySelector('.artifact-pdf-preview'));
-  region.innerHTML = '<p class="artifact-state artifact-state-unavailable"></p>';
-  region.firstChild.textContent = error.message;
+  region.replaceChildren(artifactStateNote(error.message));
   /* The pane names no attachment now, so neither may the tab. */
   setTabTitle('');
 }
@@ -7038,13 +7042,7 @@ function loadProjectFile(taskPath, filePath, region, token) {
     var body = mountArtifactPage(region, head, description, entry);
     syncAttachmentRowActive(taskPath, activeArtifactPath);
     if (!body) return;
-    if (peek.online_only) {
-      body.appendChild(artifactStateNote(onlineOnlyNote(peek)));
-    } else if (!peek.exists || peek.size == null) {
-      body.appendChild(artifactStateNote(!peek.exists ? 'Not built yet.' : 'Folders and special files have no preview.'));
-    } else if (!addDataPreview(body, filePath, peek)) {
-      renderActiveArtifactBody(taskPath, entry, body, token);
-    }
+    renderActiveArtifactBody(taskPath, entry, body, token);
     finishArtifactPage(region);
   }).catch(function(error) { showArtifactLoadError(region, token, error); });
 }
@@ -8429,9 +8427,7 @@ document.body.addEventListener('htmx:sseBeforeMessage', function(event) {
       if (artifactOwner === activePath && activeArtifactPath) {
         var activeRegion = document.getElementById('active-node');
         if (activeRegion) {
-          activeRegion.innerHTML =
-            '<p class="artifact-state artifact-state-unavailable">'
-            + 'The updated attachment list could not be read.</p>';
+          activeRegion.replaceChildren(artifactStateNote('The updated attachment list could not be read.'));
         }
       }
     }
