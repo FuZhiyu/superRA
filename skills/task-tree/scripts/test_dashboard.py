@@ -1814,7 +1814,8 @@ class TestServerSideEscaping:
     """Jinja autoescape is the one trust boundary for agent-written task
     content: titles and section previews render as literal text everywhere the
     server embeds them; the text/x-markdown payload stays raw (server-side)
-    because it is sanitized client-side by DOMPurify (TestRawHtmlSanitization).
+    because it is sanitized client-side by DOMPurify
+    (test_every_markdown_render_is_sanitized).
 
     The fixture plants `<script>`, `<img src=x onerror=...>`, single/double
     quotes, and a standalone ` --> ` line across a root title, a leaf title,
@@ -1886,6 +1887,12 @@ class TestServerSideEscaping:
         html = adv_client.get("/nav").text
         assert "<script>alert(2)</script>" not in html
         assert "&lt;script&gt;alert(2)&lt;/script&gt;" in html
+
+    def test_every_markdown_render_is_sanitized(self):
+        """The one md.render call feeds DOMPurify, which keeps authored inline styling."""
+        script = "\n".join(p.read_text("utf-8") for p in (SCRIPTS_DIR / "templates").glob("*.js"))
+        assert script.count("md.render(") == 1
+        assert "DOMPurify.sanitize(md.render(text), { ADD_ATTR: ['style', 'class'] })" in script
 
     def test_agent_written_html_never_runs(self, adversarial_task_root, require_chromium):
         """The page sanitizes a task's raw HTML before it reaches the document."""

@@ -59,9 +59,7 @@ _standalone_process_owner = False
 # Watcher rebuild-and-render-fragment hook (per-worktree)
 # ---------------------------------------------------------------------------
 # The watcher rebuilds/evicts a worktree's WorktreeState and renders the
-# broadcast fragments from that state, not from module globals.  Task 02 owns
-# the per-worktree watcher lifecycle and delivery; it reuses this body and just
-# parameterizes which worktree it operates on.
+# broadcast fragments from that state, not from module globals.
 
 
 def _is_lock(path: Path, lock_file: Path) -> bool:
@@ -107,9 +105,14 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
         # Linux watches a new folder only after reporting it, so a task.md
         # written at once inside gets no event of its own.
         if change == 1 and fp.is_dir():  # watchfiles.Change.added
-            structural = structural or any(
-                task.parent.relative_to(state.task_root).as_posix() not in state.task_index
-                for task in fp.rglob("task.md") if "attachments" not in task.parts)
+            for task_md in fp.rglob("task.md"):
+                try:
+                    rel = task_md.parent.relative_to(state.task_root)
+                except ValueError:
+                    break
+                if "attachments" not in rel.parts and rel.as_posix() not in state.task_index:
+                    structural = True
+                    break
             continue
 
         if name not in ("task.md", "comments.yaml"):

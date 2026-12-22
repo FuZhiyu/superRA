@@ -1281,13 +1281,17 @@ customElements.define('task-graph-view', class extends HTMLElement {
   }
   /* The same control in the current drawing. A connection's value is only its position, so its id comes first. */
   control(action, value, id) {
-    return id ? this.querySelector('#' + CSS.escape(id)) : Array.from(this.querySelectorAll('[data-rp-action]'))
-      .find(b => b.dataset.rpAction === action && b.dataset.value === value);
+    if (id) return this.querySelector('#' + CSS.escape(id));
+    var same = Array.from(this.querySelectorAll('[data-rp-action]'))
+      .filter(b => b.dataset.rpAction === action && b.dataset.value === value);
+    return same.find(b => b.tabIndex >= 0) || same[0];  // a task's title, not the header row around it
   }
   act(action, value, id) {
     if (this.data !== _reproData) {
-      // A refresh is loading. Act once it has redrawn the graph, so the press is not lost.
-      if (_reproPending) _reproPending.then(() => { if (this.isConnected) this.act(action, value, id); }, () => {});
+      // A refresh is loading. Act on the last press once it has redrawn the graph, so the press is not lost.
+      var loading = _reproPending, press = this.press = {};
+      var again = () => { if (this.isConnected && this.press === press) this.act(action, value, id); };
+      if (loading) loading.then(again, () => { if (_reproData || _reproPending !== loading) again(); });
       return;
     }
     var button = this.control(action, value, id), c = this.canvas;
@@ -1412,5 +1416,8 @@ function onReproUpdated(fromBuild) {
     renderReproDetail(_reproSelected);
     reproReaderControls();
   }).catch(function() {});
-  _reproPending?.catch(function() { if (!_reproData) refreshReproCards(); });
+  var loading = _reproPending;
+  loading?.catch(function() {  // a load that a newer one replaced leaves the page alone
+    if (!_reproData && (!_reproPending || _reproPending === loading)) refreshReproCards();
+  });
 }

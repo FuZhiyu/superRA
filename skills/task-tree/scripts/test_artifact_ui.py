@@ -1873,6 +1873,23 @@ $\widehat{\beta}$ & 0.45\sym{***} & $0.29\sym{**}$ \\
             assert page.locator("#active-node iframe").count() == 0
             browser.close()
 
+    def test_an_export_says_when_it_left_an_image_out(self, tmp_path, monkeypatch):
+        from playwright.sync_api import sync_playwright
+
+        root = _attachment_tree(tmp_path)
+        monkeypatch.setattr(_artifacts, "DEFAULT_ARTIFACT_LIMITS",
+                            _artifacts.ArtifactLimits(max_export_file_bytes=1))
+        export = tmp_path / "dashboard.html"
+        export.write_text(_dashboard_export.render_standalone_html(root), encoding="utf-8")
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page()
+            page.goto(export.as_uri() + "#/01-reader?attachment=attachments%2Fimages%2Ftiny.png")
+            pane = page.locator("#active-node")
+            pane.get_by_text("This file was not embedded in the export.").wait_for()
+            assert pane.locator("img").count() == 0
+            browser.close()
+
     @pytest.mark.parametrize("shared", [True, False])
     def test_worktree_switch_keeps_attachment_route_isolated(
         self, tmp_path, monkeypatch, shared

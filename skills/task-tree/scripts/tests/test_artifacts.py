@@ -7,6 +7,7 @@ import asyncio
 import base64
 import json
 import re
+import shutil
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -715,6 +716,17 @@ class TestArtifactWatcher:
         with patch.object(_dashboard_state, "_broadcast", broadcaster):
             asyncio.run(_dashboard_live._rebuild_and_broadcast(state, changes))
         return [(call.args[0], call.args[1], call.args[2]) for call in broadcaster.await_args_list]
+
+    def test_a_new_task_folder_is_found_wherever_the_project_lives(self, tmp_path):
+        watchfiles = pytest.importorskip("watchfiles")
+        root = _tree(tmp_path / "attachments" / "project")
+        state = _dashboard_state._build_worktree_state("chosen", root)
+        shutil.copytree(root / "child", root / "new")
+        outside = tmp_path / "outside"
+        shutil.copytree(root / "child", outside)
+        assert self._events(state, {(watchfiles.Change.added, str(outside))}) == []
+        events = self._events(state, {(watchfiles.Change.added, str(root / "new"))})
+        assert "full-reload" in [event[0] for event in events]
 
     def test_add_modify_delete_emit_owner_only_without_global_reload(self, tmp_path):
         watchfiles = pytest.importorskip("watchfiles")

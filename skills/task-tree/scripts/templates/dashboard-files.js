@@ -125,6 +125,9 @@ function showFile(file, view) {
   if (file.size == null) return false;
   if (view.table && readerTableType(view.table)) return addDataPreview(view.body, view.table, file, view.hover);
   if (!file.previewable && (file.kind === 'image' || file.kind === 'pdf')) return view.note(artifactUnavailableReason(file));
+  // An export holds a file's bytes or nothing; it never fetches them.
+  if (window.STANDALONE && (file.kind === 'image' || file.kind === 'pdf') && !view.url.startsWith('data:'))
+    return view.note(standaloneOmittedReason(file));
   if (file.kind === 'image') {
     var img = document.createElement('img');
     view.image(img);
@@ -133,8 +136,6 @@ function showFile(file, view) {
     return;
   }
   if (file.kind === 'pdf') {
-    // An export holds a file's bytes or nothing; it never fetches them.
-    if (window.STANDALONE && !view.url.startsWith('data:')) return view.note(standaloneOmittedReason(file));
     var slot = view.pdf();
     return filePeekPdf(slot, slot.lastChild, view.url);
   }

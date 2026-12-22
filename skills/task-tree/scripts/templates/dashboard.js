@@ -194,10 +194,10 @@ function toggleSection(toggleEl, event) {
    ════════════════════════════════════════════════════════════════════════ */
 
 var activePath = '';        /* owning task; '' = root */
-updateWorktreeOpenHref();   /* show the button before the worktree list arrives */
 var activeArtifactPath = ''; /* attachment or project file in the normal reading pane */
 var activeArtifactAnchor = '';
 var restoring = false;      /* true while applying a load/popstate hash — suppress pushState */
+updateWorktreeOpenHref();   /* show the button before the worktree list arrives */
 /* Each history entry records how many dashboard entries precede it, so the
    reader's Back is enabled only when an earlier selection exists. A plain hash
    link adds an entry without state; popstate numbers it on arrival. */
@@ -307,9 +307,8 @@ function setActive(path, artifactPath, anchor) {
   var loading = activeArtifactPath ? loadActiveArtifact(path, activeArtifactPath) : loadActiveNode(path);
 
   /* Chrome: a selection means "done navigating" — auto-hide the unpinned
-     overlay and close the narrow-screen drawer. Defined in
-     dashboard-tree.js; guard so the router still works without it. */
-  if (typeof onNavigationChrome === 'function') onNavigationChrome();
+     overlay and close the narrow-screen drawer. */
+  onNavigationChrome();
   renderWorkspaceFilterBar();
   return loading;
 }

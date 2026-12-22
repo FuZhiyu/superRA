@@ -283,6 +283,27 @@ def test_a_press_during_a_refresh_waits_for_it(browser, site):
     route.fulfill(response=response, json={**graph, 'step_edges': kept})
     local.locator('.rp-wire[aria-pressed=true]').wait_for()
     assert pressed.get_attribute('aria-pressed') == 'true'
+    folded = 'v => document.querySelector(".task-graph .rp-task-fold")?.getAttribute("aria-expanded") === v && !_reproPending'
+    # Pressing again while waiting does not undo the first press.
+    page.wait_for_function(folded, arg='true')
+    route = press_while_loading(fold)
+    fold.press('Enter')
+    route.continue_()
+    page.wait_for_function(folded, arg='false')
+    # A failed load hands the press to the newer one.
+    press_while_loading(fold)
+    page.evaluate('onReproUpdated(false)')
+    for _ in range(200):
+        if len(held) == 2:
+            break
+        page.wait_for_timeout(20)
+    held[0].abort()
+    held[1].continue_()
+    page.wait_for_function(folded, arg='true')
+    title = local.locator('.rp-task-title').first
+    title.focus()
+    page.evaluate('document.querySelector("task-graph-view").draw()')
+    assert local.locator('.rp-task-title:focus').count() == 1, 'a redraw keeps focus on a task title'
     page.close()
 
 
