@@ -282,11 +282,11 @@ def _render_markdown_image_src(
 
 
 def _nested_plan(tmp_path):
-    """Two four-level branches, deeper than the sidebar's first response."""
+    """Two six-level branches, deeper than the sidebar's first response."""
     root = tmp_path / "superRA"
     for branch in ("a", "x"):
         path = root
-        for name in ("", branch, "b", "c", "d"):
+        for name in ("", branch, "b", "c", "d", "e", "f"):
             path = path / name
             path.mkdir(exist_ok=True)
             _write_task_md(path / "task.md", f"Title {branch}{name}", "not-started", objective="Text.")

@@ -1211,8 +1211,8 @@ customElements.define('task-graph-view', class extends HTMLElement {
     this.select(this.selected, false,
       this.edge && this.plot.querySelector('#' + CSS.escape(this.edge)));
     if (changed) this.fit(true);
-    if (focused && !focused.isConnected) (focused.id ? this.querySelector('#' + CSS.escape(focused.id))
-      : this.control(focused.dataset.rpAction, focused.dataset.value))?.focus({preventScroll:true});
+    if (focused && !focused.isConnected)
+      this.control(focused.dataset.rpAction, focused.dataset.value, focused.id)?.focus({preventScroll:true});
   }
   transform() {
     var v = this.viewport;
@@ -1277,20 +1277,20 @@ customElements.define('task-graph-view', class extends HTMLElement {
     var button = e.target.closest('[data-rp-action]');
     if (!button) return;
     e.preventDefault();
-    this.act(button.dataset.rpAction, button.dataset.value);
+    this.act(button.dataset.rpAction, button.dataset.value, button.id);
   }
-  /* The button or wire that does *action* on *value* in the current drawing. */
-  control(action, value) {
-    return Array.from(this.querySelectorAll('[data-rp-action]'))
+  /* The same control in the current drawing. A connection's value is only its position, so its id comes first. */
+  control(action, value, id) {
+    return id ? this.querySelector('#' + CSS.escape(id)) : Array.from(this.querySelectorAll('[data-rp-action]'))
       .find(b => b.dataset.rpAction === action && b.dataset.value === value);
   }
-  act(action, value) {
+  act(action, value, id) {
     if (this.data !== _reproData) {
       // A refresh is loading. Act once it has redrawn the graph, so the press is not lost.
-      if (_reproPending) _reproPending.then(() => { if (this.isConnected) this.act(action, value); }, () => {});
+      if (_reproPending) _reproPending.then(() => { if (this.isConnected) this.act(action, value, id); }, () => {});
       return;
     }
-    var button = this.control(action, value), c = this.canvas;
+    var button = this.control(action, value, id), c = this.canvas;
     if (!button) return;
     if (action === 'select') this.select(value === this.selected ? '' : value);
     else if (action === 'edge') this.select('',false,button);

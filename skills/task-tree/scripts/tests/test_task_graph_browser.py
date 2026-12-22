@@ -254,17 +254,35 @@ def test_a_press_during_a_refresh_waits_for_it(browser, site):
     page.wait_for_function('!_reproPending && document.querySelector("task-graph-view").data === _reproData')
     held = []
     page.route('**/api/repro/graph*', lambda route: held.append(route))
-    page.evaluate('onReproUpdated(false)')
-    fold.press('Enter')
+
+    def press_while_loading(control):
+        held.clear()
+        page.evaluate('onReproUpdated(false)')
+        control.press('Enter')
+        page.wait_for_function('!_reproData')
+        for _ in range(200):
+            if held:
+                return held[0]
+            page.wait_for_timeout(20)
+        raise AssertionError('the refresh never asked for the graph')
+
+    route = press_while_loading(fold)
     assert fold.get_attribute('aria-expanded') == 'false'
-    while not held:
-        page.wait_for_timeout(20)
-    for route in held:
-        route.continue_()
+    route.continue_()
     local.locator('[data-step=child]').wait_for()
     assert local.locator('.rp-task-fold').get_attribute('aria-expanded') == 'true'
     page.evaluate('document.querySelector("task-graph-view").draw()')
     assert local.locator('.rp-task-fold:focus').count() == 1, 'a redraw keeps keyboard focus'
+    # Connections are drawn by position, and the refresh removes an earlier one.
+    pressed = local.locator('.rp-wire[data-from=count][data-to=verify]')
+    route = press_while_loading(pressed)
+    response = route.fetch()
+    graph = response.json()
+    kept = [e for e in graph['step_edges'] if (e['from'], e['to']) != ('count', 'record')]
+    assert len(kept) < len(graph['step_edges'])
+    route.fulfill(response=response, json={**graph, 'step_edges': kept})
+    local.locator('.rp-wire[aria-pressed=true]').wait_for()
+    assert pressed.get_attribute('aria-pressed') == 'true'
     page.close()
 
 

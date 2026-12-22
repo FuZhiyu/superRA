@@ -194,6 +194,7 @@ function toggleSection(toggleEl, event) {
    ════════════════════════════════════════════════════════════════════════ */
 
 var activePath = '';        /* owning task; '' = root */
+updateWorktreeOpenHref();   /* show the button before the worktree list arrives */
 var activeArtifactPath = ''; /* attachment or project file in the normal reading pane */
 var activeArtifactAnchor = '';
 var restoring = false;      /* true while applying a load/popstate hash — suppress pushState */

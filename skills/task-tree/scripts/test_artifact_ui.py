@@ -1048,9 +1048,11 @@ class TestAttachmentSurfaceBrowser:
             assert download.get_attribute("href").startswith("data:text/plain")
             browser.close()
 
-    def test_html_attachment_runs_sandboxed_follows_theme_and_hot_reloads(self, tmp_path):
+    def test_html_attachment_runs_sandboxed_follows_theme_and_hot_reloads(self, tmp_path, monkeypatch):
         from playwright.sync_api import sync_playwright
 
+        spawned = []
+        monkeypatch.setattr(_dashboard_files, "_spawn", spawned.append)
         root = _attachment_tree(tmp_path)
         port, server, loop, thread = _start_server(root)
         try:
@@ -1089,10 +1091,13 @@ class TestAttachmentSurfaceBrowser:
                 assert _frame_theme(frame) == ["dark", "rgb(16, 16, 16)"]
 
                 # Open in new tab: the same route, sandboxed at top level too.
-                open_href = page.locator("#active-node .artifact-action", has_text="Open in new tab").get_attribute("href")
-                assert "/api/artifact-frame?" in open_href and "theme=dark" in open_href
-                tab = context.new_page()
-                tab.goto(f"http://127.0.0.1:{port}{open_href}")
+                # A click never hands the page to the default application.
+                with context.expect_page() as opened:
+                    page.locator("#active-node .artifact-action", has_text="Open in new tab").click()
+                tab = opened.value
+                tab.wait_for_load_state()
+                assert "/api/artifact-frame?" in tab.url and "theme=dark" in tab.url
+                assert not spawned
                 _assert_sandboxed(tab.main_frame, top=True)
                 assert _frame_theme(tab.main_frame)[0] == "dark"
                 tab.close()

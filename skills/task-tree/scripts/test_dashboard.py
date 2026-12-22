@@ -1503,19 +1503,39 @@ class TestSidebarStatePreservation:
         at a time, and leaves a folded branch folded."""
         root = _nested_plan(tmp_path)
         with _live_page(root, "#/") as page:
-            for path in ("x", "x-b", "x-b-c"):
+            for path in ("x", "x-b", "x-b-c", "x-b-c-d", "x-b-c-d-e"):
                 caret = page.locator(f"#task-{path} > .task-row > .task-toggle")
                 caret.wait_for()
                 if not page.locator(f"#task-{path} > .task-children > .task-node").first.is_visible():
                     caret.click()
-            page.wait_for_selector("#task-x-b-c-d > .task-row")
+            page.wait_for_selector("#task-x-b-c-d-e-f > .task-row")
             assert not page.locator("#task-a-b").is_visible()
             page.wait_for_function("_sseSource && _sseSource.readyState === 1")
             (root / "z").mkdir()
             _write_task_md(root / "z/task.md", "Added", "not-started")
             page.wait_for_selector("#task-z > .task-row")
-            page.wait_for_selector("#task-x-b-c-d > .task-row")
+            page.wait_for_selector("#task-x-b-c-d-e-f > .task-row")
             assert not page.locator("#task-a-b").is_visible()
+
+    def test_late_sidebar_response_leaves_the_tab_title_alone(self, tmp_path):
+        with _live_page(_nested_plan(tmp_path), "#/") as page:
+            page.wait_for_selector("#task-x > .task-row")
+            held = []
+            page.route("**/nav/a**", lambda route: held.append(route))
+            page.evaluate("setActive('a/b/c/d/e/f')")
+            page.wait_for_function("document.title.startsWith('f')")
+            deadline = time.monotonic() + 10
+            while not held and time.monotonic() < deadline:
+                page.wait_for_timeout(20)
+            assert held
+            page.evaluate("setActive('x')")
+            page.wait_for_function("document.title.startsWith('Title xx')")
+            page.unroute("**/nav/a**")
+            for route in held:
+                route.continue_()
+            page.wait_for_function("pathTitles['a/b/c/d/e/f']")
+            page.wait_for_timeout(200)
+            assert page.title().startswith("Title xx")
 
 
 # ---------------------------------------------------------------------------
@@ -1587,7 +1607,8 @@ class TestDocMode:
             page.evaluate("location.hash = '#/01-merge-guide'")
             page.wait_for_selector('#active-node [data-path="01-merge-guide"] p')
             assert page.locator("#active-node .badge").is_visible() is not doc_mode
-            assert (page.locator(".open-btn:visible, .share-btn:visible").count() == 0) is doc_mode
+            assert (page.locator(".open-btn:visible, .lineage-btn:visible").count() == 0) is doc_mode
+            assert not page.locator(".share-btn:not(.lineage-btn)").count(), "sharing needs a server"
 
     def test_doc_mode_default_off_in_render(self, tmp_path):
         """generate_dashboard defaults doc_mode off (explicit-opt-in invariant)."""

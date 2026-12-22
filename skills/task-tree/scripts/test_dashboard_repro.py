@@ -424,7 +424,7 @@ class TestReproBuildRoutes:
             assert after["summary"] == job["summary"] and after["detail"] == job["detail"]
             # Simulate a new job under the same lock as the previous job's reaper.
             with jobs._build_start_lock:
-                jobs._write_job(paths, dict(jobs._read_job(paths), id="next"))
+                jobs._write_job(paths, dict(jobs._read_job(paths), id="next", returncode=1))
             assert "unavailable" in c.get("/api/repro/build").json()["job"]["summary"]
 
     def test_job_diagnostics_are_bounded(self, tmp_path, monkeypatch):

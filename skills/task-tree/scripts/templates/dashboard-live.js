@@ -551,7 +551,6 @@ function initWorktreeSelectorRefresh() {
 }
 
 /* Fetch worktrees on page load */
-updateWorktreeOpenHref();  /* reveal off the baked-in PROJECT_ROOT before the fetch resolves */
 fetchWorktrees();
 initWorktreeSelectorRefresh();
 
