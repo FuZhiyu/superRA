@@ -27,7 +27,7 @@ Carry the protocol for one seat on a task. A dispatch prompt's first line names 
 
 ## Domain — vertical-specific discipline
 
-Carry the domain-specific knowledge workflow skills invoke when a task touches that domain. Reference files split by stage so the right chunk loads at the right phase. Currently implemented: data analysis, theory/modeling, academic writing, and slide design.
+Carry the domain-specific knowledge workflow skills invoke when a task touches that domain. Reference files split by stage so the right chunk loads at the right phase. Currently implemented: data analysis, theory/modeling, academic writing, slide design, and literature review.
 
 | Skill | Vertical | Flagship discipline |
 |---|---|---|
@@ -35,10 +35,10 @@ Carry the domain-specific knowledge workflow skills invoke when a task touches t
 | `theory-modeling` | Theory / modeling | Four-gate intuition/interpretability discipline (Objects & Notation, Assumptions, Derivations, Verification & Rendering) at creation time, plus task-level rewriting and document-internal coherence (objective-first structural rewriting, per-step local obviousness, notation/prior-result reuse, reader-perspective discipline) at integration time. Stage-scoped references: `planning.md`, `integrate-drift-tests.md`, `integration.md`, `objective-first.md`, `audience-discipline-modeling.md`, `audience-discipline-writing.md`. |
 | `academic-writing` | Academic writing / paper drafting | Four modes — Proofread / Polish / Draft / Review — with bars for editing existing text, over the reader test; loads for `.tex` by default and for publication-quality writing in other formats. Mode references: `proofread.md`, `polish.md`, `draft.md`, `review.md`, `planning.md`. Knowledge files: `handbook.md` (text authors remove, with keep cases), `conventions.md`, `style.md`, `structure.md`, `consistency/*.md` (8 dimension files), `long-form-review.md`, `refactor-and-compile.md`, `integration.md`. |
 | `slide-design` | Research slides | Audience-context discipline for research slides — context engineering, attention management, simplification, main-vs-backup slide tradeoffs, a house Beamer starter template (`assets/beamer-starter-template.tex`), and Beamer-first layout triage for wrapped bullets, overflow, and missing assets. Stage-scoped references: `planning.md`, `beamer-techniques.md`, `beamer-overlays.md`, `layout-checks.md`, `integration.md`. |
+| `literature-review` | Literature review | Search, screen, read, and synthesize papers for one question. Zotero holds the papers, their review status, and a quote-and-page note per paper; the review task holds the question, rules, search log, and synthesis. Composes with `zotero-paper-reader`. |
 
 ### Future verticals (roadmap — not yet implemented)
 
-- **Literature review** — citation integrity, claim-evidence mapping
 - **Simulation** — seed discipline, sensitivity to parameter grids, stochastic reproducibility
 
 Each plugs into the same workflow scaffolding — implementation and review discipline, task-tree handoff, autonomous-with-human-in-loop, semantic merges.
