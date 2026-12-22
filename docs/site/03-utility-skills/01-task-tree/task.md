@@ -137,7 +137,11 @@ Ask the agent to "open the dashboard"; it starts a local server and refreshes as
 
 - **Pin a comment.** The `+` beside any block of a task opens a comment — a correction, question, or constraint. The next agent on that task sees it inline when it reads the task; resolve it once addressed.
 - **Open files.** On your own machine, **Open** launches a file in its default application. Links and file chips open it in the reading pane. **VS Code** opens the task’s `task.md` (set `SUPERRA_EDITOR`, for example to `cursor`, for a VS Code fork).
-- **Build.** The task and step readers have a **Build** button that reruns what is out of date, showing the command and a time estimate from past runs first.
+- **Build.** Every task and step has a **Build** button that brings its result up to date, running earlier steps first. Before it starts, it lists the steps that will run, those that may run, and the longest it should take, going by the last runs.
+  - A check has **Run check** instead, which always runs it.
+  - **Stop** ends the build. A step whose outputs were untouched reads as it did before, and one whose outputs changed reads `stale`.
+  - After a failure, the page names the step and shows the end of its output.
+- **Accept.** On a stale step, **Accept** shows what changed and keeps the result once you write a reason, without a rerun. An `affected` step links to its cause instead.
 
 ### Open the dashboard from another device
 

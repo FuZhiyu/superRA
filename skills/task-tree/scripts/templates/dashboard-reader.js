@@ -213,13 +213,13 @@ function fileNeighborhoodSide(names, steps, query, side, state, evidence, status
   var context=_fileOverview||{};
   var origin=side==='in'?(context.originSide==='out'&&context.originStep):((context.originSide==='in'&&context.originStep)||context.routeReader);
   var taskSide=context.originTask&&context.originSide===(side==='in'?'out':'in');
-  /* Each step once, with its state and, when not fresh, a Build menu; the writer also says why. */
+  /* Each step once, with its state and, when not fresh, what to do about it; the writer also says why. */
   function row(name){
     var inOrigin=name===origin||(taskSide&&reproWithin(steps.get(name).task,context.originTask));
     var ch=reproChannels(statuses[name],steps.get(name).kind==='check');
     return '<div class="fn-row">'+stepCardButton(steps.get(name), ch, {grouped:true, selected:!!inOrigin})
       +(side!=='in'&&evidence[name]?' <span class="fn-evidence">'+escapeHtml(evidence[name])+'</span>':'')
-      +(reproSettled(ch.state)?'':reproChipHTML(reproStepTarget(steps.get(name)),'▶ Build','reader-btn rp-build-chip-reader',name,'',ch.check))
+      +(reproSettled(ch.state)?'':reproStepActions(steps.get(name),statuses[name],ch))
       +(side==='in'&&(!reproSettled(ch.state)||ch.state==='accepted')?'<div class="fn-causes">'+reproCausesHTML(statuses[name],false,statuses)+'</div>':'')+'</div>';
   }
   function taskCard(path, items, fold) {
@@ -943,7 +943,9 @@ function renderReproDetail(name) {
   var crumb=!activeArtifactPath&&document.querySelector('#crumbs .crumb.active');if(crumb)crumb.disabled=!visible;
   if(!visible){host.innerHTML='';host.removeAttribute('data-step');reproReaderBack('');return;}
   var same=host.dataset.step===name, opened=new Set(Array.from(host.querySelectorAll('details[open]')).map(function(el){return el.dataset.detailSection;}));
-  var entry=reproStatusIndex(_reproData)[name], ch=reproChannels(entry,step.kind==='check');
+  var entry=reproStatusIndex(_reproData)[name], live=reproIsRunning(name,entry);
+  if(live&&entry)entry=Object.assign({},entry,{running:true});
+  var ch=reproChannels(entry,step.kind==='check');
   var external={};(_reproData.graph.external_inputs||[]).filter(function(e){return (e.consumers||[]).indexOf(name)!==-1;}).forEach(function(e){external[e.logical]=e;});
   var inputs=(step.deps||[]).map(reproRowInfo(entry,'dependency'));
   inputs.forEach(function(info){
@@ -976,24 +978,29 @@ function renderReproDetail(name) {
   if(ch.state==='affected'&&ch.own==='fresh')own='<p class="repro-own-line">Nothing here has changed.</p>';
   if(entry&&entry.boundary_inputs&&entry.boundary_inputs.length)evidence+='<h4>Saved inputs</h4>'+savedInputsHTML(entry.boundary_inputs,step.task);
   if(entry&&entry.acceptance)evidence+='<h4>Accepted</h4><p>'+escapeHtml(entry.acceptance.reason||'Kept without a run')+'</p>';
-  if(entry&&entry.last_run)evidence+='<p>Last run: '+escapeHtml(new Date(entry.last_run*1000).toLocaleString())+(entry.duration!=null?' · '+reproDuration(entry.duration):'')+'</p>';
-  else if(entry&&entry.duration!=null)evidence+='<p>Duration: '+reproDuration(entry.duration)+'</p>';
-  if(entry&&entry.log_tail)evidence+='<h4>Run log</h4><pre class="repro-log">'+escapeHtml(entry.log_tail)+'</pre>';
+  /* The recorded time is of the last run that finished, which a failed or stopped run is not. */
+  var ended=entry&&{failed:'failed',stopped:'stopped'}[entry.last_outcome];
+  if(entry&&entry.last_run)evidence+='<p>Last run: '+escapeHtml(new Date(entry.last_run*1000).toLocaleString())+(ended?' · '+ended:entry.duration!=null?' · '+reproDuration(entry.duration):'')+'</p>';
+  if(entry&&entry.duration!=null&&(ended||!entry.last_run))evidence+='<p>Time of the last run that finished: '+reproDuration(entry.duration)+'</p>';
+  var log=entry&&entry.log_tail?'<pre class="repro-log">'+escapeHtml(entry.log_tail)+'</pre>':'', failed=log&&ch.own==='failed';
+  if(log&&!failed)evidence+='<h4>Run log</h4>'+log;
   var command=step.cmd||step.cmd_logical||'', declared=step.cmd_logical||command;
   var code=escapeHtml(command);if(window.hljs&&hljs.getLanguage('bash'))code=hljs.highlight(command,{language:'bash',ignoreIllegals:true}).value;
-  host.dataset.step=name;host.dataset.state=ch.state;
+  host.dataset.step=name;host.dataset.state=ch.state;host.dataset.running=live;
   reproReaderBack(focused?readerButton('← Back to file','back-to-file'):readerButton('← Back to task','task',step.task));
   host.innerHTML='<article class="repro-detail">'
     +readerHeadHTML(step.kind==='check'?'Check':'Step',reproStepTitle(name),name,readerStepState(ch),{task:step.task,cls:'repro-detail-head',titleCls:'repro-detail-title',slugCls:'repro-detail-name',
       after:stepDescription(step)+(focused?'<p class="rp-file-context">'+(focusFile.producers.includes(name)?'Output:':'Input:')+' '+reproFileLink(focused,'back-to-file','',focused)+'</p>':'')+'<div class="repro-status-line">'+reproCausesHTML(entry)+'</div>'+own})
     +'<div class="reader-actions repro-detail-actions">'+readerButton('View declaration','declaration')+readerDependencyButtons(focused?'file-downstream':'lineage-step',name)
-    +readerButton('Copy command','copy-command')+reproChipHTML(reproStepTarget(step),'▶ Build','reader-btn rp-build-chip-reader',name,'',ch.check)+'<span class="repro-copy-status" role="status"></span></div>'
+    +readerButton('Copy command','copy-command')+reproStepActions(step,entry,ch)+'<span class="repro-copy-status" role="status"></span></div>'
+    +(failed?'<section class="repro-detail-section" data-run-log><h3 class="reader-section-title">Run log</h3>'+log+'</section>':'')
     +'<section class="repro-detail-section"><h3 class="reader-section-title">Command</h3><p class="repro-hint">Run from the project directory.</p><pre class="repro-command"><code class="hljs language-bash">'+code+'</code></pre>'
     +(declared!==command?reproDisclosure('declared','Declared command','<pre class="repro-command"><code>'+escapeHtml(declared)+'</code></pre>',opened.has('declared'),true):'')+'</section>'
     +'<section class="repro-detail-section" data-outputs><h3 class="reader-section-title" tabindex="-1">Outputs <span class="reader-count">'+outs.length+'</span></h3>'+reproOnlineSummary(outs)+(outs.length?rows(outs,'out'):'<p class="repro-hint">No files declared.</p>')+'</section>'
     +reproDisclosure('inputs','Inputs <span class="reader-count">'+inputs.length+'</span>'+(inputs.some(function(i){return i.online;})?' <span class="repro-cloud-tag">'+REPRO_CLOUD_HTML+' online-only</span>':''),reproOnlineSummary(inputs)+(inputs.length?rows(inputs,'in'):'<p class="repro-hint">No files declared.</p>'),opened.has('inputs')||(!same&&inputs.some(i=>reproKeepFile(i.path.logical,i))))
     +(Object.keys(step.params||{}).length?reproDisclosure('params','Parameters','<dl class="repro-params">'+Object.keys(step.params).map(function(key){return reproDetailRow(escapeHtml(key),'<code>'+escapeHtml(JSON.stringify(step.params[key]))+'</code>');}).join('')+'</dl>',opened.has('params')):'')
     +(evidence?reproDisclosure('evidence','Run & evidence',evidence,same&&opened.has('evidence')):'')+'</article>';
+  if(failed){var end=host.querySelector('[data-run-log] pre');end.scrollTop=end.scrollHeight;}  // the error is at the end
 }
 async function reproCopyCommand(button) {
   var step=_reproData&&workspaceStepIndex().byName[_reproSelected];if(!step)return;

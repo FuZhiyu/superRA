@@ -77,7 +77,7 @@ Had the edit only fixed a comment, the three steps would read the same. Two ways
 
 ## Accepting a result instead of rerunning it
 
-`accept` keeps steps current at their present files without running them. It requires a reason and writes one committed record per step under `superRA/.repro/acceptance/`.
+`accept` keeps steps current at their present files without running them. It requires a reason and writes one committed record per step under `superRA/.repro/acceptance/`. **Accept** on the dashboard writes the same record.
 
 - **Use it** for an expensive result already produced from the same committed code, such as in an interactive session, or for a change you have read and know cannot move the result.
 - **It never claims a run.** `status` reads `accepted` with your reason and keeps the last actual run on record.

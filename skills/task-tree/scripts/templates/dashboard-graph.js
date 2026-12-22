@@ -1214,7 +1214,12 @@ function onReproClick(event) {
     else if(action==='file-preview')readerLoadPreview(control.closest('.repro-file-preview'));
     else if(action==='build-menu')reproOpenBuildMenu(control);
     else if(action==='build')reproStartBuild(value,control.dataset.mode||'');
+    else if(action==='build-mode')reproSetBuildMode(control);
     else if(action==='build-stop')reproStopBuild(value);
+    else if(action==='build-dismiss')reproDismissBuild(value);
+    else if(action==='accept-menu')reproOpenAccept(control);
+    else if(action==='accept')reproAccept(control);
+    else if(action==='accept-cancel')reproCloseBuildMenu(true);
     else if(action==='explain-pin')reproPinExplain();
     else if(action==='explain-close')reproCloseExplain(true);
     else if(action==='fold'){

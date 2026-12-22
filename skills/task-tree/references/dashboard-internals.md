@@ -110,6 +110,7 @@ A worktree's watcher runs while it has a client. A client registers before the w
 - **Running** — the mutation lock decides, after a short grace period for a job just started. `dashboard-build.json` in the state folder tracks the page's own job.
 - **Outcome** — `dashboard-result.json`, accepted only with the matching launch ID.
 - **Stop** — sends the displayed job ID; the server signals only a live job with that ID.
+- **Accept** — `/api/repro/accept` calls `accept_targets`, as the CLI does. `/api/repro/accept/preview` returns a token for the files it compared, and a save is refused once any of them changed.
 - **Client** — retry a status read, never a launch. Each worktree keeps its own pending request and job.
 - **Estimate** — `/api/repro/estimate` prices from the last complete status and never starts one.
 

@@ -407,7 +407,7 @@ async def repro_build(request: Request):
 
 @router.post("/api/repro/build/stop")
 async def repro_build_stop(request: Request):
-    """Stop the build this page started; the runner records its stopped steps as failed."""
+    """Stop the build this page started; each stopped step then reads as its files do."""
     if not _repro_actions_enabled():
         raise HTTPException(status_code=403, detail="Builds are disabled on this server")
     body = await _dashboard_access._same_origin_json(request, _dashboard_access._is_trusted_authority)
@@ -417,6 +417,66 @@ async def repro_build_stop(request: Request):
         return await asyncio.to_thread(dashboard_jobs._stop_build_sync, state, body.get("id"))
     except ReproStateError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+
+
+# --- Routes: /api/repro/accept ---------------------------------------------
+#
+# The page records an acceptance through the function `superra repro accept`
+# calls, so both write the same record. The preview names the files it compared
+# (`review_token`), and an acceptance that sends that name back is refused once
+# any of them changed.
+
+
+def _repro_accept_sync(state: WorktreeState, target, reason: str, *, dry_run: bool, expect: str | None = None):
+    from _repro_acceptance import accept_targets, load_graph
+    project_root = Path(state.project_root)
+    graph = load_graph(state.task_root, project_root)
+    _validate_build_target(graph, target)
+    return accept_targets(graph, runner_paths(project_root, state.task_root), [target], reason, {},
+                          dry_run=dry_run, expect=expect)[0]
+
+
+async def _accept_request(request: Request) -> tuple[dict, WorktreeState]:
+    if not _repro_actions_enabled():
+        raise HTTPException(status_code=403, detail="Accept is disabled on this server")
+    body = await _dashboard_access._same_origin_json(request, _dashboard_access._is_trusted_authority)
+    state = await _dashboard_state.resolve_worktree(request)
+    if state.root_task is None:
+        raise HTTPException(status_code=500, detail="Task tree not initialized")
+    return body, state
+
+
+@router.post("/api/repro/accept/preview")
+async def repro_accept_preview(request: Request):
+    """What accepting the target would cover, and why it cannot be accepted when it cannot."""
+    from _repro_acceptance import review_token
+    body, state = await _accept_request(request)
+    try:
+        result = await asyncio.to_thread(_repro_accept_sync, state, body.get("target"), "", dry_run=True)
+    except ReproStateError as exc:
+        return {"refusal": str(exc)}
+    if all(row["record"] is None for row in result["steps"]):
+        return {"refusal": "This result is already current, so there is nothing to accept."}
+    return {"seen": review_token(result), "behind": result["behind"]}
+
+
+@router.post("/api/repro/accept")
+async def repro_accept(request: Request):
+    """Record the target's current result as reviewed, under the protections of a build, and only with a written reason."""
+    body, state = await _accept_request(request)
+    reason, seen = body.get("reason"), body.get("seen")
+    if not isinstance(reason, str) or not reason.strip():
+        raise HTTPException(status_code=400, detail="Write why the result still holds before you accept it.")
+    if not isinstance(seen, str) or not seen:
+        raise HTTPException(status_code=400, detail="Read what changed before you accept it.")
+    try:
+        result = await asyncio.to_thread(
+            _repro_accept_sync, state, body.get("target"), reason, dry_run=False, expect=seen)
+    except ReproStateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    _invalidate_repro_status(state.wt_id)
+    return {"accepted": [row["step"] for row in result["steps"] if row["record"] is not None],
+            "behind": result["behind"]}
 
 
 def _repro_explain_sync(state: WorktreeState, target: str, diff: bool = False) -> dict:

@@ -631,7 +631,7 @@ function patchCardBadgeWhenReady(path, token) {
     }
   });
 }
-/* The task reader's Build menu trigger, once the graph says the task has steps. */
+/* The task reader's Build button, once the graph says the task has steps. */
 function readerTaskBuild(actions, path) {
   if (!reproActionsOn()) return;
   var token = loadActiveNode._token;

@@ -62,12 +62,15 @@ def uncertain(graph, planned, changes):
 
 
 def estimates(graph, steps, target):
-    """Price the three menu choices from one status snapshot without reading any files."""
+    """The three ways to build *target*, read from one status snapshot without opening any file.
+
+    Each names the steps that run, those that may, and those that cannot run here with the files they need.
+    """
     entries = {row["name"]: row for row in steps}
     names, requested, unknown = selection(graph, [target], False)
     if unknown or not requested or not set(names) <= entries.keys():
         return {}
-    targets = set(requested)
+    asked = set(named_checks(graph, [target]))
 
     def local(name):
         entry = entries[name]
@@ -76,52 +79,57 @@ def estimates(graph, steps, target):
     def unavailable(name):
         return [(row["node"], row["why"], row.get("size")) for row in entries[name]["unavailable"]]
 
+    def timed(rows):
+        return [{"name": name, "duration": entries[name].get("duration")} for name in names if name in rows]
+
+    def needs(name, rows, planned=frozenset()):
+        """The files *name* lacks; when only another step's output is lacking, that step."""
+        writers = {row["node"]: [p for p in row["producers"] if p in planned] for row in entries[name]["unavailable"]}
+        files = {node: size for node, _, size in rows if not writers.get(node)}
+        known = [size for size in files.values() if size is not None]
+        return {"name": name, "files": sorted(files)[:3], "file_count": len(files),
+                "bytes": sum(known) if known else None,
+                "after": None if files else next((p for names in writers.values() for p in names), None)}
+
     def estimate(scope, forced, only=False):
         if only:
             absent = {name: {node for node, why, _ in unavailable(name) if why == "missing"}
                       for name in scope}
             # A direct alias uses its writer's portable node. A glob or a read
             # inside a directory uses the declaration, not each member's state.
-            missing = [(dep.logical, producer.name)
-                       for step, dep, producer, _ in boundary_sources(graph, scope)
+            missing = [(step.name, dep.logical) for step, dep, _, _ in boundary_sources(graph, scope)
                        if graph.outputs.nodes.get(dep.resolved, (dep.logical,))[0] in absent[step.name]]
-            refusal = saved_input_error(missing, repro_command("status", [target], "--only", "--json"))
-            if refusal:
-                files = sorted({logical for logical, _ in missing})
-                return dict(run=0, blocked=len(scope), files=files[:3], file_count=len(files), refusal=refusal)
+            if missing:  # a missing saved input stops the whole selection, as in `run_build`
+                return dict(run=[], maybe=[], refused=True, cannot=[
+                    needs(name, [(node, "missing", None) for reader, node in missing if reader == name])
+                    for name in dict.fromkeys(reader for reader, _ in missing)])
         parents = graph.parents(scope)
         planned = set(will_run(scope, forced, local))
-        files = gate_rows(graph, planned, unavailable)
-        gated = {reader for row in files.values() for reader in row[3]}
-        running, failed, blocked = set(), set(), set()
-        maybe = needs = online = 0
+        gated = {reader for row in gate_rows(graph, planned, unavailable).values() for reader in row[3]}
+        running, maybe, failed, cannot = set(), set(), set(), {}
         for name in TopologicalSorter(parents).static_order():
             if failed.intersection(parents[name]):
                 failed.add(name)
                 continue
+            rows = unavailable(name)
             if name not in planned:
-                upstream = entries[name].get("origin") in parents
                 if local(name) == "unverified":
-                    needs += upstream
-                    online += not upstream
-                else:
-                    maybe += upstream
+                    cannot[name] = needs(name, rows)
+                elif entries[name].get("origin") in parents:
+                    maybe.add(name)
                 continue
             writers = {row["node"]: set(row["producers"]) for row in entries[name]["unavailable"]}
-            missing = unwritten(unavailable(name), writers.__getitem__, running)
-            if name in gated or missing:
-                blocked.add(name)
-                if local(name) == "failed":
-                    failed.add(name)
-                for node, why, size in missing:
-                    if not writers[node] & planned:
-                        files.setdefault(node, (node, why, size, []))
-            else:
+            missing = unwritten(rows, writers.__getitem__, running)
+            if name not in gated and not missing:
                 running.add(name)
-        durations = [entries[name]["duration"] for name in running if entries[name].get("duration") is not None]
-        sizes = [row[2] for row in files.values() if row[2] is not None]
-        return dict(run=len(running), duration=sum(durations), unknown=len(running) - len(durations),
-                    maybe=maybe, needs=needs, online=online, blocked=len(blocked),
-                    files=sorted(files)[:3], file_count=len(files), bytes=sum(sizes) if sizes else None)
+                continue
+            if local(name) == "failed" or entries[name].get("incomplete"):
+                failed.add(name)
+            cannot[name] = needs(name, missing, planned)
+        doubtful = uncertain(graph, running - forced, lambda name: [] if local(name) == "failed" else [
+            (change["node"], change["kind"]) for change in entries[name].get("changes") or ()])
+        return dict(run=timed(running - doubtful), maybe=timed(maybe | doubtful), refused=False,
+                    cannot=[cannot[name] for name in names if name in cannot])
 
-    return {"": estimate(names, set()), "only": estimate(requested, set(), only=True), "force": estimate(names, targets)}
+    return {"": estimate(names, asked), "only": estimate(requested, asked, only=True),
+            "force": estimate(names, set(requested))}

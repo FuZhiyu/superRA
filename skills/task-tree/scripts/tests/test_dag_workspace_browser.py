@@ -554,10 +554,11 @@ def test_build_menu_and_explain_card(browser, workspace):
     page.wait_for_function('el => getComputedStyle(el).opacity === "1"', arg=chip.element_handle())
     chip.click()
     menu = page.locator('#rp-build-menu')
-    assert [menu.locator('[role=menuitem] .rp-build-label').nth(i).inner_text() for i in range(3)] == [
-        'Build with producers', 'Build only this task', 'Force rebuild this task']
-    assert 'superra repro build analysis-1 --only' in menu.inner_text()
-    expect(menu.locator('[data-mode=""]')).to_contain_text('4 steps would run')
+    expect(menu.locator('.rp-plan li')).to_have_count(4)
+    assert menu.locator('.rp-plan h4').all_inner_texts() == ['Will run']
+    expect(menu.locator('.rp-build-item').first).to_be_hidden()
+    menu.locator('.rp-build-more summary').click()
+    assert menu.locator('.rp-build-label').all_inner_texts() == ['Only this task', 'Run again anyway']
     page.keyboard.press('Escape')
     assert page.locator('#rp-build-menu').count() == 0
     page.locator('#repro-node-step-1-0').hover()

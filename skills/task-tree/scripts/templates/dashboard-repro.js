@@ -332,6 +332,7 @@ function reproReasonParts(entry, statuses) {
     else if (change) reasons.push(lead.concat([': '], reproChangeParts(change, upstream, true)));
     else reasons.push(lead.concat([state === 'stale' ? ', which is out of date.' : ', whose results need checking.']));
   }
+  if (entry.incomplete) reasons.push(['The last run was stopped after it had started to change an output.']);
   if (own === 'failed') reasons.push([check ? 'The check did not hold, or its script stopped with an error.' : 'The last run failed.']);
   if (own === 'missing' && check) reasons.push(['There’s no saved result for this check.']);
   else if (own === 'missing' && !changes.length) reasons.push(['There’s no saved run for this step.']);
@@ -684,7 +685,7 @@ async function loadReproData(force) {
     if (seq === _reproLoadSeq) {
       _reproData = loaded;
       if (reproActionsOn() && _reproBuild.wt!==ACTIVE_WT) reproPollBuild();
-      else if (_reproBuild.running) reproPaintBuild();
+      else reproPaintBuild();
       refreshReproCards();
       refreshProseRefs();
       syncTreeRollups();

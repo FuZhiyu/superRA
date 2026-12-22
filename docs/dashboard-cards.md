@@ -13,8 +13,8 @@ A task describes the research question. A step describes work that produces or c
 | **Used by** | The steps that read a file |
 | **What this needs** | Everything that leads to a task, step or file |
 | **What this affects** | Everything that follows from it. On a stale step, the steps marked affected. |
-| **Build** | Run the steps that are out of date |
-| **Run check** | Run a check |
+| **Build** | Bring a result up to date, running earlier steps first |
+| **Run check** | Run a check, even one that has passed or was accepted |
 | **Accept** | Keep a result with a reason, without running it. The step then reads **accepted**. |
 | **External input** | A data file, figure or folder that no step writes. A script or text file the project owns is a **source file**. |
 
@@ -69,7 +69,7 @@ Mark state the same way in every form. Keep selection and keyboard focus distinc
 | **passed** | Ticked box (checks) | The check held on the current files | Nothing |
 | **stale** | Half-filled circle or box | This step or check changed itself: its script, inputs, command or outputs | Build, or accept with a reason |
 | **affected** | Empty circle or box | Nothing here changed, but an earlier step is out of date. It may turn out current. | Go to the step it names |
-| **failed** | Cross, or a crossed box | The script stopped with an error, or the check did not hold | Read the log |
+| **failed** | Cross, or a crossed box | The script stopped with an error, or the check did not hold | Read **Run log** on its page |
 | **accepted** | Dash in a circle or box | Kept with a reason, not run on the current files | Run it if in doubt |
 
 - **Rarer states** keep a word and a mark of their own: **missing** (an output is not here), **never run**, **unverified** (this computer cannot read one of the files) and **running**. A status the dashboard does not recognize reads **unknown**, never fresh, passed or accepted.
@@ -120,6 +120,23 @@ Show **Offline copy** once in the shared header of an export, shortened to **Off
 **Steps and checks** on a file page gives the step it is an **Output of**, then the checks, then the steps it is **Used by**. **Checks that read this file** lists every one with its verdict, whatever the filters hide. A check that reads a file may test only part of it. Group the steps under the task that owns them. With more than six steps on a side, lead with the exceptions, fold the rest by task and offer a search. **Task** carries its review or workflow status. **Step** carries its own state. A graph summary counts the steps in a task’s subtree. Approval stays independent of those counts. Describe differences relative to each saved run. Keep exact hashes and run records under **Technical details** or **Run & evidence**.
 
 ![An approved task with a stale step. The script changed after the saved run.](assets/dashboard-source-card.png)
+
+## Build, accept and stop
+
+Write every message as a complete sentence, and name steps and files with links. An offline copy has none of these controls.
+
+- **Build does one thing:** it brings the chosen result up to date, running earlier steps first. Its panel says which steps will run, which may run, and the longest the build should take.
+  - The time is an estimate from the last runs. A step with no recorded time is named.
+  - **More** holds **Only this step** (**Only this task** on a task) and **Run again anyway**.
+- **Run check** always runs the check. The steps before it run only if they are out of date.
+- **Accept** sits beside Build on a stale step. Its panel shows what changed and needs a written reason. It writes the same record as `superra repro accept`.
+  - An affected step has **Go to its cause** instead.
+  - A result cannot be accepted after a failed run, or after a run stopped once it had changed an output. The refusal says so.
+- **Stop is not a failure.** A stopped step reads as it did before when its outputs are untouched, and **stale** when they changed.
+- **The banner says what happened** when a build ends.
+  - **Failed:** the step, and the end of its output. The step's page keeps it under **Run log**.
+  - **Stopped:** each step it stopped, and whether its files changed.
+  - **Nothing ran:** why, and the file a step needs when one is not on this computer.
 
 ## Filter Tree and Graph
 
@@ -220,4 +237,4 @@ Leaving the link, moving focus or pressing Escape cancels the hover. Reuse recen
 
 Architecture and invariants are in the [dashboard internals](../skills/task-tree/references/dashboard-internals.md). Change the [reader](../skills/task-tree/scripts/templates/dashboard-reader.js), [graph](../skills/task-tree/scripts/templates/dashboard-graph.js) and [styles](../skills/task-tree/scripts/templates/dashboard.css) alongside this spec. Use `reproTaskLink`, `reproStepLink` and `proseRecordRef` for inline references. `taskCardButton` and `stepCardButton` own the compact rows, including the header in `stepCardHTML`. Use `readerFileButton` for files and `readerHeadHTML` for detail headers. The [showcase analysis](../superRA/showcase-analysis/02-analysis/task.md#details) exercises builds, checks and long output lists.
 
-Run the [task graph](../skills/task-tree/scripts/tests/test_task_graph_browser.py), [reader](../skills/task-tree/scripts/tests/test_reader_anatomy_browser.py), [chip](../skills/task-tree/scripts/tests/test_reference_chips_browser.py) and [navigation](../skills/task-tree/scripts/tests/test_dag_workspace_browser.py) checks with `uv run --script tests/run_tests.py`. Inspect Tree, a narrow Graph reader and a 390 px phone in both themes. Check Back, keyboard focus, source comments, unavailable data and standalone export.
+Run the [build, accept and stop](../skills/task-tree/scripts/tests/test_build_accept_stop_browser.py), [task graph](../skills/task-tree/scripts/tests/test_task_graph_browser.py), [reader](../skills/task-tree/scripts/tests/test_reader_anatomy_browser.py), [chip](../skills/task-tree/scripts/tests/test_reference_chips_browser.py) and [navigation](../skills/task-tree/scripts/tests/test_dag_workspace_browser.py) checks with `uv run --script tests/run_tests.py`. Inspect Tree, a narrow Graph reader and a 390 px phone in both themes. Check Back, keyboard focus, source comments, unavailable data and standalone export.

@@ -25,6 +25,7 @@ BUILD_LOG_FILENAME = "dashboard-build.log"
 BUILD_STARTUP_GRACE = 30.0
 BUILD_LOG_TAIL_LINES = 40
 BUILD_DETAIL_LINES = 12
+STEP_LOG_LINES = 12  # the end of a failed step's output, kept with the result
 _build_start_lock = threading.Lock()
 
 
@@ -157,6 +158,8 @@ def _build_state_sync(state) -> dict:
         running = running or job["alive"]
         tail = _log_tail(paths.logs_dir / BUILD_LOG_FILENAME, BUILD_LOG_TAIL_LINES, REPRO_LOG_TAIL_BYTES)
         if not result:
+            # With no result and no reaper, as after the server restarted, the stop request is what is known.
+            job["interrupted"] = bool(job.get("interrupted") or (job.get("stop_requested") and not job["alive"]))
             summary = "Stopped before a result was recorded." if job.get("interrupted") else "Build result unavailable. See the log."
             job.update(summary="" if job["alive"] else summary, detail=[])
         job["log_tail"] = tail
@@ -220,8 +223,8 @@ def _read_result(paths, job):
     except (OSError, ValueError):
         return None
     if isinstance(result, dict) and job.get("id") and result.get("id") == job["id"]:
-        return {key: result[key] for key in ("returncode", "ended_at", "summary", "detail", "counts", "interrupted")
-                if key in result}
+        return {key: result[key] for key in ("returncode", "ended_at", "summary", "detail", "counts", "interrupted",
+                                             "failed", "stopped", "cannot") if key in result}
     return None
 
 
@@ -234,6 +237,9 @@ def _run_job(job_id, state_dir, argv):
         main(argv, build_result=result)
     except SystemExit as exc:
         code = exc.code
+    for row in result.get("failed", ())[:1]:  # kept here, since a later run rewrites the step's own log
+        if row["ran"]:
+            row["log"] = _log_tail(Path(state_dir) / "logs" / f"{row['name']}.log", STEP_LOG_LINES, REPRO_LOG_TAIL_BYTES)
     detail = result["detail"]
     if len(detail) > BUILD_DETAIL_LINES:
         detail = detail[:BUILD_DETAIL_LINES] + [f"… {len(detail) - BUILD_DETAIL_LINES} more line(s) in the log"]

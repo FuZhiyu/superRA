@@ -1999,10 +1999,26 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .rp-float { position:absolute;top:auto;right:auto;z-index:7;width:300px;max-width:calc(100% - 16px); }
 .rp-float.rp-float-fixed { position:fixed;z-index:60; }
 .rp-menu-body .rp-float-head { margin:4px 8px 6px;font:600 var(--fs-meta)/1.4 var(--font-text);color:var(--text); }
-.rp-menu-body > .rp-build-item { display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:6px 8px; }
-.rp-build-item code { font:var(--fs-micro) var(--font-mono);color:var(--text-mid);overflow-wrap:anywhere; }
+/* The Build and Accept panel: what will happen, then the one button that does it. */
+.rp-panel { box-sizing:border-box;width:360px;padding:10px 12px;overflow:auto;font:var(--fs-meta)/1.45 var(--font-text);color:var(--text-mid); }
+.rp-panel:focus { outline:none; }
+.rp-panel :is(p,ul,label,details,.rp-panel-actions) { margin:0 0 8px; }
+.rp-panel .rp-float-head { margin:0 0 8px;overflow-wrap:anywhere; }
+.rp-panel h4 { margin:0 0 3px;font:600 var(--fs-micro)/1.4 var(--font-text);color:var(--text); }
+.rp-panel ul { padding-left:16px; }
+.rp-panel li { margin:2px 0;overflow-wrap:anywhere; }
+.rp-panel summary { cursor:pointer;color:var(--text-mid); }
+@media (max-width:600px),(pointer:coarse) { .rp-panel summary { padding-block:10px; } }
+.rp-panel .rp-build-error:empty { display:none; }
+.rp-panel label { display:block;color:var(--text);font-weight:600; }
+.rp-panel textarea { box-sizing:border-box;display:block;width:100%;margin-top:4px;padding:6px 8px;resize:vertical;border:1px solid var(--border);border-radius:4px;background:var(--bg);color:var(--text);font:var(--fs-body)/1.45 var(--font-text); }
+.rp-panel .repro-log { max-height:180px;overflow:auto;margin:4px 0;font-size:var(--fs-micro); }
+.rp-plan-each { white-space:nowrap; }
+.rp-panel-actions { display:flex;flex-wrap:wrap;gap:8px; }
+.rp-panel .rp-build-more { margin-bottom:0; }
+.rp-panel .rp-build-item { display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;height:auto;margin-top:6px;padding:6px 8px;text-align:left;white-space:normal; }
+.rp-panel .rp-build-item[aria-pressed=true] { border-color:var(--accent);background:var(--accent-soft); }
 .rp-build-est { font:var(--fs-micro)/1.4 var(--font-text);color:var(--text-mute); }
-.rp-menu-body > .rp-build-item[disabled] { opacity:.55;cursor:not-allowed;background:transparent; }
 .rp-build-status {
   position:relative;z-index:40;flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;min-width:0;
   padding:5px max(16px,env(safe-area-inset-right)) 5px max(16px,env(safe-area-inset-left));
@@ -2013,7 +2029,11 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .rp-build-status:empty { display:none; }
 .rp-build-status code { font:var(--fs-micro) var(--font-mono);color:var(--text-mid); }
 .rp-build-live { color:var(--accent); }
-.rp-build-error, .rp-build-done.is-failed { color:var(--rp-failed-t); }
+.rp-build-error, .rp-build-done.is-failed > .rp-build-head { color:var(--rp-failed-t); }
+.rp-build-done { flex:1 1 0;min-width:min(100%,240px); }
+.rp-build-done p { margin:0; }
+@media (max-width:600px) { .rp-build-done { flex-basis:100%; } }
+.rp-build-done .rp-build-end { max-height:8.5em;overflow:auto;margin:4px 0;font-size:var(--fs-micro); }
 .rp-build-log { position:static; }
 .rp-build-log > .rp-menu-body { right:16px;width:min(560px,calc(100% - 32px)); }
 .rp-task-summary[data-rp-explain] { pointer-events:auto;cursor:help;text-decoration:underline dotted;text-underline-offset:2px; }
@@ -2364,14 +2384,15 @@ data-table-preview button { margin:6px 12px; }
 #view-reproduction .reader-head-card .reader-title { font-size:var(--fs-head); }
 #view-reproduction .reader-head-card .reader-meta { margin-top:4px; }
 :is(#task-preview,#view-reproduction) .reader-actions { display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 16px;padding-bottom:16px;border-bottom:1px solid var(--border); }
-:is(#task-preview,#view-reproduction,#repro-build-status) .reader-btn { box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:var(--reader-btn-h);min-height:0;max-width:100%;margin:0;padding:0 clamp(8px,2.5vw,10px);
+:is(#task-preview,#view-reproduction,#repro-build-status,.rp-panel) .reader-btn { box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:var(--reader-btn-h);min-height:0;max-width:100%;margin:0;padding:0 clamp(8px,2.5vw,10px);
   border:1px solid var(--border);border-radius:4px;background:var(--bg-card);color:var(--text-mid);font:500 var(--fs-meta)/1 var(--font-text);white-space:nowrap;text-align:center;text-decoration:none;opacity:1;cursor:pointer;vertical-align:middle; }
-:is(#task-preview,#view-reproduction,#repro-build-status) .reader-btn:hover { background:var(--accent-soft);border-color:var(--accent);color:var(--accent); }
-:is(#task-preview,#view-reproduction,#repro-build-status) .reader-btn:focus-visible { outline:2px solid var(--accent);outline-offset:2px; }
-:is(#task-preview,#view-reproduction,#repro-build-status) .reader-btn:disabled { opacity:.45;cursor:default; }
-:is(#task-preview,#view-reproduction,#repro-build-status) .reader-btn svg { width:14px;height:14px; }
-:is(#task-preview,#view-reproduction,#repro-build-status) .reader-btn.is-building { color:var(--accent);border-color:var(--accent); }
-:is(#task-preview,#view-reproduction,#repro-build-status) .reader-btn[hidden] { display:none; }
+:is(#task-preview,#view-reproduction,#repro-build-status,.rp-panel) .reader-btn:hover { background:var(--accent-soft);border-color:var(--accent);color:var(--accent); }
+:is(#task-preview,#view-reproduction,#repro-build-status,.rp-panel) .reader-btn:focus-visible { outline:2px solid var(--accent);outline-offset:2px; }
+:is(#task-preview,#view-reproduction,#repro-build-status,.rp-panel) .reader-btn:disabled { opacity:.45;cursor:default; }
+:is(#task-preview,#view-reproduction,#repro-build-status,.rp-panel) .reader-btn svg { width:14px;height:14px; }
+:is(#task-preview,#view-reproduction,#repro-build-status,.rp-panel) .reader-btn.is-building { color:var(--accent);border-color:var(--accent); }
+:is(#task-preview,#view-reproduction,#repro-build-status,.rp-panel) .reader-btn[hidden] { display:none; }
+#rp-build-menu .reader-btn.is-primary:not(:disabled) { background:var(--accent);border-color:var(--accent);color:var(--bg-card); }
 .reader-actions .repro-copy-status:empty { display:none; }
 #repro-detail .reader-actions { margin-bottom:0; }
 html[data-doc-mode] .active-node-actions:not(:has(> :not(.open-btn,.share-btn))) { display:none; }

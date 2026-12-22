@@ -427,13 +427,14 @@ def test_freshness_build_menu_and_explain_evidence(browser, site):
     chip.click()
     menu = page.locator('#rp-build-menu')
     assert menu.is_visible()
-    assert menu.locator('[data-mode=only] code').inner_text() == "superra repro build '01-clean#clean' --only"
-    expect(menu.locator('[data-mode=""]')).to_contain_text('1 step would run')
+    expect(menu.locator('.rp-plan li')).to_have_count(1)
     sent = []
     page.route('**/api/repro/build*', lambda route: (sent.append(json.loads(route.request.post_data)), route.fulfill(
         status=409, content_type='application/json', body=json.dumps({'detail': 'refused in test'})))
         if route.request.method == 'POST' else route.continue_())
-    menu.locator('[data-mode=only]').click()
+    menu.locator('.rp-build-more summary').click()
+    menu.locator('[data-rp-action=build-mode][data-mode=only]').click()
+    menu.locator('[data-rp-action=build]').click()
     expect(page.locator('#repro-build-status')).to_contain_text('Build not started. refused in test')
     assert sent == [{'target': '01-clean#clean', 'only': True, 'force': False}] and menu.count() == 0
     page.close()
