@@ -21,13 +21,9 @@ from _task_io import _SECTION_ALIASES, parse_body_sections
 # ---------------------------------------------------------------------------
 
 class LegacyCommentFormatError(RuntimeError):
-    """Raised when a legacy block-YAML ``comments.yaml`` cannot be read.
+    """A block-style YAML ``comments.yaml`` cannot be read without ``pyyaml``.
 
-    Only reachable when the sidecar predates the JSON switch *and* ``pyyaml``
-    is unavailable (bare ``python3``). Callers on the read path catch this and
-    degrade gracefully (a visible note) so a single legacy sidecar never kills
-    the whole read; mutation callers run under ``uv`` (pyyaml present) and never
-    hit it.
+    Readers under a bare ``python3`` catch this and show a note instead of comments.
     """
 
 
@@ -172,16 +168,10 @@ def split_into_blocks(section_content: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 def load_comments(task_dir: Path) -> list[Comment]:
-    """Read ``comments.yaml`` from *task_dir*. Return [] if absent.
+    """Read ``comments.yaml`` from *task_dir*; [] if absent.
 
-    The sidecar is written as JSON (a strict subset of YAML), so the common
-    read path — including ``python3 task_read.py`` in an environment without
-    ``pyyaml`` — parses it with the stdlib ``json`` module and never depends on
-    a YAML library. Legacy block-style YAML files (written before the JSON
-    switch) are still read via ``pyyaml`` when it is importable; the next
-    ``save_comments`` rewrites them as JSON. A legacy file under bare
-    ``python3`` (no ``pyyaml``) raises :class:`LegacyCommentFormatError`, which
-    read-path callers catch to degrade gracefully rather than crash the read.
+    The file holds JSON, so reading needs no YAML library. An older block-style file
+    needs ``pyyaml`` and raises `LegacyCommentFormatError` without it.
     """
     import json
 
@@ -213,11 +203,8 @@ def load_comments(task_dir: Path) -> list[Comment]:
 
 
 def save_comments(task_dir: Path, comments: list[Comment]) -> None:
-    """Write *comments* to ``comments.yaml`` in *task_dir* as JSON.
-
-    JSON is a strict subset of YAML, so the file stays a valid ``*.yaml`` for
-    every existing reader while becoming parseable by the stdlib ``json``
-    module (no ``pyyaml`` dependency on the read path).
+    """Write *comments* to ``comments.yaml`` in *task_dir* as JSON, which is also
+    valid YAML.
     """
     import json
 
@@ -324,12 +311,10 @@ def delete_comment(task_dir: Path, comment_id: int) -> bool:
 # ---------------------------------------------------------------------------
 
 def _reanchor(comment: Comment, sections: dict[str, str]) -> tuple[list[str], int] | None:
-    """Re-resolve a single comment's anchor against parsed *sections*.
+    """Find the block *comment* is anchored to in the parsed *sections*.
 
-    Mutates ``comment.anchor.block_index`` (re-anchoring after the block
-    moved) and ``comment.orphaned``.  Returns ``(blocks, block_index)`` of
-    the section the comment resolves into, or ``None`` if the comment is
-    orphaned (section gone, or preview matched no block).
+    Updates its ``anchor.block_index`` and ``orphaned`` flag. Returns
+    ``(blocks, block_index)``, or ``None`` when the section or block is gone.
     """
     anchor = comment.anchor
     # parse_body_sections stores sections under their current names; normalize
@@ -364,15 +349,8 @@ def _reanchor(comment: Comment, sections: dict[str, str]) -> tuple[list[str], in
 
 
 def resolve_anchors(comments: list[Comment], body: str) -> list[Comment]:
-    """Re-resolve comment anchors against the current *body*.
-
-    For each comment:
-    1. Parse body into sections.
-    2. Check whether ``anchor.block_index`` still matches
-       ``anchor.text_preview`` in the section's blocks.
-    3. If mismatch, scan all blocks in the section for the preview.
-    4. If found, update ``block_index``.
-    5. If not found, set ``orphaned = True`` (runtime flag, not persisted).
+    """Re-anchor each comment to the current *body*, by its text preview when the
+    block moved. One whose block is gone is marked ``orphaned``, which is not saved.
     """
     sections = parse_body_sections(body)
     for comment in comments:
@@ -381,13 +359,8 @@ def resolve_anchors(comments: list[Comment], body: str) -> list[Comment]:
 
 
 def anchored_block(comment: Comment, body: str) -> str | None:
-    """Return the full text of the block *comment* is anchored to in *body*.
-
-    Re-anchors against the live *body* using the same block-splitting and
-    re-anchoring logic as :func:`resolve_anchors` (including after the block
-    moved).  Returns ``None`` for an orphaned comment (section gone, or
-    preview matched no block); does not raise.  Stdlib-only — usable without
-    ``pyyaml`` since it operates on the body string.
+    """The full text of the block *comment* is anchored to in *body*, or ``None``
+    when it is orphaned.
     """
     sections = parse_body_sections(body)
     resolved = _reanchor(comment, sections)

@@ -207,16 +207,10 @@ _launch_wt_id: str = ""
 
 
 def _worktree_id_for_plan_root(plan_root: Path) -> str:
-    """Canonical worktree id for a plan root = the id the selector addresses it by.
+    """The ``?wt=`` token of the worktree holding *plan_root*.
 
-    The worktree dir is the plan root's parent (the plan root is ``<wt>/superRA``),
-    so the id is normally that directory's basename.  But when two discovered
-    worktrees share a basename, ``_discovered_worktree_map()`` registers each under
-    a disambiguated longest-unique-suffix key instead of the bare basename.  To
-    keep the launch worktree's cache key, its ``?wt=`` selector token, and the
-    resolver's default-short-circuit all in agreement, return the same key the map
-    uses for this plan root when discovery knows it; fall back to the bare basename
-    when discovery has no entry (no git repo / standalone).
+    Usually the worktree directory's basename. When two discovered worktrees share
+    a basename it is the longer suffix `_discovered_worktree_map` registers.
     """
     resolved = plan_root.resolve()
     for wt_id, mapped in _discovered_worktree_map().items():
@@ -265,23 +259,18 @@ def _build_index(task: Task, index: dict[str, Task]) -> None:
 
 
 def rebuild_tree() -> None:
-    """Full re-walk of the launch plan directory; (re)seed the default worktree.
-
-    Rebuilds the launch worktree's WorktreeState from ``PLAN_ROOT``.  Tests and
-    the CLI seed the cache through here.
-    """
+    """(Re)seed the launch worktree's state from ``PLAN_ROOT``."""
     global _launch_wt_id
     _launch_wt_id = _worktree_id_for_plan_root(PLAN_ROOT)
     _worktree_cache[_launch_wt_id] = _build_worktree_state(_launch_wt_id, PLAN_ROOT)
 
 
 def rebuild_state_task(state: WorktreeState, task_path: str) -> tuple[Task | None, bool]:
-    """Re-parse a single task.md within *state* and update its index.
+    """Re-parse one task.md within *state* and update its index.
 
-    Returns ``(updated_task, children_changed)``.  *updated_task* is ``None``
-    when the file no longer exists.  *children_changed* is ``True`` when child
-    directories were added or removed since the last index snapshot, signalling
-    the caller to broadcast a full-reload instead of a single-task fragment.
+    Returns ``(updated_task, children_changed)``: the task is ``None`` when its file
+    is gone, and *children_changed* means child directories came or went, so the
+    caller must broadcast a full reload instead of one task's fragment.
     """
     task_dir = state.plan_root / task_path if task_path else state.plan_root
     if (
@@ -384,20 +373,11 @@ def _sse_message(event: str, data: str) -> str:
 
 
 async def _broadcast(event: str, data: str, wt: str) -> None:
-    """Send an SSE-formatted message to every client viewing worktree *wt*.
+    """Send one SSE event to every client viewing worktree *wt*.
 
-    Multi-line data is handled per SSE spec: each line gets a ``data:`` prefix.
-    Scoped to *wt*'s client set: a broadcast for one worktree never reaches a
-    client viewing another.  A broadcast for a worktree with no current clients
-    (e.g. the last client left between the watcher firing and this call) is a
-    safe no-op via ``dict.get(wt, set())``.
-
-    A client whose queue is full (a slow/stalled consumer) is not silently
-    unsubscribed here: dropping it from ``clients`` would undercount open
-    connections while its ``/events`` response stays open with nothing left to
-    wake its generator. Instead the oldest buffered message is dropped to make
-    room for a ``_QUEUE_CLOSE`` sentinel, ending that connection through the
-    same generator-owned teardown path as a normal disconnect.
+    A client whose queue is full loses its oldest message to a ``_QUEUE_CLOSE``
+    sentinel, which ends its connection through the generator's own teardown.
+    Dropping it from ``clients`` here would leave its response open but uncounted.
     """
     message = _sse_message(event, data)
     clients = _worktree_clients.get(wt, set())
@@ -428,11 +408,8 @@ def _is_lock(path: Path, lock_file: Path) -> bool:
 
 
 async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
-    """Apply a batch of filesystem *changes* to *state* and broadcast fragments.
-
-    *changes* is a ``watchfiles`` change set scoped to ``state.plan_root``.
-    Renders the ``full-reload`` / ``summary-updated`` / ``task:<path>`` fragments
-    from *state* so the rebuild-and-render path is worktree-scoped throughout.
+    """Apply one ``watchfiles`` change set to *state* and broadcast the
+    ``full-reload``, ``summary-updated`` and ``task:<path>`` events it causes.
     """
     structural = False
     changed_paths: set[str] = set()
@@ -532,13 +509,8 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
 
 
 def rebuild_worktree_state(wt_id: str, refreshed: WorktreeState | None = None) -> WorktreeState | None:
-    """Rebuild (or evict) the cached WorktreeState for *wt_id*.
-
-    Re-walks the worktree's plan root and refreshes its cached state in place so
-    handlers and the watcher see the new tree.  Returns the refreshed state, or
-    ``None`` when the worktree is no longer cached.  This is the
-    cache-invalidation hook the watcher calls; *refreshed* is a walk the caller
-    already made.
+    """Refresh the cached state of *wt_id* in place and return it, or ``None``
+    when it is no longer cached. *refreshed* is a walk the caller already made.
     """
     existing = _worktree_cache.get(wt_id)
     if existing is None:
@@ -560,21 +532,11 @@ def rebuild_worktree_state(wt_id: str, refreshed: WorktreeState | None = None) -
 
 
 async def _watch_worktree(wt: str, stop_event: asyncio.Event) -> None:
-    """Background coroutine: watch worktree *wt* for task.md changes.
+    """Watch worktree *wt* and broadcast its changes until *stop_event* is set.
 
-    Watches that worktree's ``plan_root`` and routes each change batch through
-    the worktree-scoped ``_rebuild_and_broadcast`` hook, which rebuilds *wt*'s
-    WorktreeState and broadcasts the fragments to *wt*'s clients only.  The
-    change-detection logic itself lives in ``_rebuild_and_broadcast``; this
-    coroutine only parameterizes which worktree's root it watches.
-
-    ``stop_event`` is handed straight to ``awatch`` so teardown is cooperative:
-    setting it lets the watch loop reach its clean ``return``, which runs
-    watchfiles' ``RustNotify.__exit__`` and closes the native fsevents
-    thread/fd.  A hard ``task.cancel()`` instead unwinds the Python generator
-    without that exit, orphaning the native thread; the orphaned fsevents source
-    keeps the event loop's kqueue perpetually readable and spins the loop at
-    full CPU after every disconnect.
+    Stop it through the event. ``task.cancel()`` skips watchfiles'
+    ``RustNotify.__exit__``, and the orphaned native watch keeps the event loop's
+    kqueue readable, spinning it at full CPU.
     """
     import watchfiles
 
@@ -679,15 +641,11 @@ def _worktree_lock(wt: str) -> asyncio.Lock:
 
 
 async def _ensure_watcher(wt: str) -> None:
-    """Start the watcher for *wt* if one is not already running.
+    """Start the watcher for *wt* unless one is running.
 
-    A present-but-``done()`` task (a watcher that finished or crashed) is treated
-    as absent and respawned, so a dead watcher is never silently reused.  Before
-    each spawn, rebuild the cached state to include edits made while no watcher
-    was running; ``awatch`` only reports changes that happen after it starts.
-    Only a walk that differs from the cached tree replaces it and tells the
-    registered clients to reload: they were rendered from the cached state, so
-    an unchanged tree leaves them current.
+    A finished or crashed watcher counts as absent. Before each start the tree is
+    walked again, since ``awatch`` reports only later changes; registered clients are
+    told to reload only when that walk differs from the cached tree.
     """
     async with _worktree_lock(wt):
         existing = _worktree_watchers.get(wt)
@@ -711,8 +669,8 @@ async def _ensure_watcher(wt: str) -> None:
 def _tree_snapshot(state: WorktreeState | None) -> tuple:
     """Everything a page renders from *state*'s tree, comparable across rebuilds.
 
-    Children compare as a set: building the reproduction graph reorders them in
-    place (``order_tree``), and a rebuild restores the filesystem order.
+    Children compare as a set, because building the reproduction graph reorders
+    them in place.
     """
     if state is None:
         return ()
@@ -724,28 +682,21 @@ def _tree_snapshot(state: WorktreeState | None) -> tuple:
 
 
 def _is_benign_awatch_teardown_race(exc: BaseException) -> bool:
-    """True for watchfiles' benign ``awatch`` teardown-race artifact only.
+    """True for one error watchfiles raises while its watch is torn down.
 
-    When ``awatch`` is torn down by its ``stop_event`` while the awaiting
-    context is itself unwinding, watchfiles' own ``anyio`` task group can exit
-    with ``UnboundLocalError: ... 'raw_changes'`` (the loop's ``raw_changes`` is
-    unbound when the task group's ``__aexit__`` raises).  By the time this
-    surfaces the native fd is already closed, so it is safe to swallow — but
-    *only* this exact leaf, never a genuine watcher fault.
+    Stopping ``awatch`` as its awaiting context unwinds can raise
+    ``UnboundLocalError: ... 'raw_changes'``. The native watch is already closed by
+    then, so that error alone is safe to swallow.
     """
     return isinstance(exc, UnboundLocalError) and "raw_changes" in str(exc)
 
 
 def _schedule_forced_process_exit(delay: float) -> threading.Timer | None:
-    """Guarantee exit when a cancellation-suppressing watcher cannot unwind.
+    """Exit the process after a delay, for a watcher that would not stop.
 
-    The dashboard is an auxiliary, non-persistent process.  Once both bounded
-    watcher teardown phases fail, a daemon watchdog is safer than allowing an
-    orphaned CPU-spinning process to survive indefinitely.  The delay lets the
-    current ASGI response and lifespan make their normal exit attempt first.
-    Only the foreground CLI context owns its process. Direct ``serve()`` calls,
-    embedded ASGI hosts, and servers running outside the main thread must not arm
-    a process-level exit.
+    The delay lets the current response and the lifespan finish first. Only the
+    foreground CLI owns its process: a direct ``serve()`` call, an embedded ASGI
+    host, or a server off the main thread arms nothing.
     """
     if (
         not _standalone_process_owner
@@ -760,29 +711,11 @@ def _schedule_forced_process_exit(delay: float) -> threading.Timer | None:
 
 
 async def _stop_watcher(wt: str) -> None:
-    """Cooperatively stop and remove the watcher for *wt* (last client left).
+    """Stop and remove the watcher for *wt*: its last client left, or shutdown.
 
-    Sets the worktree's ``awatch`` stop event instead of cancelling the task, so
-    the watch loop reaches its clean ``return`` and watchfiles closes the native
-    fsevents thread/fd.  Cancelling instead orphaned that native thread and left
-    the event loop spinning on a perpetually-readable kqueue (see
-    ``_watch_worktree``).
-
-    The stop event gets a bounded grace period to release native resources. If
-    the watcher does not finish, task cancellation gets a second bounded wait so
-    neither the disconnecting response nor lifespan shutdown can wait forever.
-    A cancellation-suppressing task triggers a delayed process-exit watchdog.
-    Genuine watcher crashes still propagate when they finish within those
-    bounds; a later failure is reported through the loop's exception handler.
-    The one thing swallowed is watchfiles' own *benign* teardown race: when this
-    runs from inside the disconnecting SSE generator's ``finally`` (the common
-    case), ``awatch`` raises
-    ``UnboundLocalError: ... 'raw_changes'`` from its ``anyio`` task group as it
-    exits (either bare or wrapped in a ``BaseExceptionGroup``).  By then the
-    watcher is gone and its native fd is closed, so that specific leaf is not
-    actionable; swallow only it (so it does not propagate into the ASGI response
-    teardown as a noisy 500-style traceback on every disconnect) and re-raise
-    anything else, so a real watcher crash is never hidden.
+    Sets the stop event and waits a bounded time, then cancels and waits once more,
+    then schedules a forced process exit. A watcher crash is re-raised; only the
+    benign teardown error (`_is_benign_awatch_teardown_race`) is swallowed.
     """
     async with _worktree_lock(wt):
         task = _worktree_watchers.pop(wt, None)
@@ -884,26 +817,13 @@ def _open_connection_count() -> int:
 
 
 def _should_idle_exit(open_count: int, idle_seconds: float, timeout: float) -> bool:
-    """Return True when the server should shut down due to idleness.
-
-    Keeps the shutdown decision separable from wall-clock so tests can drive
-    it with a synthetic elapsed value.
-    """
+    """Whether the server has been idle long enough to shut down."""
     return timeout > 0 and open_count == 0 and idle_seconds >= timeout
 
 
 async def _idle_monitor(timeout: float = IDLE_TIMEOUT, poll: float = 1.0) -> None:
-    """Monitor coroutine: request server shutdown after *timeout* idle seconds.
-
-    "Idle" means zero open SSE connections summed across all worktrees.  The
-    timer starts immediately (the server has zero connections at launch) and
-    resets whenever at least one connection is open.  Once the elapsed-zero
-    duration reaches *timeout*, sets ``_server.should_exit = True`` to trigger
-    uvicorn's normal graceful shutdown, which runs the lifespan exit path and
-    cancels all watchers.
-
-    *poll* controls how often the count is sampled; it does not affect the
-    timer's resolution beyond that granularity.
+    """Request server shutdown after *timeout* seconds with no open SSE connection
+    in any worktree, checking every *poll* seconds.
     """
     idle_elapsed: float = 0.0
     while True:
@@ -1032,11 +952,10 @@ def _render_root_or_children(root_task: Task) -> str:
 
 
 def _render_nav_node(task: Task, depth: int | None = None) -> str:
-    """Render a single navigation-only task node (row + children, no body).
+    """Render one sidebar row and its children, without task bodies.
 
-    *depth* controls how many levels of children are rendered inline vs
-    lazy-loaded.  When ``None``, the depth is inferred from the task's
-    position in the tree (``task.path``).
+    *depth* sets how many levels of children are inline rather than lazy-loaded;
+    ``None`` infers it from the task's position.
     """
     if depth is None:
         depth = _task_depth(task.path)
@@ -1071,17 +990,8 @@ from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingRes
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Startup: seed the launch worktree and start the idle monitor.
-    Shutdown: cancel the monitor and every watcher.
-
-    Watchers are no longer spawned at startup — each worktree's watcher starts on
-    its first ``/events`` client and stops when the last leaves.  Shutdown cancels
-    every per-worktree watcher still running, not just one.
-
-    The idle monitor runs as a single background coroutine for the whole process;
-    it sets ``_server.should_exit`` once the server has been idle for
-    ``IDLE_TIMEOUT`` seconds, triggering uvicorn's normal graceful shutdown (which
-    re-enters this context at the ``yield`` and cancels all watchers).
+    """Seed the launch worktree and run the idle monitor; on shutdown stop it and
+    every watcher. A worktree's watcher runs only while it has clients.
     """
     rebuild_tree()
     # Warm the lazy-init Jinja env on the loop thread before any request can
@@ -1131,17 +1041,11 @@ async def _local_app(scope, receive, send):
 
 @app.get("/healthz")
 async def healthz():
-    """Identity probe the launcher uses to reuse an already-running dashboard.
+    """Identify this process as a superRA dashboard.
 
-    Reuse must not depend on the PID file alone: a server started in
-    ``--foreground`` console mode writes none, and a background server's file
-    can be lost or stale while the process is very much alive.  This endpoint
-    lets the launcher confirm a *superRA dashboard* is the thing bound to the
-    repo port, recover its PID (to repair the PID file), match serve mode so a
-    task-mode launch never reuses a ``--doc-mode`` site (or vice versa), and
-    match repo identity so a different repo colliding on the same hashed port is
-    never silently adopted (which would root its dashboard at our tree and let
-    its ``stop`` kill our server).
+    The launcher reads the PID, serve mode and repository identity here, so it can
+    reuse a server whose PID file is missing and never adopts another repository's
+    dashboard on the same port.
     """
     return {
         "service": "superra-dashboard",
@@ -1157,13 +1061,10 @@ async def healthz():
 
 
 def _discovered_worktree_map(worktrees: list | None = None) -> dict[str, Path]:
-    """Map worktree id (directory basename) -> plan root Path for every
-    discovered worktree that has a task tree; *worktrees* reuses a discovery
-    the caller already ran.
+    """Map each discovered worktree with a task tree from its id to its plan root.
 
-    On a basename collision between two discovered worktrees, neither bare
-    basename is registered; the longest-unique-suffix forms are registered
-    instead so a caller can still name each unambiguously.
+    The id is the directory's basename, or for a shared basename the longest unique
+    suffix. *worktrees* reuses a discovery the caller already ran.
     """
     plan_roots: list[Path] = []
     for w in discover_worktrees() if worktrees is None else worktrees:
@@ -1204,19 +1105,11 @@ async def resolve_worktree(request: Request) -> WorktreeState:
 
 
 async def _resolve_worktree(request: Request) -> WorktreeState:
-    """Resolve the WorktreeState a request targets via its ``?wt=<name>`` param.
+    """The state of the worktree a request names with ``?wt=``, or the launch
+    worktree without it. Raises 404 for a name no worktree has.
 
-    Falls back to the launch worktree when ``?wt=`` is absent (preserving today's
-    behavior and standalone export).  Builds and caches a worktree's state lazily
-    on first use.  Raises 404 only when ``?wt=`` names a value that is neither the
-    launch worktree nor any discovered worktree.
-
-    The cache-hit path (the common case) is a plain dict lookup and stays on the
-    event loop.  Only the cache-miss path — discovering worktrees (git
-    subprocesses) and walking a new worktree's task tree — runs off-loop via
-    ``asyncio.to_thread``; the ``_worktree_cache`` write happens back on the loop
-    after the awaited work returns, so the cache itself is never mutated from a
-    worker thread.
+    The first request for a worktree discovers it and walks its tree off the event
+    loop; the cache itself is written only on the loop.
     """
     wt_name = request.query_params.get("wt")
     if not wt_name or wt_name == _launch_wt_id:
@@ -1285,12 +1178,9 @@ def _asset_bytes(directory, name: str) -> bytes:
 
 
 def _asset_version() -> str:
-    """Short content hash of the dashboard assets, appended as ``?v=``
-    to their ``<link>``/``<script>`` URLs so a page reload always fetches the
-    current assets: under ``max-age=3600`` a browser (iPad Safari in
-    particular) reuses the cached file without revalidating, so an edit or a
-    server relaunch on new source would otherwise not reach the page for an
-    hour."""
+    """Short content hash of the dashboard's CSS and JS, for their ``?v=`` URLs.
+    Without it a browser reuses its copy for the 1-hour ``max-age`` after an edit.
+    """
     h = hashlib.sha256()
     for name in ("dashboard.css", "dashboard.js"):
         try:
@@ -1344,13 +1234,8 @@ _VENDOR_ASSET_TYPES = {
 
 @app.get("/static/{name:path}")
 async def static_asset(name: str, request: Request):
-    """Serve base.html's extracted CSS/JS and the vendored render libraries as
-    cacheable static files instead of re-templating/re-fetching them on every
-    page load. ETag-revalidated for a conditional request, but under the
-    1-hour ``max-age`` a browser usually reuses its copy without asking, so
-    ``index`` versions the CSS/JS URLs with ``_asset_version`` to pick up an
-    edit on the next reload; the standalone export inlines the same files
-    verbatim instead (see ``_build_standalone_assets``).
+    """Serve the dashboard's CSS and JS and the vendored libraries, cacheable for
+    an hour and revalidated by ETag. ``index`` versions the CSS and JS URLs.
     """
     if name in _VENDOR_ASSET_TYPES:
         content_type = _VENDOR_ASSET_TYPES[name]
@@ -1375,11 +1260,7 @@ async def static_asset(name: str, request: Request):
 
 @app.get("/nav", response_class=HTMLResponse)
 async def nav_fragment(request: Request):
-    """Return the navigation-only tree (rows, no task bodies) for the sidebar.
-
-    Renders the root-or-children (nav_node, body-free). Children are inlined
-    to depth 2; depth >=3 children are lazy-load stubs fetched via /nav/{path}.
-    """
+    """The sidebar tree without task bodies: two levels inline, deeper ones lazy."""
     state = await resolve_worktree(request)
     if state.root_task is None:
         raise HTTPException(status_code=500, detail="Task tree not initialized")
@@ -1391,13 +1272,10 @@ async def nav_fragment(request: Request):
 
 @app.get("/events")
 async def sse_events(request: Request):
-    """Server-Sent Events endpoint for live updates, scoped to one worktree.
+    """Live updates for the worktree ``?wt=`` names.
 
-    The worktree is resolved from ``?wt=`` (``resolve_worktree``; default = launch
-    worktree).  The client's queue is registered under that worktree *before* its
-    watcher is ensured, so no change emitted during watcher startup is lost.  On
-    disconnect the queue is removed and, if it was the worktree's last client,
-    its watcher is stopped.
+    The client is registered before the watcher starts, so it misses no change, and
+    its worktree's watcher stops when the last client leaves.
     """
     state = await resolve_worktree(request)
     wt = state.wt_id
@@ -2133,15 +2011,12 @@ async def _same_origin_json(request: Request, trusted_authority) -> dict:
 
 def _is_local_viewer(request: Request) -> bool:
     """True when the browser runs on this server's machine, so a file opened here
-    lands in front of the person who clicked.
+    lands in front of the person who clicked. Never in doc mode.
 
-    Decided per request, not by the bind: an off-loopback ``--host`` serves a phone
-    and the researcher's own desktop at once.  The peer must be loopback or the
-    address the connection arrived on, which a remote peer cannot forge over TCP,
-    and ``Host`` must name one of those addresses, which a rebinding page (its own
-    domain) and a reverse proxy (the public name) both fail.  Never in doc-mode,
-    where the page is a published documentation site.  Also the render-time flag
-    the page reads to choose between the open route and its in-page file view.
+    Decided per request, since one bind can serve a phone and this desktop at once.
+    The peer must be loopback or the address the connection arrived on, which a
+    remote peer cannot forge over TCP, and ``Host`` must name one of those, which
+    neither a rebinding page nor a reverse proxy does.
     """
     if DOC_MODE or request.scope.get("superra.remote") or request.client is None:
         return False
@@ -2191,9 +2066,8 @@ def _open_native_sync(path: Path) -> None:
 def _open_editor_sync(exe: str, folder: Path, path: Path) -> None:
     """Open *path* in the editor window already holding *folder*.
 
-    Passing the folder first is what binds the file to that window; ``code <file>``
-    alone lands in whichever window was last focused, which with several worktrees
-    of one repo open is routinely the wrong one.
+    The folder argument binds the file to that window; without it the editor uses
+    whichever window was last focused.
     """
     _spawn([exe, str(folder), str(path)])
 
@@ -2202,20 +2076,13 @@ def _open_editor_sync(exe: str, folder: Path, path: Path) -> None:
 async def open_local_path(request: Request):
     """Open a project-root-relative path on the server's host.
 
-    ``target`` is ``"native"`` (the OS default application for the file type) or
-    ``"editor"`` (this worktree's editor window).  With no editor CLI on PATH the
-    editor target answers ``{"status": "fallback", "uri": "vscode://file/…"}`` for
-    the page to follow, which is the pre-route behavior.
+    ``target`` is ``"native"`` (the default application) or ``"editor"`` (this
+    worktree's editor window). With no editor CLI on PATH the editor target answers
+    ``{"status": "fallback", "uri": "vscode://file/…"}`` for the page to follow.
+    *path* must already be percent-decoded.
 
-    *path* is a real filesystem path, not a URL component: the caller decodes any
-    percent-encoding (a markdown href arrives encoded) before sending it, since a
-    JSON body passes through no decoding layer the way a URL path does.
-
-    CSRF: the route starts processes, so it accepts only same-origin JSON
-    (``_same_origin_json``) from a browser on this machine (``_is_local_viewer``).
-    No check needs a token.  The gate is scoped to this route rather than app-wide
-    because a legitimate off-loopback ``--host`` bind must keep serving the read
-    and comment routes to other machines.
+    The route starts processes, so it accepts only same-origin JSON from a browser
+    on this machine. The read and comment routes stay open to other machines.
     """
     if not _is_local_viewer(request):
         raise HTTPException(status_code=403, detail="Opening files here is only for a browser on this machine")
@@ -2447,10 +2314,9 @@ async def comments_summary(request: Request):
 
 @app.get("/api/search-index")
 async def search_index(request: Request):
-    """Return the client search index for the resolved worktree — one record per
-    node ({path, slug, title, text}).  The page embeds this index at render time;
-    the client re-fetches here on a structural full-reload so live search reflects
-    the current tree state."""
+    """The search index of the requested worktree, which the client fetches again
+    after a structural reload. See `_build_search_index`.
+    """
     state = await resolve_worktree(request)
     if state.root_task is None:
         raise HTTPException(status_code=500, detail="Task tree not initialized")
@@ -2773,15 +2639,10 @@ def _list_worktrees_sync() -> dict:
 
 @app.get("/api/worktrees")
 async def list_worktrees(request: Request):
-    """Return discovered worktrees with plan info, ordered by last activity.
+    """Discovered worktrees with their task-tree info, latest activity first.
 
-    Each entry carries the ``wt_id`` selector token (the worktree's ``?wt=`` name,
-    matching ``_discovered_worktree_map``'s basename map with longest-unique-suffix
-    disambiguation).
-    ``launch_wt_id`` names the default worktree (the one the server launched in);
-    the client marks the *current* selection from the URL's ``?wt=`` and falls
-    back to ``launch_wt_id`` when the URL names none.  There is no server-global
-    "current worktree": under per-request resolution it would only drift.
+    Each entry's ``wt_id`` is its ``?wt=`` name. ``launch_wt_id`` names the default;
+    the client reads the current one from its own URL.
     """
     result = await asyncio.to_thread(_list_worktrees_sync)
     if request.scope.get("superra.remote"):
@@ -2837,18 +2698,8 @@ async def get_node(path: str, request: Request):
 
 @app.get("/export")
 async def export_subtree(request: Request, root: str = ""):
-    """Return a self-contained standalone HTML dashboard scoped to *root*'s
-    subtree as a file download.
-
-    Empty *root* exports the whole tree.  The rendered HTML is identical to
-    ``plan_dashboard.py generate [--root <path>]``: server-less, all fragments
-    embedded inline, opens via ``file://``.  Resolves the worktree per request
-    (defaulting to the launch worktree) and exports exactly that one worktree.
-    ``render_standalone_html`` takes its render state as parameters, so this
-    render cannot perturb the running server's live state.  It re-walks the
-    tree, renders every fragment, and base64-encodes figures/vendor assets, so
-    the call runs off-loop — other requests and the SSE heartbeat stay live
-    while a large export renders.
+    """Download the standalone dashboard of *root*'s subtree, or of the whole tree
+    when *root* is empty. Rendered off the event loop, so live updates continue.
     """
     state = await resolve_worktree(request)
     if state.root_task is None:
@@ -2883,13 +2734,8 @@ async def export_subtree(request: Request, root: str = ""):
 
 
 def _build_standalone_fragments(state: WorktreeState) -> dict[str, object]:
-    """Pre-render every server fragment the standalone client fetches.
-
-    Mirrors the live routes (/nav, /nav/<path>, /node/<path>, /api/repro/*)
-    byte-for-byte (JSON fragments value-for-value) by reusing the same render helpers, keyed by the exact URL
-    the client requests so base.html's standaloneFetch resolves them offline.
-    Takes the render state explicitly via *state* (its ``root_task`` and
-    ``project_root``) instead of module globals.
+    """Pre-render every fragment the standalone client fetches, keyed by the exact
+    URL it requests. Fragments equal the live routes' answers for *state*.
     """
     root_task = state.root_task
     assert root_task is not None
@@ -2924,17 +2770,10 @@ def _build_standalone_fragments(state: WorktreeState) -> dict[str, object]:
 
 
 def _rebase_subtree(task: Task, root_path: str) -> Task:
-    """Return a copy of *task*'s subtree with every path re-based so *root_path*
-    becomes the empty-string root.
+    """Copy *task*'s subtree with *root_path* as the empty-path root.
 
-    The whole standalone + navigation machinery (depth-based inline-vs-lazy nav,
-    breadcrumb, the ``''`` JS root, ``TASK_PATHS``, the ``task-root`` nav id)
-    keys on ``task.path`` and treats the empty path as the root.  A subtree node
-    carries its full tree path (e.g. ``a/b/c``); stripping the ``root_path + '/'``
-    prefix from it and every descendant re-roots the subtree so that identical
-    machinery renders it as if it were a whole tree.  ``depends_on`` holds sibling
-    slugs (last path segment), which are unaffected by re-basing, and ``dir_path``
-    is left untouched so figure/file resolution still points at the real dirs.
+    Everything that renders a tree treats the empty path as its root. ``depends_on``
+    holds sibling slugs and ``dir_path`` the real directory, so both are unchanged.
     """
     prefix = f"{root_path}/" if root_path else ""
 
@@ -3002,19 +2841,12 @@ def _build_standalone_images(
     scoped_root: Task,
     plan_root: Path | None = None,
 ) -> dict[str, str]:
-    """Build the ``{ client-key: data-URI }`` map the standalone ``img[src]`` loop
-    consults before its relative-path fallback.
+    """Map each relative image in the exported task bodies to a data URI.
 
-    For every task in the (re-based) export tree, find the relative image refs in
-    its raw markdown ``body``, resolve each against the task's **real on-disk** dir
-    (``dir_path``, left un-rebased by ``_rebase_subtree`` precisely so figure bytes
-    stay reachable), read the bytes, and base64-encode with the extension's MIME.
-
-    The key is the exact string the client computes in the ``img[src]`` loop:
-    ``task.path + '/' + src`` for a task body, and the bare ``src`` for the root
-    body (empty path) — using the re-based ``task.path``, not ``dir_path``.
-    Unreadable files / unknown extensions are skipped (the client then falls back
-    to its relative-path rewrite, unchanged).
+    A key is the string the client computes for the image: ``task.path + '/' + src``,
+    or ``src`` alone in the root body, using the re-based path. Bytes come from the
+    task's real directory. An unreadable or unknown file is skipped, and the client
+    falls back to its relative path.
     """
     images: dict[str, str] = {}
     for task in [scoped_root, *collect_all_tasks(scoped_root)]:
@@ -3084,11 +2916,8 @@ def _standalone_image_artifact_keys(
     scoped_root: Task,
     standalone_images: dict[str, str],
 ) -> dict[tuple[str, str], str]:
-    """Map exported companion images to their existing ``STANDALONE_IMAGES`` key.
-
-    Reusing that data URI keeps a task-body figure and its Files-view entry from
-    embedding the same bytes twice. Non-companion project figures are left to
-    the existing image path unchanged.
+    """Map exported companion images to their ``STANDALONE_IMAGES`` key, so a figure
+    shown in a task body and in its Files view is embedded once.
     """
     keys: dict[tuple[str, str], str] = {}
     for task in [scoped_root, *collect_all_tasks(scoped_root)]:
@@ -3122,13 +2951,8 @@ _FONT_URL_RE = re.compile(r"url\(\s*(?:fonts/)?(KaTeX_[A-Za-z0-9_-]+)\.woff2\s*\
 
 
 def _inline_katex_css(css: str, fonts_dir: Path) -> str:
-    """Rewrite each KaTeX ``@font-face`` so its ``src`` is a single base64 ``data:``
-    woff2 URI, dropping the woff/ttf fallback sources (woff2 only).
-
-    KaTeX's CSS references its fonts via ``url(fonts/KaTeX_*.woff2)``; this reads the
-    vendored woff2 bytes and replaces the whole ``src:`` declaration with one
-    ``url(data:font/woff2;base64,...) format("woff2")`` so the inlined ``<style>``
-    needs no external font fetch.
+    """Return KaTeX's CSS with each ``@font-face`` holding its woff2 bytes as a
+    ``data:`` URI and no other source.
     """
 
     def _replace_block(block_match: re.Match[str]) -> str:
@@ -3217,17 +3041,8 @@ def _add_standalone_tables(root: Task, contents: dict) -> None:
 
 
 def _build_standalone_assets(*, include_tables: bool = False) -> dict[str, str]:
-    """Read the vendored render libraries + the dashboard's own CSS/JS and return
-    the inlined strings the standalone template emits in place of the live
-    ``/static/{name}`` routes (both read the same vendored files; live mode
-    serves them, standalone inlines them).
-
-    Returns ``htmx_js`` / ``sse_js`` / ``markdown_it_js`` / ``katex_js`` / ``hatex_js`` /
-    ``texmath_js`` / ``hljs_js`` / ``hljs_julia_js`` / ``notebook_js`` /
-    ``purify_js`` / ``dashboard_js`` (raw JS, emitted as inline ``<script>`` bodies) and
-    ``katex_css`` / ``dashboard_css`` (raw CSS, emitted as inline ``<style>``
-    bodies; ``katex_css`` additionally has every ``@font-face`` rewritten to a
-    base64 woff2 ``data:`` URI).
+    """The render libraries and the dashboard's own CSS and JS as the strings the
+    standalone template inlines, keyed by template variable.
     """
     def _read_js(directory: Path, name: str) -> str:
         # Guard against a future re-pin/edit whose body contains a literal
@@ -3282,12 +3097,8 @@ def _live_search_index(state: WorktreeState, all_tasks: list[Task]) -> list[dict
 
 
 def _build_search_index(root_task: Task, all_tasks: list[Task]) -> list[dict[str, str]]:
-    """Build the client search index: one record per node (root included) with
-    its tree ``path``, ``slug``, ``title``, and flattened body ``text``.
-
-    Shared by the embedded index (rendered into base.html) and the live
-    ``/api/search-index`` endpoint, so server and standalone search the same
-    fields.  ``collect_all_tasks`` excludes the root, so it is prepended here.
+    """One search record per task, root included: its ``path``, ``slug``, ``title``
+    and flattened body ``text``. The live and embedded indexes both come from here.
     """
     index: list[dict[str, str]] = []
     for task in [root_task, *all_tasks]:
@@ -3310,33 +3121,19 @@ def render_standalone_html(
     doc_mode: bool = False,
     doc_local_links: list[str] | None = None,
 ) -> str:
-    """Render the self-contained standalone dashboard HTML and return it.
+    """Return the standalone dashboard as one HTML string, written nowhere.
 
-    Builds an explicit, throwaway ``WorktreeState`` for the scoped root and
-    project root and threads it through the render helpers — no module-global
-    render state is touched, so this cannot perturb a live server.  Renders
-    base.html in standalone mode with every server fragment pre-rendered and
-    embedded inline, and returns the HTML string (no file write).  When *root*
-    names a task path, the export is scoped to that subtree: the node is
-    located in the full tree, re-based so it becomes the root, and the
-    embedded data / pre-rendered fragments / nav cover exactly that subtree.
-    Whole-tree export (``root=None``) is unchanged.  *output_path* (when given)
-    only fixes where ``<img>`` sources resolve from a ``file://`` open; the
-    HTML itself is not written here.
-    *repo_file_base* optionally points file links at a repository browser base
-    such as ``https://github.com/owner/repo/blob/sha`` instead of local editor
-    links.  *repo_root_prefix* is the resolved root's path relative to the repo
-    root (e.g. ``docs/showcase-demo``); repo-file links use it instead of the
-    bare root basename so a tree nested below the repo root keeps its leading
-    path.  Empty falls back to the basename (a tree at the repo root, e.g.
-    ``superRA``).  *doc_mode* (opt-in) renders the tree as documentation: task-workflow
-    chrome (status badges, summary stats/progress, layout toggle, children
-    dependency view) is suppressed, and a genuine body file link resolves
-    repo-root-relative (the doc authoring contract) rather than against the doc
-    node's dir.  *doc_local_links* names basenames the build emits beside the
-    exported site (e.g. the showcase exports) so a doc-mode link to one stays a
-    plain relative href instead of being rebased to *repo_file_base*.
-    Default output is unchanged.
+    *root* names a task path to export as its own tree. *output_path* only fixes
+    where ``<img>`` sources resolve from when the file is opened.
+
+    *repo_file_base* points file links at a repository browser, such as
+    ``https://github.com/owner/repo/blob/sha``, instead of a local editor;
+    *repo_root_prefix* is then the task root's path within the repository, by
+    default its basename.
+
+    *doc_mode* renders the tree as documentation, without workflow chrome, and
+    resolves file links from the repository root. *doc_local_links* names files
+    published beside the site, whose links stay relative.
     """
     full_root = walk_plan(plan_root)
     project_root = str(plan_root.resolve().parent)
@@ -3446,16 +3243,9 @@ def generate_dashboard(
     doc_mode: bool = False,
     doc_local_links: list[str] | None = None,
 ) -> Path:
-    """Generate a self-contained static HTML dashboard from base.html.
-
-    Renders base.html in standalone mode with all server fragments pre-rendered
-    and embedded inline, so the output opens via ``file://`` with zero network
-    calls for task data.  Import-compatible with the previous implementation:
-    same name, defaults ``output_path`` to ``plan_root / "dashboard.html"``,
-    writes the file, prints the path, and returns it.  *root* scopes the export
-    to a subtree (see ``render_standalone_html``).  *doc_mode* renders the tree
-    as a documentation site (chrome suppressed); *doc_local_links* names sibling
-    artifacts left as relative links — see ``render_standalone_html``.
+    """Write the standalone dashboard to *output_path* and return that path, by
+    default ``plan_root / "dashboard.html"``. See `render_standalone_html` for the
+    other arguments.
     """
     if output_path is None:
         output_path = plan_root / "dashboard.html"
@@ -3476,44 +3266,26 @@ def generate_dashboard(
 
 
 def _default_port(plan_root: Path, git_common_dir: str | None = None) -> int:
-    """Derive a deterministic port from the repo or plan root.
+    """The first port to try, 8100-8999, from the repository's identity.
 
-    When *git_common_dir* is provided, the port is derived from the common
-    dir so all worktrees of the same repo share a single dashboard port.
-    Otherwise falls back to plan-root hashing (backward compatible).
-
-    Maps deterministically into range 8100-8999 with no "next free port" walk:
-    the port is a pure function of the repo (or plan-root) identity, so every
-    launch from every worktree targets the *same* start port and the reuse logic
-    in ``serve_background`` can find the one server already there.  Walking off a
-    busy port here is what let a repo accumulate one server per worktree on
-    adjacent ports; ``serve_background`` now does a repo-aware walk instead —
-    reusing a busy port when *our* dashboard serves it, and advancing only for a
-    different repo (a hash collision) or a foreign process.
+    Every worktree of a repository starts at the same port, so `serve_background`
+    finds the one server already running there.
     """
     hash_source = git_common_dir if git_common_dir else str(plan_root.resolve())
     return int(hashlib.sha256(hash_source.encode()).hexdigest(), 16) % 900 + 8100
 
 
 def _repo_id(git_common_dir: str | None, plan_root: Path) -> str:
-    """Stable identity for the repo, matching ``_default_port``'s hash source.
-
-    The git common dir (resolved, shared by all of a repo's worktrees) when
-    there is one, else the plan root — hashed to a compact opaque token that
-    ``/healthz`` reports so reuse can distinguish our repo's dashboard from a
-    different repo colliding on the same port.
+    """Opaque identity of the repository, from the same source as `_default_port`.
+    ``/healthz`` reports it, so a launch never reuses another repository's server.
     """
     source = git_common_dir if git_common_dir else str(plan_root.resolve())
     return hashlib.sha256(source.encode()).hexdigest()[:16]
 
 
 def _candidate_ports(base: int, count: int = 50):
-    """Yield ``base, base+1, …`` — the ports a launch probes in order.
-
-    A linear walk from the deterministic start port (skipping any that overflow
-    the valid range) so a hash collision between two repos resolves them onto
-    distinct adjacent ports deterministically: every worktree of a repo derives
-    the same *base* and walks the same sequence, so all reach the same server.
+    """The ports a launch tries in order, from *base* up. Every worktree of a
+    repository walks the same sequence, so all reach the same server.
     """
     for i in range(count):
         port = base + i
@@ -3525,22 +3297,10 @@ def _candidate_ports(base: int, count: int = 50):
 def serve(port: int, host: str = "127.0.0.1") -> None:
     """Run the dashboard server on *port*, blocking until it exits.
 
-    Binds *host*, defaulting to loopback (``127.0.0.1``). The separate Serve
-    backend authenticates browsers. This local listener is
-    unauthenticated and exposes the project's files (``/files/{path}``), the
-    full task tree (``/export``), disk-writing comment routes, and the build
-    route that runs the tree's declared commands; with
-    background-by-default serving this is a long-lived ambient surface, so it
-    must not be reachable off-host unless the operator deliberately opts in via
-    ``--host`` (e.g. ``--host 0.0.0.0`` for trusted-LAN serving).
-    ``/api/open`` stays limited to a browser on this machine (``_is_local_viewer``).
-
-    Uses ``uvicorn.Server`` so the idle monitor can request shutdown via
-    ``_server.should_exit = True``.  This is the single in-process serve path:
-    both ``serve --foreground`` and the detached background child call it, so
-    their lifecycle (idle self-exit included) is identical.  Run through
-    ``Server.run()`` so uvicorn installs its configured event-loop factory
-    (``auto`` uses uvloop when available) before serving.
+    This listener is unauthenticated: it exposes the project's files, takes comment
+    edits and can run the tree's declared commands, so it binds loopback unless
+    ``--host`` says otherwise. The Tailscale Serve backend authenticates browsers.
+    Both ``serve --foreground`` and the background child run through here.
     """
     import uvicorn
 
@@ -3568,12 +3328,7 @@ def serve(port: int, host: str = "127.0.0.1") -> None:
 
 
 def _runtime_dir(plan_root: Path, git_common_dir: str | None = None) -> Path:
-    """Directory holding the PID and log files for this repo's dashboard.
-
-    Keyed to the same repo identity as the port: the git common dir when there
-    is one (so all worktrees of a repo share it), else the plan root — mirroring
-    ``_default_port``.
-    """
+    """Directory for this repository's PID and log files, shared by its worktrees."""
     return Path(git_common_dir) if git_common_dir else plan_root.resolve()
 
 
@@ -3586,15 +3341,10 @@ def _log_file(plan_root: Path, git_common_dir: str | None = None) -> Path:
 
 
 def _read_pid_port(pid_path: Path) -> tuple[int | None, int | None, str | None]:
-    """Return ``(pid, port, host)`` recorded in *pid_path*.
+    """``(pid, port, host)`` recorded in *pid_path*, the address the server bound.
 
-    The PID file stores ``"<pid> <port> <host>"``: port lets a reuse check
-    probe the port the running server actually bound (which can differ from a
-    freshly derived port when the deterministic port was occupied at launch),
-    and host records the interface it bound so a later reuse probes the right
-    address instead of assuming loopback.  A legacy file predating a
-    field (pid-only, or pid+port) returns ``None`` for the missing fields.
-    Returns ``(None, None, None)`` when absent or unparseable.
+    A field an older file lacks is ``None``; all are when the file is absent or
+    unreadable.
     """
     try:
         text = pid_path.read_text(encoding="utf-8").strip()
@@ -3626,14 +3376,8 @@ def _write_pid_port(pid_path: Path, pid: int, port: int, host: str = "127.0.0.1"
 
 
 def _pid_alive(pid: int) -> bool:
-    """Return True if a process with *pid* exists and is not a reaped zombie.
-
-    Uses a signal-0 probe.  When *pid* is a child of this process (e.g. a
-    background server launched and stopped in the same interpreter, as in
-    tests), a terminated child lingers as a zombie that the probe still reports
-    as existing; a non-blocking ``waitpid`` reaps it first so the probe is
-    accurate.  In normal CLI use launch and stop are separate processes, so the
-    background server is never this process's child and ``waitpid`` is a no-op.
+    """Whether process *pid* exists. A finished child of this process is reaped
+    first, since it would otherwise still answer the probe.
     """
     if type(pid) is not int or not 0 < pid <= 2_147_483_647:
         return False
@@ -3657,21 +3401,15 @@ def _pid_alive(pid: int) -> bool:
 
 
 def _probe_host(host: str) -> str:
-    """Return the address to probe for a server bound to *host*.
-
-    A wildcard bind (``0.0.0.0``/``::``) still accepts loopback connections, so
-    probe loopback; any other explicit interface (a LAN or Tailscale IP) is
-    not reachable via loopback and must be probed directly.
+    """The address that reaches a server bound to *host*: loopback for a wildcard
+    bind, otherwise the interface itself.
     """
     return "127.0.0.1" if host in ("0.0.0.0", "::") else host
 
 
 def _display_host(host: str) -> str:
-    """Return the host to show in a printed dashboard URL.
-
-    Loopback and wildcard binds are reachable via ``localhost``; any other
-    explicit interface must be shown literally so the printed URL is the one
-    that is actually reachable.
+    """The host to print in a dashboard URL: ``localhost`` for a loopback or
+    wildcard bind, otherwise the interface itself.
     """
     return "localhost" if host in ("127.0.0.1", "::1", "0.0.0.0", "::") else host
 
@@ -3686,16 +3424,8 @@ def _port_serving(port: int, probe_host: str = "localhost") -> bool:
 def _probe_dashboard(
     port: int, timeout: float = 0.5, probe_host: str = "127.0.0.1"
 ) -> tuple[int, bool, str | None] | None:
-    """Return ``(pid, doc_mode, repo_id)`` of a superRA dashboard on *port*.
-
-    Hits the ``/healthz`` identity endpoint at *probe_host* so reuse does not
-    depend on the PID file: a foreground server (no PID file) or one whose
-    file was lost is still recognised.  ``repo_id`` is the responder's repo
-    identity, or None for a server predating the identity field — callers
-    match it against the expected repo so a colliding different repo is not
-    adopted.  Returns None when nothing answers, the responder is not a
-    superRA dashboard (a foreign process holding the port), or the payload is
-    unusable.  ``urllib`` keeps this stdlib-only.
+    """``(pid, doc_mode, repo_id)`` of the superRA dashboard on *port*, or ``None``
+    when nothing or something else answers. *repo_id* is ``None`` for an older server.
     """
     import urllib.request
 
@@ -3723,11 +3453,8 @@ def _wait_for_dashboard(
     poll: float = 0.1,
     probe_host: str = "127.0.0.1",
 ) -> tuple[int, bool, str | None] | None:
-    """Poll ``/healthz`` on *port* at *probe_host* until a dashboard answers.
-
-    Returns its ``(pid, doc_mode, repo_id)`` or None on timeout.  Waiting on the
-    identity endpoint (not a bare TCP accept) means the app has finished startup
-    before the caller decides whether it launched the winner or lost a race.
+    """Poll until a dashboard answers on *port*, and return its
+    ``(pid, doc_mode, repo_id)`` or ``None`` on timeout.
     """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -3739,16 +3466,10 @@ def _wait_for_dashboard(
 
 
 def _running_pid(pid_path: Path, port: int) -> tuple[int, int, str] | None:
-    """Return ``(pid, port, host)`` of a healthy running dashboard, else None.
+    """``(pid, port, host)`` of the dashboard the PID file names, or ``None``.
 
-    Healthy = the PID file names a live process *and* its recorded port is
-    serving at its recorded host.  The port and host a running server bound are
-    read from the PID file (they can differ from a freshly derived *port* and
-    the caller's requested host when the deterministic port was occupied at
-    launch); *port* is the fallback for a legacy file, and loopback is the
-    fallback host for a file predating the host field.  A stale PID file
-    (process gone, or port not actually serving) is cleaned up and None is
-    returned so the caller can spawn a fresh server.
+    The process must be alive and serving at the recorded address; *port* and
+    loopback fill in for fields an older file lacks. A stale file is deleted.
     """
     pid, recorded_port, recorded_host = _read_pid_port(pid_path)
     if pid is None:
@@ -3797,29 +3518,16 @@ def serve_background(
     route: str = "",
     link: bool = False,
 ) -> int:
-    """Launch (or reuse) a detached background dashboard server for this repo.
+    """Launch or reuse this repository's detached dashboard server.
 
-    Returns a process exit code: 0 on success (spawned or already running), non-
-    zero when a freshly spawned child fails to bind within *bind_timeout*.
+    Returns an exit code: 0 when a server is running, non-zero when a new one does
+    not answer within *bind_timeout*.
 
-    Idempotent one-server-per-repo, collision-safe across repos.  Reuse is
-    decided in two layers so a missing/stale PID file cannot cause a duplicate:
-    the PID file (fast path), then a repo-aware candidate walk from the
-    deterministic port.  At each candidate the ``/healthz`` probe recognises a
-    live server whose file was never written (foreground launch) or was lost; if
-    it is *our* repo's dashboard (matching repo id and serve mode) it is reused
-    and the PID file repaired, if it is a *different* repo (a hash collision) or
-    a foreign process the walk advances to the next port, and the first free port
-    is spawned on.  A different repo colliding on our start port thus gets its
-    own adjacent port instead of silently adopting (and later ``stop``-killing)
-    our server.  The bound port is recorded in the repo-keyed PID file so later
-    launches reuse via layer 1.  Spawns ``serve()`` in a new session
-    (``start_new_session=True``, stdio to the log file) so it survives the
-    launching shell, then waits on ``/healthz``.  If a *different* dashboard
-    answers (a concurrent launch won the bind race), the redundant child is
-    terminated so it does not linger and the winner is reused; a foreign process
-    or cross-repo/cross-mode conflict is reported rather than leaving a dead
-    child.
+    There is one server per repository. The PID file finds it first. Otherwise each
+    candidate port is probed: our own dashboard is reused and its PID file repaired,
+    another repository's or a foreign process is passed over, and the first free
+    port gets the new server. If a concurrent launch wins that port, this one's
+    child is terminated and the winner reused.
     """
     pid_path = _pid_file(plan_root, git_common_dir)
     log_path = _log_file(plan_root, git_common_dir)
@@ -4037,10 +3745,8 @@ def _terminate(pid: int, timeout: float = 5.0) -> bool:
 
 
 def stop_background(plan_root: Path, git_common_dir: str | None = None) -> int:
-    """Terminate the background dashboard server for this repo.
-
-    Reads the PID file and terminates the process, then removes the PID file.
-    A clean no-op (exit 0) when nothing is running or the PID file is stale.
+    """Stop this repository's background server and remove its PID file. Returns 0
+    also when none is running.
     """
     pid_path = _pid_file(plan_root, git_common_dir)
     pid = _read_pid(pid_path)
