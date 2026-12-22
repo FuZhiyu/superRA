@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Agents can save to Zotero, not only read it.** The [Zotero skill](docs/site/03-utility-skills/08-zotero-paper-reader/task.md) adds papers by DOI, arXiv ID, ISBN or BibTeX, attaches PDFs, writes notes, and changes tags and collections. It also searches the text of the papers in one collection and lists a paper's citations and references. Saving needs Zotero 10 and your one-time permission. It never deletes, and it reports likely duplicates instead of saving them.
 - **Read the method and its executable steps together.** In `## Details`, place [one `repro` fence per build or check](skills/task-tree/references/task-file-contract.md#reproduction-section). The dashboard maps the task’s steps in place, even when expanded. Existing `## Reproduction` sections still work and can coexist with fences. Move each step once, preserving its name and definition to keep links and freshness intact. **Upgrade all coauthors before using fences.** Older clients silently omit these steps from the graph, including builds and checks.
 - **Reproduction cards** show each step’s command, state, inputs and outputs. Select a file card or a Markdown link to a declared file to inspect its connections. The [card design spec](docs/dashboard-cards.md) covers each display.
 - **Steps accept optional `title` and `description` fields.** Keep `name` as the stable ID. Upgrade all coauthors before adding the fields because older parsers reject unknown keys.
@@ -15,6 +16,8 @@
 
 ### Changed
 
+- **Agents read Zotero PDFs directly.** Mistral conversion is now only for scans and layouts that cannot be read, and the converted file is attached to the Zotero item for reuse.
+- **The Zotero script needs Python 3.11 or later**, because pyzotero 1.18 does.
 - **The dashboard reader is easier to scan.**
   - **Subtasks** follows Results.
   - Selecting a file loads its preview without a click on **Preview**. Hover, keyboard focus or a half-second touch hold gives a quick look.
