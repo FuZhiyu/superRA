@@ -132,7 +132,9 @@ def https_dashboard(tmp_path, monkeypatch):
                 connection.close()
         def log_message(self, *args):
             pass
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+    class Server(ThreadingHTTPServer):
+        request_queue_size = 128  # a page opens more connections at once than the default 5
+    server = Server(("127.0.0.1", 0), Proxy)
     certificate, key = tmp_path / "cert.pem", tmp_path / "key.pem"
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
                     "-keyout", str(key), "-out", str(certificate), "-subj", "/CN=localhost"],
