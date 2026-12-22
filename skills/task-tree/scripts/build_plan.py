@@ -13,6 +13,16 @@ def selection(graph, targets, only):
     return names, requested, unknown
 
 
+def named_checks(graph, targets):
+    """The checks *targets* name themselves. Asking for a check runs it, even when its last verdict still counts."""
+    named = []
+    for target in filter(None, targets):
+        names, _ = select_steps(graph, [target])
+        if names == [target.rpartition("#")[2]] and graph.step(names[0]).kind == "check":
+            named += names
+    return named
+
+
 def saved_input_error(missing, command):
     """A missing saved input stops the entire selection before any step runs."""
     rows = [f"{logical} (producer {owner})" for logical, owner in dict.fromkeys(missing)]
@@ -41,6 +51,14 @@ def gate_rows(graph, planned, unavailable):
 def unwritten(rows, writers, running):
     """Recheck a reader after its producers have settled, including blocked producers."""
     return [row for row in rows if not writers(row[0]) & running]
+
+
+def uncertain(graph, planned, changes):
+    """Planned steps whose only recorded changes are inputs that another planned step writes again."""
+    outputs = graph.outputs.nodes
+    writers = {node[0]: name for name in planned for node in step_nodes(graph.step(name), outputs)[1]}
+    return {name for name in planned if changes(name) and all(
+        kind == "dependency" and writers.get(node, name) != name for node, kind in changes(name))}
 
 
 def estimates(graph, steps, target):

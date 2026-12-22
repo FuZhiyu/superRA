@@ -19,7 +19,7 @@ from _repro_evidence import (
 )
 from _repro_layout import absolute
 from _repro_provenance import check_elsewhere_reason
-from _repro_records import apply_acceptance, read_ledger
+from _repro_records import apply_acceptance, outputs_changed_by_run, read_ledger, settled_run
 from _repro_render import (
     DOWNLOAD_NOTES, STALE_RULE, capped, capped_join, format_size, format_status, render_dag,
     repro_command, unread_file_lines, unverified_boundary,
@@ -56,6 +56,8 @@ class StepStatus:
     files: list[dict] = field(default_factory=list)  # per dep and out: node, role, outcome, online_only, size
     origin: str | None = None  # a lifted step: the furthest-upstream producer whose own state is blocking
     unavailable: list[dict] = field(default_factory=list)  # per input not on this machine: node, why, producers
+    last_outcome: str | None = None  # how the last run ended: success, failed or stopped
+    incomplete: bool = False  # a stopped run had started to change the outputs, so nothing may be built on them
 
     def to_dict(self) -> dict:
         return {
@@ -75,6 +77,8 @@ class StepStatus:
             "changes": [c.to_dict() for c in self.changes],
             "duration": self.duration,
             "last_run": self.last_run,
+            "last_outcome": self.last_outcome,
+            "incomplete": self.incomplete,
             "running": self.running,
             "started_at": self.started_at,
             "log": self.log,
@@ -292,6 +296,13 @@ def _classify(
     """The step's own state: failed, missing, stale, unverified, fresh — the first its evidence supports."""
     result = StepStatus(step=step)
     record = read_run_record(paths, step.name)
+    live = live_build and record.get("outcome") in ("running", "pending") and record.get("pid") == live_build
+    if live:
+        result.running = True
+        result.started_at = record.get("started_at")
+    else:
+        record = settled_run(record)
+        result.last_outcome = record.get("outcome")
     result.duration = record.get("duration")
     result.last_run = record.get("ended_at")
     if record.get("log"):
@@ -305,14 +316,20 @@ def _classify(
     else:
         elsewhere = _compare(result, step, entry, paths, cache, outputs, externals, memo, outcomes)
 
-    if record.get("outcome") in ("running", "pending"):
-        if live_build and record.get("pid") == live_build:
-            result.running = True
-            result.started_at = record.get("started_at")
-            result.reason = "building now"
-        else:
-            result.status = "failed"
-            result.reason = "previous execution was interrupted; rerun required"
+    if live:
+        result.reason = "building now"
+    elif record.get("outcome") == "stopped" or (record.get("outcome") == "failed" and any(o.sidecar for o in step.outs)):
+        changed = outputs_changed_by_run(step, paths, cache, record)
+        # The comparison above read a sidecar, which still describes the output as it was before the run.
+        unseen = [out.path.logical for out in step.outs if out.sidecar and out.path.logical in changed]
+        if unseen and result.status in ("fresh", "unverified"):
+            result.status = "stale"
+            result.reason = _plural(f"output {unseen[0]} changed", len(unseen) - 1)
+            result.changes = [Change(name, "output", "changed") for name in unseen]
+            outcomes.update(dict.fromkeys(unseen, "changed"))
+        if record["outcome"] == "stopped" and changed and result.status not in ("fresh", "unverified"):
+            result.incomplete = True
+            result.reason += f"; the last run was stopped after it started to change {_plural(changed[0], len(changed) - 1)}"
 
     # Restoring inputs can clear an ordinary failure. A forced failure must be
     # retried even with unchanged bytes: it invalidates the cached success. A

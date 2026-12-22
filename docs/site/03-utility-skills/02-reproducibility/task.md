@@ -70,7 +70,9 @@ Had the edit only fixed a comment, the three steps would read the same. Two ways
 
 - **Name the result you want; the build brings its inputs current first.** `build <target>` runs the steps that are not fresh among the target and the steps producing its inputs, back to the external inputs. A target is a task path (with its subtasks), one step as `task#step`, or `.` for the whole tree.
   - `--only` keeps the build to the target and uses upstream files as they sit on disk.
-- **See the cost first.** `build --dry-run` lists what would run with each step's last run time; `impact <file>` lists the steps a change to that file would make stale.
+  - A check you name always runs, even when it has passed or was accepted.
+- **Stopping a build is not a failure.** A stopped step reads as it did before when its outputs are untouched, and `stale` when they changed.
+- **See the cost first.** `build --dry-run` lists what will run and what may run, with each step's last run time; `impact <file>` lists the steps a change to that file would make stale.
 - **Nothing is downloaded.** superRA never opens an online-only file (Dropbox, Google Drive, Box, OneDrive, iCloud). A step that needs one is named and left as it is, the rest of the build runs on its existing outputs, and the agent asks you before downloading.
 
 ## Accepting a result instead of rerunning it
@@ -80,6 +82,7 @@ Had the edit only fixed a comment, the three steps would read the same. Two ways
 - **Use it** for an expensive result already produced from the same committed code, such as in an interactive session, or for a change you have read and know cannot move the result.
 - **It never claims a run.** `status` reads `accepted` with your reason and keeps the last actual run on record.
 - **It lapses** as soon as an input, an output, or the definition changes again.
+- **It is refused** after a failed run, or a run stopped after it changed an output.
 
 The agent accepts on its own only when the diff proves the change cannot move a result (a comment, whitespace, a logging line). Otherwise it rebuilds cheap steps, asks you before costly ones, and leaves a script private to one task's `attachments/` stale and tells you. The rule is in [rerun-or-accept.md](skills/reproducibility/references/rerun-or-accept.md).
 

@@ -130,13 +130,12 @@ def test_force_reruns_the_targets_only(fan, capsys):
     assert "Execution scope: 4 step(s): 3 fresh; 1 forced: use" in capsys.readouterr().out
 
 
-def test_the_scope_line_names_failed_and_interrupted_steps_and_prints_on_a_dry_run(fan, capsys):
+def test_the_scope_line_names_failed_steps_and_prints_on_a_dry_run(fan, capsys):
     fan.write("Code/stale.sh", "exit 1\n")
     assert fan.run("build", "02-use") == 1
-    write_run_record(fan.paths, "p-fresh", {"outcome": "running", "pid": 0})  # an interrupted run
     capsys.readouterr()
     assert fan.run("build", "02-use", "--dry-run") == 0
-    assert ("Execution scope: 4 step(s): 1 fresh; 2 failed: p-fresh, p-stale; 1 affected: use"
+    assert ("Execution scope: 4 step(s): 2 fresh; 1 failed: p-stale; 1 affected: use"
             in capsys.readouterr().out)
 
 
@@ -373,7 +372,7 @@ def test_a_dry_run_costs_the_steps_that_run_then_lists_the_blocked_files_and_exi
     assert fan.run_times() == before
     out = capsys.readouterr().out
     assert re.search(r"Would execute 1 step\(s\):\n  p-stale  \d+\.\ds\n"
-                     r"Last recorded cost: .*\n.*\n"
+                     r"At most about .*\n.*\n"
                      r"⊘ 1 step\(s\) cannot run here: 1 file\(s\) they read are not on this machine\. .*\n"
                      r"\s+Data/ext.csv\s+-\s+not on disk, and no step produces it  \(read by use\)$", out.strip())
     assert "✗" not in out

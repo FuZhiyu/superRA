@@ -460,7 +460,7 @@ class TestReproBuildRoutes:
             entry = {e["name"]: e for e in c.get("/api/repro/status").json()["steps"]}["fetch-crsp"]
         assert state["job"]["returncode"] != 0
         assert state["job"]["interrupted"] is True
-        assert entry["status"] == "failed"
+        assert entry["status"] == "missing"  # as before the build: it had written nothing
         with self._client(tree) as c:
             assert c.post("/api/repro/build/stop", json={}).status_code == 409
 
@@ -486,7 +486,7 @@ class TestReproBuildRoutes:
 
     def test_a_build_outside_the_dashboard_refuses_the_page(self, tree):
         """A CLI build holds the lock: the page cannot start or stop one, and a
-        step a crashed build left in flight still reads interrupted."""
+        step a crashed build left in flight is not running."""
         from _repro_store import ensure_state_dir, mutation_lock, runner_paths, write_run_record
         paths = runner_paths(tree.parent)
         ensure_state_dir(paths)
@@ -495,7 +495,7 @@ class TestReproBuildRoutes:
             state = c.get("/api/repro/build").json()
             assert state["running"] is True and state["steps"] == []
             entry = {e["name"]: e for e in c.get("/api/repro/status").json()["steps"]}["fetch-crsp"]
-            assert entry["status"] == "failed" and entry["running"] is False
+            assert entry["status"] == "missing" and entry["running"] is False
             assert c.post("/api/repro/build", json={"target": "01-ingest"}).status_code == 409
             assert c.post("/api/repro/build/stop", json={}).status_code == 409
 

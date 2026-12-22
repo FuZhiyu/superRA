@@ -265,7 +265,8 @@ def test_failed_never_built_and_passed_elsewhere_outrank_an_online_only_input(pr
     assert project.status(*CHAIN).entry("check-b").status == "unverified"
     write_run_record(project.paths, "build-b", {"outcome": "failed", "log": "x.log"})
     assert project.status(*CHAIN).entry("build-b").status == "failed"
-    write_run_record(project.paths, "build-b", {"outcome": "running", "pid": 999999})
+    write_run_record(project.paths, "build-b", {"outcome": "running", "pid": 999999,
+                                                "previous": {"outcome": "failed", "log": "x.log"}})
     assert project.status(*CHAIN).entry("build-b").status == "failed"
 
     project.write("superRA/01-a/task.md", TASK_A.replace("build-a", "build-a2"))

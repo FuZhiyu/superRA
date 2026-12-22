@@ -154,7 +154,7 @@ A shared dashboard link uses `#/<task-path>?step=<name>` with its worktree selec
 | `runner` + `script` | Expands a runner template from config; the script is added to `deps` automatically. |
 | `deps` | Files, globs, or directories the step reads. With `cmd`, list the script here. A glob (`data/raw/*.csv`, `out/**/*.parquet`) reads the files it matches: `*` stays inside one folder, a whole `**` segment spans any depth, and no wildcard matches a leading dot; quote a glob that starts with `*` or `[`, and write a literal `[` as `[[]`. A glob that matches no file reads as missing. A directory dep hashes every file in it, `.DS_Store` and build leftovers included. A glob or directory dep reads every out that matches or lies inside it, so each producing step gets an edge. |
 | `outs` | Files or directories the step writes, never globs. A directory out owns every file inside it, so a downstream `deps` entry below that directory infers the edge; no other step's out may lie inside it. |
-| `kind` | `build` (default) or `check`. A `check` step declares no `outs` and reruns when its deps change. |
+| `kind` | `build` (default) or `check`. A `check` step declares no `outs`. It reruns when its deps change, and whenever a build names it. |
 | `params` | Flat mapping hashed into the step's definition. |
 
 Per-out sidecar tracking is a nested block item:
@@ -202,6 +202,7 @@ reproduction:
 - **A Julia `.jl` dep** expands to every file it reaches through a statically resolvable `include`, so a helper edit invalidates its consumers without being listed. Each included file keeps the path as written, below the project root or a `${VAR}` directory. An `include` that does not resolve, or reaches a file outside both, is reported for hand declaration.
 - **Identical output stops the cascade.** A rerun that regenerates its outs byte for byte, after the `normalize` cleaners, leaves its descendants fresh. Steps run with `SOURCE_DATE_EPOCH=315532800` unless the environment sets it, so tools that honor it stamp a fixed date.
 - **A failed forced rerun** stays `failed` until a successful retry, which the next build attempts even with unchanged inputs.
+- **A stopped or killed run** leaves the step as it was when its outs are untouched. Once an out changed, the step reads `stale` until it is rebuilt or the earlier out is restored.
 
 ### The YAML subset
 

@@ -40,5 +40,6 @@ Accepting the same fan-out again and again is a design signal: fix it at the [sc
 ## What acceptance never covers
 
 - **A check that has never run.** Run it.
+- **A failed run, or one stopped after it changed an output.** Build it.
 - **Producers you did not name.** To cover one, name it or build it.
 - **Unresolved work.** Unreviewed results, result-affecting changes not yet executed, and changed check assertions require running the affected producer or check.

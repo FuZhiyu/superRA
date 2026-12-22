@@ -36,7 +36,7 @@ Every command acts on the steps its targets select:
 |---|---|
 | `superra task check` | Validates step declarations and checks for cycles. |
 | `superra repro status <targets>` | Each selected step's state, the producers behind them that are not `fresh`, and `outside readers`: how many steps in other tasks read its outs. |
-| `superra repro build <targets>` | Runs the `stale`, `missing`, and `failed` steps among the targets and their producers. `--dry-run` lists what would run and how long each step last took. |
+| `superra repro build <targets>` | Runs the `stale`, `missing`, and `failed` steps among the targets and their producers. A check named as `task#step` always runs. `--dry-run` lists what would run and how long each step last took. |
 | `superra repro explain <target>` | For each changed hash, what changed and the command to run next. |
 | `superra repro impact <path...>` | Which steps a change to these paths would make stale, and how long each last took. |
 | `superra repro accept <targets> --reason '...'` | Records the current results as reviewed, without running anything. |

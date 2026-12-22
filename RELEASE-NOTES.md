@@ -17,6 +17,8 @@
 
 ### Changed
 
+- **Stopping a build no longer marks its steps failed.** A stopped step reads as it did before when its outputs are untouched, and `stale` when they changed. A result left by a stop that changed an output cannot be accepted.
+- **Run check always runs the check,** also when it has passed or was accepted. `superra repro build <task>#<check>` does the same.
 - **The dashboard server stays up for 12 hours** after the last tab closes, instead of five minutes, and always while a build runs.
 - **Agents read Zotero PDFs directly.** Mistral conversion is now only for scans and layouts that cannot be read, and the converted file is attached to the Zotero item for reuse.
 - **The Zotero script needs Python 3.11 or later**, because pyzotero 1.18 does.

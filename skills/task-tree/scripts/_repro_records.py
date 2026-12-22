@@ -139,6 +139,35 @@ def write_record(paths, name, value):
         atomic_json(path, value)
 
 
+# What a run record keeps only until its run ends in success.
+ATTEMPT_KEYS = ('previous', 'outputs_before')
+
+
+def settled_run(record):
+    """A run record as it reads once no build is executing it.
+
+    A run that never finished is `stopped`: it proves nothing about its step. A failure before it still stands.
+    """
+    if record.get('outcome') not in ('running', 'pending'):
+        return record
+    previous = record.get('previous') or {}
+    return previous if previous.get('outcome') == 'failed' else dict(record, outcome='stopped')
+
+
+def output_digests(step, paths, cache):
+    """The bytes of each declared out, or None: never the sidecar in its place."""
+    states = {out.path.logical: cache.path_state(absolute(paths.project_root, out.path.resolved), glob=False)
+              for out in step.outs}
+    return {name: 'unread' if unread(state) else state for name, state in states.items()}
+
+
+def outputs_changed_by_run(step, paths, cache, record):
+    """The outs an unfinished or failed run left different from how it found them, all when that is unknown."""
+    before = record.get('outputs_before') or {}
+    return [name for name, digest in output_digests(step, paths, cache).items()
+            if digest == 'unread' or name not in before or digest != before[name]]
+
+
 def lock_state(entry):
     return {'deps': entry.depends_on, 'products': entry.produces} if entry else None
 
@@ -228,8 +257,8 @@ def validate_record(step, paths, record, lock_entry, cache, state, unknown):
     """
     if record['lock'] != lock_digest(lock_entry):
         return 'successful baseline changed'
-    if read_run_record(paths, step.name).get('outcome') in ('failed', 'running', 'pending'):
-        return 'last execution did not succeed'
+    if settled_run(read_run_record(paths, step.name)).get('outcome') == 'failed':
+        return 'last run failed'
     current_paths = {dep.logical: dep.resolved for dep in step.deps}
     for item in record.get('boundary_inputs', []):
         resolved = current_paths.get(item['logical'])
@@ -265,7 +294,8 @@ def apply_acceptance(entry, graph, paths, cache, lock_entry, record, state):
     if not invalid:
         if step_errors(graph, [step.name])[0]:
             return
-        entry.status, entry.reason, entry.acceptance = 'fresh', 'reviewed baseline', record
+        entry.status, entry.acceptance, entry.incomplete = 'fresh', record, False
+        entry.reason = entry.reason if entry.running else 'reviewed baseline'
         if unknown:
             entry.status = 'unverified'
             entry.reason = f'reviewed baseline; {unknown[0][0]} is {unknown[0][1]}' + (
@@ -285,8 +315,8 @@ def apply_acceptance(entry, graph, paths, cache, lock_entry, record, state):
     if entry.status == 'fresh' or (entry.status == 'missing' and all(
             v is not None for group in state.values() for v in group.values())):
         entry.status, entry.reason = 'stale', invalid
-    if read_run_record(paths, step.name).get('outcome') in ('failed', 'running', 'pending'):
-        entry.status, entry.reason = 'failed', 'last execution did not succeed'
+    if settled_run(read_run_record(paths, step.name)).get('outcome') == 'failed':
+        entry.status, entry.reason = 'failed', 'last run failed'
 
 
 def state_differences(before, after):
