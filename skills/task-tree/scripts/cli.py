@@ -411,10 +411,10 @@ def _set_runner(parser: argparse.ArgumentParser, runner: Callable[[argparse.Name
     parser.set_defaults(runner=runner)
 
 
-def _add_root(parser: argparse.ArgumentParser) -> None:
+def _add_root(parser: argparse.ArgumentParser, default=None) -> None:
     parser.add_argument(
         "--root",
-        default=None,
+        default=default,
         help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
     )
 
@@ -461,11 +461,12 @@ def build_parser(*, server_child: bool = False) -> argparse.ArgumentParser:
         dashboard.add_argument("--idle-timeout", type=float, help=argparse.SUPPRESS)
         # The launcher's own identity token, so /healthz reports what its reuse probe expects.
         dashboard.add_argument("--repo-id", help=argparse.SUPPRESS)
+    # A subcommand's own default would replace a `--root` given before it.
     dash_sub = dashboard.add_subparsers(dest="dashboard_command")
     for action, help_text in (("pair", "Issue a one-time browser token in this terminal"),
                               ("browsers", "List paired browsers"), ("revoke", "Revoke a browser ID or all")):
         subcommand = dash_sub.add_parser(action, help=help_text)
-        subcommand.add_argument("--root", default=argparse.SUPPRESS)
+        _add_root(subcommand, argparse.SUPPRESS)
         if action == "pair":
             subcommand.add_argument("--port", type=int, default=argparse.SUPPRESS, help="Local port of a foreground dashboard")
         if action == "revoke":
@@ -473,7 +474,7 @@ def build_parser(*, server_child: bool = False) -> argparse.ArgumentParser:
         elif action == "browsers":
             subcommand.add_argument("--all", action="store_true")
     export = dash_sub.add_parser("export", help="Export a static dashboard HTML file")
-    _add_root(export)
+    _add_root(export, argparse.SUPPRESS)
     export.add_argument("--output", default="", help="Output HTML path")
     export.add_argument("--subtree", default="", help="Task path to scope the export")
     export.add_argument(
@@ -558,7 +559,7 @@ def build_parser(*, server_child: bool = False) -> argparse.ArgumentParser:
         help="Reference name used only for printing an artifact-name preview",
     )
     stop = dash_sub.add_parser("stop", help="Stop the background dashboard server for this repo")
-    _add_root(stop)
+    _add_root(stop, argparse.SUPPRESS)
     _set_runner(dashboard, _run_dashboard)
     dashboard.set_defaults(usage_error=dashboard.error)
 

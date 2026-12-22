@@ -1,3 +1,3 @@
 {# Live updates keep the project title in sync with the root task. #}
-{%- set title = (root_task.title if root_task else '') or 'Plan Dashboard' -%}
+{%- set title = (root_task.title if root_task else '') or 'Task Dashboard' -%}
 <span class="header-title" id="header-title" title="{{ title }}">{{ title }}</span>

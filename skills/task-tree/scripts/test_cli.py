@@ -605,6 +605,17 @@ def test_dashboard_launches_with_the_given_options(task_root, monkeypatch):
     assert (options["host"], options["foreground"], options["repo_id"]) == ("127.0.0.1", False, None)
 
 
+@pytest.mark.parametrize("command", ["export", "stop", "browsers"])
+@pytest.mark.parametrize("before", [True, False])
+def test_dashboard_root_works_before_and_after_the_subcommand(tmp_path, monkeypatch, command, before):
+    roots = []
+    handler = "manage_browsers" if command == "browsers" else command
+    monkeypatch.setattr(plan_dashboard, handler, lambda root, *args, **options: roots.append(root))
+    option = ["--root", str(tmp_path)]
+    cli.main(["dashboard", *(option if before else []), command, *([] if before else option)])
+    assert roots == [tmp_path]
+
+
 def test_dashboard_server_options_stay_off_the_public_command(task_root, monkeypatch):
     launched = []
     monkeypatch.setattr(plan_dashboard, "launch", lambda root, **options: launched.append(options))
