@@ -403,9 +403,10 @@ def test_a_reference_leaves_out_the_kind_it_cannot_know(browser, site):
     page.close()
 
 
+@pytest.mark.parametrize('surface', ['live', 'export'])
 @pytest.mark.parametrize('width', [320, 390, 600, 761, 1000, 1199])
-def test_the_header_counts_stay_clear_of_the_details_arrow(browser, site, width):
-    page = open_view(browser, site, '01-build', width=width, layout='tree')
+def test_the_header_counts_stay_clear_of_the_details_arrow(browser, site, width, surface):
+    page = open_view(browser, site, '01-build', surface=surface, width=width, layout='tree')
     page.wait_for_function("document.querySelector('#header-count').textContent.includes('unknown')")
     left, texts = page.evaluate("""() => { const right = document.getElementById('project-toggle').getBoundingClientRect().right;
       const range = document.createRange(); range.selectNodeContents(document.getElementById('header-count'));

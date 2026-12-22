@@ -356,6 +356,7 @@ body {
   .header-title { font-size: 17px; }
   /* The right edge keeps room for the arrow beside the title and the counts. */
   .project-name { min-height: 44px; padding-right: 22px; }
+  .offline-copy span { display: none; }
   #project-toggle {
     display: flex; align-items: center; justify-content: end;
     position: absolute; inset: 0; width: 100%;

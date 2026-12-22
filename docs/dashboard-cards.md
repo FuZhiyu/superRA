@@ -115,7 +115,7 @@ Show the selection name and, for a subset, the number of highlighted steps out o
 
 In **Dependencies**, **What this needs** comes before **What this affects**. Count files once on the disclosure for each list. On the map, show up to five files per side. Use the reader’s type headings on mixed lists. Let each heading and each **Inputs** or **Outputs** card fold independently. Start open on a new selection and keep the folds through refreshes. Reserve space for the open cards so folding leaves the map in place. Flag additional exceptions on **View all**.
 
-Show **Offline copy** once in the shared header of an export.
+Show **Offline copy** once in the shared header of an export, shortened to **Offline** on a narrow screen.
 
 **Steps and checks** on a file page gives the step it is an **Output of**, then the checks, then the steps it is **Used by**. **Checks that read this file** lists every one with its verdict, whatever the filters hide. A check that reads a file may test only part of it. Group the steps under the task that owns them. With more than six steps on a side, lead with the exceptions, fold the rest by task and offer a search. **Task** carries its review or workflow status. **Step** carries its own state. A graph summary counts the steps in a task’s subtree. Approval stays independent of those counts. Describe differences relative to each saved run. Keep exact hashes and run records under **Technical details** or **Run & evidence**.
 
