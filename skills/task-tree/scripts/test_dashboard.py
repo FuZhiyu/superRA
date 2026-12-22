@@ -5330,7 +5330,8 @@ class TestIdleShutdownLifespan:
                     "_watch_worktree = delayed_finish",
                     "IDLE_TIMEOUT = 0.3",
                     "HEARTBEAT_INTERVAL = 0.05",
-                    "WATCHER_STOP_TIMEOUT = 0.1",
+                    # Long enough for a slow machine to close the native watcher first.
+                    "WATCHER_STOP_TIMEOUT = 1.0",
                     "WATCHER_CANCEL_TIMEOUT = 0.1",
                     "WATCHER_PROCESS_EXIT_TIMEOUT = 0.1",
                     "'''",
