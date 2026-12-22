@@ -31,6 +31,7 @@
 
 ### Removed
 
+- **Support for the `skills/task-system` folder name.** The `superRA/superra` wrapper and the task hook now find only `skills/task-tree`. Projects need no change; update the plugin if it still has the old folder.
 - **The `handoff-doc` skill,** which only redirected. Use `superRA:task-tree` for the task-file contract and `superRA:communicate` for writing.
 - **`GEMINI.md`,** which pointed to a file that no longer exists. superRA is tested in Claude Code and Codex.
 - **The `result-protection` skill is now part of `reproducibility`.** Its gates are in [protect-and-completion.md](skills/reproducibility/references/protect-and-completion.md#protect) and its drift-test standards in [drift-test-quality.md](skills/reproducibility/references/drift-test-quality.md). Ask for `superRA:reproducibility` where you named the old skill.

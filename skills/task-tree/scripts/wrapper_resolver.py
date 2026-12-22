@@ -38,10 +38,9 @@ Resolution priority (returns the dir containing ``scripts/cli.py``):
      ``uv run --script <clone>/skills/task-tree/scripts/cli.py``. This is the
      only network step and only fires when nothing local resolves.
 
-Speed gate: each branch is O(1) work — an env read, a few file tests (the
-canonical ``task-tree`` plus the legacy ``task-system`` alias, so up to two per
-branch), one manifest read (a python3 heredoc) for the Claude branch, and one
-fixed-depth glob for the Codex branch. No full-disk search. The first matching
+Speed gate: each branch is O(1) work — an env read, a file test, one manifest
+read (a python3 heredoc) for the Claude branch, and one fixed-depth glob for the
+Codex branch. No full-disk search. The first matching
 branch short-circuits, so a resolved local checkout never reaches the manifest
 read or the glob.
 """
@@ -62,7 +61,6 @@ else:  # pragma: no cover - direct-script path
 
 GITHUB_REPO = "https://github.com/FuZhiyu/superRA.git"
 CANONICAL_SKILL_SUBDIR = "skills/task-tree"
-LEGACY_SKILL_SUBDIR = "skills/task-system"
 GITHUB_SUBDIR = CANONICAL_SKILL_SUBDIR
 # Pin lives only here. It may lag the installed version; it is a last resort
 # used only when no local checkout and no installed plugin cache exist.
@@ -101,7 +99,6 @@ _superra_pick_highest_semver() {
   while IFS= read -r dir; do
     [ -n "$dir" ] || continue
     v="${dir%/skills/task-tree}"
-    v="${v%/skills/task-system}"
     v="${v##*/}"
     if [ -z "$best" ]; then
       best="$dir"; best_v="$v"
@@ -154,20 +151,12 @@ _superra_resolve_source() {
       printf 'DIR:%s\n' "$env_root/skills/task-tree"
       return 0
     fi
-    if [ -f "$env_root/skills/task-system/scripts/cli.py" ]; then
-      printf 'DIR:%s\n' "$env_root/skills/task-system"
-      return 0
-    fi
   fi
 
   # 2. Local checkout (preferred over caches so dev edits win).
   if [ -n "${SUPERRA_REPO_ROOT:-}" ]; then
     if [ -f "$SUPERRA_REPO_ROOT/skills/task-tree/scripts/cli.py" ]; then
       printf 'DIR:%s\n' "$SUPERRA_REPO_ROOT/skills/task-tree"
-      return 0
-    fi
-    if [ -f "$SUPERRA_REPO_ROOT/skills/task-system/scripts/cli.py" ]; then
-      printf 'DIR:%s\n' "$SUPERRA_REPO_ROOT/skills/task-system"
       return 0
     fi
   fi
@@ -180,10 +169,6 @@ _superra_resolve_source() {
       printf 'DIR:%s\n' "$claude_path/skills/task-tree"
       return 0
     fi
-    if [ -f "$claude_path/skills/task-system/scripts/cli.py" ]; then
-      printf 'DIR:%s\n' "$claude_path/skills/task-system"
-      return 0
-    fi
   fi
 
   # 4. Codex cache (bounded depth-3 glob; highest semver; slug-case agnostic).
@@ -191,7 +176,7 @@ _superra_resolve_source() {
   if [ -d "$codex_cache" ]; then
     local picked
     picked="$(
-      for d in "$codex_cache"/*/*/*/skills/task-tree "$codex_cache"/*/*/*/skills/task-system; do
+      for d in "$codex_cache"/*/*/*/skills/task-tree; do
         [ -f "$d/scripts/cli.py" ] && printf '%s\n' "$d"
       done | _superra_pick_highest_semver
     )"
@@ -341,7 +326,7 @@ def render_wrapper() -> str:
         "\n"
         "# If this wrapper sits inside a checkout (…/skills/task-tree present one\n"
         "# level up), prefer that checkout so contributor edits win.\n"
-        "if [ -f \"$_superra_script_dir/../skills/task-tree/scripts/cli.py\" ] || [ -f \"$_superra_script_dir/../skills/task-system/scripts/cli.py\" ]; then\n"
+        "if [ -f \"$_superra_script_dir/../skills/task-tree/scripts/cli.py\" ]; then\n"
         "  SUPERRA_REPO_ROOT=\"$(cd \"$_superra_script_dir/..\" && pwd)\"\n"
         "  export SUPERRA_REPO_ROOT\n"
         "fi\n"
@@ -385,7 +370,7 @@ def render_hook_shim() -> str:
         "_superra_script_dir=\"$(cd \"$_superra_script_dir\" && pwd)\"\n"
         "\n"
         "# The shim ships inside the plugin: its parent dir is the plugin root.\n"
-        "if [ -f \"${_superra_script_dir%/hooks}/skills/task-tree/scripts/cli.py\" ] || [ -f \"${_superra_script_dir%/hooks}/skills/task-system/scripts/cli.py\" ]; then\n"
+        "if [ -f \"${_superra_script_dir%/hooks}/skills/task-tree/scripts/cli.py\" ]; then\n"
         "  SUPERRA_REPO_ROOT=\"${_superra_script_dir%/hooks}\"\n"
         "  export SUPERRA_REPO_ROOT\n"
         "fi\n"

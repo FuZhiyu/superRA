@@ -646,7 +646,7 @@ def _implemented_coverage_reminder(plan_root: Path, task_path: str) -> list[str]
 
 def _feedback_json(feedback: list[str]) -> str:
     context = (
-        "<IMPORTANT>Task-system hook feedback:\n"
+        "<IMPORTANT>Task-tree hook feedback:\n"
         + "\n".join(f"- {line}" for line in feedback)
         + "\n\nThe hook stayed non-blocking; apply any relevant action before proceeding."
         + "</IMPORTANT>"
