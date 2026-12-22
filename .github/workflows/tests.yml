@@ -1,0 +1,61 @@
+name: Tests
+
+# The offline suite: Python and browser tests, then the hook scripts. The
+# publish workflow calls this one, so nothing is published untested.
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install the tools tests call
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qpdf
+          uv python install 3.10
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.com"
+          git config --global init.defaultBranch main
+
+      - name: Install the locked test browser
+        run: |
+          uv sync --locked --script tests/run_tests.py
+          "$(uv python find --script tests/run_tests.py)" -m playwright install --with-deps chromium
+
+      - name: Run the test suite
+        run: uv run --locked --script tests/run_tests.py -q --strict-skips skills tests
+
+      - name: Run the offline hook tests
+        run: |
+          status=0
+          for test in tests/check-harness-compatibility.sh \
+              tests/hooks/test-agent-model-guard.sh \
+              tests/hooks/test-autoload-superra.sh \
+              tests/hooks/test-codex-hooks.sh \
+              tests/hooks/test-ensure-communicate.sh \
+              tests/hooks/test-ensure-companion.sh \
+              tests/hooks/test-guard-task-approval.sh \
+              tests/hooks/test-guard-task-cycles.sh; do
+            echo "::group::$test"
+            bash "$test" || { status=1; echo "::error::$test failed"; }
+            echo "::endgroup::"
+          done
+          exit "$status"
