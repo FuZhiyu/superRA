@@ -1178,10 +1178,17 @@ async def index(request: Request):
 
 # --- Route: GET /static/{name} (dashboard CSS/JS + vendored render libs) ---
 
+# The client, in load order. The files are joined into one script, so a function
+# can call any other; a value set at load is ready only for the files after it.
+_CLIENT_SCRIPTS = tuple(f"dashboard-{part}.js" for part in (
+    "build", "tables", "stream", "markdown", "find", "repro", "graph", "reader",
+    "files", "tree", "live", "comments",
+)) + ("dashboard.js",)
+
+
 def _asset_bytes(directory, name: str) -> bytes:
     """One client for static responses, version hashes and offline exports."""
-    sources = (("dashboard-build.js", "dashboard-tables.js", "dashboard-stream.js", "dashboard.js")
-               if name == "dashboard.js" else (name,))
+    sources = _CLIENT_SCRIPTS if name == "dashboard.js" else (name,)
     return b"\n".join((directory / source).read_bytes() for source in sources)
 
 

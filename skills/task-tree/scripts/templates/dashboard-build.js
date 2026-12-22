@@ -313,3 +313,114 @@ function reproPaintBuild() {
     if (!chip.classList.contains('rp-build-chip-step')) chip.textContent = building ? 'Building…' : chip.dataset.label;
   });
 }
+
+/* ── The explain hover card ── */
+function reproBindExplain(container) {
+  if (container._rpExplainBound) return;
+  container._rpExplainBound = true;
+  function anchorOf(target) { return target && target.closest ? target.closest('[data-rp-explain]') : null; }
+  container.addEventListener('pointerover', function(e) {
+    if (e.target.closest('#rp-explain-card')) { clearTimeout(_reproExplainTimer); return; }
+    var anchor = anchorOf(e.target);
+    if (anchor) reproScheduleExplain(anchor);
+  });
+  container.addEventListener('pointerout', function(e) {
+    var to = e.relatedTarget;
+    if (to && (to.closest('#rp-explain-card') || anchorOf(to) === anchorOf(e.target))) return;
+    if (anchorOf(e.target) || e.target.closest('#rp-explain-card')) reproScheduleExplain(null);
+  });
+  container.addEventListener('focusin', function(e) {
+    var anchor = anchorOf(e.target);
+    if (anchor && e.target.matches(':focus-visible')) reproScheduleExplain(anchor);
+  });
+  container.addEventListener('focusout', function(e) {
+    if (anchorOf(e.target) && !(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('#rp-explain-card'))) reproScheduleExplain(null);
+  });
+  container.addEventListener('wheel', function() { reproCloseBuildMenu(false); if (!_reproExplainPinned) reproCloseExplain(false); }, { passive: true });
+}
+function reproScheduleExplain(anchor) {
+  clearTimeout(_reproExplainTimer);
+  if (_reproExplainPinned && document.getElementById('rp-explain-card')) return;
+  _reproExplainPinned = false;
+  _reproExplainTimer = setTimeout(function() { if (anchor && anchor.isConnected) reproShowExplain(anchor); else reproCloseExplain(false); }, anchor ? REPRO_EXPLAIN_DELAY_MS : 200);
+}
+function reproExplainFetch(target, diff) {
+  var key = target + (diff ? '\n--diff' : '');
+  if (!_reproExplainCache[key]) {
+    _reproExplainCache[key] = fetch(wtUrl('/api/repro/explain?target=' + encodeURIComponent(target) + (diff ? '&diff=1' : ''))).then(function(response) {
+      return response.json().catch(function() { return {}; }).then(function(body) {
+        if (!response.ok) throw new Error(body.detail || ('explain failed (' + response.status + ')'));
+        return body;
+      });
+    });
+    _reproExplainCache[key].catch(function() { delete _reproExplainCache[key]; });
+  }
+  return _reproExplainCache[key];
+}
+function reproShowExplain(anchor) {
+  var target = anchor.dataset.rpExplain, card = document.getElementById('rp-explain-card');
+  if (card && card.dataset.target === target) return;
+  var stage = anchor.closest('#view-reproduction') && anchor.closest('#view-reproduction').querySelector('.repro-stage');
+  if (!stage || !_reproData) return;
+  reproCloseExplain(false);
+  card = document.createElement('div');
+  card.id = 'rp-explain-card';
+  card.className = 'rp-menu-body rp-float rp-explain';
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-label', 'Why ' + target + ' is not fresh');
+  card.dataset.target = target;
+  card._anchor = anchor;
+  stage.appendChild(card);
+  reproRenderExplain(card, null);
+}
+function reproPinExplain() {
+  var card = document.getElementById('rp-explain-card');
+  if (!card || _reproExplainPinned) return;
+  _reproExplainPinned = true;
+  clearTimeout(_reproExplainTimer);
+  card.classList.add('is-pinned');
+  var target = card.dataset.target, task = target.indexOf('#') < 0;
+  reproRenderExplain(card, null);
+  reproExplainFetch(target, task).then(function(result) { if (card.isConnected) reproRenderExplain(card, result); })
+    .catch(function(e) { if (card.isConnected) reproRenderExplain(card, { error: e.message }); });
+}
+function reproCloseExplain(force) {
+  if (_reproExplainPinned && !force) return;
+  clearTimeout(_reproExplainTimer);
+  _reproExplainPinned = false;
+  var card = document.getElementById('rp-explain-card');
+  if (card) card.remove();
+}
+function reproExplainRow(row, withStep) {
+  return '<li>' + (row.kind === 'spec' ? '<code>' + escapeHtml(row.node) + '</code>' : reproFileLink(row.node)) + ' <span class="repro-hint">' + escapeHtml(row.kind) + '</span>' + (withStep ? ' · ' + reproStepLink(row.step) : '')
+    + (row.evidence ? '<div class="rp-explain-evidence">' + reproLinkStepNames(row.evidence) + '</div>' : '')
+    + (row.diff ? '<pre class="repro-log">' + escapeHtml(row.diff) + '</pre>' : row.diffstat ? '<div class="repro-hint">' + escapeHtml(row.diffstat) + '</div>' : '') + '</li>';
+}
+function reproRenderExplain(card, result) {
+  var target = card.dataset.target, hash = target.indexOf('#'), pinned = _reproExplainPinned, statuses = reproStatusIndex(_reproData), head, body = '';
+  if (hash >= 0) {
+    var name = target.slice(hash + 1), entry = statuses[name], step = workspaceStepIndex().byName[name];
+    head = readerHeadHTML(step && step.kind === 'check' ? 'Check step' : 'Build step', reproStepTitle(name), name, readerStepState(reproChannels(entry)), { card: true, cls: 'reader-head-card', after: stepDescription(step) })
+      + '<div class="rp-explain-reason">' + reproCausesHTML(entry, pinned, statuses) + '</div>';
+  } else {
+    var path = target === '.' ? '' : target, steps = (_reproData.graph.steps || []).filter(function(s) { return reproWithin(s.task, path); });
+    var stale = steps.filter(function(s) { return reproStateOf(statuses[s.name]) !== 'fresh'; }), status = reproTaskStatus(path);
+    head = readerHeadHTML('Task', reproTaskTitle(path), path, status && !window.DOC_MODE ? '<span class="badge badge-' + escapeAttr(status) + '">' + escapeHtml(status) + '</span>' : '', { card: true, cls: 'reader-head-card' })
+      + (stale.length?'<div class="rp-explain-reason">'+reproStepLink(stale[0].name)+reproCausesHTML(statuses[stale[0].name],false,statuses)+'</div>':'');
+  }
+  if (pinned && !result) body = '<p class="repro-hint">Loading details…</p>';
+  else if (result?.error) body = '<p class="rp-build-error">' + escapeHtml(result.error) + '</p>';
+  else if (result) {
+    body = (result.groups||[]).map(function(group) {
+      return '<section><h4>' + escapeHtml(group.hint || group.cause) + '</h4><ul>' + group.rows.map(row=>reproExplainRow(row,hash<0)).join('') + '</ul></section>';
+    }).join('');
+    var bare = (result.steps || []).filter(s=>s.status!=='fresh' && (!s.rows.length || s.status==='failed'));
+    if (hash < 0 && bare.length) body += '<section><h4>Step status</h4><ul>' + bare.map(function(s) { return '<li>' + reproStepLink(s.name) + ' <span class="repro-hint">' + escapeHtml(s.status) + '</span>' + reproCausesHTML(statuses[s.name]||s,true,statuses) + '</li>'; }).join('') + '</ul></section>';
+    if (result.errors?.length) body += '<section><h4>Graph errors</h4><ul>' + result.errors.map(f=>'<li>'+escapeHtml(f.message)+'</li>').join('') + '</ul></section>';
+    if (!body) body = '<p class="repro-hint">No further file differences recorded.</p>';
+  }
+  if(reproActionsOn())body += '<div class="rp-explain-actions">' + (pinned ? readerButton('Close', 'explain-close') : readerButton('Show details', 'explain-pin')) + '</div>';
+  card.innerHTML = head + '<div class="rp-explain-body">' + body + '</div>';
+  var stage = card.parentElement;
+  if (stage && card._anchor && card._anchor.isConnected) reproPlaceFloat(card, card._anchor, stage);
+}
