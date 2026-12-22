@@ -1964,12 +1964,12 @@ class TestServerSideEscaping:
         assert "<script>alert(2)</script>" not in html
         assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html  # <title>, literal
 
-        # Both the visible title and the accessible row label must be escaped.
+        # The visible title, its tooltip and the accessible row label must be escaped.
         # (the search-index "title" field is a separate, inert JSON payload
         # escaped by the client's escapeHtml at display time, per
         # TestClientSearch — not asserted here).
         escaped_leaf_title = "\\u0026lt;script\\u0026gt;alert(2)\\u0026lt;/script\\u0026gt;"
-        assert html.count(escaped_leaf_title) == 2
+        assert html.count(escaped_leaf_title) == 3
 
         # The x-markdown payload (client DOMPurify gate) stays raw even inside
         # the JSON-embedded fragment — only JSON-string-encoded, not

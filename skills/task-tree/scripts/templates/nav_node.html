@@ -35,9 +35,9 @@
        {% if has_children %}aria-expanded="false"{% endif %}>
     <span class="task-toggle{{ '' if has_children else ' leaf' }}">&#9656;</span>
     {% if task.slug %}
-    <span class="task-slug">{{ task.slug }}</span>
+    <span class="task-slug" title="{{ task.slug }}">{{ task.slug }}</span>
     {% endif %}
-    <span class="task-title-text">{{ task.title }}</span>
+    <span class="task-title-text" title="{{ task.title }}">{{ task.title }}</span>
     {% if task.parse_error %}
     <span class="badge badge-error" title="task.md failed to parse: {{ task.parse_error }}">parse error</span>
     {% endif %}
