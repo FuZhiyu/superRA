@@ -6,7 +6,7 @@ Before applying the rule, get the cost, stale producers included, from `superra 
 
 ## The stale rule
 
-The rule covers every step `status` reports as `stale`, `missing`, or `failed`. Build or accept your own work — a step you just registered or a failure you fixed — rather than leaving it stale. An `unverified` step is outside the rule: report it with the files `status` lists as not checkable here; for an absent external input, retrieve it or register its producer.
+The rule covers every step `status` prints as `stale`, `affected`, `missing`, `never run`, or `failed`. Build or accept your own work — a step you just registered or a failure you fixed — rather than leaving it stale. An `unverified` step is outside the rule: report it with the files `status` lists as not checkable here; for an absent external input, retrieve it or register its producer.
 
 Classify the step from the graph:
 

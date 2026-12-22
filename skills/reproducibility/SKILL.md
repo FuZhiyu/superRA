@@ -13,7 +13,7 @@ Every retained result reruns from committed code through a graph of declared ste
   - **Producer** — a step whose `outs` include another step's `deps`.
   - **External input** — a dep no step produces: a licensed data extract, a frozen upstream artifact, a hand-curated file. The researcher agrees which inputs are external.
 - **A step is `fresh` when its deps, definition (command and `params`), and outs still match the hashes recorded at its last successful run** in the committed `superRA/.repro/lock.json`. A step accepted with `superra repro accept` is also `fresh`, without rerunning.
-  - **Words `status` prints for the same states** (`--json` keeps the state): `passed` — a `fresh` check; `accepted` — `fresh` by acceptance; `affected` — `stale` only because of a producer; `never run` — `missing` and never built.
+  - **Words `status` prints for the same states** (`--json` keeps the state): `passed` — a `fresh` check; `accepted` — `fresh` by acceptance; `affected` — `stale` only because a producer is `stale`, `missing`, or `failed`; `never run` — `missing` and never built.
   - Any byte change makes a step stale, even an edited comment that cannot move the result. The stale rule, not the hash, decides whether it needs a rerun.
 - **A step is `unverified` when this machine cannot check one of its files without downloading or obtaining it:** online-only and not yet hashed here, unreadable, or an absent external input. `build` never runs it and uses its outputs as they are.
 
@@ -45,7 +45,7 @@ Other flags: `superra repro <command> --help`.
 
 ## Recording a Result
 
-`[BLOCKING]` **Record a result in `## Results` only after `superra repro status <targets>` shows every selected step `fresh`, `passed`, or `accepted`.** A step behind a `stale`, `missing`, or `failed` producer reads `affected`, or `stale` when it also changed itself. A selected step reading `unverified` fails this gate, though `status` exits 0.
+`[BLOCKING]` **Record a result in `## Results` only after `superra repro status <targets>` shows every selected step `fresh`, `passed`, or `accepted`.** A selected step reading `unverified` fails this gate, though `status` exits 0.
 
 1. **Produce the result through the graph:** `superra repro build <targets>`.
    - **Outputs regenerated outside `build`, such as by an interactive run:** clean them with `superra repro normalize <targets or paths>` before recording or committing them, then [accept](references/rerun-or-accept.md#accept) any step still not `fresh`.

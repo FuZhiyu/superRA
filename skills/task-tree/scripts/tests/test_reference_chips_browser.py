@@ -183,13 +183,14 @@ def test_each_kind_shows_its_marker_and_state(browser, site):
 
 FILE_REDO = r"""() => {
   const saved = _reproData, path = 'out/archive-rows.txt', writer = reproFiles()[path].producers[0], out = {};
-  const run = (state, row, own) => {
+  const run = (state, row, own, accepted) => {
     const data = JSON.parse(JSON.stringify(saved)), entry = data.status.steps.find(e => e.name === writer);
-    entry.status = state; entry.local_status = own || state;
+    entry.status = state; entry.local_status = own || state; entry.acceptance = accepted ? { reason: 'Label edit' } : null;
     if (row) entry.files = (entry.files || []).filter(r => r.node !== path).concat([Object.assign({ node: path, role: 'output' }, row)]);
     _reproData = data; const s = reproFileState(path); return [s.state, !!s.cloud];
   };
   out.unverifiedWriter = run('unverified', { outcome: 'matches', online_only: false });
+  out.acceptedThenUnread = run('unverified', { outcome: 'matches', online_only: false }, 'unverified', true);
   out.unreadOutput = run('unverified', { outcome: 'unknown', online_only: true, size: 10 });
   out.staleWriter = run('stale', { outcome: 'matches', online_only: false });
   out.affectedWriter = run('stale', { outcome: 'matches', online_only: false }, 'fresh');
@@ -200,11 +201,12 @@ FILE_REDO = r"""() => {
 
 
 def test_file_state_says_whether_a_build_would_redo_it(browser, site):
-    """An output reads its writer's state only when a build rewrites it; otherwise its own check."""
+    """An output reads its writer's state, and never fresh when its writer cannot be checked here."""
     page = open_page(browser, site['url'], '02-model')
     page.wait_for_selector('#active-node .repro-steps')
     assert page.evaluate(FILE_REDO) == {
-        'unverifiedWriter': ['fresh', False],    # checked here, and a build leaves it as it is
+        'unverifiedWriter': ['unverified', False],  # the output matches its record, its step cannot be checked
+        'acceptedThenUnread': ['unverified', False],
         'unreadOutput': ['unverified', True],    # the output itself is online-only
         'staleWriter': ['stale', False],         # matches its record, but a build rewrites it
         'affectedWriter': ['affected', False],   # unchanged itself, and never called fresh

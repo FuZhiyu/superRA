@@ -657,15 +657,15 @@ def format_cost(names: list[str], paths: RunnerPaths) -> str:
         else f"No step has a recorded duration; {unknown} step(s) never ran."
     )
     lines.append(
-        "Alternatives: `superra repro explain <task>#<step>` for why a step is stale; "
+        "Alternatives: `superra repro explain <task>#<step>` for why a step is out of date; "
         "`superra repro accept <target> --reason ...` to record the current results "
         "as reviewed instead of rerunning."
     )
     return "\n".join(lines)
 
 
-def format_accept(result: dict) -> str:
-    """Exactly which steps the acceptance covered, and what changed under each."""
+def format_accept(result: dict, behind: list = ()) -> str:
+    """Exactly which steps the acceptance covered, what changed under each, and the producers *behind* them."""
     rows = result["steps"]
     written = sum(row["record"] is not None for row in rows)
     lines = [
@@ -681,12 +681,11 @@ def format_accept(result: dict) -> str:
         if row["record"] is None:
             changes = "already fresh; its evidence stays as it is"
         lines.append(f"  {row['step']:<{width}}  {changes or 'unchanged since the recorded baseline'}")
-    behind = result.get("behind") or []
     if behind:
         reads = "read" if result.get("applied") else "would read"
         lines.append(f"{len(behind)} producer(s) behind the accepted step(s) are not fresh; the accepted "
-                     f"step(s) {reads} stale until they are built or accepted:")
-        lines.extend(capped([f"{row['name']} ({row['status']})" for row in behind], "producer(s)",
+                     f"step(s) {reads} affected until they are built or accepted:")
+        lines.extend(capped([f"{e.step.name} ({display_state(e)})" for e in behind], "producer(s)",
                             repro_command("status", result.get("targets", []), "--json")))
     return "\n".join(lines)
 
@@ -780,7 +779,7 @@ def build_parser() -> argparse.ArgumentParser:
     explain.add_argument("--diff", action="store_true", help="Show dependency diffs: in full for a step or file, and at all for a task (task views omit them by default)")
     explain.add_argument("--json", action="store_true", dest="as_json")
 
-    impact = _sub(sub, "impact", "Predict which steps a change to a file would make stale, with recorded durations", [
+    impact = _sub(sub, "impact", "Predict which steps a change to a file would make stale or affected, with recorded durations", [
         "superra repro impact Code/helpers.jl",
         "superra repro impact superRA/config.yaml       # steps using a runner, a variable, or env_deps",
         "superra repro impact Code/helpers.jl --scope 02-merge --json",
@@ -1063,10 +1062,10 @@ def main(argv: list[str] | None = None, *, build_result: dict | None = None) -> 
                     reviews[node] = rationale
                 result = accept(graph, paths, args.targets, args.reason, reviews, dry_run=args.dry_run)
                 result["targets"] = args.targets
-                result["behind"] = [{"name": e.step.name, "task": e.step.task_path, "status": e.status}
-                                    for e in _behind_selection(graph, paths, args.targets)]
+                behind = _behind_selection(graph, paths, args.targets)
+                result["behind"] = [{"name": e.step.name, "task": e.step.task_path, "status": e.status} for e in behind]
             if args.command == "accept" and not args.as_json:
-                print(format_accept(result))
+                print(format_accept(result, behind))
             elif args.command == "impact" and not args.as_json:
                 print(format_impact(result))
             else:

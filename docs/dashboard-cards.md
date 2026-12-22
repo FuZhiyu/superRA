@@ -58,7 +58,7 @@ An **inline chip** takes the shape of the card it opens:
 | File | Code font, file type icon, tint of its own state | The name, then a small state mark unless the file is current or a tag already gives the state |
 
 - **Hover, keyboard focus and screen readers** add the task and the state in words: `Check in 02-analysis · affected`.
-- **A long chip wraps** inside its line and keeps the punctuation that follows it.
+- **A long chip wraps** inside its line and keeps the punctuation that follows it. Its box stays open where the line breaks, so the parts read as one chip.
 - **Focus** is a ring in the text color. **Selection** is a ring in the accent color.
 
 Mark state the same way in every form. Keep selection and keyboard focus distinct from state. **Give each fact one signal:** the word names the state, and the mark, edge and fill all agree with it.
@@ -74,6 +74,7 @@ Mark state the same way in every form. Keep selection and keyboard focus distinc
 
 - **Rarer states** keep a word and a mark of their own: **missing** (an output is not here), **never run**, **unverified** (this computer cannot read one of the files) and **running**. A status the dashboard does not recognize reads **unknown**, never fresh, passed or accepted.
 - **Fill a card when its state is its own.** Leave an affected card white, because nothing in it changed.
+- **The last run time follows the state** on a step's or check's card, in secondary text: `stale · 42.4 s`. A step with no recorded run on this computer shows none, and a running one counts up on the graph.
 - **An affected step names its cause** with a link. One with changes of its own as well reads stale.
 - **An unverified step gives its reason:** `online-only`, `not on disk` or `unreadable`. A cloud is the one mark for online-only files, whatever the state.
 - **A task** counts what is out of date in its subtree in words, such as `1 stale, 4 affected`. The page header counts the project: `3/3 tasks approved · 1 stale, 4 affected`.
@@ -140,7 +141,7 @@ Both layouts share one filter bar, shown while a filter is active. It holds a ch
 
 Use the same six icons from `REPRO_FILE_TYPES` in cards, prose, filters, attachments and the graph. A table grid identifies data, a landscape identifies figures, lines identify text and angle brackets identify code. Reserve the branching tree for directories, because the folder marks a task, and the folded page for other files. Check that the icons remain distinct in monochrome at inline size.
 
-File chips use the same freshness colors for the icon and a light background tint. Green means fresh, amber means stale, red means failed and purple means unverified. A file whose step is only affected keeps the amber icon on a plain background. The small state mark carries the same facts without color. Use **missing** for a file known to be absent. Use **no saved run** when the file exists but its source step has no saved result. A file no step writes stays neutral until it changes. Spell out the state on hover or focus. Align the label with the surrounding text baseline within 1 px.
+File chips use the same freshness colors for the icon and a light background tint. Green means fresh, amber means stale, red means failed and purple means unverified. A file whose step is only affected keeps the amber icon on a plain background. The small state mark carries the same facts without color. An output reads its step's state, so the output of an unverified step reads unverified even when the file itself matches its record. Use **missing** for a file known to be absent. Use **no saved run** when the file exists but its source step has no saved result. A file no step writes stays neutral until it changes. Spell out the state on hover or focus. Align the label with the surrounding text baseline within 1 px.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-file-icons-dark.png">

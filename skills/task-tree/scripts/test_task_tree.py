@@ -2166,11 +2166,12 @@ class TestTaskReadReproduction:
         assert producer_view["feeds_on"] == []
         assert consumer_view["feeds_on"] == ["01-build"]
         assert consumer_view["feeds"] == []
+        states, _ = task_read.step_states(task_read.build_graph(root), root, {"build-panel"})
         human = task_read.render_human(
-            [], producer, [], show_ancestors=False, repro=producer_view
+            [], producer, [], show_ancestors=False, repro=producer_view, states=states
         )
         assert "feeds: 02-estimate" in human
-        assert "build-panel: missing — never built" in human
+        assert "build-panel: never run [outs:" in human
 
 
 # --- task_hook tests ---
@@ -3140,7 +3141,7 @@ class TestTaskHook:
         result = self._run_hook_result(payload, cwd=tmp_path)
         context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
         assert (
-            "Stales build-panel (12.4s), fit-model (3.0s), "
+            "Out of date: build-panel (12.4s), fit-model (3.0s), "
             "make-figure (no recorded duration)"
         ) in context
 

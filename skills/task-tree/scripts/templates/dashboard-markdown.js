@@ -377,7 +377,7 @@ function proseRecordRef(a, kind, key) {
   a.classList.add('ref', 'ref-' + kind);
   if (kind === 'step') {
     a.dataset.refStep = key;
-    a.innerHTML = reproRefLead('<span class="ref-mark"></span>', 'step');
+    a.innerHTML = reproRefLead('');
   } else {
     a.dataset.refTask = key;
     a.innerHTML = reproRefLead(reproTaskMark(), 'task');
@@ -386,14 +386,14 @@ function proseRecordRef(a, kind, key) {
   updateProseRecord(a);
 }
 function updateProseRecord(a) {
-  var mark = a.querySelector('.ref-mark'), label = a.querySelector('.ref-name[data-auto-title]');
+  var label = a.querySelector('.ref-name[data-auto-title]');
   if (a.dataset.refStep) {
     var name = a.dataset.refStep, index = workspaceStepIndex(), step = index?.byName[name];
     var state = index?.state[name] || 'unknown';
     a.dataset.state = state;
     var check = step?.kind === 'check';
-    mark.outerHTML = reproStepMark(state, check);
-    a.querySelector('.ref-kind').textContent = check ? 'Check:' : 'Step:';
+    /* The kind stays out until the step data says which it is. */
+    a.querySelector('.ref-lead').outerHTML = reproRefLead(reproStepMark(state, check), step && (check ? 'check' : 'step'));
     a.classList.toggle('is-check', check);
     if (label) label.textContent = workspaceStepLabel(name);
     a.title = [reproStepNote(name, a.querySelector('.ref-name').textContent), step?.description].filter(Boolean).join(' · ');

@@ -226,7 +226,7 @@ def show_tree(task_root: Path, *, status: str | None = None, as_json: bool = Fal
 def show_frontier(task_root: Path, *, as_json: bool = False) -> None:
     graph = build_graph(task_root, root=walk_tree(task_root))
     try:
-        rows = frontier_rows(graph, task_root)
+        rows, states = frontier_rows(graph, task_root)
     except (ValueError, RuntimeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -236,7 +236,7 @@ def show_frontier(task_root: Path, *, as_json: bool = False) -> None:
         for row in rows:
             print(f"  {row['path'] or '(root)'}: {row['title']}")
             for item in row["inputs"]:
-                print(f"    {format_input(item)}")
+                print(f"    {format_input(item, states)}")
         if not rows:
             print("No tasks on the frontier (all approved, blocked, or parked).")
         elif any(row["inputs"] for row in rows):

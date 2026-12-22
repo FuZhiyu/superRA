@@ -45,6 +45,7 @@ STATES = {
 OWN = ('stale', 'failed', 'missing', 'unverified')
 LONG = 'Estimate the cross-sectional price of risk for every characteristic-sorted portfolio and compare it with the factor model'
 LONG_FILE = 'out/portfolio_sorted_cross_sectional_risk_price_estimates_by_characteristic_final.csv'
+TIME = 42.4  # seconds, recorded for every step and for no check
 VIEWS = [(surface, theme) for surface in ('live', 'export') for theme in ('light', 'dark')]
 
 
@@ -67,6 +68,8 @@ def write_project(base):
             ('03-long', LONG, 'approved', long, ''), ('04-write', 'Write the paper', 'in-progress', [], 'depends_on: [03-long]\n')]:
         (root / path).mkdir()
         body = f'---\ntitle: "{title}"\nstatus: {status}\n{extra}---\n\n## Objective\n\n{title}.\n'
+        if path == '04-write':
+            body += f'\nWe start from [{LONG}](../03-long/task.md), then [{LONG}](../03-long/task.md#step-make-long), and [{LONG}](../02-verify/task.md#step-test-stale), as planned.\n'
         if steps:
             body += '\n## Reproduction\n\n```yaml\n' + yaml.safe_dump({'steps': steps}, sort_keys=False, width=1000) + '```\n'
         (root / path / 'task.md').write_text(body)
@@ -88,7 +91,8 @@ def set_states(payload):
         state = entry['name'].split('-', 1)[1]
         status, own, extra = STATES[state if state in STATES else 'affected']
         entry.update({'status': status, 'local_status': own, 'reason': 'why', 'local_reason': 'why', 'running': False,
-                      'changes': [], 'acceptance': None, 'origin': None, 'unavailable': [], **extra})
+                      'changes': [], 'acceptance': None, 'origin': None, 'unavailable': [],
+                      'duration': TIME if entry['name'].startswith('make-') else None, **extra})
         for file in entry['files']:
             file['outcome'], file['online_only'] = 'matches', False
             if state == 'unverified' and file['node'] == 'Data/raw.csv':
@@ -148,7 +152,7 @@ def assert_every_state(got, kinds=('make', 'test')):
             mark, box, words = got[f'{kind}-{state}']
             assert mark.replace('-', ' ') == word(state, check) and words.split(' · ')[0] == word(state, check), (kind, state, words)
             assert box == check, (kind, state)
-    assert got.get('make-unverified', ['', '', 'online-only'])[2].endswith('online-only')
+    assert got.get('make-unverified', ['', '', 'unverified · online-only'])[2].split(' · ')[1] == 'online-only'
 
 
 @pytest.mark.parametrize('surface,theme', VIEWS)
@@ -198,8 +202,9 @@ def test_a_file_page_follows_its_step_and_lists_every_check(browser, site, surfa
         page.wait_for_function("path => document.querySelector('.repro-file-detail .reader-slug')?.textContent === path", arg=f'out/{state}.csv')
         detail = page.locator('.repro-file-detail')
         shown = detail.locator('.reader-state').inner_text().split(' · ')[0].strip()
-        # A file that matches its record stays fresh while its step waits on an input it cannot read here.
-        assert state in ('fresh', 'unverified') or shown != 'fresh', (state, shown)
+        # The page's own chips and rows agree. An output no build has made reads by its file, never fresh.
+        assert (shown == word(state)) if state in ('fresh', 'stale', 'affected', 'failed', 'accepted', 'unverified', 'unknown') else shown != 'fresh', (state, shown)
+        assert page.evaluate('path => reproFileState(path).state', f'out/{state}.csv') == {'never-run': 'missing'}.get(state, state)
         text = detail.locator('.repro-freshness').inner_text()
         assert 'Checks that read this file' in text and f'Verify the {word(state)} table' in text
         assert '1 check: ' + word(state, True) in ' '.join(text.split()), text
@@ -343,4 +348,82 @@ def test_a_dashed_line_is_only_a_link_between_tasks(browser, site):
     folder, tree = page.evaluate("""() => { const d = html => { const e = document.createElement('i'); e.innerHTML = html; return e.querySelector('path').getAttribute('d'); };
       return [d(reproTaskMark()), d(reproFileTypeTag('folder', 'none', ''))]; }""")
     assert folder != tree
+    page.close()
+
+
+@pytest.mark.parametrize('width,layout', [(1440, 'graph'), (390, 'graph'), (1440, 'tree'), (390, 'tree'), (320, 'tree')])
+def test_a_card_shows_its_last_run_time_after_the_state(browser, site, width, layout):
+    page = open_view(browser, site, '01-build', width=width, layout=layout)
+    card, label = ('#view-reproduction .repro-node[data-step]', '.repro-node-label') if layout == 'graph' else ('#active-node .step-card', '.repro-step-state')
+    page.wait_for_selector(card, state='attached')
+    if layout == 'graph':  # below 55% zoom a card keeps its color and drops its small text
+        page.evaluate('_reproViewport.zoom = 1; drawReproView(document.getElementById("view-reproduction"), _reproData)')
+    got = page.evaluate("""([card, label]) => [...document.querySelectorAll(card)].map(e => {
+      const text = e.querySelector(label), time = text.querySelector('.repro-node-time'), box = e.getBoundingClientRect(), range = document.createRange();
+      range.selectNode(text.firstChild); const word = range.getBoundingClientRect(), t = time?.getBoundingClientRect();
+      return {name: e.dataset.step || e.id.replace('step-', ''), text: text.textContent.trim(), color: time && getComputedStyle(time).color, ink: getComputedStyle(text).color,
+        inside: [word, t].every(r => !r || r.left >= box.left && r.right <= box.right + 1 && r.top >= box.top && r.bottom <= box.bottom + 1),
+        after: !t || t.top >= word.bottom - 2 || t.left >= word.right - 1}; })""", [card, label])
+    steps = {row['name'].split('-', 1)[1]: row for row in got if row['name'].startswith('make-')}
+    assert set(STATES) <= set(steps)
+    for state in STATES:
+        row = steps[state]
+        assert row['inside'] and row['after'], row
+        assert row['text'].endswith(' · 42.4 s') == (state != 'running') and row['text'].startswith(word(state)), row
+        assert state == 'running' or row['color'] != row['ink'], row
+    assert not any(row['color'] for row in got if row['name'].startswith('test-'))
+    page.close()
+
+
+@pytest.mark.parametrize('width', [320, 390, 1000])
+def test_a_wrapped_reference_reads_as_one(browser, site, width):
+    page = open_view(browser, site, '04-write', width=width, layout='tree')
+    page.wait_for_selector('#task-preview a.ref.is-check')
+    got = page.evaluate(r"""() => { const pane = document.getElementById('task-preview').getBoundingClientRect();
+      return [...document.querySelectorAll('#task-preview [data-section=Objective] a.ref')].map(a => {
+        const parts = [...a.getClientRects()], s = getComputedStyle(a), r = document.createRange(); r.setStart(a.nextSibling, 0); r.setEnd(a.nextSibling, 1);
+        const comma = r.getBoundingClientRect(), last = parts.at(-1);
+        return {text: a.innerText.replace(/\s+/g, ' ').trim(), parts: parts.length, edges: s.boxDecorationBreak || s.webkitBoxDecorationBreak,
+          inside: parts.every(p => p.left >= pane.left && p.right <= pane.right), joined: comma.left >= last.right - 2 && comma.top < last.bottom && comma.bottom > last.top}; }); }""")
+    assert [row['text'].split(': ')[0] for row in got] == ['Task', 'Step', 'Check']
+    for row in got:
+        assert row['text'].endswith(LONG) and row['parts'] > 1 and row['edges'] == 'slice' and row['inside'] and row['joined'], row
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.close()
+
+
+def test_a_reference_leaves_out_the_kind_it_cannot_know(browser, site):
+    page = browser.new_page(viewport={'width': 1000, 'height': 900})
+    page.route('**/api/repro/**', lambda route: route.fulfill(status=500, body='{}', content_type='application/json'))
+    page.goto(f"{site['live']}#/04-write?repro=" + quote(json.dumps({'layout': 'tree'})))
+    page.wait_for_selector('#task-preview a.ref-step')
+    page.wait_for_timeout(400)
+    rows = page.evaluate("[...document.querySelectorAll('#task-preview a.ref-step')].map(a => [a.innerText.trim(), a.title, a.querySelector('.ref-mark').dataset.state])")
+    assert rows == [[LONG, 'make-long', 'unknown'], [LONG, 'test-stale', 'unknown']]
+    page.close()
+
+
+@pytest.mark.parametrize('width', [320, 390, 600, 761, 1000, 1199])
+def test_the_header_counts_stay_clear_of_the_details_arrow(browser, site, width):
+    page = open_view(browser, site, '01-build', width=width, layout='tree')
+    page.wait_for_function("document.querySelector('#header-count').textContent.includes('unknown')")
+    left, texts = page.evaluate("""() => { const right = document.getElementById('project-toggle').getBoundingClientRect().right;
+      const range = document.createRange(); range.selectNodeContents(document.getElementById('header-count'));
+      return [right - 16, [...range.getClientRects(), document.querySelector('.header-title').getBoundingClientRect()].filter(r => r.width).map(r => r.right)]; }""")
+    assert texts and max(texts) <= left, (left, texts)
+    page.close()
+
+
+@pytest.mark.parametrize('nav', [{'selected': 'make-stale'}, {'selected': 'make-affected'}, {'selected': 'test-stale'}, {}])
+def test_a_tall_touch_chip_centers_its_text(browser, site, nav):
+    page = open_view(browser, site, '01-build', width=390, height=844, context={'has_touch': True, 'is_mobile': True}, layout='tree', **nav)
+    page.wait_for_selector('#repro-detail .rp-port-row, .step-card .file-target', state='attached')
+    got = page.evaluate("""() => { document.querySelectorAll('#task-preview details').forEach(d => { d.open = true; });
+      return [...document.querySelectorAll('#task-preview :is(.rp-port-meta > .ref,.file-target.ref-file)')].filter(e => e.checkVisibility()).map(e => {
+        const r = document.createRange(); r.selectNodeContents(e);
+        const text = r.getBoundingClientRect(), box = e.getBoundingClientRect();
+        return [e.className, box.height, Math.abs((text.top + text.bottom) / 2 - (box.top + box.bottom) / 2)]; }); }""")
+    assert got and all(height >= 40 and off <= 3 for _, height, off in got), got
+    if nav == {'selected': 'make-stale'}:
+        assert any('ref-step' in cls for cls, *_ in got)
     page.close()

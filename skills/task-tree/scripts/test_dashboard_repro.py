@@ -665,13 +665,13 @@ console.log(JSON.stringify({
 """
         out = json.loads(subprocess.check_output([_NODE, "-e", script], input=json.dumps(plans), text=True))
         assert out["only"] == "Nothing stale"
-        assert out["chain"] == "1 step would run · ~2.0s by last runs · 1 more if their inputs change"
-        assert out["task"] == ("2 steps would run · ~2.0s by last runs · 1 never ran · 1 more if their inputs change"
+        assert out["chain"] == "1 step would run · ~2.0 s by last runs · 1 more if their inputs change"
+        assert out["task"] == ("2 steps would run · ~2.0 s by last runs · 1 never ran · 1 more if their inputs change"
                                " · 1 need online-only files if their inputs change · 1 online-only, not run")
-        assert out["force"] == ("3 steps would run · ~3.0s by last runs · 1 never ran"
+        assert out["force"] == ("3 steps would run · ~3.0 s by last runs · 1 never ran"
                                 " · 2 blocked: 1 file not on this machine (2.0 KiB): D/cloud.csv")
         assert out["forceX"] == "Would run nothing: 1 file not on this machine (2.0 KiB): D/cloud.csv"
-        assert out["forceB"] == "2 steps would run · ~3.0s by last runs"
+        assert out["forceB"] == "2 steps would run · ~3.0 s by last runs"
         assert out["cmd"] == "superra repro build 't2#b' --only"
         assert out["plain"] == "superra repro build t2"
         assert out["root"] == "superra repro build . --force"
@@ -891,7 +891,7 @@ def _run_repro_render_node(harness_body):
         "reproRef", "REPRO_KIND_WORDS", "reproRefKind", "reproRefLead", "reproNote", "reproInTask", "reproStepNote", "reproTaskNote", "reproTaskMark", "reproTaskStatus", "reproTaskLink", "navRowStatus", "navNodeId", "workspaceTaskIndex", "workspaceTaskTitle",
         "onReproClick", "reproNavigate", "reproHash", "fileFocusAnchor", "_projectMap",
         "_reproBuild", "reproActionsOn", "reproExplainable", "reproStepTarget", "reproTaskTarget",
-        "reproIsRunning", "reproNodeLabelHTML", "reproKindHTML", "reproCardHTML", "reproCountWords", "reproSentenceHTML", "_reproCardHeights", "reproMeasureCards", "reproLayoutCards", "_reproHeadHeights", "REPRO_KEY", "reproChipHTML", "reproBuildStatusHTML",
+        "reproIsRunning", "reproNodeLabelHTML", "reproTimeHTML", "reproKindHTML", "reproCardHTML", "reproCountWords", "reproSentenceHTML", "_reproCardHeights", "reproMeasureCards", "reproLayoutCards", "_reproHeadHeights", "REPRO_KEY", "reproChipHTML", "reproBuildStatusHTML",
         "REPRO_FILE_TYPES", "REPRO_TYPE_OF", "reproLeaf", "reproFileType", "reproFileTypeTag",
         "_reproFilesMemo", "reproFiles", "reproEdgeCarries", "_reproHiddenTypes", "reproEdgeTypes", "reproTypeFilter", "reproTypeMenuHTML", "reproStepCode",
         "escapeHtml", "escapeAttr",

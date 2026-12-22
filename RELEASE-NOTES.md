@@ -29,7 +29,8 @@
   - `superra repro status --json` keeps its values, and saved filter links keep working.
   - Tasks, steps and checks differ in shape and label on the map, in lists and in the text. Names wrap instead of being cut off.
   - Each task and the page header count what is out of date, as in `3/3 tasks approved · 1 stale, 4 affected`.
-  - A file page lists every check that reads the file, with its verdict.
+  - A file page lists every check that reads the file, with its verdict. An output of an `unverified` step reads `unverified`, not `fresh`.
+  - `superra task read`, `superra task frontier` and `superra repro explain` print the same words.
   - **What this needs** and **What this affects** replace **Filter to dependencies** and **Explore downstream**.
 - **Large task trees cost less.** On a generated 1,000-task project, the check after a `task.md` edit takes about a quarter of the CPU time it did, and `superra task check` about half.
 - **`superra` is the only way to run the task commands.** `superra` commands and their options are unchanged.

@@ -353,8 +353,9 @@ body {
 /* Project controls share one DOM and one live summary across both layouts. */
 @media (max-width: 1199px), (pointer: coarse) {
   .header { --gutter: 12px; gap: 6px; padding-block: max(4px, env(safe-area-inset-top)) 4px; }
-  .header-title { font-size: 17px; padding-right: 20px; }
-  .project-name { min-height: 44px; }
+  .header-title { font-size: 17px; }
+  /* The right edge keeps room for the arrow beside the title and the counts. */
+  .project-name { min-height: 44px; padding-right: 22px; }
   #project-toggle {
     display: flex; align-items: center; justify-content: end;
     position: absolute; inset: 0; width: 100%;
@@ -1384,11 +1385,11 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
    check a rounded colored border, and a file its type icon on its state's tint.
    Borders carry the shapes, so they survive forced colors. A chip sits on the
    surrounding baseline, no taller than the line. A long name breaks inside the
-   line and closes its box on each part, so the punctuation that follows stays
-   with it. */
-.ref, .rendered-md a.ref { box-sizing:border-box;display:inline;-webkit-box-decoration-break:clone;box-decoration-break:clone;max-width:100%;margin:0 1px;padding:0 7px;border:1px solid var(--border);border-radius:4px;background:var(--bg-card);color:var(--text);font:400 .92em/1.35 var(--font-text);vertical-align:baseline;white-space:normal;overflow-wrap:anywhere;text-align:left;text-decoration:none;cursor:pointer;transition:background-color .12s ease,border-color .12s ease,color .12s ease; }
+   line and leaves its box open at the break, so the parts read as one chip and
+   the punctuation that follows stays with it. */
+.ref, .rendered-md a.ref { box-sizing:border-box;display:inline;-webkit-box-decoration-break:slice;box-decoration-break:slice;max-width:100%;margin:0 1px;padding:0 7px;border:1px solid var(--border);border-radius:4px;background:var(--bg-card);color:var(--text);font:400 .92em/1.35 var(--font-text);vertical-align:baseline;white-space:normal;overflow-wrap:anywhere;text-align:left;text-decoration:none;cursor:pointer;transition:background-color .12s ease,border-color .12s ease,color .12s ease; }
 .ref.ref-step, .rendered-md a.ref.ref-step { border-left:3px solid var(--state-ink); }
-.ref.ref-step.is-check, .rendered-md a.ref.ref-step.is-check { padding:0 10px;border:1px solid var(--state-ink);border-radius:.85em; }
+.ref.ref-step.is-check, .rendered-md a.ref.ref-step.is-check { padding-inline:10px;border:1px solid var(--state-ink);border-radius:.85em; }
 .ref.ref-step:not(.has-title) .ref-name[data-auto-title], .ref.ref-step[role=button]:not(.has-title) .ref-name { font-family:var(--font-mono);font-size:.94em; }
 .ref.ref-file, .rendered-md a.ref.ref-file { background:var(--state-wash,var(--bg-alt));font-family:var(--font-mono);font-size:.86em;word-spacing:-.25em; }
 :is(.ref,.rendered-md a.ref).ref-file:is([data-state=none],[data-state=affected]) { background:var(--bg-alt); }
@@ -2091,7 +2092,7 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 @media (pointer:coarse) {
   :is(#dag-reader-controls,#reader-back) .hc-btn,.rp-dep-evidence > summary { min-height:40px; }
   /* Chips that stand as their own row; chips inside sentences keep the line height. */
-  .rp-dep-task > .ref,.rp-dep-file,.repro-related > .ref { display:inline-block;min-height:40px;padding-block:9px; }
+  .rp-dep-task > .ref,.rp-dep-file,.repro-related > .ref,.repro-file-rows .rp-port-meta > .ref { display:inline-block;align-content:center;min-height:40px;padding-block:4px; }
 }
 
 /* A background casing makes geometric crossings read as crossings, not joins. */
@@ -2592,7 +2593,7 @@ task-graph-view { display:block;min-height:216px; }
 .file-target.ref-file .rp-port-note { word-spacing:normal;color:var(--text-mid); }
 .file-target.ref-file[aria-current=true]:not(:focus-visible) { outline:2px solid var(--accent);outline-offset:1px; }
 @media (pointer:coarse) {
-  .file-target.ref-file, #task-preview .step-list .file-more summary.reader-disclosure { min-height:40px; }
+  .file-target.ref-file, #task-preview .step-list .file-more summary.reader-disclosure { align-content:center;min-height:40px; }
 }
 .file-target.record-card { border-color:var(--border-lt);border-radius:5px; }
 .file-target.record-card:hover { background:var(--bg-hover); }
@@ -2613,7 +2614,7 @@ task-graph-view { display:block;min-height:216px; }
 @media (pointer:coarse) {
   #task-preview summary.reader-section-title { padding-block:10px; }
   #task-preview summary.reader-disclosure { padding-block:12px; }
-  #task-preview .rp-port-more, .repro-file-rows :is(.rp-port-fold,.rp-port-more-steps,.ref-step), :is(.rp-dep-rest,.rp-edge-files) .rp-port { min-height:40px; }
+  #task-preview .rp-port-more, .repro-file-rows :is(.rp-port-fold,.rp-port-more-steps), :is(.rp-dep-rest,.rp-edge-files) .rp-port { min-height:40px; }
 }
 
 :is(button,.ref)[data-peek] { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }

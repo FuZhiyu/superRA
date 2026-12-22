@@ -427,6 +427,31 @@ def test_an_acceptance_over_uncached_online_only_files_reads_unverified_not_inva
     assert entry.reason == "reviewed baseline; Code/a.sh is online-only here"
 
 
+def test_every_command_prints_the_words_status_prints(project, offline, capsys):
+    from task_query import show_frontier
+    from task_read import read_task
+    def printed(command, *args):
+        capsys.readouterr()
+        command(*args)
+        return capsys.readouterr().out
+    assert project.run("build", *CHAIN) == 0
+    project.write("Code/a.sh", "mkdir -p output\necho hello > output/a.txt\n# comment\n")
+    assert "  - build-b: affected — by build-a [outs:" in printed(read_task, project.task_root, "02-b")
+    assert "from 01-a#build-a: stale (" in printed(show_frontier, project.task_root)
+    assert "build-b  [affected]  by build-a" in printed(project.run, "explain", "02-b#build-b")
+    review(project)
+    accepted = printed(read_task, project.task_root, "01-a")
+    assert "  - build-a: accepted — not run on the current files; reason given:" in accepted
+    assert "input(s): 1 accepted" in printed(read_task, project.task_root, "02-b")
+    assert printed(project.run, "explain", "01-a#build-a").splitlines()[0] == "build-a  [accepted]"
+    offline.evict("Code/a.sh")
+    _clear_cache(project)
+    unread = printed(project.run, "explain", "01-a#build-a").splitlines()[0]
+    assert unread == "build-a  [unverified]  accepted; Code/a.sh is online-only here"
+    assert "  - build-a: unverified — accepted; Code/a.sh is online-only here [outs:" in printed(read_task, project.task_root, "01-a")
+    assert "input(s): 1 unverified" in printed(read_task, project.task_root, "02-b")
+
+
 def test_a_sidecar_read_never_opens_an_online_only_sidecar(project, offline):
     _use_a_sidecar(project)
     assert project.run("build", *CHAIN) == 0

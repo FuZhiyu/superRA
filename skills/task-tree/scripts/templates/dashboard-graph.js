@@ -1181,9 +1181,9 @@ function reproNodeId(name) {
 
 function reproDuration(seconds) {
   if (seconds == null) return '';
-  if (seconds < 1) return Math.round(seconds * 1000) + 'ms';
-  if (seconds < 60) return seconds.toFixed(1) + 's';
-  return Math.floor(seconds / 60) + 'm' + Math.round(seconds % 60) + 's';
+  if (seconds < 1) return Math.round(seconds * 1000) + ' ms';
+  if (seconds < 60) return seconds.toFixed(1) + ' s';
+  return Math.floor(seconds / 60) + 'm ' + Math.round(seconds % 60) + 's';
 }
 
 function onReproClick(event) {

@@ -228,8 +228,8 @@ function reproStepLink(name, action, value, o) {
 }
 /* A declared file's state. An output takes its writer's state while a build may
    rewrite it, so one whose writer is only affected reads `affected`, and
-   `accepted` when a review rather than a run covers it; otherwise its own check:
-   `unverified` when no status entry can read it here, else `fresh`. An input no
+   `accepted` when a review rather than a run covers it, and `unverified` when its
+   writer is or no status entry can read it here; otherwise `fresh`. An input no
    step writes stays neutral ('none') unless a status entry names it changed or
    it is missing. *tag* is the change tag, *cloud* an online-only file row. */
 var _reproFileStateMemo = null, REPRO_REWRITES = ['failed', 'missing', 'never-run', 'stale', 'affected', 'running'], REPRO_TAG_RANK = ['missing', 'file or record missing', 'verification differs', 'accepted version differs', 'changed', 'new input', 'no saved version'];
@@ -249,7 +249,7 @@ function reproFileState(path) {
   if (f && f.producers.length) {
     var writers = f.producers.map(function(n) { return states[n] || 'unknown'; });
     state = REPRO_REWRITES.find(function(s) { return writers.indexOf(s) >= 0; })
-      || (writers.indexOf('unknown') >= 0 ? 'unknown' : memo.unread[key] ? 'unverified' : writers.indexOf('accepted') >= 0 ? 'accepted' : 'fresh');
+      || (writers.indexOf('unknown') >= 0 ? 'unknown' : memo.unread[key] || writers.indexOf('unverified') >= 0 ? 'unverified' : writers.indexOf('accepted') >= 0 ? 'accepted' : 'fresh');
     if (state === 'never-run') state = 'missing';
   } else if (tag) state = tag === 'missing' ? 'missing' : 'stale';
   return { state: state, tag: tag, cloud: memo.cloud[key], unavailable: !!(memo.unread[key] || memo.cloud[key]) };

@@ -99,7 +99,7 @@ def test_file_edge_informs_but_never_gates_readiness(tmp_path):
     assert item["build"] == "superra repro build a-consumer"
     assert item["consumers"] == ["a-consumer#consumer", "a-consumer#second"]
     human = run(root, "task", "frontier").stdout
-    assert ("input data.txt from z-source#source: missing (never built) — not blocking; "
+    assert ("input data.txt from z-source#source: never run — not blocking; "
             "decide before relying on it") in human
     assert "by the stale rule" in human and "superra repro build <task> --dry-run" in human
     current = read(root, "a-consumer")
@@ -192,7 +192,7 @@ def test_child_stays_ready_when_parent_setup_goes_stale(tmp_path):
     assert run(root, "repro", "build", ".#setup").returncode == 0
     assert frontier(root)["child"]["inputs"] == []
     human = run(root, "task", "read", "child").stdout
-    assert "Inputs Not Fresh" not in human and "1 input(s) fresh" in human
+    assert "Inputs Not Fresh" not in human and "1 input(s): 1 fresh" in human
     (tmp_path / "setup.sh").write_text("printf changed > setup.txt\n")
     [item] = frontier(root)["child"]["inputs"]
     assert (item["file"], item["producer"], item["state"]) == ("setup.txt", ".#setup", "stale")
@@ -293,7 +293,7 @@ def test_archived_subtree_is_boundary_and_warns_transitive_consumers(tmp_path):
     assert next(e for e in current.external_inputs if e.path.logical == "old.txt").exists is False
     (tmp_path / "old.txt").write_text("retained artifact")
     assert next(e for e in graph(root).external_inputs if e.path.logical == "old.txt").exists
-    assert all(not r["path"].startswith("old") for r in frontier_rows(graph(root), root))
+    assert all(not r["path"].startswith("old") for r in frontier_rows(graph(root), root)[0])
 
 
 def test_resolution_once_and_structural_repair_without_shell(tmp_path):

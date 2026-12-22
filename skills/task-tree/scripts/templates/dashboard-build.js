@@ -24,7 +24,11 @@ function reproNodeLabelHTML(base, name, entry) {
     base = 'running';
     time = started ? Math.max(0, Math.round(Date.now() / 1000 - started)) : null;
   }
-  return escapeHtml(base) + (time != null ? ' <span class="repro-node-time">· ' + reproDuration(time) + '</span>' : '');
+  return escapeHtml(base) + reproTimeHTML(time);
+}
+/* The last run time after a card's state. Nothing when no run is recorded. */
+function reproTimeHTML(seconds) {
+  return seconds == null ? '' : ' <span class="repro-node-time">· ' + reproDuration(seconds) + '</span>';
 }
 /* The Build menu's button. A check is run, not built. */
 function reproChipHTML(target, label, cls, name, style, check) {

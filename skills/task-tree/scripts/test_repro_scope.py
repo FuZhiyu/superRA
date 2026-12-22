@@ -80,6 +80,7 @@ def test_receipt_history_and_current_lock_evidence_are_distinct(project):
 
 def test_task_reader_preserves_global_freshness_and_local_evidence(project):
     from task_read import _reproduction_view, _render_reproduction_human
+    from _task_snapshot import step_states
     project.write('output/a.txt', 'saved\n')
     assert project.run('build', '02-b', '--only') == 0
     graph = project.graph()
@@ -89,7 +90,8 @@ def test_task_reader_preserves_global_freshness_and_local_evidence(project):
     assert row['status'] == 'stale'
     assert row['local_status'] == 'fresh'
     assert row['boundary_inputs'][0]['provenance'] == 'no successful build recorded'
-    assert 'own state: fresh' in '\n'.join(_render_reproduction_human(view))
+    states, _ = step_states(graph, project.root / 'superRA', {'build-b'})
+    assert '- build-b: affected — by build-a [outs:' in '\n'.join(_render_reproduction_human(view, states))
 
 
 def test_saved_input_mutation_during_execution_rejects_receipt(project):

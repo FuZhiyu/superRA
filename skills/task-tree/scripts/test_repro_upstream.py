@@ -409,7 +409,7 @@ def test_accept_names_the_stale_producer_and_the_next_status_exits_3(fan, capsys
     assert fan.run("accept", "02-use", "--reason", "reviewed") == 0
     out = capsys.readouterr().out
     assert "Accepted 1 step(s)" in out
-    assert ("1 producer(s) behind the accepted step(s) are not fresh; the accepted step(s) read stale "
+    assert ("1 producer(s) behind the accepted step(s) are not fresh; the accepted step(s) read affected "
             "until they are built or accepted:\n  p-stale (stale)") in out
     assert fan.run("status", "02-use") == 3
 
@@ -430,13 +430,13 @@ def test_an_accepted_consumer_reruns_only_when_its_rebuilt_producer_changes_byte
 def test_the_frontier_flags_a_stale_producer_but_not_an_unverified_one(project, monkeypatch):
     assert project.run("build", *CHAIN) == 0
     project.write("Code/a.sh", project.read("Code/a.sh").replace("hello", "HELLO"))  # same size
-    rows = {row["path"]: row for row in frontier_rows(project.graph(), project.task_root)}
+    rows = {row["path"]: row for row in frontier_rows(project.graph(), project.task_root)[0]}
     assert [(i["producer"], i["state"], i["build"]) for i in rows["02-b"]["inputs"]] == [
         ("01-a#build-a", "stale", "superra repro build 02-b")]
     Offline(monkeypatch, project.root).evict("Code/a.sh")
     _clear_cache(project)
     assert project.status("01-a").entry("build-a").status == "unverified"
-    rows = {row["path"]: row for row in frontier_rows(project.graph(), project.task_root)}
+    rows = {row["path"]: row for row in frontier_rows(project.graph(), project.task_root)[0]}
     assert rows["02-b"]["inputs"] == []
 
 

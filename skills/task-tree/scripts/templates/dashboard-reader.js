@@ -970,7 +970,9 @@ function renderReproDetail(name) {
   var files=inputs.concat(outs),origins=files.filter(i=>i.note);
   if(files.some(i=>i.online))evidence+='<p>Before downloading, read <code>references/online-only-files.md</code> in the superRA:reproducibility skill.</p>';
   if(origins.length)evidence+='<h4>File sources</h4><ul>'+origins.map(i=>'<li>'+reproFileLink(i.path.logical)+' · '+escapeHtml(i.note)+'</li>').join('')+'</ul>';
-  if(entry&&entry.reason&&entry.reason!=='up to date')evidence+='<h4>Run status</h4><pre class="repro-log">'+escapeHtml(entry.reason)+'</pre>';
+  /* The runner's own words, unless the state, the causes or the acceptance already say it. */
+  var why=(entry&&(entry.local_reason||entry.reason)||'').replace('reviewed baseline','accepted');
+  if(why&&['up to date','accepted','never built'].indexOf(why)<0)evidence+='<h4>Run status</h4><pre class="repro-log">'+escapeHtml(why)+'</pre>';
   if(ch.state==='affected'&&ch.own==='fresh')own='<p class="repro-own-line">Nothing here has changed.</p>';
   if(entry&&entry.boundary_inputs&&entry.boundary_inputs.length)evidence+='<h4>Saved inputs</h4>'+savedInputsHTML(entry.boundary_inputs,step.task);
   if(entry&&entry.acceptance)evidence+='<h4>Accepted</h4><p>'+escapeHtml(entry.acceptance.reason||'Kept without a run')+'</p>';
@@ -1048,7 +1050,7 @@ function taskCardButton(path, grouped = false) {
     + '<span class="record-title">' + escapeHtml(title) + '</span>'
     + (status ? '<span class="record-state"><span class="badge badge-' + escapeAttr(status) + '">' + escapeHtml(status) + '</span>' + taskCountsHTML(path) + '</span>' : '') + '</button>';
 }
-function stepCardButton(step, ch, {grouped = false, selected = false} = {}) {
+function stepCardButton(step, ch, {grouped = false, selected = false, time = null} = {}) {
   var name = escapeAttr(step.name), check = step.kind === 'check';
   var label = step.title ? '<span class="record-title step-title">' + escapeHtml(step.title) + '</span>'
     : '<code class="record-title ref-name">' + escapeHtml(step.name) + '</code>';
@@ -1056,7 +1058,7 @@ function stepCardButton(step, ch, {grouped = false, selected = false} = {}) {
     + (grouped ? ' data-rp-action="file-step" aria-pressed="' + selected + '"' : ' data-rp-action="related" data-step="' + name + '"')
     + ' data-value="' + name + '" data-state="' + ch.state + '" title="' + name + ' · ' + escapeAttr(ch.label) + '">'
     + '<span class="record-kind">' + (check ? 'Check' : 'Step') + '</span>' + reproStepMark(ch.state, check) + label
-    + '<span class="repro-step-state ' + ch.cls + '">' + escapeHtml(ch.label) + '</span></button>';
+    + '<span class="repro-step-state ' + ch.cls + '">' + escapeHtml(ch.label) + reproTimeHTML(time) + '</span></button>';
 }
 function stepCardHTML(step, statuses) {
   var entry = statuses[step.name], check = step.kind === 'check', ch = reproChannels(entry, check);
@@ -1066,7 +1068,7 @@ function stepCardHTML(step, statuses) {
   var folders = reproFileFolders((step.deps || []).map(f => f.logical).concat((step.outs || []).map(f => f.path.logical)));
   var files = stepCardFiles(step, 'inputs', entry, folders) + stepCardFiles(step, 'outputs', entry, folders);
   return '<article class="record-card step-card ' + ch.cls + (check ? ' is-check' : '') + '" id="step-' + name + '">'
-    + '<div class="step-lead">' + stepCardButton(step, ch)
+    + '<div class="step-lead">' + stepCardButton(step, ch, {time: entry && ch.state !== 'running' ? entry.duration : null})
     + (command ? '<details class="step-run" data-reader-section="command-' + name + '"><summary class="reader-btn">Command</summary>'
         + '<pre class="step-command"><code>' + escapeHtml(command) + '</code></pre></details>' : '')
     + readerButton('Show in graph', 'locate-step', step.name, 'Show ' + workspaceStepLabel(step.name) + ' in task graph') + '</div>'
