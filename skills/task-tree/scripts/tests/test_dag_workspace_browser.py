@@ -17,6 +17,8 @@ pytest.importorskip('playwright.sync_api')
 from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import _dashboard_export
+import _dashboard_state
 import plan_dashboard as dashboard
 import uvicorn
 
@@ -57,9 +59,9 @@ def workspace(tmp_path_factory):
         owner.mkdir(parents=True, exist_ok=True)
         name = path.replace('/', '-')
         (owner / 'task.md').write_text(f'---\ntitle: {path}\nstatus: in-progress\n---\n\n## Objective\n\nInspect nested work.\n\n## Reproduction\n\n```yaml\nsteps:\n  - name: {name}\n    cmd: echo nested\n    outs: [out/{name}.txt]\n```\n')
-    previous = dashboard.PLAN_ROOT
-    dashboard.PLAN_ROOT = root
-    dashboard.rebuild_tree()
+    previous = _dashboard_state.PLAN_ROOT
+    _dashboard_state.PLAN_ROOT = root
+    _dashboard_state.rebuild_tree()
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
@@ -73,7 +75,7 @@ def workspace(tmp_path_factory):
     yield {'url': f'http://127.0.0.1:{port}', 'base': base}
     server.should_exit = True
     thread.join(5)
-    dashboard.PLAN_ROOT = previous
+    _dashboard_state.PLAN_ROOT = previous
 
 
 def enter(page, url, nav=None):
@@ -343,7 +345,7 @@ def test_one_reader_grouped_file_names_its_tasks_as_links(browser, tmp_path):
     for name, steps in tasks.items():
         (root / name).mkdir()
         (root / name / 'task.md').write_text(f'---\ntitle: {name.title()} task\nstatus: in-progress\n---\n\n## Objective\n\nx\n\n## Reproduction\n\n```yaml\n' + yaml.safe_dump({'steps': steps}) + '```\n')
-    export = dashboard.generate_dashboard(root)
+    export = _dashboard_export.generate_dashboard(root)
     for layout in ('tree', 'graph'):
         page = browser.new_page(viewport={'width': 1400, 'height': 900})
         page.goto(export.as_uri() + '#/writer?repro=' + quote(json.dumps({'file': 'shared.txt', 'layout': layout})))
@@ -1148,7 +1150,7 @@ def test_standalone_export_keeps_editor_links(browser, tmp_path):
     (root / 'a').mkdir(parents=True)
     (root / 'task.md').write_text('---\ntitle: Export\nstatus: in-progress\n---\n\n## Objective\n\nx\n')
     (root / 'a' / 'task.md').write_text('---\ntitle: A\nstatus: in-progress\n---\n\n## Objective\n\n[table](../../figs/t.csv)\n')
-    out = dashboard.generate_dashboard(root)
+    out = _dashboard_export.generate_dashboard(root)
     page = browser.new_page()
     page.goto(out.as_uri() + '#/a')
     link = page.locator('#active-node a:has-text("table")')

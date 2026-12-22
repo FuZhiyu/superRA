@@ -95,6 +95,7 @@ from urllib.parse import quote  # noqa: E402
 
 pytest.importorskip('playwright.sync_api')
 from playwright.sync_api import expect, sync_playwright  # noqa: E402
+import _dashboard_state  # noqa: E402
 import plan_dashboard as dashboard  # noqa: E402
 import uvicorn  # noqa: E402
 
@@ -117,9 +118,9 @@ def states(tmp_path_factory):
     root = build_state_fixture(base)
     patch = pytest.MonkeyPatch()
     simulate_online_only(base, patch)
-    previous = dashboard.PLAN_ROOT
-    dashboard.PLAN_ROOT = root
-    dashboard.rebuild_tree()
+    previous = _dashboard_state.PLAN_ROOT
+    _dashboard_state.PLAN_ROOT = root
+    _dashboard_state.rebuild_tree()
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
@@ -133,7 +134,7 @@ def states(tmp_path_factory):
     yield f'http://127.0.0.1:{port}'
     server.should_exit = True
     thread.join(5)
-    dashboard.PLAN_ROOT = previous
+    _dashboard_state.PLAN_ROOT = previous
     patch.undo()
 
 

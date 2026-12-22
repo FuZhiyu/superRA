@@ -34,6 +34,14 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 
 import _task_io
 import dashboard_artifact_workflow
+import _dashboard_access
+import _dashboard_export
+import _dashboard_files
+import _dashboard_launch
+import _dashboard_live
+import _dashboard_render
+import _dashboard_repro
+import _dashboard_state
 import plan_dashboard
 import cli
 from _comments import (
@@ -152,9 +160,9 @@ def client(plan_root):
     from starlette.testclient import TestClient
 
     # Reset module-level state
-    plan_dashboard.PLAN_ROOT = plan_root
-    plan_dashboard._jinja_env = None
-    plan_dashboard.rebuild_tree()
+    _dashboard_state.PLAN_ROOT = plan_root
+    _dashboard_render._jinja_env = None
+    _dashboard_state.rebuild_tree()
 
     # Use the app without the lifespan (no watcher needed in tests), under a
     # loopback Host, as a browser on this machine sends: the comment routes
@@ -213,9 +221,9 @@ def flow_client(flow_plan_root):
     """TestClient pointed at the branching-dependency plan tree."""
     from starlette.testclient import TestClient
 
-    plan_dashboard.PLAN_ROOT = flow_plan_root
-    plan_dashboard._jinja_env = None
-    plan_dashboard.rebuild_tree()
+    _dashboard_state.PLAN_ROOT = flow_plan_root
+    _dashboard_render._jinja_env = None
+    _dashboard_state.rebuild_tree()
     with TestClient(plan_dashboard.app, raise_server_exceptions=True) as c:
         yield c
 
@@ -229,8 +237,8 @@ class TestServerRoutes:
     @pytest.mark.parametrize("doc_mode", [False, True])
     def test_healthz_reports_dashboard_identity(self, client, monkeypatch, doc_mode):
         """The launcher's reuse probe relies on this identity payload."""
-        monkeypatch.setattr(plan_dashboard, "DOC_MODE", doc_mode)
-        monkeypatch.setattr(plan_dashboard, "REPO_ID", "abc123repoid")
+        monkeypatch.setattr(_dashboard_state, "DOC_MODE", doc_mode)
+        monkeypatch.setattr(_dashboard_state, "REPO_ID", "abc123repoid")
         resp = client.get("/healthz")
         assert resp.status_code == 200
         body = resp.json()
@@ -332,7 +340,7 @@ class TestServerRoutes:
         """The page names the script and stylesheet by content version, so an edit
         reaches a browser holding a cached copy."""
         html = client.get("/").text
-        version = plan_dashboard._asset_version()
+        version = _dashboard_render._asset_version()
         assert f'<script src="/static/dashboard.js?v={version}"></script>' in html
         assert f'<link rel="stylesheet" href="/static/dashboard.css?v={version}">' in html
         # The page may draw under a notch; the CSS insets keep controls clear of it.
@@ -363,20 +371,20 @@ class TestServerRoutes:
 
     def test_an_edit_to_any_client_script_reaches_the_page_and_the_export(self, client, tmp_path, monkeypatch):
         shutil.copytree(SCRIPTS_DIR / "templates", tmp_path / "templates")
-        monkeypatch.setattr(plan_dashboard, "_TEMPLATES_DIR", tmp_path / "templates")
+        monkeypatch.setattr(_dashboard_render, "_TEMPLATES_DIR", tmp_path / "templates")
         parts = sorted((tmp_path / "templates").glob("*.js"))
         assert parts
         for part in parts:
             before = client.get("/static/dashboard.js")
             cached = {"If-None-Match": before.headers["etag"]}
             assert client.get("/static/dashboard.js", headers=cached).status_code == 304
-            version, marker = plan_dashboard._asset_version(), f"/* edited {part.name} </script> */"
+            version, marker = _dashboard_render._asset_version(), f"/* edited {part.name} </script> */"
             with part.open("a") as handle:
                 handle.write(marker)
             after = client.get("/static/dashboard.js", headers=cached)
             assert after.status_code == 200 and after.text.count(marker) == 1, part.name
-            assert plan_dashboard._asset_version() != version, part.name
-            embedded = plan_dashboard._build_standalone_assets()["dashboard_js"]
+            assert _dashboard_render._asset_version() != version, part.name
+            embedded = _dashboard_export._build_standalone_assets()["dashboard_js"]
             assert embedded == after.text.replace("</script", r"<\/script")
 
     def test_static_route_serves_vendored_render_libraries(self, client):
@@ -452,7 +460,7 @@ class TestServerRoutes:
 
         csv = client.get("/api/file-peek", params={"path": "out/table.csv"}).json()
         assert csv["kind"] == "text" and csv["truncated"]
-        assert csv["head"].startswith("a,b\n1,2") and len(csv["head"]) == plan_dashboard.PEEK_HEAD_BYTES
+        assert csv["head"].startswith("a,b\n1,2") and len(csv["head"]) == _dashboard_files.PEEK_HEAD_BYTES
         png = client.get("/api/file-peek", params={"path": "out/fig.png"}).json()
         assert png["kind"] == "image" and png["previewable"] and "head" not in png
         pdf = client.get("/api/file-peek", params={"path": "out/big.pdf"}).json()
@@ -558,7 +566,7 @@ class TestServerRoutes:
     def test_data_preview_checks_json_origin_before_opening_file(self, client, monkeypatch):
         def unexpected(*args):
             pytest.fail("Rejected request reached the file resolver")
-        monkeypatch.setattr(plan_dashboard, "_project_path", unexpected)
+        monkeypatch.setattr(_dashboard_files, "_project_path", unexpected)
         url = "/api/data-preview"
         assert client.get(url).status_code == 405
         assert client.post(url, data={"path": "panel.arrow"}).status_code == 415
@@ -777,26 +785,26 @@ p.run_reader(read_arrow)
             })
 
         async def _test():
-            wt = plan_dashboard._launch_wt_id
-            gen = plan_dashboard.sse_events(_req())
+            wt = _dashboard_state._launch_wt_id
+            gen = _dashboard_live.sse_events(_req())
             resp = await gen
             body_iter = resp.body_iterator
             first = await body_iter.__anext__()
             assert "heartbeat" in first
             assert resp.media_type == "text/event-stream"
             # The client registered itself and started the launch watcher.
-            assert wt in plan_dashboard._worktree_clients
-            assert wt in plan_dashboard._worktree_watchers
+            assert wt in _dashboard_state._worktree_clients
+            assert wt in _dashboard_state._worktree_watchers
             # Closing the stream removes the queue and stops the watcher.
             await body_iter.aclose()
-            assert wt not in plan_dashboard._worktree_clients
-            assert wt not in plan_dashboard._worktree_watchers
+            assert wt not in _dashboard_state._worktree_clients
+            assert wt not in _dashboard_state._worktree_watchers
 
         try:
             loop.run_until_complete(_test())
         finally:
-            plan_dashboard._worktree_clients.clear()
-            plan_dashboard._worktree_watchers.clear()
+            _dashboard_state._worktree_clients.clear()
+            _dashboard_state._worktree_watchers.clear()
             loop.close()
 
     def test_events_sse_generator_ends_on_queue_overflow(self, client):
@@ -815,19 +823,19 @@ p.run_reader(read_arrow)
             })
 
         async def _test():
-            wt = plan_dashboard._launch_wt_id
-            gen = plan_dashboard.sse_events(_req())
+            wt = _dashboard_state._launch_wt_id
+            gen = _dashboard_live.sse_events(_req())
             resp = await gen
             body_iter = resp.body_iterator
             await body_iter.__anext__()  # initial heartbeat
 
-            queue = next(iter(plan_dashboard._worktree_clients[wt]))
+            queue = next(iter(_dashboard_state._worktree_clients[wt]))
             for _ in range(queue.maxsize):
                 queue.put_nowait("filler")
-            assert plan_dashboard._open_connection_count() == 1
+            assert _dashboard_live._open_connection_count() == 1
 
             # Overflow it exactly the way production broadcasts do.
-            await plan_dashboard._broadcast("full-reload", "{}", wt)
+            await _dashboard_state._broadcast("full-reload", "{}", wt)
 
             # Drain the buffered messages ahead of the close sentinel; the
             # generator ends the stream (StopAsyncIteration) once it reads it,
@@ -840,14 +848,14 @@ p.run_reader(read_arrow)
                     ended = True
                     break
             assert ended, "generator did not end on the close sentinel"
-            assert wt not in plan_dashboard._worktree_clients
-            assert plan_dashboard._open_connection_count() == 0
+            assert wt not in _dashboard_state._worktree_clients
+            assert _dashboard_live._open_connection_count() == 0
 
         try:
             loop.run_until_complete(_test())
         finally:
-            plan_dashboard._worktree_clients.clear()
-            plan_dashboard._worktree_watchers.clear()
+            _dashboard_state._worktree_clients.clear()
+            _dashboard_state._worktree_watchers.clear()
             loop.close()
 
     def test_comment_api_crud(self, client, plan_root):
@@ -926,7 +934,7 @@ p.run_reader(read_arrow)
         child.mkdir()
         _write_task_md(child / "task.md", "Sub Task", "not-started",
                        objective="A child.")
-        plan_dashboard.rebuild_tree()
+        _dashboard_state.rebuild_tree()
 
         add_comment(child, "Objective", 0, "preview", "nested comment", author="u")
 
@@ -1014,17 +1022,17 @@ def two_worktree_client(tmp_path):
     root_a = _make_tree("wt-a", "A")
     root_b = _make_tree("wt-b", "B")
 
-    plan_dashboard._jinja_env = None
-    plan_dashboard._worktree_cache.clear()
+    _dashboard_render._jinja_env = None
+    _dashboard_state._worktree_cache.clear()
 
     # Launch worktree = wt-a (the default when no ?wt= is given).
-    plan_dashboard.PLAN_ROOT = root_a
-    plan_dashboard.rebuild_tree()
-    wt_a_id = plan_dashboard._launch_wt_id
+    _dashboard_state.PLAN_ROOT = root_a
+    _dashboard_state.rebuild_tree()
+    wt_a_id = _dashboard_state._launch_wt_id
 
     # Seed wt-b into the cache directly (a second discovered worktree).
-    wt_b_id = plan_dashboard._worktree_id_for_plan_root(root_b)
-    plan_dashboard._worktree_cache[wt_b_id] = plan_dashboard._build_worktree_state(
+    wt_b_id = _dashboard_state._worktree_id_for_plan_root(root_b)
+    _dashboard_state._worktree_cache[wt_b_id] = _dashboard_state._build_worktree_state(
         wt_b_id, root_b
     )
 
@@ -1033,7 +1041,7 @@ def two_worktree_client(tmp_path):
     try:
         yield c, wt_a_id, wt_b_id
     finally:
-        plan_dashboard._worktree_cache.clear()
+        _dashboard_state._worktree_cache.clear()
 
 
 @pytest.fixture
@@ -1072,18 +1080,18 @@ def collision_worktree_client(tmp_path, monkeypatch):
         "parent two/shared name": root_b,
     }
     monkeypatch.setattr(
-        plan_dashboard, "_discovered_worktree_map", lambda: discovered
+        _dashboard_state, "_discovered_worktree_map", lambda: discovered
     )
-    monkeypatch.setattr(plan_dashboard, "PLAN_ROOT", root_a)
-    plan_dashboard._jinja_env = None
-    plan_dashboard._worktree_cache.clear()
-    plan_dashboard.rebuild_tree()
+    monkeypatch.setattr(_dashboard_state, "PLAN_ROOT", root_a)
+    _dashboard_render._jinja_env = None
+    _dashboard_state._worktree_cache.clear()
+    _dashboard_state.rebuild_tree()
 
     client = TestClient(plan_dashboard.app, raise_server_exceptions=True)
     try:
         yield client, root_a, root_b
     finally:
-        plan_dashboard._worktree_cache.clear()
+        _dashboard_state._worktree_cache.clear()
 
 
 class TestPerWorktreeResolution:
@@ -1093,7 +1101,7 @@ class TestPerWorktreeResolution:
         """The emitted canonical URL for B must route back to B's task tree."""
         client, _root_a, root_b = collision_worktree_client
 
-        url = plan_dashboard._dashboard_url(8123, root_b)
+        url = _dashboard_launch._dashboard_url(8123, root_b)
         assert url == (
             "http://localhost:8123/"
             "?wt=parent%20two%2Fshared%20name"
@@ -1110,7 +1118,7 @@ class TestPerWorktreeResolution:
         """The canonical selector must survive the image rewrite so /files
         returns bytes from the selected worktree rather than the launch worktree."""
         client, _root_a, root_b = collision_worktree_client
-        wt_b = plan_dashboard._worktree_id_for_plan_root(root_b)
+        wt_b = _dashboard_state._worktree_id_for_plan_root(root_b)
         image_url = _render_markdown_image_src(
             "superRA", "01-first", "attachments/figure.png", wt_b
         )
@@ -1164,8 +1172,8 @@ class TestPerWorktreeResolution:
 
     def test_comments_summary_resolves_by_wt_param(self, two_worktree_client):
         client, wt_a, wt_b = two_worktree_client
-        a_state = plan_dashboard._worktree_cache[wt_a]
-        b_state = plan_dashboard._worktree_cache[wt_b]
+        a_state = _dashboard_state._worktree_cache[wt_a]
+        b_state = _dashboard_state._worktree_cache[wt_b]
         add_comment(a_state.plan_root / "01-first", "Objective", 0, "p", "ba", author="u")
         add_comment(b_state.plan_root / "01-first", "Objective", 0, "p", "bb", author="u")
         add_comment(b_state.plan_root / "01-first", "Objective", 1, "p2", "bb2", author="u")
@@ -1191,8 +1199,8 @@ class TestPerWorktreeResolution:
             }
             return Request(scope)
 
-        first = asyncio.run(plan_dashboard.resolve_worktree(_req(f"wt={wt_a}")))
-        second = asyncio.run(plan_dashboard.resolve_worktree(_req(f"wt={wt_a}")))
+        first = asyncio.run(_dashboard_state.resolve_worktree(_req(f"wt={wt_a}")))
+        second = asyncio.run(_dashboard_state.resolve_worktree(_req(f"wt={wt_a}")))
         assert first is second  # cache hit, not rebuilt
 
         # Edit the launch worktree's task on disk, then invalidate via the hook.
@@ -1200,7 +1208,7 @@ class TestPerWorktreeResolution:
         task_md.write_text(task_md.read_text().replace("First A", "Edited A"))
         # Pre-invalidation: cached state still shows the old title.
         assert first.task_index["01-first"].title == "First A"
-        rebuilt = plan_dashboard.rebuild_worktree_state(wt_a)
+        rebuilt = _dashboard_live.rebuild_worktree_state(wt_a)
         assert rebuilt is first  # same object, refreshed in place
         assert first.task_index["01-first"].title == "Edited A"
 
@@ -1212,30 +1220,30 @@ class TestPerWorktreeResolution:
 
 class TestDataLayer:
     def test_concurrent_worktree_switch_walks_once(self, plan_root, monkeypatch):
-        monkeypatch.setattr(plan_dashboard, "_worktree_cache", {})
-        monkeypatch.setattr(plan_dashboard, "_worktree_locks", {})
-        monkeypatch.setattr(plan_dashboard, "_discovered_worktree_map", lambda: {"other": plan_root})
+        monkeypatch.setattr(_dashboard_state, "_worktree_cache", {})
+        monkeypatch.setattr(_dashboard_state, "_worktree_locks", {})
+        monkeypatch.setattr(_dashboard_state, "_discovered_worktree_map", lambda: {"other": plan_root})
         request = plan_dashboard.Request({"type": "http", "query_string": b"wt=other"})
 
         async def switch():
-            return await asyncio.gather(*(plan_dashboard.resolve_worktree(request) for _ in range(3)))
+            return await asyncio.gather(*(_dashboard_state.resolve_worktree(request) for _ in range(3)))
 
-        with patch.object(plan_dashboard, "_build_worktree_state", wraps=plan_dashboard._build_worktree_state) as walk:
+        with patch.object(_dashboard_state, "_build_worktree_state", wraps=_dashboard_state._build_worktree_state) as walk:
             first, second, third = asyncio.run(switch())
             assert first is second is third
             assert walk.call_count == 1
 
     def test_rebuild_tree_populates_index(self, plan_root):
-        plan_dashboard.PLAN_ROOT = plan_root
-        plan_dashboard.rebuild_tree()
-        assert "" in _launch_state(plan_dashboard).task_index  # root
-        assert "01-first" in _launch_state(plan_dashboard).task_index
-        assert "02-second" in _launch_state(plan_dashboard).task_index
-        assert "03-third" in _launch_state(plan_dashboard).task_index
+        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.rebuild_tree()
+        assert "" in _launch_state().task_index  # root
+        assert "01-first" in _launch_state().task_index
+        assert "02-second" in _launch_state().task_index
+        assert "03-third" in _launch_state().task_index
 
     def test_rebuild_task_updates_single(self, plan_root):
-        plan_dashboard.PLAN_ROOT = plan_root
-        plan_dashboard.rebuild_tree()
+        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.rebuild_tree()
 
         # Modify the task on disk
         task_md = plan_root / "01-first" / "task.md"
@@ -1243,10 +1251,10 @@ class TestDataLayer:
         content = content.replace("First Task", "Updated First Task")
         task_md.write_text(content)
 
-        updated, children_changed = plan_dashboard.rebuild_task("01-first")
+        updated, children_changed = _dashboard_state.rebuild_task("01-first")
         assert updated is not None
         assert updated.title == "Updated First Task"
-        assert _launch_state(plan_dashboard).task_index["01-first"].title == "Updated First Task"
+        assert _launch_state().task_index["01-first"].title == "Updated First Task"
         assert children_changed is False
 
     def test_rebuild_task_discovers_existing_children(self, plan_root):
@@ -1254,13 +1262,13 @@ class TestDataLayer:
         child = plan_root / "01-first" / "sub"
         child.mkdir()
         _write_task_md(child / "task.md", "Sub Task", "not-started")
-        plan_dashboard.PLAN_ROOT = plan_root
-        plan_dashboard.rebuild_tree()
+        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.rebuild_tree()
 
-        original = _launch_state(plan_dashboard).task_index["01-first"]
+        original = _launch_state().task_index["01-first"]
         assert len(original.children) == 1
 
-        updated, children_changed = plan_dashboard.rebuild_task("01-first")
+        updated, children_changed = _dashboard_state.rebuild_task("01-first")
         assert updated is not None
         assert updated.children[0] is original.children[0]
         assert len(updated.children) == 1
@@ -1269,10 +1277,10 @@ class TestDataLayer:
 
     def test_rebuild_task_discovers_new_children(self, plan_root):
         """A new child created after the initial tree build is discovered."""
-        plan_dashboard.PLAN_ROOT = plan_root
-        plan_dashboard.rebuild_tree()
+        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.rebuild_tree()
 
-        original = _launch_state(plan_dashboard).task_index["01-first"]
+        original = _launch_state().task_index["01-first"]
         assert len(original.children) == 0
 
         # Create a new child directory after the tree was built
@@ -1280,72 +1288,72 @@ class TestDataLayer:
         child.mkdir()
         _write_task_md(child / "task.md", "New Child", "not-started")
 
-        updated, children_changed = plan_dashboard.rebuild_task("01-first")
+        updated, children_changed = _dashboard_state.rebuild_task("01-first")
         assert updated is not None
         assert children_changed is True
         assert len(updated.children) == 1
         assert updated.children[0].title == "New Child"
         # New child should be in the flat index
-        assert "01-first/sub" in _launch_state(plan_dashboard).task_index
+        assert "01-first/sub" in _launch_state().task_index
 
     def test_rebuild_task_removes_deleted_children(self, plan_root):
         """A child removed from disk is dropped from the tree and index."""
         child = plan_root / "01-first" / "sub"
         child.mkdir()
         _write_task_md(child / "task.md", "Doomed Child", "not-started")
-        plan_dashboard.PLAN_ROOT = plan_root
-        plan_dashboard.rebuild_tree()
+        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.rebuild_tree()
 
-        assert "01-first/sub" in _launch_state(plan_dashboard).task_index
-        assert len(_launch_state(plan_dashboard).task_index["01-first"].children) == 1
+        assert "01-first/sub" in _launch_state().task_index
+        assert len(_launch_state().task_index["01-first"].children) == 1
 
         # Remove the child's task.md (simulating directory deletion)
         (child / "task.md").unlink()
         child.rmdir()
 
-        updated, children_changed = plan_dashboard.rebuild_task("01-first")
+        updated, children_changed = _dashboard_state.rebuild_task("01-first")
         assert updated is not None
         assert children_changed is True
         assert len(updated.children) == 0
-        assert "01-first/sub" not in _launch_state(plan_dashboard).task_index
+        assert "01-first/sub" not in _launch_state().task_index
 
     def test_rebuild_task_returns_none_for_deleted(self, plan_root):
-        plan_dashboard.PLAN_ROOT = plan_root
-        plan_dashboard.rebuild_tree()
+        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.rebuild_tree()
         # Remove the task.md
         (plan_root / "01-first" / "task.md").unlink()
-        result, children_changed = plan_dashboard.rebuild_task("01-first")
+        result, children_changed = _dashboard_state.rebuild_task("01-first")
         assert result is None
-        assert "01-first" not in _launch_state(plan_dashboard).task_index
+        assert "01-first" not in _launch_state().task_index
 
     def test_rebuild_task_surfaces_parse_error(self, plan_root):
         """A task.md broken during a watcher rebuild logs an error and returns
         the last-good task flagged with `parse_error`, instead of silently
         continuing to serve the last-good parse with no signal."""
-        plan_dashboard.PLAN_ROOT = plan_root
-        plan_dashboard.rebuild_tree()
-        assert _launch_state(plan_dashboard).task_index["01-first"].parse_error == ""
+        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.rebuild_tree()
+        assert _launch_state().task_index["01-first"].parse_error == ""
 
         task_md = plan_root / "01-first" / "task.md"
         # Invalid UTF-8 (0xC3 without a valid continuation byte): parse_task's
         # `read_text(encoding="utf-8")` raises UnicodeDecodeError.
         task_md.write_bytes(b"---\ntitle: Broken\xc3\x28---\nBody\n")
 
-        updated, children_changed = plan_dashboard.rebuild_task("01-first")
+        updated, children_changed = _dashboard_state.rebuild_task("01-first")
 
         assert children_changed is False
         assert updated is not None
         assert updated.parse_error != ""
         # Last-good content is preserved; only the error flag is new.
         assert updated.title == "First Task"
-        assert _launch_state(plan_dashboard).task_index["01-first"].parse_error != ""
+        assert _launch_state().task_index["01-first"].parse_error != ""
 
     def test_build_index_creates_flat_dict(self, plan_root):
-        plan_dashboard.PLAN_ROOT = plan_root
-        plan_dashboard.rebuild_tree()
-        root = _launch_state(plan_dashboard).root_task
+        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.rebuild_tree()
+        root = _launch_state().root_task
         idx: dict[str, _task_io.Task] = {}
-        plan_dashboard._build_index(root, idx)
+        _dashboard_state._build_index(root, idx)
         assert "" in idx
         assert "01-first" in idx
         assert "02-second" in idx
@@ -1458,11 +1466,11 @@ class TestSSEBroadcast:
 
     @staticmethod
     def _register(wt: str, queue: asyncio.Queue) -> None:
-        plan_dashboard._worktree_clients.setdefault(wt, set()).add(queue)
+        _dashboard_state._worktree_clients.setdefault(wt, set()).add(queue)
 
     @staticmethod
     def _cleanup(wt: str) -> None:
-        plan_dashboard._worktree_clients.pop(wt, None)
+        _dashboard_state._worktree_clients.pop(wt, None)
 
     @pytest.mark.parametrize("data, frame", [
         ("hello", "data: hello\n\n"),
@@ -1472,7 +1480,7 @@ class TestSSEBroadcast:
         queue = asyncio.Queue()
         self._register("wt-a", queue)
         try:
-            asyncio.run(plan_dashboard._broadcast("task:my/nested/path", data, "wt-a"))
+            asyncio.run(_dashboard_state._broadcast("task:my/nested/path", data, "wt-a"))
             assert queue.get_nowait() == "event: task:my/nested/path\n" + frame
         finally:
             self._cleanup("wt-a")
@@ -1490,10 +1498,10 @@ class TestSSEBroadcast:
         try:
             # This should not raise; the full queue's oldest entry is dropped to
             # make room for the close sentinel.
-            loop.run_until_complete(plan_dashboard._broadcast("e", "data", "wt-a"))
+            loop.run_until_complete(_dashboard_state._broadcast("e", "data", "wt-a"))
             # Still registered: `_broadcast` never removes a client itself.
-            assert queue in plan_dashboard._worktree_clients.get("wt-a", set())
-            assert queue.get_nowait() is plan_dashboard._QUEUE_CLOSE
+            assert queue in _dashboard_state._worktree_clients.get("wt-a", set())
+            assert queue.get_nowait() is _dashboard_state._QUEUE_CLOSE
         finally:
             self._cleanup("wt-a")
             loop.close()
@@ -1507,7 +1515,7 @@ class TestSSEBroadcast:
         self._register("wt-b", qb)
         try:
             loop.run_until_complete(
-                plan_dashboard._broadcast("task:01-first", "<div>a</div>", "wt-a")
+                _dashboard_state._broadcast("task:01-first", "<div>a</div>", "wt-a")
             )
             msg = loop.run_until_complete(asyncio.wait_for(qa.get(), timeout=1))
             assert "task:01-first" in msg
@@ -1519,8 +1527,8 @@ class TestSSEBroadcast:
             loop.close()
 
     def test_broadcast_to_empty_worktree_is_noop(self):
-        asyncio.run(plan_dashboard._broadcast("full-reload", "{}", "gone"))
-        assert "gone" not in plan_dashboard._worktree_clients
+        asyncio.run(_dashboard_state._broadcast("full-reload", "{}", "gone"))
+        assert "gone" not in _dashboard_state._worktree_clients
 
 
 # ---------------------------------------------------------------------------
@@ -1544,15 +1552,15 @@ class TestWatcherLifecycle:
         root.mkdir(parents=True)
         _write_task_md(root / "task.md", f"Root {wt_id}", "not-started",
                        objective="seed")
-        plan_dashboard._worktree_cache[wt_id] = plan_dashboard._build_worktree_state(
+        _dashboard_state._worktree_cache[wt_id] = _dashboard_state._build_worktree_state(
             wt_id, root
         )
 
     def _reset(self):
-        plan_dashboard._worktree_cache.clear()
-        plan_dashboard._worktree_clients.clear()
-        plan_dashboard._worktree_watchers.clear()
-        plan_dashboard._worktree_locks.clear()
+        _dashboard_state._worktree_cache.clear()
+        _dashboard_state._worktree_clients.clear()
+        _dashboard_state._worktree_watchers.clear()
+        _dashboard_state._worktree_locks.clear()
 
     def test_first_client_starts_exactly_one_watcher(self, tmp_path):
         loop = asyncio.new_event_loop()
@@ -1561,17 +1569,17 @@ class TestWatcherLifecycle:
 
         async def _test():
             queue: asyncio.Queue[str] = asyncio.Queue()
-            plan_dashboard._worktree_clients["wt-a"] = {queue}
-            await plan_dashboard._ensure_watcher("wt-a")
-            task = plan_dashboard._worktree_watchers.get("wt-a")
+            _dashboard_state._worktree_clients["wt-a"] = {queue}
+            await _dashboard_live._ensure_watcher("wt-a")
+            task = _dashboard_state._worktree_watchers.get("wt-a")
             assert task is not None and not task.done()
             # Nothing changed since the page was rendered: no reload.
             assert queue.empty()
             # A second ensure for the same worktree does not start a second.
-            await plan_dashboard._ensure_watcher("wt-a")
-            assert plan_dashboard._worktree_watchers["wt-a"] is task
+            await _dashboard_live._ensure_watcher("wt-a")
+            assert _dashboard_state._worktree_watchers["wt-a"] is task
             assert queue.empty()
-            await plan_dashboard._stop_watcher("wt-a")
+            await _dashboard_live._stop_watcher("wt-a")
 
         try:
             loop.run_until_complete(_test())
@@ -1585,19 +1593,19 @@ class TestWatcherLifecycle:
         loop = asyncio.new_event_loop()
         self._reset()
         self._seed(tmp_path, "wt-a")
-        root = plan_dashboard._worktree_cache["wt-a"].plan_root
+        root = _dashboard_state._worktree_cache["wt-a"].plan_root
         for name in ("a", "b"):
             (root / name).mkdir()
             _write_task_md(root / name / "task.md", name.upper(), "not-started")
-        plan_dashboard.rebuild_worktree_state("wt-a")
-        plan_dashboard._worktree_cache["wt-a"].root_task.children.reverse()
+        _dashboard_live.rebuild_worktree_state("wt-a")
+        _dashboard_state._worktree_cache["wt-a"].root_task.children.reverse()
 
         async def _test():
             queue: asyncio.Queue[str] = asyncio.Queue()
-            plan_dashboard._worktree_clients["wt-a"] = {queue}
-            await plan_dashboard._ensure_watcher("wt-a")
+            _dashboard_state._worktree_clients["wt-a"] = {queue}
+            await _dashboard_live._ensure_watcher("wt-a")
             assert queue.empty()
-            await plan_dashboard._stop_watcher("wt-a")
+            await _dashboard_live._stop_watcher("wt-a")
 
         try:
             loop.run_until_complete(_test())
@@ -1610,10 +1618,10 @@ class TestWatcherLifecycle:
         which the cache would serve: task.md mtimes match the edit already."""
         self._reset()
         self._seed(tmp_path, "wt-a")
-        state = plan_dashboard._worktree_cache["wt-a"]
-        plan_dashboard._repro_graph(state)
+        state = _dashboard_state._worktree_cache["wt-a"]
+        _dashboard_repro._repro_graph(state)
         assert state.graph_cache is not None
-        plan_dashboard.rebuild_worktree_state("wt-a")
+        _dashboard_live.rebuild_worktree_state("wt-a")
         assert state.graph_cache is None
         self._reset()
 
@@ -1621,17 +1629,17 @@ class TestWatcherLifecycle:
         loop = asyncio.new_event_loop()
         self._reset()
         self._seed(tmp_path, "wt-a")
-        state = plan_dashboard._worktree_cache["wt-a"]
+        state = _dashboard_state._worktree_cache["wt-a"]
         (state.plan_root / "added").mkdir()
         _write_task_md(state.plan_root / "added" / "task.md", "Added", "not-started")
 
         async def _test():
             queue: asyncio.Queue[str] = asyncio.Queue()
-            plan_dashboard._worktree_clients["wt-a"] = {queue}
-            await plan_dashboard._ensure_watcher("wt-a")
+            _dashboard_state._worktree_clients["wt-a"] = {queue}
+            await _dashboard_live._ensure_watcher("wt-a")
             assert "event: full-reload" in queue.get_nowait()
             assert "added" in state.task_index
-            await plan_dashboard._stop_watcher("wt-a")
+            await _dashboard_live._stop_watcher("wt-a")
 
         try:
             loop.run_until_complete(_test())
@@ -1645,11 +1653,11 @@ class TestWatcherLifecycle:
         self._seed(tmp_path, "wt-a")
 
         async def _test():
-            await plan_dashboard._ensure_watcher("wt-a")
-            assert "wt-a" in plan_dashboard._worktree_watchers
-            await plan_dashboard._stop_watcher("wt-a")
+            await _dashboard_live._ensure_watcher("wt-a")
+            assert "wt-a" in _dashboard_state._worktree_watchers
+            await _dashboard_live._stop_watcher("wt-a")
             # Popped, not left as a zombie entry.
-            assert "wt-a" not in plan_dashboard._worktree_watchers
+            assert "wt-a" not in _dashboard_state._worktree_watchers
 
         try:
             loop.run_until_complete(_test())
@@ -1673,10 +1681,10 @@ class TestWatcherLifecycle:
         })
 
         async def _test():
-            await plan_dashboard._ensure_watcher("wt-a")
-            await plan_dashboard._stop_watcher("wt-a")
+            await _dashboard_live._ensure_watcher("wt-a")
+            await _dashboard_live._stop_watcher("wt-a")
 
-            state = plan_dashboard._worktree_cache["wt-a"]
+            state = _dashboard_state._worktree_cache["wt-a"]
             _write_task_md(
                 state.plan_root / "task.md",
                 "Root wt-a",
@@ -1685,7 +1693,7 @@ class TestWatcherLifecycle:
             )
             assert state.task_index[""].objective.strip() == "seed"
 
-            response = await plan_dashboard.sse_events(request)
+            response = await _dashboard_live.sse_events(request)
             body_iter = response.body_iterator
             assert "heartbeat" in await body_iter.__anext__()
             refresh = await asyncio.wait_for(body_iter.__anext__(), timeout=0.1)
@@ -1696,7 +1704,7 @@ class TestWatcherLifecycle:
                 == "edited while disconnected"
             )
             await body_iter.aclose()
-            assert "wt-a" not in plan_dashboard._worktree_watchers
+            assert "wt-a" not in _dashboard_state._worktree_watchers
 
         try:
             loop.run_until_complete(_test())
@@ -1709,14 +1717,14 @@ class TestWatcherLifecycle:
         loop = asyncio.new_event_loop()
         self._reset()
         monkeypatch.setattr(
-            plan_dashboard, "WATCHER_STOP_TIMEOUT", 0.03, raising=False
+            _dashboard_live, "WATCHER_STOP_TIMEOUT", 0.03, raising=False
         )
         monkeypatch.setattr(
-            plan_dashboard, "WATCHER_CANCEL_TIMEOUT", 0.03, raising=False
+            _dashboard_live, "WATCHER_CANCEL_TIMEOUT", 0.03, raising=False
         )
         forced_exit_delays = []
         monkeypatch.setattr(
-            plan_dashboard,
+            _dashboard_live,
             "_schedule_forced_process_exit",
             forced_exit_delays.append,
             raising=False,
@@ -1741,10 +1749,10 @@ class TestWatcherLifecycle:
                     await never_finishes_cooperatively.wait()
 
             watcher = asyncio.create_task(_watcher())
-            plan_dashboard._worktree_watchers["wt-a"] = watcher
-            plan_dashboard._worktree_stop_events["wt-a"] = stop_event
+            _dashboard_state._worktree_watchers["wt-a"] = watcher
+            _dashboard_state._worktree_stop_events["wt-a"] = stop_event
 
-            stopper = asyncio.create_task(plan_dashboard._stop_watcher("wt-a"))
+            stopper = asyncio.create_task(_dashboard_live._stop_watcher("wt-a"))
             await teardown_started.wait()
             for _ in range(3):
                 stopper.cancel()
@@ -1761,7 +1769,7 @@ class TestWatcherLifecycle:
 
             assert completed_within_bound, "watcher teardown exceeded its bound"
             assert hard_cancelled, "non-finishing watcher was not force-cancelled"
-            assert forced_exit_delays == [plan_dashboard.WATCHER_PROCESS_EXIT_TIMEOUT]
+            assert forced_exit_delays == [_dashboard_live.WATCHER_PROCESS_EXIT_TIMEOUT]
             assert not watcher.done(), "cancellation-suppressing watcher unexpectedly ended"
             never_finishes_cooperatively.set()
             await watcher
@@ -1777,11 +1785,11 @@ class TestWatcherLifecycle:
         """A watcher finishing after both bounds cancels its armed watchdog."""
         loop = asyncio.new_event_loop()
         self._reset()
-        monkeypatch.setattr(plan_dashboard, "WATCHER_STOP_TIMEOUT", 0.01)
-        monkeypatch.setattr(plan_dashboard, "WATCHER_CANCEL_TIMEOUT", 0.01)
+        monkeypatch.setattr(_dashboard_live, "WATCHER_STOP_TIMEOUT", 0.01)
+        monkeypatch.setattr(_dashboard_live, "WATCHER_CANCEL_TIMEOUT", 0.01)
         forced_exits = []
-        monkeypatch.setattr(plan_dashboard.os, "_exit", forced_exits.append)
-        monkeypatch.setattr(plan_dashboard, "_standalone_process_owner", True)
+        monkeypatch.setattr(_dashboard_live.os, "_exit", forced_exits.append)
+        monkeypatch.setattr(_dashboard_live, "_standalone_process_owner", True)
 
         class FakeTimer:
             instances = []
@@ -1805,7 +1813,7 @@ class TestWatcherLifecycle:
                 if not self.cancelled:
                     self.function(*self.args)
 
-        monkeypatch.setattr(plan_dashboard.threading, "Timer", FakeTimer)
+        monkeypatch.setattr(_dashboard_live.threading, "Timer", FakeTimer)
 
         async def _test():
             stop_event = asyncio.Event()
@@ -1819,10 +1827,10 @@ class TestWatcherLifecycle:
                     await release.wait()
 
             watcher = asyncio.create_task(_watcher())
-            plan_dashboard._worktree_watchers["wt-a"] = watcher
-            plan_dashboard._worktree_stop_events["wt-a"] = stop_event
+            _dashboard_state._worktree_watchers["wt-a"] = watcher
+            _dashboard_state._worktree_stop_events["wt-a"] = stop_event
 
-            await plan_dashboard._stop_watcher("wt-a")
+            await _dashboard_live._stop_watcher("wt-a")
             assert len(FakeTimer.instances) == 1
             watchdog = FakeTimer.instances[0]
             assert watchdog.started and not watchdog.cancelled
@@ -1845,16 +1853,16 @@ class TestWatcherLifecycle:
         import threading
 
         created = []
-        monkeypatch.setattr(plan_dashboard, "_standalone_process_owner", True)
+        monkeypatch.setattr(_dashboard_live, "_standalone_process_owner", True)
         monkeypatch.setattr(
-            plan_dashboard.threading,
+            _dashboard_live.threading,
             "Timer",
             lambda *args, **kwargs: created.append((args, kwargs)),
         )
         results = []
         thread = threading.Thread(
             target=lambda: results.append(
-                plan_dashboard._schedule_forced_process_exit(0.01)
+                _dashboard_live._schedule_forced_process_exit(0.01)
             )
         )
         thread.start()
@@ -1866,15 +1874,15 @@ class TestWatcherLifecycle:
     def test_embedded_main_thread_cannot_arm_process_exit(self, monkeypatch):
         """A stale server handle cannot grant main-thread process ownership."""
         created = []
-        monkeypatch.setattr(plan_dashboard, "_server", object())
+        monkeypatch.setattr(_dashboard_live, "_server", object())
         monkeypatch.setattr(
-            plan_dashboard.threading,
+            _dashboard_live.threading,
             "Timer",
             lambda *args, **kwargs: created.append((args, kwargs)),
         )
 
-        monkeypatch.setattr(plan_dashboard, "_standalone_process_owner", False)
-        assert plan_dashboard._schedule_forced_process_exit(0.01) is None
+        monkeypatch.setattr(_dashboard_live, "_standalone_process_owner", False)
+        assert _dashboard_live._schedule_forced_process_exit(0.01) is None
         assert created == []
 
     def test_crashed_watcher_is_respawned(self, tmp_path):
@@ -1889,13 +1897,13 @@ class TestWatcherLifecycle:
             dead = asyncio.create_task(_noop())
             await dead
             assert dead.done()
-            plan_dashboard._worktree_watchers["wt-a"] = dead
+            _dashboard_state._worktree_watchers["wt-a"] = dead
             # ensure_watcher must treat the done task as absent and respawn.
-            await plan_dashboard._ensure_watcher("wt-a")
-            fresh = plan_dashboard._worktree_watchers["wt-a"]
+            await _dashboard_live._ensure_watcher("wt-a")
+            fresh = _dashboard_state._worktree_watchers["wt-a"]
             assert fresh is not dead
             assert not fresh.done()
-            await plan_dashboard._stop_watcher("wt-a")
+            await _dashboard_live._stop_watcher("wt-a")
 
         try:
             loop.run_until_complete(_test())
@@ -1920,22 +1928,22 @@ class TestWatcherLifecycle:
             child.mkdir()
             _write_task_md(child / "task.md", f"First {wt}", "approved",
                            objective="step")
-            plan_dashboard._worktree_cache[wt] = (
-                plan_dashboard._build_worktree_state(wt, root)
+            _dashboard_state._worktree_cache[wt] = (
+                _dashboard_state._build_worktree_state(wt, root)
             )
-        plan_dashboard._jinja_env = None
+        _dashboard_render._jinja_env = None
 
         qa: asyncio.Queue[str] = asyncio.Queue(maxsize=256)
         qb: asyncio.Queue[str] = asyncio.Queue(maxsize=256)
-        plan_dashboard._worktree_clients["wt-a"] = {qa}
-        plan_dashboard._worktree_clients["wt-b"] = {qb}
+        _dashboard_state._worktree_clients["wt-a"] = {qa}
+        _dashboard_state._worktree_clients["wt-b"] = {qb}
 
         async def _test():
-            state_a = plan_dashboard._worktree_cache["wt-a"]
+            state_a = _dashboard_state._worktree_cache["wt-a"]
             edited = state_a.plan_root / "01-first" / "task.md"
             # A pure content edit (no child-set change) -> task:<path> fragment.
             changes = {(watchfiles.Change.modified, str(edited))}
-            await plan_dashboard._rebuild_and_broadcast(state_a, changes)
+            await _dashboard_live._rebuild_and_broadcast(state_a, changes)
             # A saw a task-scoped event; B's queue stayed empty.
             assert not qa.empty()
             msg = qa.get_nowait()
@@ -1946,7 +1954,7 @@ class TestWatcherLifecycle:
             loop.run_until_complete(_test())
         finally:
             self._reset()
-            plan_dashboard._jinja_env = None
+            _dashboard_render._jinja_env = None
             loop.close()
 
     def test_events_registers_queue_before_ensuring_watcher(self, tmp_path):
@@ -1961,12 +1969,12 @@ class TestWatcherLifecycle:
         loop = asyncio.new_event_loop()
         self._reset()
         self._seed(tmp_path, "wt-a")
-        plan_dashboard._launch_wt_id = "wt-a"
+        _dashboard_state._launch_wt_id = "wt-a"
 
         seen = {}
 
         async def _spy(wt):
-            seen["clients_at_ensure"] = len(plan_dashboard._worktree_clients.get(wt, set()))
+            seen["clients_at_ensure"] = len(_dashboard_state._worktree_clients.get(wt, set()))
 
         def _req() -> Request:
             return Request({
@@ -1975,8 +1983,8 @@ class TestWatcherLifecycle:
             })
 
         async def _test():
-            with patch.object(plan_dashboard, "_ensure_watcher", _spy):
-                gen = plan_dashboard.sse_events(_req())
+            with patch.object(_dashboard_live, "_ensure_watcher", _spy):
+                gen = _dashboard_live.sse_events(_req())
                 resp = await gen
                 body_iter = resp.body_iterator
                 first = await body_iter.__anext__()
@@ -2000,13 +2008,13 @@ class TestWatcherLifecycle:
 class TestTemplateRendering:
     def setup_method(self):
         """Reset the Jinja env so each test gets a clean state."""
-        plan_dashboard._jinja_env = None
+        _dashboard_render._jinja_env = None
 
     def test_nav_row_carries_task_status_and_update_target(self, plan_root):
-        plan_dashboard.PLAN_ROOT = plan_root
-        plan_dashboard.rebuild_tree()
-        task = _launch_state(plan_dashboard).task_index["01-first"]
-        html = plan_dashboard._render_nav_node(task)
+        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.rebuild_tree()
+        task = _launch_state().task_index["01-first"]
+        html = _dashboard_render._render_nav_node(task)
         assert 'sse-swap="task:01-first"' in html
         assert 'hx-swap="outerHTML"' in html
         assert "badge-approved" in html
@@ -2017,24 +2025,24 @@ class TestTemplateRendering:
         broken task.md is a loud client-side signal, not silent staleness."""
         import dataclasses
 
-        plan_dashboard.PLAN_ROOT = plan_root
-        plan_dashboard.rebuild_tree()
-        task = _launch_state(plan_dashboard).task_index["01-first"]
+        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.rebuild_tree()
+        task = _launch_state().task_index["01-first"]
         errored = dataclasses.replace(task, parse_error="UnicodeDecodeError: boom")
-        html = plan_dashboard._render_nav_node(errored)
+        html = _dashboard_render._render_nav_node(errored)
         assert 'data-parse-error="true"' in html
         assert "badge-error" in html
 
         # A task with no parse error renders neither.
-        clean_html = plan_dashboard._render_nav_node(task)
+        clean_html = _dashboard_render._render_nav_node(task)
         assert "data-parse-error" not in clean_html
         assert "badge-error" not in clean_html
 
     def test_postponed_renders_badge_and_status(self, postponed_plan_root):
-        plan_dashboard.PLAN_ROOT = postponed_plan_root
-        plan_dashboard.rebuild_tree()
-        task = _launch_state(plan_dashboard).task_index["01-postponed-leaf"]
-        html = plan_dashboard._render_nav_node(task)
+        _dashboard_state.PLAN_ROOT = postponed_plan_root
+        _dashboard_state.rebuild_tree()
+        task = _launch_state().task_index["01-postponed-leaf"]
+        html = _dashboard_render._render_nav_node(task)
         assert "badge-postponed" in html
         assert 'data-status="postponed"' in html
 
@@ -2042,28 +2050,28 @@ class TestTemplateRendering:
         """`/nav` and the standalone export render the root-or-children
         fragment from one cached compiled Template, not a fresh
         `from_string` recompile per call."""
-        plan_dashboard.PLAN_ROOT = plan_root
-        plan_dashboard.rebuild_tree()
-        state = _launch_state(plan_dashboard)
+        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.rebuild_tree()
+        state = _launch_state()
 
-        html = plan_dashboard._render_root_or_children(state.root_task)
-        tmpl_after_first_call = plan_dashboard._root_or_children_tmpl
+        html = _dashboard_render._render_root_or_children(state.root_task)
+        tmpl_after_first_call = _dashboard_render._root_or_children_tmpl
         assert tmpl_after_first_call is not None
         assert "01-first" in html
 
-        plan_dashboard._render_root_or_children(state.root_task)
+        _dashboard_render._render_root_or_children(state.root_task)
         # Second call reuses the same compiled Template object.
-        assert plan_dashboard._root_or_children_tmpl is tmpl_after_first_call
+        assert _dashboard_render._root_or_children_tmpl is tmpl_after_first_call
 
     def test_vscode_link_filter(self, plan_root):
-        plan_dashboard.PLAN_ROOT = plan_root
-        env = plan_dashboard._get_jinja_env()
+        _dashboard_state.PLAN_ROOT = plan_root
+        env = _dashboard_render._get_jinja_env()
         result = env.filters["vscode_link"]("src/main.py", "/project")
         assert result == "vscode://file//project/src/main.py"
 
     def test_file_url_filter(self, plan_root):
-        plan_dashboard.PLAN_ROOT = plan_root
-        env = plan_dashboard._get_jinja_env()
+        _dashboard_state.PLAN_ROOT = plan_root
+        env = _dashboard_render._get_jinja_env()
         result = env.filters["file_url"]("images/fig1.png")
         assert result == "/files/images/fig1.png"
 
@@ -2075,18 +2083,18 @@ class TestTemplateRendering:
         name — but was moved to a <script type="text/x-markdown"> tag, whose
         only breakout sequence is </script>.)
         """
-        plan_dashboard.PLAN_ROOT = plan_root
+        _dashboard_state.PLAN_ROOT = plan_root
 
         # Write a task whose body contains a literal </script>
         task_md = plan_root / "01-first" / "task.md"
         content = task_md.read_text()
         content = content.replace("Complete step 1.", "Use </script> tag in code.")
         task_md.write_text(content)
-        plan_dashboard.rebuild_tree()
+        _dashboard_state.rebuild_tree()
 
-        state = _launch_state(plan_dashboard)
+        state = _launch_state()
         task = state.task_index["01-first"]
-        html = plan_dashboard._render_node_body(task, state.project_root)
+        html = _dashboard_render._render_node_body(task, state.project_root)
         # The content's </script> is backslash-escaped to <\/script> so it does
         # not prematurely close the payload container.
         assert "<\\/script>" in html
@@ -2098,7 +2106,7 @@ class TestTemplateRendering:
 
 
 # The page's whole script, as the server and the export assemble it.
-CLIENT_JS = plan_dashboard._asset_bytes(SCRIPTS_DIR / "templates", "dashboard.js").decode()
+CLIENT_JS = _dashboard_render._asset_bytes(SCRIPTS_DIR / "templates", "dashboard.js").decode()
 
 
 @pytest.fixture(scope="module")
@@ -2112,24 +2120,24 @@ def require_chromium():
 
 
 def _serve_live(plan_root):
-    plan_dashboard.PLAN_ROOT = plan_root
-    plan_dashboard._jinja_env = None
-    plan_dashboard._worktree_cache.clear()
+    _dashboard_state.PLAN_ROOT = plan_root
+    _dashboard_render._jinja_env = None
+    _dashboard_state._worktree_cache.clear()
     # Each test server uses its own event loop.
-    plan_dashboard._worktree_locks.clear()
-    plan_dashboard.rebuild_tree()
+    _dashboard_state._worktree_locks.clear()
+    _dashboard_state.rebuild_tree()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     thread = threading.Thread(target=plan_dashboard.serve, args=(port,), daemon=True)
     thread.start()
-    assert plan_dashboard._wait_for_bind(port, timeout=5.0), "server did not bind"
+    assert _dashboard_launch._wait_for_bind(port, timeout=5.0), "server did not bind"
     return port, thread
 
 
 def _stop_live(thread):
-    if plan_dashboard._server is not None:
-        plan_dashboard._server.should_exit = True
+    if _dashboard_live._server is not None:
+        _dashboard_live._server.should_exit = True
     thread.join(timeout=5.0)
 
 
@@ -2161,7 +2169,7 @@ def _live_page(plan_root, route="", **context):
 @contextmanager
 def _export_page(plan_root, route="", **options):
     """A page on the standalone export of *plan_root*, opened from disk."""
-    out = plan_dashboard.generate_dashboard(plan_root, **options)
+    out = _dashboard_export.generate_dashboard(plan_root, **options)
     with _browser_page(out.as_uri() + route) as page:
         yield page
 
@@ -2331,7 +2339,7 @@ class TestCommentActionsRendered:
     def test_refused_write_shows_its_reason(self, plan_root, monkeypatch):
         from playwright.sync_api import sync_playwright
         add_comment(plan_root / "01-first", "Objective", 0, "Complete step 1.", "check this", author="u")
-        monkeypatch.setattr(plan_dashboard, "_is_trusted_authority", lambda authority: False)
+        monkeypatch.setattr(_dashboard_access, "_is_trusted_authority", lambda authority: False)
         port, t = self._serve(plan_root)
         try:
             with sync_playwright() as p:
@@ -2373,9 +2381,9 @@ class TestFrontendPolishRendered:
 
         import uvicorn
 
-        plan_dashboard.PLAN_ROOT = plan_root
-        plan_dashboard._jinja_env = None
-        plan_dashboard.rebuild_tree()
+        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_render._jinja_env = None
+        _dashboard_state.rebuild_tree()
         import socket
         s = socket.socket()
         s.bind(("127.0.0.1", 0))
@@ -2389,7 +2397,7 @@ class TestFrontendPolishRendered:
         config = uvicorn.Config(plan_dashboard.app, host="127.0.0.1", port=port,
                                  log_level="warning")
         server = uvicorn.Server(config)
-        plan_dashboard._server = server
+        _dashboard_live._server = server
 
         def _run():
             asyncio.set_event_loop(loop)
@@ -2397,7 +2405,7 @@ class TestFrontendPolishRendered:
 
         t = threading.Thread(target=_run, daemon=True)
         t.start()
-        assert plan_dashboard._wait_for_bind(port, timeout=5.0), "server did not bind"
+        assert _dashboard_launch._wait_for_bind(port, timeout=5.0), "server did not bind"
         return port, server, loop, t
 
     def _stop(self, server, t):
@@ -2412,11 +2420,11 @@ class TestFrontendPolishRendered:
         from dataclasses import replace as dc_replace
 
         async def _do():
-            state = plan_dashboard._worktree_cache[plan_dashboard._launch_wt_id]
+            state = _dashboard_state._worktree_cache[_dashboard_state._launch_wt_id]
             updated = dc_replace(state.task_index[task_path], title=new_title)
-            plan_dashboard._replace_node_in_tree(state, updated)
-            fragment = plan_dashboard._render_nav_node(updated)
-            await plan_dashboard._broadcast(f"task:{task_path}", fragment, state.wt_id)
+            _dashboard_state._replace_node_in_tree(state, updated)
+            fragment = _dashboard_render._render_nav_node(updated)
+            await _dashboard_state._broadcast(f"task:{task_path}", fragment, state.wt_id)
 
         asyncio.run_coroutine_threadsafe(_do(), loop).result(timeout=5)
 
@@ -2769,7 +2777,7 @@ class TestWorktreeSelectorLiveRefresh:
             shutil.copytree(plan_root, tmp_path / name / "superRA")
             found.append(_worktree(tmp_path / name / "superRA", name))
         listed = found[:2]
-        monkeypatch.setattr(plan_dashboard, "discover_worktrees", lambda: list(listed))
+        monkeypatch.setattr(_dashboard_state, "discover_worktrees", lambda: list(listed))
         with _live_page(plan_root) as page:
             select, options = page.locator("#worktree-select"), page.locator("#worktree-select option")
             select.wait_for()
@@ -2848,10 +2856,10 @@ def _client_for(plan_root, base_url: str | None = None, peer: str | None = None)
     """
     from starlette.testclient import TestClient
 
-    plan_dashboard.PLAN_ROOT = plan_root
-    plan_dashboard._jinja_env = None
-    plan_dashboard._worktree_cache.clear()
-    plan_dashboard.rebuild_tree()
+    _dashboard_state.PLAN_ROOT = plan_root
+    _dashboard_render._jinja_env = None
+    _dashboard_state._worktree_cache.clear()
+    _dashboard_state.rebuild_tree()
     kwargs = {"base_url": base_url} if base_url else {}
     if peer:
         kwargs["client"] = (peer, 50000)
@@ -2944,12 +2952,12 @@ class TestFileLinkConsistency:
         """A --root subtree export re-bases paths to the subtree, so RESOLVED_ROOT
         must be the subtree dir (not the full plan root) — else re-based links
         drop the subtree segment and point at missing files."""
-        plan_dashboard._jinja_env = None
+        _dashboard_render._jinja_env = None
         # Give the subtree a child so a re-based deep path exists.
         sub = plan_root / "01-first" / "01-leaf"
         sub.mkdir()
         _write_task_md(sub / "task.md", "Leaf", "not-started", objective="x.")
-        html = plan_dashboard.render_standalone_html(plan_root, root="01-first")
+        html = _dashboard_export.render_standalone_html(plan_root, root="01-first")
         v = _injected_root_vars(html)
         assert v["RESOLVED_ROOT"] == str((plan_root / "01-first").resolve())
         # Re-based "01-leaf/task.md" resolves under the subtree dir, on disk.
@@ -2976,9 +2984,9 @@ class TestFileLinkConsistency:
         """The server vscode_link filter joins whatever base it is handed with the
         path (no hardcoded `superRA/`): handed the resolved root, it yields a real
         file URI; the conventional and non-default roots behave identically."""
-        plan_dashboard.PLAN_ROOT = plan_root
-        plan_dashboard._jinja_env = None
-        env = plan_dashboard._get_jinja_env()
+        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_render._jinja_env = None
+        env = _dashboard_render._get_jinja_env()
         vscode_link = env.filters["vscode_link"]
         resolved = str(plan_root.resolve())
         result = vscode_link("01-first/task.md", resolved)
@@ -3143,15 +3151,15 @@ class TestWorktreeFollowing:
     def opened(self, monkeypatch):
         """What each open request would start on this machine."""
         argv = []
-        monkeypatch.setattr(plan_dashboard, "_spawn", argv.append)
-        monkeypatch.setattr(plan_dashboard, "_editor_executable", lambda: "/usr/bin/code")
+        monkeypatch.setattr(_dashboard_files, "_spawn", argv.append)
+        monkeypatch.setattr(_dashboard_files, "_editor_executable", lambda: "/usr/bin/code")
         return argv
 
     def test_page_follows_a_worktree_switch(self, plan_root, tmp_path, monkeypatch, opened):
         other = tmp_path / "checkout" / "tasks"
         shutil.copytree(plan_root, other)
         _write_task_md(other / "02-second" / "task.md", "Second Elsewhere", "not-started")
-        monkeypatch.setattr(plan_dashboard, "discover_worktrees",
+        monkeypatch.setattr(_dashboard_state, "discover_worktrees",
                             lambda: [_worktree(plan_root, "main"), _worktree(other, "side-branch", "Copy")])
         with _live_page(plan_root) as page:
             button, title = page.locator("#worktree-open-btn"), "title => document.title === title"
@@ -3169,7 +3177,7 @@ class TestWorktreeFollowing:
         assert opened == [["/usr/bin/code", str(other.parent), str(other / "02-second" / "task.md")]]
 
     def test_single_worktree_keeps_the_button_without_a_selector(self, plan_root, monkeypatch):
-        monkeypatch.setattr(plan_dashboard, "discover_worktrees", lambda: [_worktree(plan_root, "main")])
+        monkeypatch.setattr(_dashboard_state, "discover_worktrees", lambda: [_worktree(plan_root, "main")])
         with _live_page(plan_root) as page:
             page.wait_for_function("document.title === 'Test Project · main'")
             assert page.locator("#worktree-open-btn").is_visible()
@@ -3177,13 +3185,13 @@ class TestWorktreeFollowing:
 
     def test_browser_on_another_machine_gets_no_open_button(self, plan_root, monkeypatch):
         """Its editor cannot reach this machine's files."""
-        monkeypatch.setattr(plan_dashboard, "_is_local_viewer", lambda request: False)
+        monkeypatch.setattr(_dashboard_access, "_is_local_viewer", lambda request: False)
         with _live_page(plan_root, "#/01-first") as page:
             page.locator(".active-node-actions .share-btn", has_text="Share").wait_for()
             assert page.locator(".open-btn:visible").count() == 0
 
     def test_tab_names_an_attachment_and_drops_a_page_that_failed(self, plan_root, monkeypatch):
-        monkeypatch.setattr(plan_dashboard, "discover_worktrees", lambda: [_worktree(plan_root, "main")])
+        monkeypatch.setattr(_dashboard_state, "discover_worktrees", lambda: [_worktree(plan_root, "main")])
         notes = plan_root / "01-first" / "attachments"
         notes.mkdir()
         (notes / "note.md").write_text("Note.\n")
@@ -3202,7 +3210,7 @@ class TestWorktreeFollowing:
             visit("#/01-first", "Test Project · main")
 
     def test_tab_takes_the_title_of_a_row_that_arrives_after_the_page(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(plan_dashboard, "discover_worktrees", lambda: [])
+        monkeypatch.setattr(_dashboard_state, "discover_worktrees", lambda: [])
         with _live_page(_nested_plan(tmp_path)) as page:
             page.wait_for_selector("#nav-tree .task-row")
             held = []
@@ -3237,7 +3245,7 @@ class TestLocalOpen:
     def test_flag_true_for_a_browser_on_this_machine(self, plan_root, monkeypatch):
         """Loopback, or the address the connection arrived on (the researcher's own
         desktop reaching an off-loopback bind through its own LAN/Tailscale IP)."""
-        monkeypatch.setattr(plan_dashboard, "DOC_MODE", False)
+        monkeypatch.setattr(_dashboard_state, "DOC_MODE", False)
         for base, peer in (("http://127.0.0.1:8995", "127.0.0.1"), ("http://localhost:8995", "::1"),
                            ("http://100.64.0.5:8995", "100.64.0.5")):
             with _client_for(plan_root, base_url=base, peer=peer) as c:
@@ -3246,40 +3254,40 @@ class TestLocalOpen:
     def test_flag_false_for_another_machine(self, plan_root, monkeypatch):
         """A phone or another computer has nothing here to open a file with, so its
         page opens files in the reading pane and never calls the route."""
-        monkeypatch.setattr(plan_dashboard, "DOC_MODE", False)
+        monkeypatch.setattr(_dashboard_state, "DOC_MODE", False)
         with _client_for(plan_root, base_url="http://100.64.0.5:8995", peer="100.64.0.9") as c:
             assert _read_local_open_flag(c.get("/").text) == "false"
 
     def test_flag_false_behind_a_reverse_proxy(self, plan_root, monkeypatch):
         """A proxy on this machine connects from loopback but forwards the public
         name, so the browser behind it is not taken for a local one."""
-        monkeypatch.setattr(plan_dashboard, "DOC_MODE", False)
+        monkeypatch.setattr(_dashboard_state, "DOC_MODE", False)
         with _client_for(plan_root, base_url="http://127.0.0.1:8995", peer="127.0.0.1") as c:
             page = c.get("/", headers={"host": "mac.tailnet.ts.net"}).text
             assert _read_local_open_flag(page) == "false"
 
     def test_flag_false_in_doc_mode(self, plan_root, monkeypatch):
-        monkeypatch.setattr(plan_dashboard, "DOC_MODE", True)
+        monkeypatch.setattr(_dashboard_state, "DOC_MODE", True)
         with _client_for(plan_root, base_url="http://127.0.0.1:8995", peer="127.0.0.1") as c:
             assert _read_local_open_flag(c.get("/").text) == "false"
 
     def test_flag_false_in_standalone_export(self, plan_root):
-        html = plan_dashboard.generate_dashboard(plan_root).read_text("utf-8")
+        html = _dashboard_export.generate_dashboard(plan_root).read_text("utf-8")
         assert _read_local_open_flag(html) == "false"
 
     def test_loopback_host_predicate(self):
         for host in ("127.0.0.1", "127.0.0.53", "localhost", "::1", "[::1]"):
-            assert plan_dashboard._is_loopback_host(host), host
+            assert _dashboard_access._is_loopback_host(host), host
         for host in ("0.0.0.0", "192.168.1.10", "100.64.0.1", "::", "", "example.com"):
-            assert not plan_dashboard._is_loopback_host(host), host
+            assert not _dashboard_access._is_loopback_host(host), host
 
     # --- Opening ----------------------------------------------------------
 
     def _spawns(self, monkeypatch):
         """Capture every process the route would launch, without launching one."""
         calls: list[list[str]] = []
-        monkeypatch.setattr(plan_dashboard, "_spawn", calls.append)
-        monkeypatch.setattr(plan_dashboard, "DOC_MODE", False)
+        monkeypatch.setattr(_dashboard_files, "_spawn", calls.append)
+        monkeypatch.setattr(_dashboard_state, "DOC_MODE", False)
         return calls
 
     def _client(self, plan_root):
@@ -3302,7 +3310,7 @@ class TestLocalOpen:
         """`code <folder> <file>` reuses the window already holding that folder, so
         with several worktrees of one repo open the file lands in the right one."""
         calls = self._spawns(monkeypatch)
-        monkeypatch.setattr(plan_dashboard, "_editor_executable", lambda: "/usr/local/bin/code")
+        monkeypatch.setattr(_dashboard_files, "_editor_executable", lambda: "/usr/local/bin/code")
         with self._client(plan_root) as c:
             r = c.post(
                 "/api/open",
@@ -3320,7 +3328,7 @@ class TestLocalOpen:
         """No editor CLI on PATH → hand the vscode:// URI back to the page (the
         pre-route behavior) rather than failing the click."""
         calls = self._spawns(monkeypatch)
-        monkeypatch.setattr(plan_dashboard, "_editor_executable", lambda: None)
+        monkeypatch.setattr(_dashboard_files, "_editor_executable", lambda: None)
         with self._client(plan_root) as c:
             r = c.post(
                 "/api/open",
@@ -3335,11 +3343,11 @@ class TestLocalOpen:
     def test_editor_executable_is_env_overridable(self, monkeypatch):
         """VS Code forks (cursor, code-insiders, codium) ship a differently-named
         CLI, so the executable is an environment override."""
-        monkeypatch.setattr(plan_dashboard.shutil, "which", lambda name: "/bin/" + name)
-        monkeypatch.delenv(plan_dashboard.EDITOR_ENV_VAR, raising=False)
-        assert plan_dashboard._editor_executable() == "/bin/code"
-        monkeypatch.setenv(plan_dashboard.EDITOR_ENV_VAR, "cursor")
-        assert plan_dashboard._editor_executable() == "/bin/cursor"
+        monkeypatch.setattr(_dashboard_files.shutil, "which", lambda name: "/bin/" + name)
+        monkeypatch.delenv(_dashboard_files.EDITOR_ENV_VAR, raising=False)
+        assert _dashboard_files._editor_executable() == "/bin/code"
+        monkeypatch.setenv(_dashboard_files.EDITOR_ENV_VAR, "cursor")
+        assert _dashboard_files._editor_executable() == "/bin/cursor"
 
     def test_spawn_starts_no_shell(self, monkeypatch):
         """The path reaches execvp as an argv element, never a command line."""
@@ -3349,8 +3357,8 @@ class TestLocalOpen:
             seen["argv"] = argv
             seen["kw"] = kw
 
-        monkeypatch.setattr(plan_dashboard.subprocess, "Popen", _fake_popen)
-        plan_dashboard._spawn(["open", "/tmp/a b; rm -rf /"])
+        monkeypatch.setattr(_dashboard_files.subprocess, "Popen", _fake_popen)
+        _dashboard_files._spawn(["open", "/tmp/a b; rm -rf /"])
         assert seen["argv"] == ["open", "/tmp/a b; rm -rf /"]
         assert not seen["kw"].get("shell", False)
 
@@ -3365,7 +3373,7 @@ class TestLocalOpen:
 
     def test_refuses_in_doc_mode(self, plan_root, monkeypatch):
         calls = self._spawns(monkeypatch)
-        monkeypatch.setattr(plan_dashboard, "DOC_MODE", True)
+        monkeypatch.setattr(_dashboard_state, "DOC_MODE", True)
         with self._client(plan_root) as c:
             r = c.post("/api/open", json={"path": "superRA/01-first/task.md"})
         assert r.status_code == 403
@@ -3452,11 +3460,11 @@ class TestLocalOpen:
         from types import SimpleNamespace
         for authority, host in (("127.0.0.1:8995", "127.0.0.1"), ("[::1]:8995", "::1"),
                                 ("[::1]", "::1"), ("localhost", "localhost"), ("", "")):
-            assert plan_dashboard._authority_host(authority) == host, authority
+            assert _dashboard_access._authority_host(authority) == host, authority
         req = SimpleNamespace(scope={"server": ("::ffff:192.168.1.5", 8995)})
-        assert plan_dashboard._names_this_machine(req, "192.168.1.5")
-        assert plan_dashboard._names_this_machine(req, "::ffff:127.0.0.1")
-        assert not plan_dashboard._names_this_machine(req, "192.168.1.6")
+        assert _dashboard_access._names_this_machine(req, "192.168.1.5")
+        assert _dashboard_access._names_this_machine(req, "::ffff:127.0.0.1")
+        assert not _dashboard_access._names_this_machine(req, "192.168.1.6")
 
     def test_refuses_a_directory(self, plan_root, monkeypatch):
         """Files only, matching /files/.  No surface sends a directory, and on macOS
@@ -3508,7 +3516,7 @@ class TestLocalOpen:
         """A modified or middle click keeps the browser's own meaning, and a file
         name with a space reaches the host decoded."""
         opened = []
-        monkeypatch.setattr(plan_dashboard, "_spawn", opened.append)
+        monkeypatch.setattr(_dashboard_files, "_spawn", opened.append)
         with _live_page(memo_plan, "#/01-first") as page:
             def click(button):
                 with page.expect_response("**/api/open*") as response:
@@ -3595,7 +3603,7 @@ class TestDashboard:
 
     def test_generate_dashboard(self, plan_root):
         output = plan_root / "dashboard.html"
-        ret = plan_dashboard.generate_dashboard(plan_root, output)
+        ret = _dashboard_export.generate_dashboard(plan_root, output)
         assert ret == output
         html = output.read_text(encoding="utf-8")
         # Rendered from base.html: real titles, not the old fallback string.
@@ -3605,7 +3613,7 @@ class TestDashboard:
         assert "STANDALONE_FRAGMENTS =" in html
 
     def test_generate_defaults_output_into_plan_root(self, plan_root):
-        ret = plan_dashboard.generate_dashboard(plan_root)
+        ret = _dashboard_export.generate_dashboard(plan_root)
         assert ret == plan_root / "dashboard.html"
         assert ret.exists()
 
@@ -3616,7 +3624,7 @@ class TestDashboard:
         carrying `sse-connect`/`hx-ext="sse"`, and no such element is emitted
         in standalone output, so the inlined (inert) library code is not a
         live call."""
-        html = plan_dashboard.generate_dashboard(plan_root).read_text("utf-8")
+        html = _dashboard_export.generate_dashboard(plan_root).read_text("utf-8")
         assert "sse-connect=" not in html
         assert 'hx-ext="sse"' not in html
         assert "new WebSocket" not in html
@@ -3627,7 +3635,7 @@ class TestDashboard:
 
     def test_generate_embeds_fragments_inline(self, plan_root):
         """Every fragment the standalone client fetches is pre-rendered inline."""
-        html = plan_dashboard.generate_dashboard(plan_root).read_text("utf-8")
+        html = _dashboard_export.generate_dashboard(plan_root).read_text("utf-8")
         # Nav tree and per-node bodies.
         assert "/nav" in html
         assert "/node/01-first" in html
@@ -3647,7 +3655,7 @@ class TestDashboard:
         file links and the task-file button open GitHub instead of local editor
         links."""
         out = plan_root / "dashboard.html"
-        plan_dashboard.generate_dashboard(
+        _dashboard_export.generate_dashboard(
             plan_root,
             out,
             repo_file_base="https://github.com/owner/repo/blob/abc123/",
@@ -3688,7 +3696,7 @@ class TestDashboard:
         so a tree below the repo root keeps its leading path instead of the bare
         basename; default keeps the basename (REPO_ROOT_PREFIX falls back)."""
         out = plan_root / "dashboard.html"
-        plan_dashboard.generate_dashboard(
+        _dashboard_export.generate_dashboard(
             plan_root, out,
             repo_file_base="https://github.com/owner/repo/blob/abc123",
             repo_root_prefix="docs/showcase-demo",
@@ -3700,7 +3708,7 @@ class TestDashboard:
         """No --repo-file-prefix -> empty literal, so REPO_ROOT_PREFIX || ROOT_PREFIX
         resolves to the basename (a tree at the repo root is unaffected)."""
         out = plan_root / "dashboard.html"
-        plan_dashboard.generate_dashboard(plan_root, out)
+        _dashboard_export.generate_dashboard(plan_root, out)
         assert 'var REPO_ROOT_PREFIX = "" || ROOT_PREFIX;' in out.read_text("utf-8")
 
     def test_cli_dashboard_export_forwards_repo_file_prefix(self, plan_root, monkeypatch):
@@ -3723,17 +3731,17 @@ class TestDashboard:
         pytest.importorskip("httpx")
         from fastapi.testclient import TestClient
 
-        plan_dashboard.PLAN_ROOT = plan_root
-        plan_dashboard.generate_dashboard(plan_root)
+        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_export.generate_dashboard(plan_root)
         # render_standalone_html builds its render state as parameters rather
         # than module globals, so build the same whole-tree state here to
         # reproduce its fragment map.
-        state = plan_dashboard.WorktreeState(
+        state = _dashboard_state.WorktreeState(
             wt_id="", plan_root=plan_root,
             project_root=str(plan_root.resolve().parent),
-            root_task=plan_dashboard.walk_plan(plan_root),
+            root_task=_dashboard_state.walk_plan(plan_root),
         )
-        fragments = plan_dashboard._build_standalone_fragments(state)
+        fragments = _dashboard_export._build_standalone_fragments(state)
 
         with TestClient(plan_dashboard.app) as c:
             assert fragments["/nav"] == c.get("/nav").text
@@ -3747,15 +3755,15 @@ class TestDashboard:
         task" — and a leaf-only subtree export (a re-based root with no children)
         embeds no node body at all.
         """
-        plan_dashboard.PLAN_ROOT = plan_with_branches
+        _dashboard_state.PLAN_ROOT = plan_with_branches
 
         # Whole tree: the root's /node/ (empty path) fragment is embedded.
-        whole = plan_dashboard.render_standalone_html(plan_with_branches, root=None)
+        whole = _dashboard_export.render_standalone_html(plan_with_branches, root=None)
         assert '"/node/"' in whole
 
         # Leaf subtree: the re-based root has the empty path; its body must be
         # present and reachable (the exact case that rendered "Could not load").
-        leaf = plan_dashboard.render_standalone_html(
+        leaf = _dashboard_export.render_standalone_html(
             plan_with_branches, root="01-data-prep/02-merge"
         )
         assert '"/node/"' in leaf
@@ -3766,7 +3774,7 @@ class TestDashboard:
         is the root: paths are relative to it and out-of-subtree siblings are
         absent."""
         out = plan_with_branches / "sub.html"
-        plan_dashboard.generate_dashboard(
+        _dashboard_export.generate_dashboard(
             plan_with_branches, out, root="01-data-prep"
         )
         html = out.read_text("utf-8")
@@ -3785,7 +3793,7 @@ class TestDashboard:
         """The pre-rendered fragment map covers exactly the subtree, keyed by
         re-based paths, with no whole-tree-only fragments leaking in."""
         out = plan_with_branches / "sub.html"
-        plan_dashboard.generate_dashboard(
+        _dashboard_export.generate_dashboard(
             plan_with_branches, out, root="01-data-prep"
         )
         html = out.read_text("utf-8")
@@ -3802,7 +3810,7 @@ class TestDashboard:
         extension is inert without a `sse-connect`/`hx-ext="sse"` element —
         see test_generate_has_no_live_server_calls.)"""
         out = plan_with_branches / "sub.html"
-        plan_dashboard.generate_dashboard(
+        _dashboard_export.generate_dashboard(
             plan_with_branches, out, root="01-data-prep"
         )
         html = out.read_text("utf-8")
@@ -3815,7 +3823,7 @@ class TestDashboard:
 
     def test_subtree_export_unknown_root_raises(self, plan_with_branches):
         with pytest.raises(KeyError):
-            plan_dashboard.generate_dashboard(
+            _dashboard_export.generate_dashboard(
                 plan_with_branches, plan_with_branches / "x.html", root="no/such"
             )
 
@@ -3824,8 +3832,8 @@ class TestDashboard:
         adding the subtree-scoping branch did not perturb the whole-tree path."""
         output_dir = plan_root.parent / "exports"
         output_dir.mkdir()
-        a = plan_dashboard.generate_dashboard(plan_root, output_dir / "a.html")
-        b = plan_dashboard.generate_dashboard(
+        a = _dashboard_export.generate_dashboard(plan_root, output_dir / "a.html")
+        b = _dashboard_export.generate_dashboard(
             plan_root, output_dir / "b.html", root=None
         )
         assert a.read_text("utf-8") == b.read_text("utf-8")
@@ -4008,7 +4016,7 @@ class TestStandaloneSelfContained:
         """A relative figure in a task body is base64-embedded under the exact
         client key, and its data URI carries the correct PNG MIME."""
         out = fig_math_plan / "export.html"
-        plan_dashboard.generate_dashboard(
+        _dashboard_export.generate_dashboard(
             fig_math_plan, out, root="01-figmath"
         )
         html = out.read_text("utf-8")
@@ -4024,10 +4032,10 @@ class TestStandaloneSelfContained:
         MIME by extension; the bytes round-trip through the data URI."""
         import base64
 
-        full = plan_dashboard.walk_plan(fig_math_plan)
+        full = _dashboard_state.walk_plan(fig_math_plan)
         # Whole-tree (un-rebased) tree: the child keeps its real path "01-figmath",
         # so the key is "01-figmath/attachments/demo.png".
-        images = plan_dashboard._build_standalone_images(full)
+        images = _dashboard_export._build_standalone_images(full)
         key = "01-figmath/attachments/demo.png"
         assert key in images
         assert images[key].startswith("data:image/png;base64,")
@@ -4049,8 +4057,8 @@ class TestStandaloneSelfContained:
             objective="![a](local.png) ![b](https://x/y.png) "
                       "![c](/abs.png) ![d](data:image/png;base64,AAAA)",
         )
-        images = plan_dashboard._build_standalone_images(
-            plan_dashboard.walk_plan(root)
+        images = _dashboard_export._build_standalone_images(
+            _dashboard_state.walk_plan(root)
         )
         assert "01-mixed/local.png" in images
         assert not any("https://x/y.png" in k for k in images)
@@ -4069,8 +4077,8 @@ class TestStandaloneSelfContained:
             child / "task.md", "Html", "not-started",
             objective='An image: <img src="pic.png" alt="p">',
         )
-        images = plan_dashboard._build_standalone_images(
-            plan_dashboard.walk_plan(root)
+        images = _dashboard_export._build_standalone_images(
+            _dashboard_state.walk_plan(root)
         )
         assert "01-html/pic.png" in images
 
@@ -4079,9 +4087,9 @@ class TestStandaloneSelfContained:
         JS and the font-inlined KaTeX CSS — and drops the CDN tags for all of
         them (every render library is offline-functional)."""
         out = fig_math_plan / "export.html"
-        plan_dashboard.generate_dashboard(fig_math_plan, out, root="01-figmath")
+        _dashboard_export.generate_dashboard(fig_math_plan, out, root="01-figmath")
         html = out.read_text("utf-8")
-        assets = plan_dashboard._build_standalone_assets()
+        assets = _dashboard_export._build_standalone_assets()
         for key in ("htmx_js", "sse_js", "markdown_it_js", "katex_js", "texmath_js",
                     "hljs_js", "hljs_julia_js", "purify_js", "notebook_js", "dashboard_js"):
             assert assets[key] and assets[key] in html, key
@@ -4097,7 +4105,7 @@ class TestStandaloneSelfContained:
         from playwright.sync_api import sync_playwright
 
         out = fig_math_plan / "export.html"
-        plan_dashboard.generate_dashboard(fig_math_plan, out, root="01-figmath")
+        _dashboard_export.generate_dashboard(fig_math_plan, out, root="01-figmath")
         with sync_playwright() as p:
             browser = p.chromium.launch()
             page = browser.new_page(offline=True)
@@ -4120,7 +4128,7 @@ class TestStandaloneSelfContained:
     def test_inline_katex_css_uses_woff2_only(self):
         """The CSS font-inlining rewrites every @font-face to one base64 woff2
         data URI and emits no remaining url(fonts/...woff2) reference."""
-        assets = plan_dashboard._build_standalone_assets()
+        assets = _dashboard_export._build_standalone_assets()
         css = assets["katex_css"]
         assert "data:font/woff2;base64," in css
         # Every original url(fonts/KaTeX_*.woff2) is replaced by a data URI.
@@ -4159,9 +4167,9 @@ def _docs_client(plan_root):
     doc-mode/highlight/search tests can serve the docs plan directly."""
     from starlette.testclient import TestClient
 
-    plan_dashboard.PLAN_ROOT = plan_root
-    plan_dashboard._jinja_env = None
-    plan_dashboard.rebuild_tree()
+    _dashboard_state.PLAN_ROOT = plan_root
+    _dashboard_render._jinja_env = None
+    _dashboard_state.rebuild_tree()
     return TestClient(plan_dashboard.app, raise_server_exceptions=True)
 
 
@@ -4173,7 +4181,7 @@ class TestDocMode:
         """--doc-mode marks <html data-doc-mode> and sets window.DOC_MODE true."""
         plan = _docs_plan(tmp_path)
         out = plan / "doc.html"
-        plan_dashboard.generate_dashboard(plan, out, doc_mode=True)
+        _dashboard_export.generate_dashboard(plan, out, doc_mode=True)
         html = out.read_text("utf-8")
         assert 'data-doc-mode="true"' in html
         assert "window.DOC_MODE = true" in html
@@ -4183,7 +4191,7 @@ class TestDocMode:
         is false — the default dashboard is unchanged."""
         plan = _docs_plan(tmp_path)
         out = plan / "default.html"
-        plan_dashboard.generate_dashboard(plan, out)
+        _dashboard_export.generate_dashboard(plan, out)
         html = out.read_text("utf-8")
         assert 'data-doc-mode="true"' not in html
         assert "window.DOC_MODE = false" in html
@@ -4204,14 +4212,14 @@ class TestDocMode:
         """generate_dashboard defaults doc_mode off (explicit-opt-in invariant)."""
         plan = _docs_plan(tmp_path)
         out = plan / "default.html"
-        plan_dashboard.generate_dashboard(plan, out)
+        _dashboard_export.generate_dashboard(plan, out)
         assert 'data-doc-mode' not in out.read_text("utf-8").split("\n")[1]
 
     def test_serve_index_carries_doc_mode_flag(self, tmp_path, monkeypatch):
         """The live index route honors the module DOC_MODE flag set by
         `serve --doc-mode`."""
         plan = _docs_plan(tmp_path)
-        monkeypatch.setattr(plan_dashboard, "DOC_MODE", True)
+        monkeypatch.setattr(_dashboard_state, "DOC_MODE", True)
         with _docs_client(plan) as client:
             html = client.get("/").text
         assert 'data-doc-mode="true"' in html
@@ -4220,7 +4228,7 @@ class TestDocMode:
     def test_serve_index_default_not_doc_mode(self, tmp_path, monkeypatch):
         """With DOC_MODE off (default) the served page carries no doc-mode."""
         plan = _docs_plan(tmp_path)
-        monkeypatch.setattr(plan_dashboard, "DOC_MODE", False)
+        monkeypatch.setattr(_dashboard_state, "DOC_MODE", False)
         with _docs_client(plan) as client:
             html = client.get("/").text
         assert 'data-doc-mode="true"' not in html
@@ -4265,7 +4273,7 @@ class TestDocMode:
         client leaves those sibling-artifact links relative; default is empty."""
         plan = _docs_plan(tmp_path)
         out = plan / "doc.html"
-        plan_dashboard.generate_dashboard(
+        _dashboard_export.generate_dashboard(
             plan, out, doc_mode=True,
             doc_local_links=["demo-tree.html", "superra-dev-tree.html"],
         )
@@ -4277,7 +4285,7 @@ class TestDocMode:
         """Without --doc-local-link the embedded list is empty (no regression)."""
         plan = _docs_plan(tmp_path)
         out = plan / "doc.html"
-        plan_dashboard.generate_dashboard(plan, out, doc_mode=True)
+        _dashboard_export.generate_dashboard(plan, out, doc_mode=True)
         assert "var DOC_LOCAL_LINKS = [];" in out.read_text("utf-8")
 
     def test_cli_generate_doc_local_link_repeatable(self, tmp_path):
@@ -4488,9 +4496,9 @@ class TestServerSideEscaping:
     def adv_client(self, adversarial_plan_root):
         from starlette.testclient import TestClient
 
-        plan_dashboard.PLAN_ROOT = adversarial_plan_root
-        plan_dashboard._jinja_env = None
-        plan_dashboard.rebuild_tree()
+        _dashboard_state.PLAN_ROOT = adversarial_plan_root
+        _dashboard_render._jinja_env = None
+        _dashboard_state.rebuild_tree()
         with TestClient(plan_dashboard.app, raise_server_exceptions=True) as c:
             yield c
 
@@ -4570,7 +4578,7 @@ class TestServerSideEscaping:
         text is additionally JSON-string-encoded (`<` -> `\\u003c` etc.)
         rather than appearing as a literal `&lt;` substring."""
         out = tmp_path / "export.html"
-        plan_dashboard.generate_dashboard(adversarial_plan_root, out)
+        _dashboard_export.generate_dashboard(adversarial_plan_root, out)
         html = out.read_text("utf-8")
 
         assert "<script>alert(1)</script>" not in html
@@ -4609,7 +4617,7 @@ class TestClientSearch:
 
     def test_search_text_strips_code_and_markdown(self):
         """_search_text drops fenced/inline code and markdown punctuation."""
-        text = plan_dashboard._search_text(
+        text = _dashboard_render._search_text(
             "## Heading\n\nSome **prose** with `inline` code.\n\n"
             "```python\nsecret_token = 1\n```\n"
         )
@@ -4623,7 +4631,7 @@ class TestClientSearch:
         """The standalone export embeds SEARCH_INDEX so search runs offline."""
         plan = _docs_plan(tmp_path)
         out = plan / "doc.html"
-        plan_dashboard.generate_dashboard(plan, out)
+        _dashboard_export.generate_dashboard(plan, out)
         html = out.read_text("utf-8")
         assert "var SEARCH_INDEX =" in html
         m = re.search(r"var SEARCH_INDEX = (\[.*?\]);", html, re.DOTALL)
@@ -4660,14 +4668,14 @@ class TestClientSearch:
             assert palette.is_hidden()
 
     def test_page_and_search_share_index_until_edit(self, client, plan_root):
-        with patch.object(plan_dashboard, "_search_text", wraps=plan_dashboard._search_text) as flatten:
+        with patch.object(_dashboard_render, "_search_text", wraps=_dashboard_render._search_text) as flatten:
             page = client.get("/", headers={"Accept-Encoding": "gzip"})
             assert page.headers["content-encoding"] == "gzip"
             before = client.get("/api/search-index", headers={"Accept-Encoding": "gzip;q=0"})
             assert "content-encoding" not in before.headers
             assert flatten.call_count == len(before.json())
             _write_task_md(plan_root / "task.md", "New root", "in-progress", objective="Revised.")
-            plan_dashboard.rebuild_task("")
+            _dashboard_state.rebuild_task("")
             after = client.get("/api/search-index")
             assert after.headers["content-encoding"] == "gzip"
             assert after.json()[0]["title"] == "New root"
@@ -4721,7 +4729,7 @@ class TestMasterDetailPartials:
     def _client(self, plan_root):
         pytest.importorskip("httpx")
         from fastapi.testclient import TestClient
-        plan_dashboard.PLAN_ROOT = plan_root
+        _dashboard_state.PLAN_ROOT = plan_root
         return TestClient(plan_dashboard.app)
 
     def test_nav_is_body_free(self, tmp_path):
@@ -4789,45 +4797,45 @@ class TestIdleShutdown:
     # ------------------------------------------------------------------
 
     def test_should_not_exit_when_connections_present(self):
-        assert plan_dashboard._should_idle_exit(3, 999.0, 5.0) is False
+        assert _dashboard_live._should_idle_exit(3, 999.0, 5.0) is False
 
     def test_should_not_exit_before_timeout(self):
-        assert plan_dashboard._should_idle_exit(0, 4.9, 5.0) is False
+        assert _dashboard_live._should_idle_exit(0, 4.9, 5.0) is False
 
     def test_should_exit_exactly_at_timeout(self):
-        assert plan_dashboard._should_idle_exit(0, 5.0, 5.0) is True
+        assert _dashboard_live._should_idle_exit(0, 5.0, 5.0) is True
 
     def test_should_exit_after_timeout(self):
-        assert plan_dashboard._should_idle_exit(0, 10.0, 5.0) is True
+        assert _dashboard_live._should_idle_exit(0, 10.0, 5.0) is True
 
     # ------------------------------------------------------------------
     # _open_connection_count — reads _worktree_clients
     # ------------------------------------------------------------------
 
     def test_connection_count_empty(self):
-        saved = plan_dashboard._worktree_clients.copy()
-        plan_dashboard._worktree_clients.clear()
+        saved = _dashboard_state._worktree_clients.copy()
+        _dashboard_state._worktree_clients.clear()
         try:
-            assert plan_dashboard._open_connection_count() == 0
+            assert _dashboard_live._open_connection_count() == 0
         finally:
-            plan_dashboard._worktree_clients.clear()
-            plan_dashboard._worktree_clients.update(saved)
+            _dashboard_state._worktree_clients.clear()
+            _dashboard_state._worktree_clients.update(saved)
 
     def test_connection_count_with_clients(self):
         import asyncio
 
-        saved = plan_dashboard._worktree_clients.copy()
-        plan_dashboard._worktree_clients.clear()
+        saved = _dashboard_state._worktree_clients.copy()
+        _dashboard_state._worktree_clients.clear()
         try:
             q1: asyncio.Queue[str] = asyncio.Queue()
             q2: asyncio.Queue[str] = asyncio.Queue()
             q3: asyncio.Queue[str] = asyncio.Queue()
-            plan_dashboard._worktree_clients["wt-a"] = {q1, q2}
-            plan_dashboard._worktree_clients["wt-b"] = {q3}
-            assert plan_dashboard._open_connection_count() == 3
+            _dashboard_state._worktree_clients["wt-a"] = {q1, q2}
+            _dashboard_state._worktree_clients["wt-b"] = {q3}
+            assert _dashboard_live._open_connection_count() == 3
         finally:
-            plan_dashboard._worktree_clients.clear()
-            plan_dashboard._worktree_clients.update(saved)
+            _dashboard_state._worktree_clients.clear()
+            _dashboard_state._worktree_clients.update(saved)
 
     # ------------------------------------------------------------------
     # _idle_monitor coroutine — driven with sub-second timeout
@@ -4840,18 +4848,18 @@ class TestIdleShutdown:
         class FakeServer:
             should_exit = False
 
-        saved_clients = plan_dashboard._worktree_clients.copy()
-        saved_server = plan_dashboard._server
-        plan_dashboard._worktree_clients.clear()
+        saved_clients = _dashboard_state._worktree_clients.copy()
+        saved_server = _dashboard_live._server
+        _dashboard_state._worktree_clients.clear()
 
         fake = FakeServer()
-        plan_dashboard._server = fake  # type: ignore[assignment]
+        _dashboard_live._server = fake  # type: ignore[assignment]
         try:
-            asyncio.run(plan_dashboard._idle_monitor(timeout=0.05, poll=0.01))
+            asyncio.run(_dashboard_live._idle_monitor(timeout=0.05, poll=0.01))
         finally:
-            plan_dashboard._server = saved_server
-            plan_dashboard._worktree_clients.clear()
-            plan_dashboard._worktree_clients.update(saved_clients)
+            _dashboard_live._server = saved_server
+            _dashboard_state._worktree_clients.clear()
+            _dashboard_state._worktree_clients.update(saved_clients)
 
         assert fake.should_exit is True
 
@@ -4862,19 +4870,19 @@ class TestIdleShutdown:
         class FakeServer:
             should_exit = False
 
-        saved_clients = plan_dashboard._worktree_clients.copy()
-        saved_server = plan_dashboard._server
+        saved_clients = _dashboard_state._worktree_clients.copy()
+        saved_server = _dashboard_live._server
 
         q: asyncio.Queue[str] = asyncio.Queue()
-        plan_dashboard._worktree_clients.clear()
-        plan_dashboard._worktree_clients["wt-a"] = {q}
+        _dashboard_state._worktree_clients.clear()
+        _dashboard_state._worktree_clients["wt-a"] = {q}
 
         fake = FakeServer()
-        plan_dashboard._server = fake  # type: ignore[assignment]
+        _dashboard_live._server = fake  # type: ignore[assignment]
 
         async def _run():
             task = asyncio.create_task(
-                plan_dashboard._idle_monitor(timeout=0.05, poll=0.01)
+                _dashboard_live._idle_monitor(timeout=0.05, poll=0.01)
             )
             # Let several poll cycles pass with a client present.
             await asyncio.sleep(0.12)
@@ -4888,9 +4896,9 @@ class TestIdleShutdown:
         try:
             asyncio.run(_run())
         finally:
-            plan_dashboard._server = saved_server
-            plan_dashboard._worktree_clients.clear()
-            plan_dashboard._worktree_clients.update(saved_clients)
+            _dashboard_live._server = saved_server
+            _dashboard_state._worktree_clients.clear()
+            _dashboard_state._worktree_clients.update(saved_clients)
 
     def test_monitor_exits_after_last_client_leaves(self):
         """Timer starts (or restarts) once the last client disconnects."""
@@ -4899,23 +4907,23 @@ class TestIdleShutdown:
         class FakeServer:
             should_exit = False
 
-        saved_clients = plan_dashboard._worktree_clients.copy()
-        saved_server = plan_dashboard._server
+        saved_clients = _dashboard_state._worktree_clients.copy()
+        saved_server = _dashboard_live._server
 
         q: asyncio.Queue[str] = asyncio.Queue()
-        plan_dashboard._worktree_clients.clear()
-        plan_dashboard._worktree_clients["wt-a"] = {q}
+        _dashboard_state._worktree_clients.clear()
+        _dashboard_state._worktree_clients["wt-a"] = {q}
 
         fake = FakeServer()
-        plan_dashboard._server = fake  # type: ignore[assignment]
+        _dashboard_live._server = fake  # type: ignore[assignment]
 
         async def _run():
             task = asyncio.create_task(
-                plan_dashboard._idle_monitor(timeout=0.05, poll=0.01)
+                _dashboard_live._idle_monitor(timeout=0.05, poll=0.01)
             )
             # Remove the client mid-run; monitor should now count down.
             await asyncio.sleep(0.02)
-            plan_dashboard._worktree_clients.clear()
+            _dashboard_state._worktree_clients.clear()
             # Wait for idle window to complete.
             await asyncio.sleep(0.12)
             await task  # monitor coroutine should have returned normally
@@ -4923,9 +4931,9 @@ class TestIdleShutdown:
         try:
             asyncio.run(_run())
         finally:
-            plan_dashboard._server = saved_server
-            plan_dashboard._worktree_clients.clear()
-            plan_dashboard._worktree_clients.update(saved_clients)
+            _dashboard_live._server = saved_server
+            _dashboard_state._worktree_clients.clear()
+            _dashboard_state._worktree_clients.update(saved_clients)
 
         assert fake.should_exit is True
 
@@ -4954,26 +4962,26 @@ class TestIdleShutdownLifespan:
         import threading
 
         plan_root = _serve_plan(tmp_path)
-        plan_dashboard.PLAN_ROOT = plan_root
+        _dashboard_state.PLAN_ROOT = plan_root
         port = self._free_port()
 
-        saved_timeout = plan_dashboard.IDLE_TIMEOUT
-        saved_hb = plan_dashboard.HEARTBEAT_INTERVAL
-        plan_dashboard.IDLE_TIMEOUT = 0.3
-        plan_dashboard.HEARTBEAT_INTERVAL = 0.1
+        saved_timeout = _dashboard_live.IDLE_TIMEOUT
+        saved_hb = _dashboard_live.HEARTBEAT_INTERVAL
+        _dashboard_live.IDLE_TIMEOUT = 0.3
+        _dashboard_live.HEARTBEAT_INTERVAL = 0.1
         t = threading.Thread(target=plan_dashboard.serve, args=(port,), daemon=True)
         try:
             t.start()
             # Server must come up, then self-exit within the idle window.
-            assert plan_dashboard._wait_for_bind(port, timeout=5.0)
+            assert _dashboard_launch._wait_for_bind(port, timeout=5.0)
             t.join(timeout=5.0)
             assert not t.is_alive(), "server did not self-exit while idle"
-            assert not plan_dashboard._port_serving(port)
+            assert not _dashboard_launch._port_serving(port)
         finally:
-            plan_dashboard.IDLE_TIMEOUT = saved_timeout
-            plan_dashboard.HEARTBEAT_INTERVAL = saved_hb
-            if plan_dashboard._server is not None:
-                plan_dashboard._server.should_exit = True
+            _dashboard_live.IDLE_TIMEOUT = saved_timeout
+            _dashboard_live.HEARTBEAT_INTERVAL = saved_hb
+            if _dashboard_live._server is not None:
+                _dashboard_live._server.should_exit = True
             t.join(timeout=5.0)
 
     def test_server_stays_up_while_client_connected(self, tmp_path):
@@ -4985,18 +4993,18 @@ class TestIdleShutdownLifespan:
         import httpx
 
         plan_root = _serve_plan(tmp_path)
-        plan_dashboard.PLAN_ROOT = plan_root
+        _dashboard_state.PLAN_ROOT = plan_root
         port = self._free_port()
         url = f"http://localhost:{port}"
 
-        saved_timeout = plan_dashboard.IDLE_TIMEOUT
-        saved_hb = plan_dashboard.HEARTBEAT_INTERVAL
-        plan_dashboard.IDLE_TIMEOUT = 0.3
-        plan_dashboard.HEARTBEAT_INTERVAL = 0.1
+        saved_timeout = _dashboard_live.IDLE_TIMEOUT
+        saved_hb = _dashboard_live.HEARTBEAT_INTERVAL
+        _dashboard_live.IDLE_TIMEOUT = 0.3
+        _dashboard_live.HEARTBEAT_INTERVAL = 0.1
         t = threading.Thread(target=plan_dashboard.serve, args=(port,), daemon=True)
         try:
             t.start()
-            assert plan_dashboard._wait_for_bind(port, timeout=5.0)
+            assert _dashboard_launch._wait_for_bind(port, timeout=5.0)
 
             # Hold an SSE connection open across multiple idle windows.
             with httpx.Client(timeout=5.0) as client:
@@ -5006,16 +5014,16 @@ class TestIdleShutdownLifespan:
                     next(it)  # initial heartbeat — connection established
                     time.sleep(1.0)  # >3 idle windows
                     assert t.is_alive(), "server exited while a client was connected"
-                    assert plan_dashboard._port_serving(port)
+                    assert _dashboard_launch._port_serving(port)
 
             # Client gone — server now self-exits within an idle window.
             t.join(timeout=5.0)
             assert not t.is_alive(), "server did not exit after client left"
         finally:
-            plan_dashboard.IDLE_TIMEOUT = saved_timeout
-            plan_dashboard.HEARTBEAT_INTERVAL = saved_hb
-            if plan_dashboard._server is not None:
-                plan_dashboard._server.should_exit = True
+            _dashboard_live.IDLE_TIMEOUT = saved_timeout
+            _dashboard_live.HEARTBEAT_INTERVAL = saved_hb
+            if _dashboard_live._server is not None:
+                _dashboard_live._server.should_exit = True
             t.join(timeout=5.0)
 
     def test_heartbeat_prunes_dead_connection(self, tmp_path):
@@ -5032,20 +5040,20 @@ class TestIdleShutdownLifespan:
         import httpx
 
         plan_root = _serve_plan(tmp_path)
-        plan_dashboard.PLAN_ROOT = plan_root
+        _dashboard_state.PLAN_ROOT = plan_root
         port = self._free_port()
         url = f"http://localhost:{port}"
 
-        saved_timeout = plan_dashboard.IDLE_TIMEOUT
-        saved_hb = plan_dashboard.HEARTBEAT_INTERVAL
+        saved_timeout = _dashboard_live.IDLE_TIMEOUT
+        saved_hb = _dashboard_live.HEARTBEAT_INTERVAL
         # Keep the server alive long enough to observe the prune, but use a tiny
         # heartbeat so the dead-connection write happens quickly.
-        plan_dashboard.IDLE_TIMEOUT = 5.0
-        plan_dashboard.HEARTBEAT_INTERVAL = 0.1
+        _dashboard_live.IDLE_TIMEOUT = 5.0
+        _dashboard_live.HEARTBEAT_INTERVAL = 0.1
         t = threading.Thread(target=plan_dashboard.serve, args=(port,), daemon=True)
         try:
             t.start()
-            assert plan_dashboard._wait_for_bind(port, timeout=5.0)
+            assert _dashboard_launch._wait_for_bind(port, timeout=5.0)
 
             client = httpx.Client(timeout=5.0)
             stream_cm = client.stream("GET", f"{url}/events")
@@ -5057,9 +5065,9 @@ class TestIdleShutdownLifespan:
 
             # The connection is registered server-side.
             deadline = time.monotonic() + 3.0
-            while plan_dashboard._open_connection_count() == 0 and time.monotonic() < deadline:
+            while _dashboard_live._open_connection_count() == 0 and time.monotonic() < deadline:
                 time.sleep(0.05)
-            assert plan_dashboard._open_connection_count() >= 1
+            assert _dashboard_live._open_connection_count() >= 1
 
             # Abandon the connection hard, then wait for a heartbeat to prune it.
             try:
@@ -5073,16 +5081,16 @@ class TestIdleShutdownLifespan:
             client.close()
 
             deadline = time.monotonic() + 3.0
-            while plan_dashboard._open_connection_count() > 0 and time.monotonic() < deadline:
+            while _dashboard_live._open_connection_count() > 0 and time.monotonic() < deadline:
                 time.sleep(0.05)
-            assert plan_dashboard._open_connection_count() == 0, (
+            assert _dashboard_live._open_connection_count() == 0, (
                 "dead connection was not pruned from the count"
             )
         finally:
-            plan_dashboard.IDLE_TIMEOUT = saved_timeout
-            plan_dashboard.HEARTBEAT_INTERVAL = saved_hb
-            if plan_dashboard._server is not None:
-                plan_dashboard._server.should_exit = True
+            _dashboard_live.IDLE_TIMEOUT = saved_timeout
+            _dashboard_live.HEARTBEAT_INTERVAL = saved_hb
+            if _dashboard_live._server is not None:
+                _dashboard_live._server.should_exit = True
             t.join(timeout=5.0)
 
     def test_detached_repeated_abrupt_disconnects_exit_cleanly(self, tmp_path):
@@ -5101,53 +5109,36 @@ class TestIdleShutdownLifespan:
 
         plan_root = _serve_plan(tmp_path)
         runner = tmp_path / "detached_dashboard_runner.py"
-        runner.write_text(
-            "\n".join(
-                [
-                    "import sys",
-                    "from pathlib import Path",
-                    f"sys.path.insert(0, {str(SCRIPTS_DIR)!r})",
-                    "plan_root, port, marker_path = sys.argv[1:4]",
-                    f"source_path = Path({str(SCRIPTS_DIR / 'plan_dashboard.py')!r})",
-                    "source = source_path.read_text(encoding='utf-8')",
-                    "injection = '''",
-                    "original_watch = _watch_worktree",
-                    "marker = Path(_test_marker_path)",
-                    "async def delayed_finish(wt, stop_event):",
-                    "    await original_watch(wt, stop_event)",
-                    "    marker.write_text('native watcher closed', encoding='utf-8')",
-                    "    while True:",
-                    "        try:",
-                    "            await asyncio.Event().wait()",
-                    "        except asyncio.CancelledError:",
-                    (
-                        "            marker.write_text('native watcher closed\\\\n"
-                        "hard cancel suppressed', encoding='utf-8')"
-                    ),
-                    "_watch_worktree = delayed_finish",
-                    "IDLE_TIMEOUT = 0.3",
-                    "HEARTBEAT_INTERVAL = 0.05",
-                    # Long enough for a slow machine to close the native watcher first.
-                    "WATCHER_STOP_TIMEOUT = 1.0",
-                    "WATCHER_CANCEL_TIMEOUT = 0.1",
-                    "WATCHER_PROCESS_EXIT_TIMEOUT = 0.1",
-                    "'''",
-                    "entry = '\\nif __name__ == \"__main__\":\\n'",
-                    "source = source.replace(entry, '\\n' + injection + entry, 1)",
-                    (
-                        "sys.argv = [str(source_path), 'serve', '--foreground', "
-                        "'--root', plan_root, '--port', port, '--no-open']"
-                    ),
-                    (
-                        "scope = {'__name__': '__main__', '__file__': "
-                        "str(source_path), '__package__': None, "
-                        "'_test_marker_path': marker_path}"
-                    ),
-                    "exec(compile(source, str(source_path), 'exec'), scope)",
-                ]
-            ),
-            encoding="utf-8",
-        )
+        runner.write_text(textwrap.dedent(f'''\
+            import asyncio, runpy, sys
+            from pathlib import Path
+
+            sys.path.insert(0, {str(SCRIPTS_DIR)!r})
+            import _dashboard_live as live
+
+            plan_root, port, marker = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+            original_watch = live._watch_worktree
+
+            async def delayed_finish(wt, stop_event):
+                await original_watch(wt, stop_event)
+                marker.write_text("native watcher closed", encoding="utf-8")
+                while True:
+                    try:
+                        await asyncio.Event().wait()
+                    except asyncio.CancelledError:
+                        marker.write_text("native watcher closed\\nhard cancel suppressed", encoding="utf-8")
+
+            live._watch_worktree = delayed_finish
+            live.IDLE_TIMEOUT = 0.3
+            live.HEARTBEAT_INTERVAL = 0.05
+            # Long enough for a slow machine to close the native watcher first.
+            live.WATCHER_STOP_TIMEOUT = 1.0
+            live.WATCHER_CANCEL_TIMEOUT = 0.1
+            live.WATCHER_PROCESS_EXIT_TIMEOUT = 0.1
+            script = {str(SCRIPTS_DIR / "plan_dashboard.py")!r}
+            sys.argv = [script, "serve", "--foreground", "--root", plan_root, "--port", port, "--no-open"]
+            runpy.run_path(script, run_name="__main__")
+        '''), encoding="utf-8")
 
         def _connect(port):
             client = socket.create_connection(("127.0.0.1", port), timeout=5.0)
@@ -5181,7 +5172,7 @@ class TestIdleShutdownLifespan:
                 )
             try:
                 assert os.getsid(process.pid) == process.pid
-                assert plan_dashboard._wait_for_bind(port, timeout=5.0)
+                assert _dashboard_launch._wait_for_bind(port, timeout=5.0)
 
                 clients = [_connect(port) for _ in range(8)]
                 barrier = threading.Barrier(len(clients))
@@ -5214,8 +5205,8 @@ class TestIdleShutdownLifespan:
                 assert marker.read_text(encoding="utf-8") == (
                     "native watcher closed\nhard cancel suppressed"
                 )
-                assert not plan_dashboard._port_serving(port)
-                assert not plan_dashboard._pid_alive(process.pid)
+                assert not _dashboard_launch._port_serving(port)
+                assert not _dashboard_launch._pid_alive(process.pid)
             finally:
                 if process.poll() is None:
                     process.kill()
@@ -5251,26 +5242,26 @@ class TestEventLoopOffload:
         import httpx
 
         plan_root = _serve_plan(tmp_path)
-        plan_dashboard.PLAN_ROOT = plan_root
+        _dashboard_state.PLAN_ROOT = plan_root
         port = self._free_port()
         url = f"http://localhost:{port}"
 
         # Inject an artificial delay into /export's blocking core (a real OS
         # sleep — blocking the worker thread, not the event loop).
-        real_render = plan_dashboard.render_standalone_html
+        real_render = _dashboard_export.render_standalone_html
 
         def _slow_render(*args, **kwargs):
             time.sleep(1.5)
             return real_render(*args, **kwargs)
 
-        monkeypatch.setattr(plan_dashboard, "render_standalone_html", _slow_render)
+        monkeypatch.setattr(_dashboard_export, "render_standalone_html", _slow_render)
 
-        saved_hb = plan_dashboard.HEARTBEAT_INTERVAL
-        plan_dashboard.HEARTBEAT_INTERVAL = 0.2
+        saved_hb = _dashboard_live.HEARTBEAT_INTERVAL
+        _dashboard_live.HEARTBEAT_INTERVAL = 0.2
         t = threading.Thread(target=plan_dashboard.serve, args=(port,), daemon=True)
         try:
             t.start()
-            assert plan_dashboard._wait_for_bind(port, timeout=5.0)
+            assert _dashboard_launch._wait_for_bind(port, timeout=5.0)
 
             with httpx.Client(timeout=10.0) as client:
                 with client.stream("GET", f"{url}/events") as sse_resp:
@@ -5311,9 +5302,9 @@ class TestEventLoopOffload:
                     export_thread.join(timeout=10.0)
             assert export_result["resp"].status_code == 200
         finally:
-            plan_dashboard.HEARTBEAT_INTERVAL = saved_hb
-            if plan_dashboard._server is not None:
-                plan_dashboard._server.should_exit = True
+            _dashboard_live.HEARTBEAT_INTERVAL = saved_hb
+            if _dashboard_live._server is not None:
+                _dashboard_live._server.should_exit = True
             t.join(timeout=5.0)
 
 
@@ -5325,19 +5316,19 @@ class TestRuntimeFileKeying:
         common.mkdir()
         plan_root = tmp_path / "wt" / "superRA"
         plan_root.mkdir(parents=True)
-        assert plan_dashboard._runtime_dir(plan_root, str(common)) == common
-        assert plan_dashboard._pid_file(plan_root, str(common)) == (
+        assert _dashboard_launch._runtime_dir(plan_root, str(common)) == common
+        assert _dashboard_launch._pid_file(plan_root, str(common)) == (
             common / "superra-dashboard.pid"
         )
-        assert plan_dashboard._log_file(plan_root, str(common)) == (
+        assert _dashboard_launch._log_file(plan_root, str(common)) == (
             common / "superra-dashboard.log"
         )
 
     def test_runtime_dir_falls_back_to_plan_root(self, tmp_path):
         plan_root = tmp_path / "superRA"
         plan_root.mkdir()
-        assert plan_dashboard._runtime_dir(plan_root, None) == plan_root.resolve()
-        assert plan_dashboard._pid_file(plan_root, None) == (
+        assert _dashboard_launch._runtime_dir(plan_root, None) == plan_root.resolve()
+        assert _dashboard_launch._pid_file(plan_root, None) == (
             plan_root.resolve() / "superra-dashboard.pid"
         )
 
@@ -5349,7 +5340,7 @@ class TestRuntimeFileKeying:
         wt_b = tmp_path / "b" / "superRA"
         wt_a.mkdir(parents=True)
         wt_b.mkdir(parents=True)
-        assert plan_dashboard._pid_file(wt_a, str(common)) == plan_dashboard._pid_file(
+        assert _dashboard_launch._pid_file(wt_a, str(common)) == _dashboard_launch._pid_file(
             wt_b, str(common)
         )
 
@@ -5364,14 +5355,14 @@ class TestRuntimeFileKeying:
         common.mkdir()
         plan_root = tmp_path / "wt" / "superRA"
         plan_root.mkdir(parents=True)
-        port = plan_dashboard._default_port(plan_root, str(common))
+        port = _dashboard_launch._default_port(plan_root, str(common))
         assert 8100 <= port <= 8999
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind(("127.0.0.1", port))
         listener.listen(1)
         try:
-            assert plan_dashboard._default_port(plan_root, str(common)) == port, (
+            assert _dashboard_launch._default_port(plan_root, str(common)) == port, (
                 "a busy port must still be returned, not incremented"
             )
         finally:
@@ -5382,49 +5373,49 @@ class TestPidHelpers:
     """PID-file read/health helpers used by idempotent launch and stop."""
 
     def test_read_pid_missing_file(self, tmp_path):
-        assert plan_dashboard._read_pid(tmp_path / "nope.pid") is None
+        assert _dashboard_launch._read_pid(tmp_path / "nope.pid") is None
 
     def test_read_pid_garbage(self, tmp_path):
         p = tmp_path / "x.pid"
         p.write_text("not-a-number", encoding="utf-8")
-        assert plan_dashboard._read_pid(p) is None
+        assert _dashboard_launch._read_pid(p) is None
 
     def test_read_pid_valid(self, tmp_path):
         p = tmp_path / "x.pid"
         p.write_text("12345\n", encoding="utf-8")
-        assert plan_dashboard._read_pid(p) == 12345
+        assert _dashboard_launch._read_pid(p) == 12345
 
     def test_read_pid_port_roundtrip(self, tmp_path):
         p = tmp_path / "x.pid"
-        plan_dashboard._write_pid_port(p, 12345, 8123, "192.168.1.5")
-        assert plan_dashboard._read_pid_port(p) == (12345, 8123, "192.168.1.5")
-        assert plan_dashboard._read_pid(p) == 12345
+        _dashboard_launch._write_pid_port(p, 12345, 8123, "192.168.1.5")
+        assert _dashboard_launch._read_pid_port(p) == (12345, 8123, "192.168.1.5")
+        assert _dashboard_launch._read_pid(p) == 12345
 
     def test_read_pid_port_legacy_pid_only(self, tmp_path):
         """A legacy pid-only file parses as (pid, None, None)."""
         p = tmp_path / "x.pid"
         p.write_text("12345\n", encoding="utf-8")
-        assert plan_dashboard._read_pid_port(p) == (12345, None, None)
+        assert _dashboard_launch._read_pid_port(p) == (12345, None, None)
 
     def test_read_pid_port_legacy_pid_and_port_only(self, tmp_path):
         """A legacy pid+port file (predating the host field) parses host as None."""
         p = tmp_path / "x.pid"
         p.write_text("12345 8123\n", encoding="utf-8")
-        assert plan_dashboard._read_pid_port(p) == (12345, 8123, None)
+        assert _dashboard_launch._read_pid_port(p) == (12345, 8123, None)
 
     def test_pid_alive_self(self):
-        assert plan_dashboard._pid_alive(os.getpid()) is True
+        assert _dashboard_launch._pid_alive(os.getpid()) is True
 
     def test_pid_alive_dead(self):
         # A very high PID is almost certainly not in use.
-        assert plan_dashboard._pid_alive(2_000_000_000) is False
+        assert _dashboard_launch._pid_alive(2_000_000_000) is False
 
     def test_running_pid_stale_file_cleaned(self, tmp_path):
         """A PID file naming a dead process is removed and None returned."""
         p = tmp_path / "x.pid"
         p.write_text("2000000000", encoding="utf-8")
         port = TestIdleShutdownLifespan()._free_port()  # nothing serving here
-        assert plan_dashboard._running_pid(p, port) is None
+        assert _dashboard_launch._running_pid(p, port) is None
         assert not p.exists(), "stale PID file should be cleaned up"
 
     def test_running_pid_alive_but_port_dead(self, tmp_path):
@@ -5432,7 +5423,7 @@ class TestPidHelpers:
         p = tmp_path / "x.pid"
         p.write_text(str(os.getpid()), encoding="utf-8")
         port = TestIdleShutdownLifespan()._free_port()
-        assert plan_dashboard._running_pid(p, port) is None
+        assert _dashboard_launch._running_pid(p, port) is None
         assert not p.exists()
 
     def test_running_pid_probes_recorded_port(self, tmp_path):
@@ -5447,9 +5438,9 @@ class TestPidHelpers:
         recorded_port = listener.getsockname()[1]
         try:
             p = tmp_path / "x.pid"
-            plan_dashboard._write_pid_port(p, os.getpid(), recorded_port)
+            _dashboard_launch._write_pid_port(p, os.getpid(), recorded_port)
             other_port = TestIdleShutdownLifespan()._free_port()  # nothing serving
-            result = plan_dashboard._running_pid(p, other_port)
+            result = _dashboard_launch._running_pid(p, other_port)
             assert result == (os.getpid(), recorded_port, "127.0.0.1")
         finally:
             listener.close()
@@ -5470,32 +5461,32 @@ class TestBackgroundLaunch:
         common = tmp_path / "common.git"
         common.mkdir()
         port = TestIdleShutdownLifespan()._free_port()
-        pid_path = plan_dashboard._pid_file(plan_root, str(common))
-        log_path = plan_dashboard._log_file(plan_root, str(common))
+        pid_path = _dashboard_launch._pid_file(plan_root, str(common))
+        log_path = _dashboard_launch._log_file(plan_root, str(common))
         try:
-            assert plan_dashboard.serve_background(
+            assert _dashboard_launch.serve_background(
                 plan_root, port, str(common), open_browser=False
             ) == 0
-            pid1 = plan_dashboard._read_pid(pid_path)
-            assert pid1 is not None and plan_dashboard._pid_alive(pid1)
-            assert plan_dashboard._port_serving(port)
-            expected_url = plan_dashboard._dashboard_url(port, plan_root)
+            pid1 = _dashboard_launch._read_pid(pid_path)
+            assert pid1 is not None and _dashboard_launch._pid_alive(pid1)
+            assert _dashboard_launch._port_serving(port)
+            expected_url = _dashboard_launch._dashboard_url(port, plan_root)
             assert capsys.readouterr().out == (
                 f"Dashboard running at {expected_url} (PID {pid1})\n"
                 f"Logs: {log_path}\n"
             )
             # Second launch must reuse, not spawn a duplicate.
-            assert plan_dashboard.serve_background(
+            assert _dashboard_launch.serve_background(
                 plan_root, port, str(common), open_browser=False
             ) == 0
-            pid2 = plan_dashboard._read_pid(pid_path)
+            pid2 = _dashboard_launch._read_pid(pid_path)
             assert capsys.readouterr().out == (
                 f"Dashboard already running at {expected_url} (PID {pid1})\n"
             )
             assert pid1 == pid2, "second launch spawned a different process"
-            assert plan_dashboard._pid_alive(pid1)
+            assert _dashboard_launch._pid_alive(pid1)
         finally:
-            plan_dashboard.stop_background(plan_root, str(common))
+            _dashboard_launch.stop_background(plan_root, str(common))
 
     def test_new_and_reused_server_open_the_browser_once_per_request(self, tmp_path, monkeypatch):
         pytest.importorskip("uvicorn")
@@ -5503,15 +5494,15 @@ class TestBackgroundLaunch:
         common = tmp_path / "common.git"
         common.mkdir()
         port = TestIdleShutdownLifespan()._free_port()
-        url = plan_dashboard._dashboard_url(port, plan_root)
+        url = _dashboard_launch._dashboard_url(port, plan_root)
         opened = []
-        monkeypatch.setattr(plan_dashboard.webbrowser, "open", opened.append)
+        monkeypatch.setattr(_dashboard_launch.webbrowser, "open", opened.append)
         try:
             for count in (1, 2):
-                assert plan_dashboard.serve_background(plan_root, port, str(common), open_browser=True) == 0
+                assert _dashboard_launch.serve_background(plan_root, port, str(common), open_browser=True) == 0
                 assert opened == [url] * count
         finally:
-            plan_dashboard.stop_background(plan_root, str(common))
+            _dashboard_launch.stop_background(plan_root, str(common))
 
     def test_repo_reuse_opens_invoking_worktree(self, tmp_path, monkeypatch):
         """A repo-shared server launched from A must reopen scoped to B."""
@@ -5524,28 +5515,28 @@ class TestBackgroundLaunch:
         common.mkdir()
         port = TestIdleShutdownLifespan()._free_port()
         opened: list[str] = []
-        monkeypatch.setattr(plan_dashboard.webbrowser, "open", lambda url: opened.append(url))
+        monkeypatch.setattr(_dashboard_launch.webbrowser, "open", lambda url: opened.append(url))
         try:
-            assert plan_dashboard.serve_background(
+            assert _dashboard_launch.serve_background(
                 plan_a, port, str(common), open_browser=False
             ) == 0
-            assert plan_dashboard.serve_background(
+            assert _dashboard_launch.serve_background(
                 plan_b, port, str(common), open_browser=True, route="#/01-test"
             ) == 0
-            expected = plan_dashboard._dashboard_url(port, plan_b) + "#/01-test"
+            expected = _dashboard_launch._dashboard_url(port, plan_b) + "#/01-test"
             assert opened == [expected]
         finally:
-            plan_dashboard.stop_background(plan_a, str(common))
+            _dashboard_launch.stop_background(plan_a, str(common))
 
     def test_scoped_url_encodes_collision_safe_selector(self, tmp_path, monkeypatch):
         plan_root = tmp_path / "shared name" / "superRA"
         plan_root.mkdir(parents=True)
         monkeypatch.setattr(
-            plan_dashboard,
+            _dashboard_state,
             "_discovered_worktree_map",
             lambda: {"parent one/shared name": plan_root},
         )
-        assert plan_dashboard._dashboard_url(8123, plan_root) == (
+        assert _dashboard_launch._dashboard_url(8123, plan_root) == (
             "http://localhost:8123/?wt=parent%20one%2Fshared%20name"
         )
 
@@ -5570,27 +5561,27 @@ class TestBackgroundLaunch:
         common = tmp_path / "common.git"
         common.mkdir()
         port = TestIdleShutdownLifespan()._free_port()
-        pid_path = plan_dashboard._pid_file(plan_root, str(common))
-        assert plan_dashboard.serve_background(
+        pid_path = _dashboard_launch._pid_file(plan_root, str(common))
+        assert _dashboard_launch.serve_background(
             plan_root, port, str(common), open_browser=False
         ) == 0
-        pid = plan_dashboard._read_pid(pid_path)
-        rc = plan_dashboard.stop_background(plan_root, str(common))
+        pid = _dashboard_launch._read_pid(pid_path)
+        rc = _dashboard_launch.stop_background(plan_root, str(common))
         assert rc == 0
         assert not pid_path.exists(), "PID file should be removed on stop"
         # Process should be gone.
         deadline = time.monotonic() + 5.0
-        while plan_dashboard._pid_alive(pid) and time.monotonic() < deadline:
+        while _dashboard_launch._pid_alive(pid) and time.monotonic() < deadline:
             time.sleep(0.05)
-        assert not plan_dashboard._pid_alive(pid)
-        assert not plan_dashboard._port_serving(port)
+        assert not _dashboard_launch._pid_alive(pid)
+        assert not _dashboard_launch._port_serving(port)
 
     def test_stop_noop_when_nothing_running(self, tmp_path):
         plan_root = _serve_plan(tmp_path)
         common = tmp_path / "common.git"
         common.mkdir()
         # No server, no PID file — clean no-op.
-        assert plan_dashboard.stop_background(plan_root, str(common)) == 0
+        assert _dashboard_launch.stop_background(plan_root, str(common)) == 0
 
     def test_stale_pid_file_does_not_block_launch(self, tmp_path):
         pytest.importorskip("uvicorn")
@@ -5598,19 +5589,19 @@ class TestBackgroundLaunch:
         common = tmp_path / "common.git"
         common.mkdir()
         port = TestIdleShutdownLifespan()._free_port()
-        pid_path = plan_dashboard._pid_file(plan_root, str(common))
+        pid_path = _dashboard_launch._pid_file(plan_root, str(common))
         # Plant a stale PID file (dead process).
         pid_path.write_text("2000000000", encoding="utf-8")
         try:
-            rc = plan_dashboard.serve_background(
+            rc = _dashboard_launch.serve_background(
                 plan_root, port, str(common), open_browser=False
             )
             assert rc == 0, "stale PID file should not block a fresh launch"
-            pid = plan_dashboard._read_pid(pid_path)
+            pid = _dashboard_launch._read_pid(pid_path)
             assert pid is not None and pid != 2000000000
-            assert plan_dashboard._pid_alive(pid)
+            assert _dashboard_launch._pid_alive(pid)
         finally:
-            plan_dashboard.stop_background(plan_root, str(common))
+            _dashboard_launch.stop_background(plan_root, str(common))
 
     def test_bind_failure_surfaces_nonzero(self, tmp_path):
         """A child that cannot bind its port → non-zero exit, no PID file.
@@ -5632,17 +5623,17 @@ class TestBackgroundLaunch:
         blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         blocker.bind(("127.0.0.1", 0))
         port = blocker.getsockname()[1]
-        assert not plan_dashboard._port_serving(port), "blocker should refuse connects"
+        assert not _dashboard_launch._port_serving(port), "blocker should refuse connects"
         try:
-            rc = plan_dashboard.serve_background(
+            rc = _dashboard_launch.serve_background(
                 plan_root, port, str(common), open_browser=False, bind_timeout=3.0
             )
             assert rc != 0, "bind failure should produce a non-zero exit code"
             # No PID file left naming a dead background process.
-            assert not plan_dashboard._pid_file(plan_root, str(common)).exists()
+            assert not _dashboard_launch._pid_file(plan_root, str(common)).exists()
         finally:
             blocker.close()
-            plan_dashboard.stop_background(plan_root, str(common))
+            _dashboard_launch.stop_background(plan_root, str(common))
 
     def test_background_server_self_exits_when_idle(self, tmp_path):
         """A backgrounded server with no clients self-exits within the idle window.
@@ -5657,23 +5648,23 @@ class TestBackgroundLaunch:
         common = tmp_path / "common.git"
         common.mkdir()
         port = TestIdleShutdownLifespan()._free_port()
-        pid_path = plan_dashboard._pid_file(plan_root, str(common))
+        pid_path = _dashboard_launch._pid_file(plan_root, str(common))
         try:
-            assert plan_dashboard.serve_background(
+            assert _dashboard_launch.serve_background(
                 plan_root, port, str(common), open_browser=False, idle_timeout=0.5
             ) == 0
-            pid = plan_dashboard._read_pid(pid_path)
+            pid = _dashboard_launch._read_pid(pid_path)
             assert pid is not None
             # Genuinely detached and reachable from the parent process.
-            assert plan_dashboard._port_serving(port)
+            assert _dashboard_launch._port_serving(port)
             # No client opened — it self-exits within the (shrunk) idle window.
             deadline = time.monotonic() + 10.0
-            while plan_dashboard._pid_alive(pid) and time.monotonic() < deadline:
+            while _dashboard_launch._pid_alive(pid) and time.monotonic() < deadline:
                 time.sleep(0.1)
-            assert not plan_dashboard._pid_alive(pid), "background server did not self-exit"
-            assert not plan_dashboard._port_serving(port)
+            assert not _dashboard_launch._pid_alive(pid), "background server did not self-exit"
+            assert not _dashboard_launch._port_serving(port)
         finally:
-            plan_dashboard.stop_background(plan_root, str(common))
+            _dashboard_launch.stop_background(plan_root, str(common))
 
     def test_probe_reuse_when_pid_file_missing(self, tmp_path):
         """A live server with no PID file is reused via /healthz, not duplicated.
@@ -5689,25 +5680,25 @@ class TestBackgroundLaunch:
         common = tmp_path / "common.git"
         common.mkdir()
         port = TestIdleShutdownLifespan()._free_port()
-        pid_path = plan_dashboard._pid_file(plan_root, str(common))
+        pid_path = _dashboard_launch._pid_file(plan_root, str(common))
         try:
-            assert plan_dashboard.serve_background(
+            assert _dashboard_launch.serve_background(
                 plan_root, port, str(common), open_browser=False
             ) == 0
-            pid1 = plan_dashboard._read_pid(pid_path)
-            assert pid1 is not None and plan_dashboard._pid_alive(pid1)
+            pid1 = _dashboard_launch._read_pid(pid_path)
+            assert pid1 is not None and _dashboard_launch._pid_alive(pid1)
             # Simulate the missing/stale PID file while the server stays alive.
             pid_path.unlink()
-            rc = plan_dashboard.serve_background(
+            rc = _dashboard_launch.serve_background(
                 plan_root, port, str(common), open_browser=False
             )
             assert rc == 0, "probe reuse should succeed without spawning"
             assert pid_path.exists(), "probe reuse must repair the PID file"
-            pid2 = plan_dashboard._read_pid(pid_path)
+            pid2 = _dashboard_launch._read_pid(pid_path)
             assert pid2 == pid1, "reuse must recover the running PID, not spawn a duplicate"
-            assert plan_dashboard._pid_alive(pid1)
+            assert _dashboard_launch._pid_alive(pid1)
         finally:
-            plan_dashboard.stop_background(plan_root, str(common))
+            _dashboard_launch.stop_background(plan_root, str(common))
 
     def test_lost_race_terminates_child_and_reuses_winner(self, tmp_path, monkeypatch):
         """A launch that loses the concurrent bind race reuses the winner and
@@ -5722,7 +5713,7 @@ class TestBackgroundLaunch:
         common = tmp_path / "common.git"
         common.mkdir()
         port = 34567
-        pid_path = plan_dashboard._pid_file(plan_root, str(common))
+        pid_path = _dashboard_launch._pid_file(plan_root, str(common))
 
         class _FakeProc:
             pid = 55555
@@ -5730,27 +5721,27 @@ class TestBackgroundLaunch:
             def poll(self):
                 return None  # our child is alive (a lingering loser)
 
-        winner_repo = plan_dashboard._repo_id(str(common), plan_root)
-        monkeypatch.setattr(plan_dashboard, "_discovered_worktree_map", lambda: {})
-        monkeypatch.setattr(plan_dashboard.subprocess, "Popen", lambda cmd, **kw: _FakeProc())
-        monkeypatch.setattr(plan_dashboard, "_running_pid", lambda *a, **k: None)
-        monkeypatch.setattr(plan_dashboard, "_probe_dashboard", lambda *a, **k: None)
+        winner_repo = _dashboard_launch._repo_id(str(common), plan_root)
+        monkeypatch.setattr(_dashboard_state, "_discovered_worktree_map", lambda: {})
+        monkeypatch.setattr(_dashboard_launch.subprocess, "Popen", lambda cmd, **kw: _FakeProc())
+        monkeypatch.setattr(_dashboard_launch, "_running_pid", lambda *a, **k: None)
+        monkeypatch.setattr(_dashboard_launch, "_probe_dashboard", lambda *a, **k: None)
         # The winner is our own repo (same repo id) — a same-repo race, so we
         # reuse it rather than spawn a second server.
         monkeypatch.setattr(
-            plan_dashboard, "_wait_for_dashboard", lambda *a, **k: (77777, False, winner_repo)
+            _dashboard_launch, "_wait_for_dashboard", lambda *a, **k: (77777, False, winner_repo)
         )
         terminated: list[int] = []
         monkeypatch.setattr(
-            plan_dashboard, "_terminate", lambda pid, **k: (terminated.append(pid), True)[1]
+            _dashboard_launch, "_terminate", lambda pid, **k: (terminated.append(pid), True)[1]
         )
 
-        rc = plan_dashboard.serve_background(
+        rc = _dashboard_launch.serve_background(
             plan_root, port, str(common), open_browser=False
         )
         assert rc == 0, "the race loser should reuse the winner and succeed"
         assert 55555 in terminated, "the redundant losing child must be terminated"
-        assert plan_dashboard._read_pid(pid_path) == 77777, "PID file should name the winner"
+        assert _dashboard_launch._read_pid(pid_path) == 77777, "PID file should name the winner"
 
     def test_failed_child_does_not_linger(self, tmp_path, monkeypatch):
         """When no dashboard comes up, a still-alive child is terminated, not left."""
@@ -5764,17 +5755,17 @@ class TestBackgroundLaunch:
             def poll(self):
                 return None  # child alive but never brought the dashboard up
 
-        monkeypatch.setattr(plan_dashboard, "_discovered_worktree_map", lambda: {})
-        monkeypatch.setattr(plan_dashboard.subprocess, "Popen", lambda cmd, **kw: _FakeProc())
-        monkeypatch.setattr(plan_dashboard, "_running_pid", lambda *a, **k: None)
-        monkeypatch.setattr(plan_dashboard, "_probe_dashboard", lambda *a, **k: None)
-        monkeypatch.setattr(plan_dashboard, "_wait_for_dashboard", lambda *a, **k: None)
+        monkeypatch.setattr(_dashboard_state, "_discovered_worktree_map", lambda: {})
+        monkeypatch.setattr(_dashboard_launch.subprocess, "Popen", lambda cmd, **kw: _FakeProc())
+        monkeypatch.setattr(_dashboard_launch, "_running_pid", lambda *a, **k: None)
+        monkeypatch.setattr(_dashboard_launch, "_probe_dashboard", lambda *a, **k: None)
+        monkeypatch.setattr(_dashboard_launch, "_wait_for_dashboard", lambda *a, **k: None)
         terminated: list[int] = []
         monkeypatch.setattr(
-            plan_dashboard, "_terminate", lambda pid, **k: (terminated.append(pid), True)[1]
+            _dashboard_launch, "_terminate", lambda pid, **k: (terminated.append(pid), True)[1]
         )
 
-        rc = plan_dashboard.serve_background(
+        rc = _dashboard_launch.serve_background(
             plan_root, 34568, str(common), open_browser=False
         )
         assert rc == 1
@@ -5793,16 +5784,16 @@ class TestBackgroundLaunch:
         common = tmp_path / "common.git"
         common.mkdir()
         port = 34569
-        repo = plan_dashboard._repo_id(str(common), plan_root)
+        repo = _dashboard_launch._repo_id(str(common), plan_root)
         # The recorded server uses a non-loopback interface while this invocation
         # leaves --host at its loopback default. The PID fast path must report the
         # conflict against the recorded host rather than miss it in layer 2.
         recorded_host = "100.64.0.1"
         monkeypatch.setattr(
-            plan_dashboard, "_running_pid", lambda *a, **k: (12321, port, recorded_host)
+            _dashboard_launch, "_running_pid", lambda *a, **k: (12321, port, recorded_host)
         )
         monkeypatch.setattr(
-            plan_dashboard, "_probe_dashboard", lambda *a, **k: (12321, True, repo)
+            _dashboard_launch, "_probe_dashboard", lambda *a, **k: (12321, True, repo)
         )
         spawned: list[list[str]] = []
 
@@ -5810,9 +5801,9 @@ class TestBackgroundLaunch:
             spawned.append(cmd)
             raise AssertionError("must not spawn a conflicting cross-mode server")
 
-        monkeypatch.setattr(plan_dashboard.subprocess, "Popen", _fake_popen)
+        monkeypatch.setattr(_dashboard_launch.subprocess, "Popen", _fake_popen)
 
-        rc = plan_dashboard.serve_background(
+        rc = _dashboard_launch.serve_background(
             plan_root, port, str(common), doc_mode=False, open_browser=False
         )
         assert not spawned, "task-mode launch must not spawn atop a doc-mode server"
@@ -5831,7 +5822,7 @@ class TestBackgroundLaunch:
         common = tmp_path / "common.git"
         common.mkdir()
         base = 34600
-        our_repo = plan_dashboard._repo_id(str(common), plan_root)
+        our_repo = _dashboard_launch._repo_id(str(common), plan_root)
 
         # A different repo's dashboard holds the start port; the next port is free.
         def _fake_probe(p, *a, **k):
@@ -5839,10 +5830,10 @@ class TestBackgroundLaunch:
                 return (99999, False, "a-different-repo-id")
             return None
 
-        monkeypatch.setattr(plan_dashboard, "_probe_dashboard", _fake_probe)
-        monkeypatch.setattr(plan_dashboard, "_running_pid", lambda *a, **k: None)
+        monkeypatch.setattr(_dashboard_launch, "_probe_dashboard", _fake_probe)
+        monkeypatch.setattr(_dashboard_launch, "_running_pid", lambda *a, **k: None)
         # The start port is occupied (by the other repo); adjacent ports are free.
-        monkeypatch.setattr(plan_dashboard, "_port_serving", lambda p, *a, **k: p == base)
+        monkeypatch.setattr(_dashboard_launch, "_port_serving", lambda p, *a, **k: p == base)
 
         spawned: list[list[str]] = []
 
@@ -5856,18 +5847,18 @@ class TestBackgroundLaunch:
             spawned.append(cmd)
             return _FakeProc()
 
-        monkeypatch.setattr(plan_dashboard, "_discovered_worktree_map", lambda: {})
-        monkeypatch.setattr(plan_dashboard.subprocess, "Popen", _fake_popen)
+        monkeypatch.setattr(_dashboard_state, "_discovered_worktree_map", lambda: {})
+        monkeypatch.setattr(_dashboard_launch.subprocess, "Popen", _fake_popen)
         monkeypatch.setattr(
-            plan_dashboard, "_wait_for_dashboard", lambda *a, **k: (55555, False, our_repo)
+            _dashboard_launch, "_wait_for_dashboard", lambda *a, **k: (55555, False, our_repo)
         )
         terminated: list[int] = []
         monkeypatch.setattr(
-            plan_dashboard, "_terminate", lambda pid, **k: (terminated.append(pid), True)[1]
+            _dashboard_launch, "_terminate", lambda pid, **k: (terminated.append(pid), True)[1]
         )
 
-        pid_path = plan_dashboard._pid_file(plan_root, str(common))
-        rc = plan_dashboard.serve_background(
+        pid_path = _dashboard_launch._pid_file(plan_root, str(common))
+        rc = _dashboard_launch.serve_background(
             plan_root, base, str(common), open_browser=False
         )
         assert rc == 0
@@ -5877,7 +5868,7 @@ class TestBackgroundLaunch:
             "must take the next free port, not the colliding repo's start port"
         )
         assert 99999 not in terminated, "the other repo's server must not be killed"
-        assert plan_dashboard._read_pid(pid_path) == 55555
+        assert _dashboard_launch._read_pid(pid_path) == 55555
 
     def test_colliding_repos_each_get_own_server(self, tmp_path):
         """End-to-end: two different repos sharing a start port each run their
@@ -5893,37 +5884,37 @@ class TestBackgroundLaunch:
         common_b = tmp_path / "b.git"
         common_b.mkdir()
         port = TestIdleShutdownLifespan()._free_port()
-        pid_a = plan_dashboard._pid_file(plan_a, str(common_a))
-        pid_b = plan_dashboard._pid_file(plan_b, str(common_b))
+        pid_a = _dashboard_launch._pid_file(plan_a, str(common_a))
+        pid_b = _dashboard_launch._pid_file(plan_b, str(common_b))
         try:
             # Repo A takes the shared start port.
-            assert plan_dashboard.serve_background(
+            assert _dashboard_launch.serve_background(
                 plan_a, port, str(common_a), open_browser=False
             ) == 0
-            a_pid = plan_dashboard._read_pid(pid_a)
-            assert a_pid is not None and plan_dashboard._pid_alive(a_pid)
-            a_probe = plan_dashboard._probe_dashboard(port)
+            a_pid = _dashboard_launch._read_pid(pid_a)
+            assert a_pid is not None and _dashboard_launch._pid_alive(a_pid)
+            a_probe = _dashboard_launch._probe_dashboard(port)
             assert a_probe is not None
             a_repo = a_probe[2]
 
             # Repo B collides on the same start port. It must not reuse A; it
             # walks to an adjacent free port and spawns its own server.
-            assert plan_dashboard.serve_background(
+            assert _dashboard_launch.serve_background(
                 plan_b, port, str(common_b), open_browser=False
             ) == 0
-            b_pid, b_port, _b_host = plan_dashboard._read_pid_port(pid_b)
+            b_pid, b_port, _b_host = _dashboard_launch._read_pid_port(pid_b)
             assert b_pid is not None and b_pid != a_pid, "B must not adopt A's server"
             assert b_port != port, "B must bind an adjacent port, not A's"
-            assert plan_dashboard._pid_alive(a_pid), "A must be untouched by B's launch"
+            assert _dashboard_launch._pid_alive(a_pid), "A must be untouched by B's launch"
             # A still serves its own identity on the shared port.
-            a_probe2 = plan_dashboard._probe_dashboard(port)
+            a_probe2 = _dashboard_launch._probe_dashboard(port)
             assert a_probe2 is not None and a_probe2[0] == a_pid and a_probe2[2] == a_repo
             # B serves its own, distinct identity on its own port.
-            b_probe = plan_dashboard._probe_dashboard(b_port)
+            b_probe = _dashboard_launch._probe_dashboard(b_port)
             assert b_probe is not None and b_probe[0] == b_pid and b_probe[2] != a_repo
         finally:
-            plan_dashboard.stop_background(plan_a, str(common_a))
-            plan_dashboard.stop_background(plan_b, str(common_b))
+            _dashboard_launch.stop_background(plan_a, str(common_a))
+            _dashboard_launch.stop_background(plan_b, str(common_b))
 
     @staticmethod
     def _local_nonloopback_ip() -> str | None:
@@ -5963,29 +5954,29 @@ class TestBackgroundLaunch:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             listener.bind((ip, 0))
             port = listener.getsockname()[1]
-        pid_path = plan_dashboard._pid_file(plan_root, str(common))
-        log_path = plan_dashboard._log_file(plan_root, str(common))
+        pid_path = _dashboard_launch._pid_file(plan_root, str(common))
+        log_path = _dashboard_launch._log_file(plan_root, str(common))
         pid: int | None = None
         try:
-            rc = plan_dashboard.serve_background(
+            rc = _dashboard_launch.serve_background(
                 plan_root, port, str(common), host=ip, open_browser=False
             )
             assert rc == 0, "launch bound to a non-loopback host must succeed"
-            pid = plan_dashboard._read_pid(pid_path)
-            assert pid is not None and plan_dashboard._pid_alive(pid)
-            expected_url = plan_dashboard._dashboard_url(port, plan_root, ip)
+            pid = _dashboard_launch._read_pid(pid_path)
+            assert pid is not None and _dashboard_launch._pid_alive(pid)
+            expected_url = _dashboard_launch._dashboard_url(port, plan_root, ip)
             assert capsys.readouterr().out == (
                 f"Dashboard running at {expected_url} (PID {pid})\n"
                 f"Logs: {log_path}\n"
             )
             # The server is bound only to `ip`: reachable there, not via loopback
             # — this is exactly the scenario a loopback-only probe would miss.
-            assert plan_dashboard._probe_dashboard(port, probe_host=ip) is not None
-            assert plan_dashboard._probe_dashboard(port, probe_host="127.0.0.1") is None
+            assert _dashboard_launch._probe_dashboard(port, probe_host=ip) is not None
+            assert _dashboard_launch._probe_dashboard(port, probe_host="127.0.0.1") is None
 
             # An immediate re-launch with the same args must reuse, not spawn.
             spawned: list[list[str]] = []
-            real_popen = plan_dashboard.subprocess.Popen
+            real_popen = _dashboard_launch.subprocess.Popen
 
             def _tracking_popen(cmd, **kw):
                 if (
@@ -5996,8 +5987,8 @@ class TestBackgroundLaunch:
                     spawned.append(cmd)
                 return real_popen(cmd, **kw)
 
-            monkeypatch.setattr(plan_dashboard.subprocess, "Popen", _tracking_popen)
-            rc2 = plan_dashboard.serve_background(
+            monkeypatch.setattr(_dashboard_launch.subprocess, "Popen", _tracking_popen)
+            rc2 = _dashboard_launch.serve_background(
                 plan_root, port, str(common), host=ip, open_browser=False
             )
             assert rc2 == 0
@@ -6005,11 +5996,11 @@ class TestBackgroundLaunch:
                 f"Dashboard already running at {expected_url} (PID {pid})\n"
             )
             assert not spawned, "reuse must not spawn a second server"
-            assert plan_dashboard._read_pid(pid_path) == pid, "reuse must keep the same PID"
+            assert _dashboard_launch._read_pid(pid_path) == pid, "reuse must keep the same PID"
         finally:
-            plan_dashboard.stop_background(plan_root, str(common))
+            _dashboard_launch.stop_background(plan_root, str(common))
             if pid is not None:
-                assert not plan_dashboard._pid_alive(pid)
+                assert not _dashboard_launch._pid_alive(pid)
 
 
 # ---------------------------------------------------------------------------
@@ -6098,16 +6089,16 @@ class TestServeBindHost:
             captured["cmd"] = cmd
             return _FakeProc()
 
-        monkeypatch.setattr(plan_dashboard, "_discovered_worktree_map", lambda: {})
-        monkeypatch.setattr(plan_dashboard.subprocess, "Popen", _fake_popen)
+        monkeypatch.setattr(_dashboard_state, "_discovered_worktree_map", lambda: {})
+        monkeypatch.setattr(_dashboard_launch.subprocess, "Popen", _fake_popen)
         # No pre-existing server (layer 1/2 reuse skipped), and the post-spawn
         # /healthz wait reports our fake child as the winner so no real poll runs.
-        monkeypatch.setattr(plan_dashboard, "_running_pid", lambda *a, **k: None)
-        monkeypatch.setattr(plan_dashboard, "_probe_dashboard", lambda *a, **k: None)
+        monkeypatch.setattr(_dashboard_launch, "_running_pid", lambda *a, **k: None)
+        monkeypatch.setattr(_dashboard_launch, "_probe_dashboard", lambda *a, **k: None)
         monkeypatch.setattr(
-            plan_dashboard, "_wait_for_dashboard", lambda *a, **k: (999999, False, None)
+            _dashboard_launch, "_wait_for_dashboard", lambda *a, **k: (999999, False, None)
         )
-        plan_dashboard.serve_background(
+        _dashboard_launch.serve_background(
             plan_root, 23456, str(common), host="0.0.0.0", open_browser=False
         )
         cmd = captured["cmd"]
@@ -6136,15 +6127,15 @@ class TestServeBindHost:
             captured["announce"] = kwargs
             return 0
 
-        monkeypatch.setattr(plan_dashboard, "_discovered_worktree_map", lambda: {})
-        monkeypatch.setattr(plan_dashboard.subprocess, "Popen", _fake_popen)
-        monkeypatch.setattr(plan_dashboard, "_running_pid", lambda *a, **k: None)
-        monkeypatch.setattr(plan_dashboard, "_probe_dashboard", lambda *a, **k: None)
+        monkeypatch.setattr(_dashboard_state, "_discovered_worktree_map", lambda: {})
+        monkeypatch.setattr(_dashboard_launch.subprocess, "Popen", _fake_popen)
+        monkeypatch.setattr(_dashboard_launch, "_running_pid", lambda *a, **k: None)
+        monkeypatch.setattr(_dashboard_launch, "_probe_dashboard", lambda *a, **k: None)
         monkeypatch.setattr(
-            plan_dashboard, "_wait_for_dashboard", lambda *a, **k: (999999, False, None)
+            _dashboard_launch, "_wait_for_dashboard", lambda *a, **k: (999999, False, None)
         )
-        monkeypatch.setattr(plan_dashboard.dashboard_remote, "announce", _announce)
-        assert plan_dashboard.serve_background(
+        monkeypatch.setattr(_dashboard_launch.dashboard_remote, "announce", _announce)
+        assert _dashboard_launch.serve_background(
             plan_root, 23456, str(common), open_browser=False, link=True
         ) == 0
         assert "--link" not in captured["cmd"]
@@ -6160,18 +6151,18 @@ class TestServeBindHost:
         plan_root = _serve_plan(tmp_path)
         port = 23457
         opened: list[str] = []
-        monkeypatch.setattr(plan_dashboard, "PLAN_ROOT", plan_dashboard.PLAN_ROOT)
-        monkeypatch.setattr(plan_dashboard, "DOC_MODE", plan_dashboard.DOC_MODE)
-        monkeypatch.setattr(plan_dashboard, "REPO_ID", plan_dashboard.REPO_ID)
+        monkeypatch.setattr(_dashboard_state, "PLAN_ROOT", _dashboard_state.PLAN_ROOT)
+        monkeypatch.setattr(_dashboard_state, "DOC_MODE", _dashboard_state.DOC_MODE)
+        monkeypatch.setattr(_dashboard_state, "REPO_ID", _dashboard_state.REPO_ID)
         monkeypatch.setattr(plan_dashboard, "get_git_common_dir", lambda: None)
         monkeypatch.setattr(plan_dashboard, "serve", lambda *args, **kwargs: None)
-        monkeypatch.setattr(plan_dashboard, "_open_browser_async", opened.append)
+        monkeypatch.setattr(_dashboard_launch, "_open_browser_async", opened.append)
 
         plan_dashboard.main([
             "serve", "--foreground", "--root", str(plan_root), "--port", str(port),
         ])
 
-        expected = plan_dashboard._dashboard_url(port, plan_root)
+        expected = _dashboard_launch._dashboard_url(port, plan_root)
         assert opened == [expected]
 
 
@@ -6273,7 +6264,7 @@ def repro_plan(tmp_path):
 def _repro_client(plan_root):
     pytest.importorskip("httpx")
     from fastapi.testclient import TestClient
-    plan_dashboard.PLAN_ROOT = plan_root
+    _dashboard_state.PLAN_ROOT = plan_root
     return TestClient(plan_dashboard.app)
 
 
@@ -6294,7 +6285,7 @@ class TestReproRoutes:
             + reader.replace("${OUT}/crsp.csv", dep))
         with _repro_client(repro_plan) as client:
             graph = client.get("/api/repro/graph").json()
-        offline = TestReproExportSnapshot()._fragments(plan_dashboard.render_standalone_html(repro_plan))
+        offline = TestReproExportSnapshot()._fragments(_dashboard_export.render_standalone_html(repro_plan))
         assert graph == offline["/api/repro/graph"]
         path = "${OUT}/" + member
         assert graph["file_matches"][dep] == {path: dep in ("data/*.csv", "data/parts")}
@@ -6313,8 +6304,8 @@ console.log(JSON.stringify([reproFiles()[edge.via].members,members.filter(f=>f.r
         assert matched == [[path, ["check-ingest"], True]]
 
     def test_parallel_graph_and_status_build_once(self, repro_plan, monkeypatch):
-        state = plan_dashboard._build_worktree_state("parallel", repro_plan)
-        original = plan_dashboard.build_graph
+        state = _dashboard_state._build_worktree_state("parallel", repro_plan)
+        original = _dashboard_repro.build_graph
         started = threading.Barrier(2)
 
         def request(route):
@@ -6327,16 +6318,16 @@ console.log(JSON.stringify([reproFiles()[edge.via].members,members.filter(f=>f.r
 
         async def pair():
             return await asyncio.gather(
-                asyncio.to_thread(request, plan_dashboard._repro_graph_payload),
-                asyncio.to_thread(request, plan_dashboard._repro_status_payload),
+                asyncio.to_thread(request, _dashboard_repro._repro_graph_payload),
+                asyncio.to_thread(request, _dashboard_repro._repro_status_payload),
             )
 
-        with patch.object(plan_dashboard, "build_graph", side_effect=slow_build) as build:
+        with patch.object(_dashboard_repro, "build_graph", side_effect=slow_build) as build:
             graph, status = asyncio.run(pair())
             assert len(graph["steps"]) == len(status["steps"]) == 3
             assert build.call_count == 1
-            monkeypatch.setattr(plan_dashboard, "REPRO_GRAPH_TTL", 0)
-            plan_dashboard._repro_graph_payload(state)
+            monkeypatch.setattr(_dashboard_repro, "REPRO_GRAPH_TTL", 0)
+            _dashboard_repro._repro_graph_payload(state)
             assert build.call_count == 2
 
     def test_graph_route_serves_the_declared_graph(self, repro_plan):
@@ -6393,9 +6384,9 @@ console.log(JSON.stringify([reproFiles()[edge.via].members,members.filter(f=>f.r
         """Without `tomllib` (Python < 3.11) the runner cannot read the lock; the
         payload keeps its shape and names the reason instead of failing."""
         def _boom(*args, **kwargs):
-            raise plan_dashboard.ReproStateError("reading pytask.lock needs Python 3.11+")
+            raise _dashboard_repro.ReproStateError("reading pytask.lock needs Python 3.11+")
 
-        monkeypatch.setattr(plan_dashboard, "compute_status", _boom)
+        monkeypatch.setattr(_dashboard_repro, "compute_status", _boom)
         with _repro_client(repro_plan) as c:
             resp = c.get("/api/repro/status")
         assert resp.status_code == 200
@@ -6460,8 +6451,8 @@ class TestReproBuildRoutes:
         code = repro_plan.parent / "code"
         (code / "fetch.sh").write_text(
             '#!/bin/sh\nsleep "${SLOW:-0}"\nmkdir -p build\necho crsp > build/crsp.csv\n', encoding="utf-8")
-        monkeypatch.setattr(plan_dashboard, "DOC_MODE", False)
-        monkeypatch.setattr(plan_dashboard.dashboard_jobs, "_login_env", lambda root: dict(os.environ, PWD=str(root)))
+        monkeypatch.setattr(_dashboard_state, "DOC_MODE", False)
+        monkeypatch.setattr(_dashboard_repro.dashboard_jobs, "_login_env", lambda root: dict(os.environ, PWD=str(root)))
         monkeypatch.delenv("SLOW", raising=False)
         return repro_plan
 
@@ -6479,18 +6470,18 @@ class TestReproBuildRoutes:
             assert _read_repro_actions_flag(c.get("/").text) == "true"
 
     def test_flag_false_in_doc_mode_and_export(self, plan, monkeypatch):
-        monkeypatch.setattr(plan_dashboard, "DOC_MODE", True)
+        monkeypatch.setattr(_dashboard_state, "DOC_MODE", True)
         with self._client(plan) as c:
             assert _read_repro_actions_flag(c.get("/").text) == "false"
-        monkeypatch.setattr(plan_dashboard, "DOC_MODE", False)
-        html = plan_dashboard.generate_dashboard(plan).read_text("utf-8")
+        monkeypatch.setattr(_dashboard_state, "DOC_MODE", False)
+        html = _dashboard_export.generate_dashboard(plan).read_text("utf-8")
         assert _read_repro_actions_flag(html) == "false"
 
     # --- Refusals ---------------------------------------------------------
 
     def test_refuses_what_is_not_a_same_origin_request_for_a_graph_target(self, plan, monkeypatch):
         spawned = []
-        monkeypatch.setattr(plan_dashboard.dashboard_jobs, "_start_build_sync", lambda *a: spawned.append(a) or {})
+        monkeypatch.setattr(_dashboard_repro.dashboard_jobs, "_start_build_sync", lambda *a: spawned.append(a) or {})
         with self._client(plan) as c:
             ok = {"target": "01-ingest"}
             assert c.post("/api/repro/build", content=json.dumps(ok),
@@ -6503,31 +6494,31 @@ class TestReproBuildRoutes:
                 assert c.post("/api/repro/build", json={"target": bad}).status_code == 400, bad
             assert not spawned
             assert c.post("/api/repro/build", json=ok).status_code == 200
-            monkeypatch.setattr(plan_dashboard, "DOC_MODE", True)
+            monkeypatch.setattr(_dashboard_state, "DOC_MODE", True)
             assert c.post("/api/repro/build", json=ok).status_code == 403
             assert c.post("/api/repro/build/stop", json={}).status_code == 403
         assert [a[1:] for a in spawned] == [("01-ingest", False, False)]
 
     def test_trusted_authority_names_this_machine_only(self, monkeypatch):
-        monkeypatch.setenv(plan_dashboard.BUILD_HOSTS_ENV_VAR, "studio.tail1234.ts.net")
+        monkeypatch.setenv(_dashboard_access.BUILD_HOSTS_ENV_VAR, "studio.tail1234.ts.net")
         own = socket.gethostname()
         for host in ("127.0.0.1:8995", "localhost", "[::1]:80", "100.64.0.7:8995",
                      own, own.split(".")[0] + ":8995", "studio.tail1234.ts.net"):
-            assert plan_dashboard._is_trusted_authority(host), host
+            assert _dashboard_access._is_trusted_authority(host), host
         for host in ("evil.example.com", "evil.example.com:8995", "", own + ".evil.example.com"):
-            assert not plan_dashboard._is_trusted_authority(host), host
+            assert not _dashboard_access._is_trusted_authority(host), host
 
     def test_trusted_authority_includes_the_explicit_host_name(self, monkeypatch):
         """`--host <name>` prints that name in the startup URL, so the server
         must accept it as the Host of its own page."""
-        assert not plan_dashboard._is_trusted_authority("mac.tailnet.example:8995")
-        monkeypatch.setattr(plan_dashboard, "SERVE_HOST", "mac.tailnet.example")
-        assert plan_dashboard._is_trusted_authority("mac.tailnet.example:8995")
-        assert not plan_dashboard._is_trusted_authority("evil.example.com")
+        assert not _dashboard_access._is_trusted_authority("mac.tailnet.example:8995")
+        monkeypatch.setattr(_dashboard_state, "SERVE_HOST", "mac.tailnet.example")
+        assert _dashboard_access._is_trusted_authority("mac.tailnet.example:8995")
+        assert not _dashboard_access._is_trusted_authority("evil.example.com")
 
     def test_target_is_one_argv_element_after_the_separator(self):
-        assert plan_dashboard.dashboard_jobs._build_args("02-panel", True, True) == ["--only", "--force", "--", "02-panel"]
-        assert plan_dashboard.dashboard_jobs._build_args("01-ingest#fetch-crsp", False, False) == ["--", "01-ingest#fetch-crsp"]
+        assert _dashboard_repro.dashboard_jobs._build_args("02-panel", True, True) == ["--only", "--force", "--", "02-panel"]
+        assert _dashboard_repro.dashboard_jobs._build_args("01-ingest#fetch-crsp", False, False) == ["--", "01-ingest#fetch-crsp"]
 
     # --- Lifecycle --------------------------------------------------------
 
@@ -6561,7 +6552,7 @@ class TestReproBuildRoutes:
         assert "no step produces it" in job["detail"][1]
 
     def test_failure_survives_log_replacement_and_rejects_an_old_result(self, plan):
-        jobs = plan_dashboard.dashboard_jobs
+        jobs = _dashboard_repro.dashboard_jobs
         paths = jobs.runner_paths(plan.parent, plan)
         (plan.parent / "code/fetch.sh").write_text("exit 42\n")
         with self._client(plan) as c:
@@ -6579,7 +6570,7 @@ class TestReproBuildRoutes:
 
     def test_job_diagnostics_are_bounded(self, tmp_path, monkeypatch):
         import repro_run
-        jobs = plan_dashboard.dashboard_jobs
+        jobs = _dashboard_repro.dashboard_jobs
         def fail(argv, *, build_result):
             build_result.update(summary="error", detail=["x" * 5000] * 20)
             raise SystemExit(1)
@@ -6617,7 +6608,7 @@ class TestReproBuildRoutes:
     def test_stop_before_the_runner_installs_its_handler(self, plan, monkeypatch):
         from types import SimpleNamespace
 
-        jobs = plan_dashboard.dashboard_jobs
+        jobs = _dashboard_repro.dashboard_jobs
         paths = jobs.runner_paths(plan.parent, plan)
         jobs.ensure_state_dir(paths)
         job = {"id": "starting", "pid": 123, "target": "01-ingest"}
@@ -6655,7 +6646,7 @@ class TestReproBuildRoutes:
         from _repro_store import ensure_state_dir, runner_paths
         paths = runner_paths(plan.parent)
         ensure_state_dir(paths)
-        plan_dashboard.dashboard_jobs._write_job(paths, {"pid": os.getpid(), "target": "01-ingest", "started_at": 1.0})
+        _dashboard_repro.dashboard_jobs._write_job(paths, {"pid": os.getpid(), "target": "01-ingest", "started_at": 1.0})
         with self._client(plan) as c:
             assert c.get("/api/repro/build").json()["job"]["alive"] is False
             assert c.post("/api/repro/build/stop", json={}).status_code == 409
@@ -6716,7 +6707,7 @@ class TestReproBuildRoutes:
             (plan.parent / present).write_text("saved")
         with self._client(plan) as c:
             assert c.get("/api/repro/status").json()["steps"]
-            with patch.object(plan_dashboard, "_repro_graph", side_effect=AssertionError("rescanned graph")), \
+            with patch.object(_dashboard_repro, "_repro_graph", side_effect=AssertionError("rescanned graph")), \
                  patch.object(repro_run.HashCache, "path_state", side_effect=AssertionError("rescanned input")):
                 estimate = c.get("/api/repro/estimate?target=02-panel").json()["only"]
         result = {}
@@ -6735,8 +6726,8 @@ class TestReproBuildRoutes:
 
     def test_slow_status_keeps_its_own_graph_after_cache_refresh(self, plan, monkeypatch):
         (plan / "02-panel/task.md").write_text(REPRO_PANEL.replace("${OUT}/crsp.csv", "build/crsp.csv"))
-        state = plan_dashboard._build_worktree_state("slow", plan)
-        original = plan_dashboard.compute_status
+        state = _dashboard_state._build_worktree_state("slow", plan)
+        original = _dashboard_repro.compute_status
         reading, release = threading.Event(), threading.Event()
 
         def paused(graph, *args, **kwargs):
@@ -6748,24 +6739,24 @@ class TestReproBuildRoutes:
             return state
 
         async def scenario():
-            pending = asyncio.create_task(plan_dashboard._repro_status_within_budget(state))
+            pending = asyncio.create_task(_dashboard_repro._repro_status_within_budget(state))
             try:
                 assert await asyncio.to_thread(reading.wait, 5)
                 (plan / "config.yaml").write_text(REPRO_CONFIG.replace("OUT: build", "OUT: new"))
-                refreshed = await asyncio.to_thread(plan_dashboard._repro_graph_payload, state)
+                refreshed = await asyncio.to_thread(_dashboard_repro._repro_graph_payload, state)
                 assert all(edge["to"] != "merge-panel" for edge in refreshed["step_edges"])
             finally:
                 release.set()
             assert (await pending)["steps"]
-            plans = await plan_dashboard.repro_estimate(None, "02-panel")
+            plans = await _dashboard_repro.repro_estimate(None, "02-panel")
             assert plans[""]["run"] == 2
             assert plans["only"]["run"] == 0
 
-        monkeypatch.setattr(plan_dashboard, "_repro_status_slots", {})
-        monkeypatch.setattr(plan_dashboard, "resolve_worktree", resolve)
-        monkeypatch.setattr(plan_dashboard, "compute_status", paused)
-        monkeypatch.setattr(plan_dashboard, "REPRO_GRAPH_TTL", 0)
-        monkeypatch.setattr(plan_dashboard, "REPRO_STATUS_BUDGET", 10)
+        monkeypatch.setattr(_dashboard_repro, "_repro_status_slots", {})
+        monkeypatch.setattr(_dashboard_state, "resolve_worktree", resolve)
+        monkeypatch.setattr(_dashboard_repro, "compute_status", paused)
+        monkeypatch.setattr(_dashboard_repro, "REPRO_GRAPH_TTL", 0)
+        monkeypatch.setattr(_dashboard_repro, "REPRO_STATUS_BUDGET", 10)
         asyncio.run(scenario())
 
     def test_estimates_reuse_the_completed_snapshot(self, plan, monkeypatch):
@@ -6773,8 +6764,8 @@ class TestReproBuildRoutes:
             assert c.get("/api/repro/status").json()["steps"]
             def unexpected(*args, **kwargs):
                 pytest.fail("menu re-scanned project")
-            monkeypatch.setattr(plan_dashboard, "compute_status", unexpected)
-            monkeypatch.setattr(plan_dashboard, "_repro_graph", unexpected)
+            monkeypatch.setattr(_dashboard_repro, "compute_status", unexpected)
+            monkeypatch.setattr(_dashboard_repro, "_repro_graph", unexpected)
             url = "/api/repro/estimate?target=02-panel"
             estimates = c.get(url).json()
             assert estimates[""]["run"] == 2
@@ -6782,7 +6773,7 @@ class TestReproBuildRoutes:
             assert estimates["only"]["files"] == ["${OUT}/crsp.csv"]
             assert estimates["force"]["run"] == 2
             assert c.get("/api/repro/estimate?target=nope").status_code == 400
-            plan_dashboard._invalidate_repro_status(plan_dashboard._launch_wt_id)
+            _dashboard_repro._invalidate_repro_status(_dashboard_state._launch_wt_id)
             assert c.get(url).json() == {}
 
     @pytest.mark.skipif(_NODE is None, reason="node not available")
@@ -6889,7 +6880,7 @@ cmd: echo second
         with _repro_client(repro_plan) as c:
             node = c.get("/node/02-panel").text
             graph = c.get("/api/repro/graph").json()
-        export = self._fragments(plan_dashboard.render_standalone_html(repro_plan))
+        export = self._fragments(_dashboard_export.render_standalone_html(repro_plan))
         assert export["/node/02-panel"] == node
         assert 'data-section="Not a heading"' not in node
         assert 'data-section="Planner Guidance" data-repro-section="Details" data-repro-start="0"' in node
@@ -6901,7 +6892,7 @@ cmd: echo second
 
     def test_export_embeds_the_graph_and_status_snapshot(self, repro_plan):
         fragments = self._fragments(
-            plan_dashboard.render_standalone_html(repro_plan)
+            _dashboard_export.render_standalone_html(repro_plan)
         )
         graph = fragments["/api/repro/graph"]
         status = fragments["/api/repro/status"]
@@ -6920,46 +6911,46 @@ class TestReproLockWatch:
     the view refreshes on."""
 
     def _reset(self):
-        plan_dashboard._worktree_cache.clear()
-        plan_dashboard._worktree_clients.clear()
-        plan_dashboard._worktree_watchers.clear()
-        plan_dashboard._worktree_locks.clear()
+        _dashboard_state._worktree_cache.clear()
+        _dashboard_state._worktree_clients.clear()
+        _dashboard_state._worktree_watchers.clear()
+        _dashboard_state._worktree_locks.clear()
 
     def test_watcher_signals_details_add_change_remove_and_skips_prose(self, repro_plan, monkeypatch):
         import watchfiles
 
-        state = plan_dashboard._build_worktree_state("methods", repro_plan)
+        state = _dashboard_state._build_worktree_state("methods", repro_plan)
         queue = asyncio.Queue()
-        monkeypatch.setitem(plan_dashboard._worktree_clients, "methods", {queue})
+        monkeypatch.setitem(_dashboard_state._worktree_clients, "methods", {queue})
         path = repro_plan / "task.md"
         original = path.read_text()
         details = original + "\n## Details\n\nMethod.\n\n```repro\nname: extra\ncmd: echo hi\n```\n"
 
         def edit(text):
             path.write_text(text)
-            asyncio.run(plan_dashboard._rebuild_and_broadcast(state, {(watchfiles.Change.modified, str(path))}))
+            asyncio.run(_dashboard_live._rebuild_and_broadcast(state, {(watchfiles.Change.modified, str(path))}))
             events = [queue.get_nowait() for _ in range(queue.qsize())]
             return any("event: repro-updated" in event for event in events)
 
         assert edit(details)
-        assert plan_dashboard._repro_graph(state).step("extra").details_index == 0
+        assert _dashboard_repro._repro_graph(state).step("extra").details_index == 0
         assert not edit(details.replace("Method.", "New prose."))
         assert edit(details.replace("echo hi", "echo again"))
-        assert plan_dashboard._repro_graph(state).step("extra").cmd == "echo again"
+        assert _dashboard_repro._repro_graph(state).step("extra").cmd == "echo again"
         assert edit(original)
-        assert plan_dashboard._repro_graph(state).step("extra") is None
+        assert _dashboard_repro._repro_graph(state).step("extra") is None
 
     def test_a_new_folder_event_finds_the_task_already_inside(self, repro_plan, monkeypatch):
         """Linux can report only the folder when its task.md is written at once."""
         import watchfiles
 
-        state = plan_dashboard._build_worktree_state("methods", repro_plan)
-        monkeypatch.setitem(plan_dashboard._worktree_cache, "methods", state)
+        state = _dashboard_state._build_worktree_state("methods", repro_plan)
+        monkeypatch.setitem(_dashboard_state._worktree_cache, "methods", state)
         queue = asyncio.Queue()
-        monkeypatch.setitem(plan_dashboard._worktree_clients, "methods", {queue})
+        monkeypatch.setitem(_dashboard_state._worktree_clients, "methods", {queue})
 
         def reloads(folder):
-            asyncio.run(plan_dashboard._rebuild_and_broadcast(state, {(watchfiles.Change.added, str(folder))}))
+            asyncio.run(_dashboard_live._rebuild_and_broadcast(state, {(watchfiles.Change.added, str(folder))}))
             events = [queue.get_nowait() for _ in range(queue.qsize())]
             return any("event: full-reload" in event for event in events)
 
@@ -6969,7 +6960,7 @@ class TestReproLockWatch:
         _write_task_md(folder.parent / "task.md", "New", "not-started")
         _write_task_md(folder / "task.md", "Nested", "not-started")
         assert reloads(folder.parent)
-        assert {"new", "new/nested"} <= set(plan_dashboard._worktree_cache["methods"].task_index)
+        assert {"new", "new/nested"} <= set(_dashboard_state._worktree_cache["methods"].task_index)
 
     def test_the_graph_cache_follows_the_state_directory(self, tmp_path):
         """A check step's stamp path is fixed when the graph is built; a moved state directory must rebuild it."""
@@ -6977,16 +6968,16 @@ class TestReproLockWatch:
         root = tmp_path / "superRA"
         root.mkdir()
         _write_task_md(root / "task.md", "Root", "not-started", objective="seed")
-        state = plan_dashboard._build_worktree_state("wt-a", root)
-        before = plan_dashboard._repro_tree_signature(state)
+        state = _dashboard_state._build_worktree_state("wt-a", root)
+        before = _dashboard_repro._repro_tree_signature(state)
         (tmp_path / ".superra-repro").mkdir()  # the state is now the root-level folder, until the runner moves it
-        moved = plan_dashboard._repro_tree_signature(state)
+        moved = _dashboard_repro._repro_tree_signature(state)
         assert moved != before
         # A merge brings a root-level record in beside task-root ones: the graph carries a finding for it.
         (root / ".repro").mkdir()
         (root / ".repro" / "lock.json").write_text('{"version": 2, "steps": {}}\n', encoding="utf-8")
         (tmp_path / "repro-acceptance").mkdir()
-        assert ("repro-acceptance",) in plan_dashboard._repro_tree_signature(state)
+        assert ("repro-acceptance",) in _dashboard_repro._repro_tree_signature(state)
 
     @pytest.mark.parametrize("lock_ref", ["superRA/.repro/lock.json", "repro-lock.json"])
     def test_lock_change_broadcasts_repro_updated(self, tmp_path, lock_ref):
@@ -6997,18 +6988,18 @@ class TestReproLockWatch:
         root = tmp_path / "superRA"
         root.mkdir()
         _write_task_md(root / "task.md", "Root", "not-started", objective="seed")
-        plan_dashboard._worktree_cache["wt-a"] = plan_dashboard._build_worktree_state(
+        _dashboard_state._worktree_cache["wt-a"] = _dashboard_state._build_worktree_state(
             "wt-a", root
         )
         queue: asyncio.Queue[str] = asyncio.Queue(maxsize=256)
-        plan_dashboard._worktree_clients["wt-a"] = {queue}
+        _dashboard_state._worktree_clients["wt-a"] = {queue}
 
         async def _test():
-            state = plan_dashboard._worktree_cache["wt-a"]
+            state = _dashboard_state._worktree_cache["wt-a"]
             lock = tmp_path / lock_ref
             lock.parent.mkdir(parents=True, exist_ok=True)
             lock.write_text('{"version": 2, "steps": {}}\n', encoding="utf-8")
-            await plan_dashboard._rebuild_and_broadcast(
+            await _dashboard_live._rebuild_and_broadcast(
                 state, {(watchfiles.Change.modified, str(lock))}
             )
             assert not queue.empty()
@@ -7090,11 +7081,11 @@ class TestReproStatusBudget:
         root = tmp_path / "superRA"
         root.mkdir()
         _write_task_md(root / "task.md", "Root", "not-started", objective="seed")
-        state = plan_dashboard._build_worktree_state("wt-status", root)
+        state = _dashboard_state._build_worktree_state("wt-status", root)
         queue: asyncio.Queue[str] = asyncio.Queue(maxsize=16)
-        monkeypatch.setitem(plan_dashboard._worktree_clients, "wt-status", {queue})
-        monkeypatch.setattr(plan_dashboard, "_repro_status_slots", {})
-        monkeypatch.setattr(plan_dashboard, "REPRO_STATUS_BUDGET", 0.05)
+        monkeypatch.setitem(_dashboard_state._worktree_clients, "wt-status", {queue})
+        monkeypatch.setattr(_dashboard_repro, "_repro_status_slots", {})
+        monkeypatch.setattr(_dashboard_repro, "REPRO_STATUS_BUDGET", 0.05)
         calls, release = [], threading.Event()
         release.set()
 
@@ -7104,7 +7095,7 @@ class TestReproStatusBudget:
             assert release.wait(5)
             return {"steps": [{"name": f"run-{number}"}], "ok": True}
 
-        monkeypatch.setattr(plan_dashboard, "_repro_status_payload", compute)
+        monkeypatch.setattr(_dashboard_repro, "_repro_status_payload", compute)
         return state, queue, calls, release
 
     def _run(self, coroutine):
@@ -7118,7 +7109,7 @@ class TestReproStatusBudget:
         state, _queue, calls, _release = status
 
         async def scenario():
-            return await asyncio.gather(*(plan_dashboard._repro_status_within_budget(state) for _ in range(3)))
+            return await asyncio.gather(*(_dashboard_repro._repro_status_within_budget(state) for _ in range(3)))
 
         answers = self._run(scenario())
         assert calls == [1]
@@ -7129,14 +7120,14 @@ class TestReproStatusBudget:
 
         async def scenario():
             release.clear()
-            early = await plan_dashboard._repro_status_within_budget(state)
+            early = await _dashboard_repro._repro_status_within_budget(state)
             assert early["refreshing"] is True and early["steps"] == []
             assert queue.empty()
             release.set()
             announced = await asyncio.wait_for(queue.get(), 5)
             assert "event: repro-updated" in announced
             # The refetch that announcement causes is answered without a new computation.
-            return await plan_dashboard._repro_status_within_budget(state)
+            return await _dashboard_repro._repro_status_within_budget(state)
 
         late = self._run(scenario())
         assert late == {"steps": [{"name": "run-1"}], "ok": True}
@@ -7146,10 +7137,10 @@ class TestReproStatusBudget:
         state, queue, calls, release = status
 
         async def scenario():
-            first = await plan_dashboard._repro_status_within_budget(state)
+            first = await _dashboard_repro._repro_status_within_budget(state)
             assert "refreshing" not in first
             release.clear()
-            stale = await plan_dashboard._repro_status_within_budget(state)
+            stale = await _dashboard_repro._repro_status_within_budget(state)
             release.set()
             await asyncio.wait_for(queue.get(), 5)
             return stale
@@ -7163,13 +7154,13 @@ class TestReproStatusBudget:
 
         async def scenario():
             release.clear()
-            await plan_dashboard._repro_status_within_budget(state)  # run 1 is in flight
-            plan_dashboard._invalidate_repro_status("wt-status")
-            await plan_dashboard._repro_status_within_budget(state)  # starts run 2
+            await _dashboard_repro._repro_status_within_budget(state)  # run 1 is in flight
+            _dashboard_repro._invalidate_repro_status("wt-status")
+            await _dashboard_repro._repro_status_within_budget(state)  # starts run 2
             release.set()
             await asyncio.wait_for(queue.get(), 5)
             await asyncio.wait_for(queue.get(), 5)
-            return await plan_dashboard._repro_status_within_budget(state)
+            return await _dashboard_repro._repro_status_within_budget(state)
 
         answer = self._run(scenario())
         assert calls == [1, 2]
@@ -7179,7 +7170,7 @@ class TestReproStatusBudget:
         """A run superseded while an older one reads never reads itself; the newest
         starts when the reader ends, and later requests get its result."""
         state, queue, calls, release = status
-        compute = plan_dashboard._repro_status_payload
+        compute = _dashboard_repro._repro_status_payload
         reading, most = [0], [0]
 
         def counted(_state, _run):
@@ -7190,20 +7181,20 @@ class TestReproStatusBudget:
             finally:
                 reading[0] -= 1
 
-        monkeypatch.setattr(plan_dashboard, "_repro_status_payload", counted)
+        monkeypatch.setattr(_dashboard_repro, "_repro_status_payload", counted)
 
         async def scenario():
             release.clear()
             for _ in range(3):  # run 1 reads; runs 2 and 3 wait
-                stale = await plan_dashboard._repro_status_within_budget(state)
+                stale = await _dashboard_repro._repro_status_within_budget(state)
                 assert stale["refreshing"] is True
-                plan_dashboard._invalidate_repro_status("wt-status")
-            waiting = await plan_dashboard._repro_status_within_budget(state)  # run 4
+                _dashboard_repro._invalidate_repro_status("wt-status")
+            waiting = await _dashboard_repro._repro_status_within_budget(state)  # run 4
             assert waiting["refreshing"] is True
             release.set()
             for _ in range(4):
                 await asyncio.wait_for(queue.get(), 5)
-            return await plan_dashboard._repro_status_within_budget(state)
+            return await _dashboard_repro._repro_status_within_budget(state)
 
         answer = self._run(scenario())
         assert most == [1]
@@ -7219,15 +7210,15 @@ class TestReproStatusBudget:
             assert release.wait(5)
             raise RuntimeError("lock unreadable")
 
-        monkeypatch.setattr(plan_dashboard, "_repro_status_payload", boom)
+        monkeypatch.setattr(_dashboard_repro, "_repro_status_payload", boom)
 
         async def scenario():
             release.clear()
-            early = await plan_dashboard._repro_status_within_budget(state)
+            early = await _dashboard_repro._repro_status_within_budget(state)
             assert early["refreshing"] is True
             release.set()
             await asyncio.wait_for(queue.get(), 5)
-            return [await plan_dashboard._repro_status_within_budget(state) for _ in range(3)]
+            return [await _dashboard_repro._repro_status_within_budget(state) for _ in range(3)]
 
         answers = self._run(scenario())
         assert failures == [1]
@@ -7235,23 +7226,23 @@ class TestReproStatusBudget:
 
     def test_a_late_failure_keeps_the_last_computed_result(self, status, monkeypatch):
         state, queue, calls, release = status
-        good = plan_dashboard._repro_status_payload
+        good = _dashboard_repro._repro_status_payload
 
         def boom(_state, _run):
             assert release.wait(5)
             raise RuntimeError("lock unreadable")
 
         async def scenario():
-            await plan_dashboard._repro_status_within_budget(state)  # run 1 computes
-            monkeypatch.setattr(plan_dashboard, "_repro_status_payload", boom)
+            await _dashboard_repro._repro_status_within_budget(state)  # run 1 computes
+            monkeypatch.setattr(_dashboard_repro, "_repro_status_payload", boom)
             release.clear()
-            await plan_dashboard._repro_status_within_budget(state)  # fails late
+            await _dashboard_repro._repro_status_within_budget(state)  # fails late
             release.set()
             await asyncio.wait_for(queue.get(), 5)
-            plan_dashboard._repro_status_slots["wt-status"].late_until = 0.0  # the late window has passed
-            monkeypatch.setattr(plan_dashboard, "_repro_status_payload", good)
+            _dashboard_repro._repro_status_slots["wt-status"].late_until = 0.0  # the late window has passed
+            monkeypatch.setattr(_dashboard_repro, "_repro_status_payload", good)
             release.clear()
-            waiting = await plan_dashboard._repro_status_within_budget(state)
+            waiting = await _dashboard_repro._repro_status_within_budget(state)
             release.set()
             await asyncio.wait_for(queue.get(), 5)
             return waiting
@@ -7263,14 +7254,14 @@ class TestReproStatusBudget:
         state, _queue, calls, _release = status
 
         async def scenario():
-            await plan_dashboard._repro_status_within_budget(state)
-            slot = plan_dashboard._repro_status_slots["wt-status"]
+            await _dashboard_repro._repro_status_within_budget(state)
+            slot = _dashboard_repro._repro_status_slots["wt-status"]
             before = slot.generation
-            plan_dashboard._note_build_state("wt-status", True)
+            _dashboard_repro._note_build_state("wt-status", True)
             assert slot.generation == before
-            plan_dashboard._note_build_state("wt-status", False)
+            _dashboard_repro._note_build_state("wt-status", False)
             assert slot.generation == before + 1
-            plan_dashboard._note_build_state("wt-status", False)
+            _dashboard_repro._note_build_state("wt-status", False)
             assert slot.generation == before + 1
 
         self._run(scenario())
@@ -7282,10 +7273,10 @@ class TestReproStatusBudget:
         def boom(_state, _run):
             raise RuntimeError("status failed")
 
-        monkeypatch.setattr(plan_dashboard, "_repro_status_payload", boom)
+        monkeypatch.setattr(_dashboard_repro, "_repro_status_payload", boom)
         with pytest.raises(RuntimeError, match="status failed"):
-            self._run(plan_dashboard._repro_status_within_budget(state))
-        assert plan_dashboard._repro_status_slots["wt-status"].run is None
+            self._run(_dashboard_repro._repro_status_within_budget(state))
+        assert _dashboard_repro._repro_status_slots["wt-status"].run is None
 
 
 class TestReproStateChannels:

@@ -23,6 +23,12 @@ SCRIPTS_DIR = Path(__file__).parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 import _artifacts
+import _dashboard_export
+import _dashboard_files
+import _dashboard_launch
+import _dashboard_live
+import _dashboard_render
+import _dashboard_state
 import plan_dashboard
 from _worktree_discovery import WorktreeInfo
 from conftest import REF_TEXT, _write_task_md, _write_tiny_png
@@ -306,12 +312,12 @@ def _have_chromium() -> bool:
 def _start_server(plan_root: Path):
     import uvicorn
 
-    plan_dashboard.PLAN_ROOT = plan_root
-    plan_dashboard._jinja_env = None
-    plan_dashboard._worktree_cache.clear()
+    _dashboard_state.PLAN_ROOT = plan_root
+    _dashboard_render._jinja_env = None
+    _dashboard_state._worktree_cache.clear()
     # Each test server uses its own event loop.
-    plan_dashboard._worktree_locks.clear()
-    plan_dashboard.rebuild_tree()
+    _dashboard_state._worktree_locks.clear()
+    _dashboard_state.rebuild_tree()
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
@@ -325,7 +331,7 @@ def _start_server(plan_root: Path):
             log_level="warning",
         )
     )
-    plan_dashboard._server = server
+    _dashboard_live._server = server
 
     def run():
         asyncio.set_event_loop(loop)
@@ -333,23 +339,23 @@ def _start_server(plan_root: Path):
 
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
-    assert plan_dashboard._wait_for_bind(port, timeout=5)
+    assert _dashboard_launch._wait_for_bind(port, timeout=5)
     return port, server, loop, thread
 
 
 def _stop_server(server, thread):
     server.should_exit = True
     thread.join(timeout=5)
-    plan_dashboard._worktree_cache.clear()
+    _dashboard_state._worktree_cache.clear()
 
 
 def _broadcast_manifest(loop, task_path):
     async def broadcast():
-        state = plan_dashboard._worktree_cache[plan_dashboard._launch_wt_id]
+        state = _dashboard_state._worktree_cache[_dashboard_state._launch_wt_id]
         manifest = _artifacts.build_manifest(
             state.plan_root, state.task_index[task_path]
         )
-        await plan_dashboard._broadcast(
+        await _dashboard_state._broadcast(
             f"artifacts:{task_path}",
             json.dumps(manifest, separators=(",", ":")),
             state.wt_id,
@@ -360,10 +366,10 @@ def _broadcast_manifest(loop, task_path):
 
 def _broadcast_task(loop, task_path):
     async def broadcast():
-        state = plan_dashboard._worktree_cache[plan_dashboard._launch_wt_id]
-        await plan_dashboard._broadcast(
+        state = _dashboard_state._worktree_cache[_dashboard_state._launch_wt_id]
+        await _dashboard_state._broadcast(
             f"task:{task_path}",
-            plan_dashboard._render_nav_node(state.task_index[task_path]),
+            _dashboard_render._render_nav_node(state.task_index[task_path]),
             state.wt_id,
         )
 
@@ -375,9 +381,9 @@ class TestAttachmentSurfaceServer:
         from starlette.testclient import TestClient
 
         root = _attachment_tree(tmp_path)
-        plan_dashboard.PLAN_ROOT = root
-        plan_dashboard._jinja_env = None
-        plan_dashboard.rebuild_tree()
+        _dashboard_state.PLAN_ROOT = root
+        _dashboard_render._jinja_env = None
+        _dashboard_state.rebuild_tree()
         with TestClient(plan_dashboard.app) as client:
             page = client.get("/").text
             assert 'id="artifact-sidecar"' not in page
@@ -395,7 +401,7 @@ class TestAttachmentSurfaceServer:
                 for entry in manifest["files"]
             )
             assert "model.py" not in client.get("/kanban").text
-        standalone = plan_dashboard.render_standalone_html(root)
+        standalone = _dashboard_export.render_standalone_html(root)
         assert "var STANDALONE_ARTIFACTS =" in standalone
         assert "notebook.min.js" not in standalone
         assert "0.8.3" in standalone
@@ -610,8 +616,8 @@ class TestAttachmentSurfaceBrowser:
                 page.wait_for_selector("#active-node .artifact-markdown-preview h1")
                 deadline = time.monotonic() + 5
                 while (
-                    not plan_dashboard._worktree_clients.get(
-                        plan_dashboard._launch_wt_id
+                    not _dashboard_state._worktree_clients.get(
+                        _dashboard_state._launch_wt_id
                     )
                     and time.monotonic() < deadline
                 ):
@@ -721,7 +727,7 @@ class TestAttachmentSurfaceBrowser:
 
         root = _attachment_tree(tmp_path)
         spawned: list[list[str]] = []
-        monkeypatch.setattr(plan_dashboard, "_spawn", spawned.append)
+        monkeypatch.setattr(_dashboard_files, "_spawn", spawned.append)
         port, server, loop, thread = _start_server(root)
         try:
             with sync_playwright() as playwright:
@@ -774,7 +780,7 @@ class TestAttachmentSurfaceBrowser:
                        results='[Chart](attachments/paper.pdf "embed")')
         monkeypatch.setattr(_artifacts, "DEFAULT_ARTIFACT_LIMITS",
                             _artifacts.ArtifactLimits(max_export_total_bytes=0))
-        export = plan_dashboard.generate_dashboard(root, tmp_path / "limited.html")
+        export = _dashboard_export.generate_dashboard(root, tmp_path / "limited.html")
         assert "window.STANDALONE_PDF =" not in export.read_text()
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
@@ -808,7 +814,7 @@ class TestAttachmentSurfaceBrowser:
             pdf = _sample_pdf(browser)
             (task / "attachments/paper.pdf").write_bytes(pdf)
             if offline:
-                url = plan_dashboard.generate_dashboard(
+                url = _dashboard_export.generate_dashboard(
                     root, tmp_path / "offline.html", root="01-reader" if declared else None
                 ).as_uri()
             else:
@@ -902,10 +908,10 @@ class TestAttachmentSurfaceBrowser:
             "# Nested report\n\n[Estimate](../model.py#L60C2)\n", encoding="utf-8"
         )
         spawned = []
-        monkeypatch.setattr(plan_dashboard, "_spawn", spawned.append)
+        monkeypatch.setattr(_dashboard_files, "_spawn", spawned.append)
         if offline:
             export = tmp_path / "dashboard.html"
-            export.write_text(plan_dashboard.render_standalone_html(root), encoding="utf-8")
+            export.write_text(_dashboard_export.render_standalone_html(root), encoding="utf-8")
             url = export.as_uri()
         else:
             port, server, _, thread = _start_server(root)
@@ -981,7 +987,7 @@ class TestAttachmentSurfaceBrowser:
             "# Links\n\n[raw](../../../data/raw.csv)\n", encoding="utf-8"
         )
         spawned: list[list[str]] = []
-        monkeypatch.setattr(plan_dashboard, "_spawn", spawned.append)
+        monkeypatch.setattr(_dashboard_files, "_spawn", spawned.append)
         port, server, loop, thread = _start_server(root)
         target = str((tmp_path / "data" / "raw.csv").resolve())
         try:
@@ -1020,7 +1026,7 @@ class TestAttachmentSurfaceBrowser:
         root = _attachment_tree(tmp_path)
         export = tmp_path / "dashboard.html"
         export.write_text(
-            plan_dashboard.render_standalone_html(root), encoding="utf-8"
+            _dashboard_export.render_standalone_html(root), encoding="utf-8"
         )
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
@@ -1093,7 +1099,7 @@ class TestAttachmentSurfaceBrowser:
 
                 # Hot reload swaps only the frame src: route, scroll, branch stay.
                 deadline = time.monotonic() + 5
-                while (not plan_dashboard._worktree_clients.get(plan_dashboard._launch_wt_id)
+                while (not _dashboard_state._worktree_clients.get(_dashboard_state._launch_wt_id)
                        and time.monotonic() < deadline):
                     time.sleep(0.02)
                 scroller = (
@@ -1144,11 +1150,11 @@ class TestAttachmentSurfaceBrowser:
                 encoding="utf-8",
             )
         export = tmp_path / "dashboard.html"
-        export.write_text(plan_dashboard.render_standalone_html(root), encoding="utf-8")
+        export.write_text(_dashboard_export.render_standalone_html(root), encoding="utf-8")
         monkeypatch.setattr(_artifacts, "DEFAULT_ARTIFACT_LIMITS", _artifacts.ArtifactLimits(
             max_preview_bytes=1024, max_export_file_bytes=1024))
         oversized = tmp_path / "oversized.html"
-        oversized.write_text(plan_dashboard.render_standalone_html(root), encoding="utf-8")
+        oversized.write_text(_dashboard_export.render_standalone_html(root), encoding="utf-8")
         hash_ = "#/01-reader?attachment=attachments%2Fexplorer.html"
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
@@ -1211,7 +1217,7 @@ class TestAttachmentSurfaceBrowser:
             single = _sample_pdf(browser, "2")
             (files / "chart one.PDF").write_bytes(single)
             if offline:
-                url = plan_dashboard.generate_dashboard(root, tmp_path / "task.html", root="01-reader").as_uri() + "#/"
+                url = _dashboard_export.generate_dashboard(root, tmp_path / "task.html", root="01-reader").as_uri() + "#/"
             else:
                 port, server, loop, thread = _start_server(root)
                 url = f"http://127.0.0.1:{port}/#/01-reader"
@@ -1383,8 +1389,8 @@ class TestAttachmentSurfaceBrowser:
                 table.write_text("Code,Estimate\nA,99\n")
                 expect(grid.last).to_contain_text("99")
                 # An online-only image shows the reader's note in its place until it is local again.
-                cloud, local = [True], plan_dashboard._online_only.is_online_only
-                monkeypatch.setattr(plan_dashboard._online_only, "is_online_only",
+                cloud, local = [True], _dashboard_files._online_only.is_online_only
+                monkeypatch.setattr(_dashboard_files._online_only, "is_online_only",
                                     lambda path, *args: (cloud[0] and path.name == plot.name) or local(path, *args))
                 chart, note = page.locator("img[alt=Chart]"), page.locator("#active-node .embed-online-note")
                 plot.write_text(plot.read_text())
@@ -1426,13 +1432,13 @@ class TestAttachmentSurfaceBrowser:
         (task / "attachments/large.pdf").write_bytes(b"x" * (_artifacts.DEFAULT_ARTIFACT_LIMITS.max_preview_bytes + 1))
         (tmp_path / "figures").mkdir()
         (tmp_path / "figures/cloud.pdf").write_bytes(b"cloud")
-        monkeypatch.setattr(plan_dashboard._online_only, "is_online_only", lambda path, *args: path.name == "cloud.pdf")
+        monkeypatch.setattr(_dashboard_files._online_only, "is_online_only", lambda path, *args: path.name == "cloud.pdf")
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             plot = tmp_path / "figures/plot A.pdf"
             plot.write_bytes(_sample_pdf(browser))
             if offline:
-                url = plan_dashboard.generate_dashboard(root, tmp_path / "files.html").as_uri()
+                url = _dashboard_export.generate_dashboard(root, tmp_path / "files.html").as_uri()
             else:
                 port, server, _, thread = _start_server(root)
                 url = f"http://127.0.0.1:{port}/"
@@ -1519,12 +1525,12 @@ $\widehat{\beta}$ & 0.45\sym{***} & $0.29\sym{**}$ \\
         (root / "tables").mkdir()
         (root / "tables" / "monthly returns.tex").write_text("% padded\n" * 500 + source)
         (root / "tables" / "cloud.tex").write_text(source)
-        monkeypatch.setattr(plan_dashboard._online_only, "is_online_only",
+        monkeypatch.setattr(_dashboard_files._online_only, "is_online_only",
                             lambda path, *args: path.name == "cloud.tex")
 
         if offline:
             export = tmp_path / "dashboard.html"
-            export.write_text(plan_dashboard.render_standalone_html(root), encoding="utf-8")
+            export.write_text(_dashboard_export.render_standalone_html(root), encoding="utf-8")
             url = export.as_uri()
         else:
             port, server, loop, thread = _start_server(root)
@@ -1620,7 +1626,7 @@ $\widehat{\beta}$ & 0.45\sym{***} & $0.29\sym{**}$ \\
         (root / "out.csv").write_text("n\n" + "012\n" * 100)
         if offline:
             export = tmp_path / "dashboard.html"
-            export.write_text(plan_dashboard.render_standalone_html(root))
+            export.write_text(_dashboard_export.render_standalone_html(root))
             url = export.as_uri()
         else:
             port, server, loop, thread = _start_server(root)
@@ -1682,9 +1688,9 @@ $\widehat{\beta}$ & 0.45\sym{***} & $0.29\sym{**}$ \\
             started.set()
             if cancelled.wait(6):
                 released.set()
-            raise plan_dashboard._data_preview.PreviewError("Cancelled")
+            raise _dashboard_files._data_preview.PreviewError("Cancelled")
 
-        monkeypatch.setattr(plan_dashboard._data_preview, "read_binary", slow_read)
+        monkeypatch.setattr(_dashboard_files._data_preview, "read_binary", slow_read)
         port, server, _, thread = _start_server(root)
         try:
             with sync_playwright() as playwright:
@@ -1719,7 +1725,7 @@ $\widehat{\beta}$ & 0.45\sym{***} & $0.29\sym{**}$ \\
                 # can hand it the fixture's own writes: that batch rebuilds the
                 # card once, within watchfiles' 1.6s debounce plus 0.2s.
                 deadline = time.monotonic() + 5
-                while (not plan_dashboard._worktree_clients.get(plan_dashboard._launch_wt_id)
+                while (not _dashboard_state._worktree_clients.get(_dashboard_state._launch_wt_id)
                        and time.monotonic() < deadline):
                     time.sleep(0.02)
                 time.sleep(2.5)
@@ -1826,11 +1832,11 @@ $\widehat{\beta}$ & 0.45\sym{***} & $0.29\sym{**}$ \\
 
         root = _embed_tree(tmp_path)
         export = tmp_path / "dashboard.html"
-        export.write_text(plan_dashboard.render_standalone_html(root), encoding="utf-8")
+        export.write_text(_dashboard_export.render_standalone_html(root), encoding="utf-8")
         monkeypatch.setattr(_artifacts, "DEFAULT_ARTIFACT_LIMITS",
                             _artifacts.ArtifactLimits(max_export_file_bytes=256))
         omitted = tmp_path / "omitted.html"
-        omitted.write_text(plan_dashboard.render_standalone_html(root), encoding="utf-8")
+        omitted.write_text(_dashboard_export.render_standalone_html(root), encoding="utf-8")
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             context = browser.new_context(viewport={"width": 1200, "height": 700})
@@ -1886,7 +1892,7 @@ $\widehat{\beta}$ & 0.45\sym{***} & $0.29\sym{**}$ \\
             )
 
         monkeypatch.setattr(
-            plan_dashboard,
+            _dashboard_state,
             "discover_worktrees",
             lambda: [info(root_a, "main"), info(root_b, "other")],
         )
@@ -1958,7 +1964,7 @@ class TestSidebarResizeBrowser:
         root = _attachment_tree(tmp_path)
         export = tmp_path / "dashboard.html"
         export.write_text(
-            plan_dashboard.render_standalone_html(root), encoding="utf-8"
+            _dashboard_export.render_standalone_html(root), encoding="utf-8"
         )
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
@@ -2064,7 +2070,7 @@ def _file_tracing_export(tmp_path: Path, report: bool = False) -> Path:
             reproduction="steps:\n  - name: report\n    cmd: sh code/report.sh\n    deps: [code/report.sh, out/table.tex]\n    outs: [report.pdf]\n",
         )
     export = tmp_path / "dashboard.html"
-    export.write_text(plan_dashboard.render_standalone_html(root), encoding="utf-8")
+    export.write_text(_dashboard_export.render_standalone_html(root), encoding="utf-8")
     return export
 
 
@@ -2229,7 +2235,7 @@ class TestFileTracingBrowser:
                          f"    deps: [{', '.join(inputs)}]\n"
                          "    outs: [b.csv, b.pdf, b.txt, b.py, b.bin, other.csv]",
         )
-        export = plan_dashboard.generate_dashboard(root, tmp_path / "graph.html")
+        export = _dashboard_export.generate_dashboard(root, tmp_path / "graph.html")
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": width, "height": height}, has_touch=True, offline=True)
@@ -2531,7 +2537,7 @@ class TestFileTracingBrowser:
                            depends_on=prerequisites,
                            reproduction=f"steps:\n  - name: {name}\n    cmd: echo {name}\n    {declarations}")
         export = tmp_path / "graph.html"
-        export.write_text(plan_dashboard.render_standalone_html(root), encoding="utf-8")
+        export.write_text(_dashboard_export.render_standalone_html(root), encoding="utf-8")
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": width, "height": 900})
@@ -2624,7 +2630,7 @@ class TestFileTracingBrowser:
                          "    deps: [raw/a/returns.csv, raw/b/returns.csv]\n"
                          f"    outs: [{', '.join(outputs)}]",
         )
-        export = plan_dashboard.generate_dashboard(root, tmp_path / "graph.html")
+        export = _dashboard_export.generate_dashboard(root, tmp_path / "graph.html")
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": width, "height": 844}, has_touch=width < 600, offline=True)
@@ -2866,7 +2872,7 @@ class TestFileTracingBrowser:
             title = "A study" if i in (1, 2) else f"Consumer {i}"
             _write_task_md(folder / "task.md", title, "in-progress",
                            reproduction="steps:\n" + "\n".join(steps))
-        export.write_text(plan_dashboard.render_standalone_html(root), encoding="utf-8")
+        export.write_text(_dashboard_export.render_standalone_html(root), encoding="utf-8")
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": 1400, "height": 900})

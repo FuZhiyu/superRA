@@ -28,6 +28,8 @@ from test_dag_workspace_browser import UNLINKED_NAMES
 
 pytest.importorskip('playwright.sync_api')
 from playwright.sync_api import expect, sync_playwright  # noqa: E402
+import _dashboard_export  # noqa: E402
+import _dashboard_state  # noqa: E402
 import plan_dashboard as dashboard  # noqa: E402
 import uvicorn  # noqa: E402
 
@@ -154,12 +156,12 @@ def serve(base: Path, root: Path, *, simulate=True):
     patch = pytest.MonkeyPatch()
     if simulate:
         simulate_dataless(base, patch)
-    patch.setattr(dashboard, 'DOC_MODE', False)
+    patch.setattr(_dashboard_state, 'DOC_MODE', False)
     # Keep real checkout names out of the fictional reader and its screenshots.
-    patch.setattr(dashboard, 'discover_worktrees', lambda: [])
-    previous = dashboard.PLAN_ROOT
-    dashboard.PLAN_ROOT = root
-    dashboard.rebuild_tree()
+    patch.setattr(_dashboard_state, 'discover_worktrees', lambda: [])
+    previous = _dashboard_state.PLAN_ROOT
+    _dashboard_state.PLAN_ROOT = root
+    _dashboard_state.rebuild_tree()
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
@@ -173,7 +175,7 @@ def serve(base: Path, root: Path, *, simulate=True):
     yield {'url': f'http://127.0.0.1:{port}', 'root': root}
     server.should_exit = True
     thread.join(5)
-    dashboard.PLAN_ROOT = previous
+    _dashboard_state.PLAN_ROOT = previous
     patch.undo()
 
 
@@ -228,7 +230,7 @@ def test_step_reader_lists_every_cause_as_linked_sentences(browser, site):
 def test_file_groups_and_evidence_use_only_the_status_payload(browser, site, tmp_path, offline):
     if offline:
         page = browser.new_page()
-        page.goto(dashboard.generate_dashboard(site['root'], tmp_path / 'dashboard.html').as_uri()
+        page.goto(_dashboard_export.generate_dashboard(site['root'], tmp_path / 'dashboard.html').as_uri()
                   + '#/01-clean?repro=' + quote(json.dumps({'selected': 'clean'})))
     else:
         page = open_page(browser, site['url'], '01-clean', selected='clean')
@@ -439,7 +441,7 @@ def test_freshness_build_menu_and_explain_evidence(browser, site):
 
 
 def test_standalone_export_shows_sentences_without_evidence(browser, site, tmp_path):
-    export = dashboard.generate_dashboard(site['root'], tmp_path / 'dashboard.html')
+    export = _dashboard_export.generate_dashboard(site['root'], tmp_path / 'dashboard.html')
     page = browser.new_page(viewport={'width': 1440, 'height': 900})
     page.goto(export.as_uri() + '#/01-clean?repro=' + quote(json.dumps({'layout': 'tree', 'file': 'Data/survey.csv'})))
     at_file(page, 'Data/survey.csv')
@@ -510,7 +512,7 @@ def comparisons(tmp_path_factory):
 
 @pytest.mark.parametrize('offline', [False, True])
 def test_reader_comparisons_keep_their_files_and_baselines(browser, comparisons, tmp_path, offline):
-    url = dashboard.generate_dashboard(comparisons['root'], tmp_path / 'study.html').as_uri() if offline else comparisons['url']
+    url = _dashboard_export.generate_dashboard(comparisons['root'], tmp_path / 'study.html').as_uri() if offline else comparisons['url']
     page = browser.new_page(viewport={'width': 1440, 'height': 900})
     page.set_default_timeout(6000)
     page.goto(url + '#/study')

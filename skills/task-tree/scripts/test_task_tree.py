@@ -20,7 +20,7 @@ import _repro_signals
 import _task_io
 import _task_validate
 from _task_io import parse_body_sections
-import plan_dashboard
+import _dashboard_export
 import plan_migrate
 import task_add_result
 import task_check
@@ -1623,7 +1623,7 @@ class TestNoAutoRebuild:
     def test_update_does_not_touch_existing_dashboard(self):
         # An export produced a dashboard earlier; a later mutation leaves it as-is.
         task_create.create_task(self.plan_root, "01-first", "First Task")
-        plan_dashboard.generate_dashboard(self.plan_root)
+        _dashboard_export.generate_dashboard(self.plan_root)
         exported_content = self.dashboard.read_text()
         task_update.update_task(self.plan_root, "01-first", status="in-progress")
         assert self.dashboard.read_text() == exported_content

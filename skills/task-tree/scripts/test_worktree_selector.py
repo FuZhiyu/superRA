@@ -536,7 +536,7 @@ class TestSortWorktrees:
 class TestDefaultPort:
     def test_consistent_port_from_git_common_dir(self, tmp_path):
         """Same git_common_dir produces the same port regardless of plan root."""
-        from plan_dashboard import _default_port
+        from _dashboard_launch import _default_port
 
         plan_root_a = tmp_path / "wt-a" / "superRA"
         plan_root_b = tmp_path / "wt-b" / "superRA"
@@ -550,7 +550,7 @@ class TestDefaultPort:
 
     def test_fallback_to_plan_root_hashing(self, tmp_path):
         """Without git_common_dir, port is derived from plan_root."""
-        from plan_dashboard import _default_port
+        from _dashboard_launch import _default_port
 
         plan_root = tmp_path / "superRA"
         plan_root.mkdir()
@@ -558,7 +558,7 @@ class TestDefaultPort:
         assert 8100 <= port <= 8999 or port == 0
 
     def test_port_in_valid_range(self, tmp_path):
-        from plan_dashboard import _default_port
+        from _dashboard_launch import _default_port
 
         plan_root = tmp_path / "superRA"
         plan_root.mkdir()
@@ -567,7 +567,7 @@ class TestDefaultPort:
 
     def test_different_repos_likely_different_ports(self, tmp_path):
         """Different git common dirs should produce different ports (probabilistic)."""
-        from plan_dashboard import _default_port
+        from _dashboard_launch import _default_port
 
         plan_root = tmp_path / "superRA"
         plan_root.mkdir()
@@ -594,38 +594,39 @@ class TestWorktreeRoutes:
     @pytest.fixture(autouse=True)
     def setup_app(self, tmp_path):
         """Set up the FastAPI app with a temporary plan root before each test."""
-        import plan_dashboard
+        import _dashboard_state
 
         self._plan_root = tmp_path / "superRA"
         self._plan_root.mkdir()
         _write_task_md(self._plan_root / "task.md", "Test Dashboard")
 
         # Save original module state
-        self._orig_plan_root = plan_dashboard.PLAN_ROOT
-        self._orig_worktree_cache = dict(plan_dashboard._worktree_cache)
-        self._orig_launch_wt_id = plan_dashboard._launch_wt_id
+        self._orig_plan_root = _dashboard_state.PLAN_ROOT
+        self._orig_worktree_cache = dict(_dashboard_state._worktree_cache)
+        self._orig_launch_wt_id = _dashboard_state._launch_wt_id
 
         # Set module-level state
-        plan_dashboard.PLAN_ROOT = self._plan_root
+        _dashboard_state.PLAN_ROOT = self._plan_root
 
         # Build the task tree
-        plan_dashboard.rebuild_tree()
+        _dashboard_state.rebuild_tree()
 
         yield
 
         # Restore original state
-        plan_dashboard.PLAN_ROOT = self._orig_plan_root
-        plan_dashboard._worktree_cache.clear()
-        plan_dashboard._worktree_cache.update(self._orig_worktree_cache)
-        plan_dashboard._launch_wt_id = self._orig_launch_wt_id
+        _dashboard_state.PLAN_ROOT = self._orig_plan_root
+        _dashboard_state._worktree_cache.clear()
+        _dashboard_state._worktree_cache.update(self._orig_worktree_cache)
+        _dashboard_state._launch_wt_id = self._orig_launch_wt_id
 
     def _get_client(self):
         from fastapi.testclient import TestClient
+        import _dashboard_state
         import plan_dashboard
         # Use raise_server_exceptions=False so we can check status codes
         return TestClient(plan_dashboard.app, raise_server_exceptions=False)
 
-    @patch("plan_dashboard.discover_worktrees")
+    @patch("_dashboard_state.discover_worktrees")
     def test_get_worktrees_returns_json(self, mock_discover):
         mock_discover.return_value = [
             WorktreeInfo(
@@ -651,7 +652,7 @@ class TestWorktreeRoutes:
         assert "worktrees" in data
         assert len(data["worktrees"]) >= 1
 
-    @patch("plan_dashboard.discover_worktrees")
+    @patch("_dashboard_state.discover_worktrees")
     def test_get_worktrees_fields(self, mock_discover):
         mock_discover.return_value = [
             WorktreeInfo(
@@ -675,7 +676,7 @@ class TestWorktreeRoutes:
             assert key in wt, f"Missing key: {key}"
         assert "is_current" not in wt
 
-    @patch("plan_dashboard.discover_worktrees")
+    @patch("_dashboard_state.discover_worktrees")
     def test_get_worktrees_fallback_no_git(self, mock_discover):
         """When not in a git repo, returns a single-entry fallback for the launch
         worktree, keyed by launch_wt_id with that entry's wt_id matching it."""

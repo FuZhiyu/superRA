@@ -17,6 +17,8 @@ from conftest import _write_task_md  # noqa: E402
 
 pytest.importorskip('playwright.sync_api')
 from playwright.sync_api import sync_playwright  # noqa: E402
+import _dashboard_live  # noqa: E402
+import _dashboard_state  # noqa: E402
 import plan_dashboard as dashboard  # noqa: E402
 import uvicorn  # noqa: E402
 
@@ -43,12 +45,12 @@ class Server:
             sock.bind(('127.0.0.1', 0))
             self.port = sock.getsockname()[1]
         self.url = f'http://127.0.0.1:{self.port}'
-        self.previous = dashboard.PLAN_ROOT
-        dashboard.PLAN_ROOT = root
+        self.previous = _dashboard_state.PLAN_ROOT
+        _dashboard_state.PLAN_ROOT = root
 
     def start(self):
-        for registry in (dashboard._worktree_cache, dashboard._worktree_clients,
-                         dashboard._worktree_watchers, dashboard._worktree_locks):
+        for registry in (_dashboard_state._worktree_cache, _dashboard_state._worktree_clients,
+                         _dashboard_state._worktree_watchers, _dashboard_state._worktree_locks):
             registry.clear()
         self.server = uvicorn.Server(uvicorn.Config(
             dashboard.app, host='127.0.0.1', port=self.port, log_level='error',
@@ -74,12 +76,12 @@ def served(tmp_path, monkeypatch):
     (root / 'a').mkdir()
     _write_task_md(root / 'a' / 'task.md', 'Alpha', 'not-started', objective='a')
     # A dropped stream is noticed at the next heartbeat.
-    monkeypatch.setattr(dashboard, 'HEARTBEAT_INTERVAL', 0.2)
+    monkeypatch.setattr(_dashboard_live, 'HEARTBEAT_INTERVAL', 0.2)
     server = Server(root)
     server.start()
     yield server, root
     server.stop()
-    dashboard.PLAN_ROOT = server.previous
+    _dashboard_state.PLAN_ROOT = server.previous
 
 
 def open_page(browser, url):
@@ -177,7 +179,7 @@ def test_eight_tabs_share_updates_and_release_the_stream(browser, served):
             page.wait_for_selector('.active-node-body[data-path="a"] p', timeout=8000)
             page.wait_for_function(f'{STREAM} && {STREAM}.readyState === 1', timeout=8000)
             page.wait_for_function(f'{image}?.naturalWidth === 110 && {image}._embedVersion', timeout=8000)
-        wait_for(lambda: dashboard._open_connection_count() == 1)
+        wait_for(lambda: _dashboard_live._open_connection_count() == 1)
         pages.pop(0).close()
         _figure(root, 210)
         for page in pages:
@@ -189,7 +191,7 @@ def test_eight_tabs_share_updates_and_release_the_stream(browser, served):
             assert page.locator('#stat-approved, .task-progress').count() == 0
     finally:
         context.close()
-    wait_for(lambda: not dashboard._worktree_clients and not dashboard._embed_channels)
+    wait_for(lambda: not _dashboard_state._worktree_clients and not _dashboard_live._embed_channels)
 
 
 def test_live_results_keep_subtasks_after_the_findings(browser, served):
@@ -291,7 +293,7 @@ def test_comment_autosave_stays_in_its_original_worktree(browser, served):
     for tree, body in [(root, 'Source'), (other, 'Destination')]:
         dashboard.add_comment(task_dir=tree / 'a', section='Objective', block_index=0,
                               text_preview='a', body=body, author='Reviewer')
-    dashboard._worktree_cache['other'] = dashboard._build_worktree_state('other', other)
+    _dashboard_state._worktree_cache['other'] = _dashboard_state._build_worktree_state('other', other)
     page, _ = open_page(browser, server.url)
     page.evaluate("setActive('a')")
     page.wait_for_selector('.comment-body:text("Source")')
@@ -344,12 +346,12 @@ def test_a_reconnect_after_another_clients_watcher_came_and_went_shows_the_edit(
     server, root = served
     page, _ = open_page(browser, server.url)
     page.evaluate(f'() => {{ window.__stream = {STREAM}; window.__stream.close(); }}')
-    wait_for(lambda: not dashboard._worktree_clients)
+    wait_for(lambda: not _dashboard_state._worktree_clients)
     _write_task_md(root / 'a' / 'task.md', 'Alpha edited', 'not-started', objective='a')
     other, _ = open_page(browser, server.url)  # its watcher start rebuilds the cache
     title_shown(other, 'Alpha edited')
     other.close()
-    wait_for(lambda: not dashboard._worktree_watchers)
+    wait_for(lambda: not _dashboard_state._worktree_watchers)
     # The extension's own reconnect path, as after a dropped connection.
     page.evaluate('() => window.__stream.onerror(new Event("error"))')
     title_shown(page, 'Alpha edited')
