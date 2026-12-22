@@ -244,6 +244,30 @@ def test_simultaneous_graphs(browser, site):
     page.close()
 
 
+def test_a_press_during_a_refresh_waits_for_it(browser, site):
+    page = browser.new_page(viewport={'width': 1400, 'height': 900})
+    visit(page, site['url'], 'graph')
+    local = page.locator('.task-graph')
+    page.locator('#step-count [data-rp-action=locate-step]').click()
+    fold = local.locator('.rp-task-fold')
+    fold.wait_for()
+    page.wait_for_function('!_reproPending && document.querySelector("task-graph-view").data === _reproData')
+    held = []
+    page.route('**/api/repro/graph*', lambda route: held.append(route))
+    page.evaluate('onReproUpdated(false)')
+    fold.press('Enter')
+    assert fold.get_attribute('aria-expanded') == 'false'
+    while not held:
+        page.wait_for_timeout(20)
+    for route in held:
+        route.continue_()
+    local.locator('[data-step=child]').wait_for()
+    assert local.locator('.rp-task-fold').get_attribute('aria-expanded') == 'true'
+    page.evaluate('document.querySelector("task-graph-view").draw()')
+    assert local.locator('.rp-task-fold:focus').count() == 1, 'a redraw keeps keyboard focus'
+    page.close()
+
+
 def test_standalone_phone_and_cleanup(browser, site, tmp_path):
     export = _dashboard_export.generate_dashboard(site['root'], tmp_path / 'methods.html')
     page = browser.new_page(viewport={'width': 390, 'height': 844}, has_touch=True)

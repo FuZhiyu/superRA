@@ -27,6 +27,7 @@
 
 ### Fixed
 
+- **A task's graph no longer loses a press or keyboard focus.** A click or key pressed while the dashboard refreshed its data was dropped, and a redraw took focus off the fold buttons.
 - **On Linux, a new task appears in an open dashboard at once.** The page could miss a `task.md` written right after its folder, until another file changed.
 
 ### Removed

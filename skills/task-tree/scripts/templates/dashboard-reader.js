@@ -1202,7 +1202,7 @@ customElements.define('task-graph-view', class extends HTMLElement {
     this.signature = signature;
     this.rendered = this.data;
     this.graph = graph;
-    var focused = this.contains(document.activeElement) && document.activeElement.id;
+    var focused = this.contains(document.activeElement) && document.activeElement;
     this.style.setProperty('--scene-height', this.layout.height + 4 + 'px');
     this.plot.style.width = this.layout.width + 'px';
     this.plot.style.height = this.layout.height + 'px';
@@ -1211,7 +1211,8 @@ customElements.define('task-graph-view', class extends HTMLElement {
     this.select(this.selected, false,
       this.edge && this.plot.querySelector('#' + CSS.escape(this.edge)));
     if (changed) this.fit(true);
-    if (focused) this.querySelector('#' + CSS.escape(focused))?.focus({preventScroll:true});
+    if (focused && !focused.isConnected) (focused.id ? this.querySelector('#' + CSS.escape(focused.id))
+      : this.control(focused.dataset.rpAction, focused.dataset.value))?.focus({preventScroll:true});
   }
   transform() {
     var v = this.viewport;
@@ -1274,9 +1275,23 @@ customElements.define('task-graph-view', class extends HTMLElement {
   }
   activate(e) {
     var button = e.target.closest('[data-rp-action]');
-    if (!button || this.data !== _reproData) return;
+    if (!button) return;
     e.preventDefault();
-    var action = button.dataset.rpAction, value = button.dataset.value, c = this.canvas;
+    this.act(button.dataset.rpAction, button.dataset.value);
+  }
+  /* The button or wire that does *action* on *value* in the current drawing. */
+  control(action, value) {
+    return Array.from(this.querySelectorAll('[data-rp-action]'))
+      .find(b => b.dataset.rpAction === action && b.dataset.value === value);
+  }
+  act(action, value) {
+    if (this.data !== _reproData) {
+      // A refresh is loading. Act once it has redrawn the graph, so the press is not lost.
+      if (_reproPending) _reproPending.then(() => { if (this.isConnected) this.act(action, value); }, () => {});
+      return;
+    }
+    var button = this.control(action, value), c = this.canvas;
+    if (!button) return;
     if (action === 'select') this.select(value === this.selected ? '' : value);
     else if (action === 'edge') this.select('',false,button);
     else if (action === 'clear') { this.select(''); c.focus({preventScroll:true}); }
