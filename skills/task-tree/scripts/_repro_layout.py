@@ -54,7 +54,7 @@ def _holds_tasks(directory: Path) -> bool:
         return False
 
 
-def task_root(project_root) -> Path:
+def project_task_root(project_root) -> Path:
     """The project's task root when none is given: the `superRA/` or legacy `.plan/` that holds tasks.
 
     With neither holding tasks, the one that exists; `superRA/` first each time, as the runner prefers it.
@@ -68,11 +68,11 @@ def repro_home(project_root, plan_root=None) -> Path:
     """`<task root>/.repro`, spelled below *project_root* when the task root is its child."""
     root = Path(project_root)
     if plan_root is None:
-        return task_root(root) / REPRO_DIRNAME
-    plan = Path(plan_root)
-    if plan.parent != root and os.path.realpath(plan.parent) == os.path.realpath(root):
-        plan = root / plan.name
-    return plan / REPRO_DIRNAME
+        return project_task_root(root) / REPRO_DIRNAME
+    tree = Path(plan_root)
+    if tree.parent != root and os.path.realpath(tree.parent) == os.path.realpath(root):
+        tree = root / tree.name
+    return tree / REPRO_DIRNAME
 
 
 def staging_dir(project_root, plan_root=None) -> Path:

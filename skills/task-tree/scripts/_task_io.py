@@ -891,13 +891,13 @@ def _restore_rewrite_paths(
 
 def _iter_contained_markdown(root: Path, plan_root: Path):
     """Yield regular Markdown files without entering symlinked directories."""
-    task_root = plan_root.resolve(strict=True)
+    resolved_root = plan_root.resolve(strict=True)
     scan_root = root.absolute()
     try:
-        scan_root.relative_to(task_root)
+        scan_root.relative_to(resolved_root)
     except ValueError:
         return
-    if has_symlink_task_component(scan_root, task_root) or not scan_root.is_dir():
+    if has_symlink_task_component(scan_root, resolved_root) or not scan_root.is_dir():
         return
 
     for directory, dirnames, filenames in os.walk(scan_root, followlinks=False):
@@ -912,7 +912,7 @@ def _iter_contained_markdown(root: Path, plan_root: Path):
             if candidate.suffix.lower() != ".md":
                 continue
             try:
-                _contained_regular_relative(candidate, task_root)
+                _contained_regular_relative(candidate, resolved_root)
             except ValueError:
                 continue
             yield candidate

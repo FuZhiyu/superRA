@@ -204,10 +204,10 @@ def _repro_plan_root_for_file(file_path: Path) -> Path | None:
     was launched from.
     """
     _ensure_scripts_on_path()
-    from _repro_layout import task_root
+    from _repro_layout import project_task_root
     current = file_path.parent
     while True:
-        candidate = task_root(current)  # the one the state helpers below resolve
+        candidate = project_task_root(current)  # the one the state helpers below resolve
         if candidate.is_dir():
             return candidate
         parent = current.parent

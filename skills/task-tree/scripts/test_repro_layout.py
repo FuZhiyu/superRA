@@ -176,7 +176,7 @@ def test_hooks_and_runner_agree_on_the_task_root_that_holds_tasks(tmp_path):
     (proj / "superRA").mkdir(parents=True)
     (proj / ".plan").mkdir()
     (proj / ".plan" / "task.md").write_text("---\ntitle: Root\nstatus: not-started\n---\n")
-    assert _repro_layout.task_root(proj) == proj / ".plan"
+    assert _repro_layout.project_task_root(proj) == proj / ".plan"
     assert task_hook._repro_plan_root_for_file(proj / "Code" / "a.sh") == proj / ".plan"
     task_hook._record_mention(proj, "s1", "Code/a.sh")
     assert (proj / ".plan" / ".repro" / "local" / ".gitignore").is_file()
@@ -377,7 +377,7 @@ def test_a_symlinked_task_file_does_not_make_a_task_root(tmp_path):
     (proj / ".plan" / "task.md").write_text("---\ntitle: Root\nstatus: not-started\n---\n")
     (proj / "superRA").mkdir()
     (proj / "superRA" / "task.md").symlink_to(proj / ".plan" / "task.md")
-    assert _repro_layout.task_root(proj) == proj / ".plan"
+    assert _repro_layout.project_task_root(proj) == proj / ".plan"
 
 
 def test_migrate_takes_the_lock_of_the_layout_in_use_even_on_a_fresh_checkout(project, capsys):

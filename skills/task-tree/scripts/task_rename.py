@@ -194,9 +194,9 @@ def _tracked_sources(plan_root: Path) -> tuple[Path, list[Path]] | None:
     projects = set()
     for path in paths:
         parts = path.relative_to(top).parts
-        task_root = next((i for i, part in enumerate(parts[:-1]) if part in TASK_ROOT_DIRNAMES), None)
-        if path.name == "task.md" and task_root is not None:
-            projects.add(top.joinpath(*parts[:task_root]))
+        root_at = next((i for i, part in enumerate(parts[:-1]) if part in TASK_ROOT_DIRNAMES), None)
+        if path.name == "task.md" and root_at is not None:
+            projects.add(top.joinpath(*parts[:root_at]))
 
     def owner(path: Path) -> Path | None:
         return max((p for p in projects if path.is_relative_to(p)), key=lambda p: len(p.parts), default=None)

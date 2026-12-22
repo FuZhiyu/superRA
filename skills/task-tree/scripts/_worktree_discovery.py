@@ -225,10 +225,10 @@ def discover_worktrees(plan_dirname: str = TASK_ROOT_DIRNAME) -> list[WorktreeIn
         plan_root: str | None = None
         plan_title: str | None = None
         if not is_prunable and os.path.isdir(wt_path):
-            task_root, _ = _find_plan_root(wt_path, plan_dirname)
-            if task_root is not None:
-                plan_root = str(task_root.resolve())
-                plan_title = _parse_plan_title(task_root / "task.md")
+            found, _ = _find_plan_root(wt_path, plan_dirname)
+            if found is not None:
+                plan_root = str(found.resolve())
+                plan_title = _parse_plan_title(found / "task.md")
 
         worktrees.append(
             WorktreeInfo(
