@@ -287,6 +287,25 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
     }
   });
 
+  /* A picture opens its own page: the record that names what made it when the
+     graph declares the file, else the page that shows it. An authored link around
+     the picture keeps its destination. */
+  if (!window.DOC_MODE) container.querySelectorAll('img[src]').forEach(function(img) {
+    var src = img.getAttribute('src');
+    if (!src || !isRelativeResource(src) || img.closest('a')) return;
+    var attachment = projectDir == null ? resolveArtifactRelativePath(artifactPath || '', src) : '';
+    var root = window.STANDALONE && RESOLVED_ROOT.startsWith(PROJECT_ROOT + '/') ? RESOLVED_ROOT.slice(PROJECT_ROOT.length + 1) + '/' : rootRel;
+    var path = normalizeProjectPath(root + contentDirRel + decodePathHref(src.replace(/[?#].*$/, '')));
+    var a = document.createElement('a');
+    a.className = 'figure-link';
+    a.dataset.figure = path;
+    if (attachment || !window.STANDALONE) linkReaderFile(a, taskPath, attachment || '/' + path, attachment || path);
+    a.removeAttribute('data-peek');  // the picture is already in view
+    img.replaceWith(a);
+    a.appendChild(img);
+    if (_reproData) setFigureRecord(a); else proseSteps = true;
+  });
+
   /* Rewrite relative image sources. In server mode they resolve via the /files/
      route; in standalone mode there is no server, so resolve them relative to
      the dashboard file (STANDALONE_TREE_DIR points at the embedded task tree)
@@ -405,13 +424,25 @@ function updateProseRecord(a) {
     a.title = reproTaskNote(path, a.querySelector('.ref-name').textContent);
   }
 }
-/* A relative Markdown link can name a resolved file behind a logical
-   variable. Ambiguous aliases keep the ordinary link. */
-function setProseFileState(a) {
-  var files = reproFiles(), path = a.dataset.refPath;
-  if (!files) return;
+/* The declared file at a project path, or behind a logical variable that resolves
+   to it. An ambiguous alias is none. */
+function reproFileAt(path) {
+  var files = reproFiles();
+  if (!files) return null;
   var resolved = _reproFilesMemo.resolved;
-  var f = files[path] || (resolved.has(path) ? resolved.get(path) : resolved.get(PROJECT_ROOT + '/' + path));
+  return files[path] || (resolved.has(path) ? resolved.get(path) : resolved.get(PROJECT_ROOT + '/' + path));
+}
+function setFigureRecord(a) {
+  var f = reproFileAt(a.dataset.figure);
+  if (f) {
+    a.dataset.refFile = f.logical;
+    if (!a.hasAttribute('href')) a.href = '#/' + activePath + '?repro=' + encodeURIComponent(JSON.stringify({ layout: 'tree', file: f.logical }));
+  } else delete a.dataset.refFile;
+  if (a.hasAttribute('href')) a.title = 'Open ' + a.dataset.figure.split('/').pop();
+}
+function setProseFileState(a) {
+  if (!reproFiles()) return;
+  var f = reproFileAt(a.dataset.refPath);
   if (a.dataset.refFile) {
     var label = a.querySelector(':scope > .ref-name');
     if (label) a.replaceChildren(...label.childNodes);
@@ -441,4 +472,5 @@ function refreshProseRefs() {
   document.querySelectorAll('a.ref-step[data-ref-step]').forEach(updateProseRecord);
   refreshTaskReferences();
   document.querySelectorAll('a[data-ref-path]').forEach(setProseFileState);
+  document.querySelectorAll('a[data-figure]').forEach(setFigureRecord);
 }

@@ -179,7 +179,7 @@ The [step contract](../skills/task-tree/references/task-file-contract.md#reprodu
 | --- | --- | --- |
 | Cite a step | `[Check the estimates](#step-check-estimates)` | Step chip with the author’s words |
 | Cite a declared file | `[monthly estimates](../../out/estimates.csv)` | File chip with the author’s words |
-| Show a figure in the text | `![Monthly estimates](attachments/estimates.png)` | Inline image |
+| Show a figure in the text | `![Monthly estimates](attachments/estimates.png)` | Inline image that opens its file page when clicked |
 | Show a PDF inline | `[Monthly estimates](attachments/estimates.pdf "embed")` | Keep the source link and show one page at a time below the paragraph |
 | Read a PDF | `[Monthly estimates](attachments/estimates.pdf)` | Open the document in the reader with controls for multiple pages |
 | Show an interactive figure | `[Explore returns](attachments/returns.html "embed")` | Source link and a sandboxed view |
@@ -191,6 +191,8 @@ The [step contract](../skills/task-tree/references/task-file-contract.md#reprodu
 Resolve relative file links from the document’s directory. Match a declared path or an unambiguous resolved path. Open ordinary project files and attachments in the reader. Keep heading and line references in the URL. Reserve the local application for explicit **Open** actions. A modified click follows the link destination. Keep external URLs and sandboxed HTML handling intact. In an export, a link to a declared file opens its record, and a link to any other file it does not hold stays as plain text.
 
 On a live dashboard, saving an embedded image, PDF, table or HTML attachment updates just that item. Keep other previews and the reader in place. A refreshed PDF stays on its current page when possible. Switching back to a hidden page picks up edits made while it was away. An offline copy keeps its exported content.
+
+**A figure leads to its source.** Clicking an embedded image, PDF or table opens its file page. The page of a declared file, and its preview as an attachment, offer **What this needs** and **What this affects**.
 
 ## Inline PDFs
 

@@ -1195,6 +1195,9 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 }
 /* An inline embed starts short; its page's height reports resize it. */
 .artifact-embed { display: block; margin: 12px 0; }
+.artifact-lineage { display: contents; }
+.figure-link[href] img, .artifact-embed[data-embed-state=shown]:is([data-table-source],[data-pdf-source]) { cursor: pointer; }
+.figure-link:focus-visible { display: inline-block; outline: 2px solid var(--accent); outline-offset: 2px; }
 .artifact-embed[data-embed-state=pending] { min-height:var(--embed-height, 0);box-sizing:border-box; }
 /* A text link's slot sits beside the comment-gutter wrappers; align it with them. */
 .rendered-md > .commentable-block:has(> .comment-gutter-btn) ~ .artifact-embed { margin-left: 24px; }

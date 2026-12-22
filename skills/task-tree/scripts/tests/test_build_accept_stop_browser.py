@@ -309,6 +309,47 @@ def test_p18_stop_leaves_each_step_reading_what_its_files_support(browser, study
     page.close()
 
 
+@pytest.mark.parametrize('surface', ['live', 'export'])
+def test_p13_a_figure_and_a_table_lead_to_their_source(browser, study, surface):
+    url = study.url
+    if surface == 'export':
+        out = study.base / 'dashboard.html'
+        out.write_text(_dashboard_export.render_standalone_html(study.root), encoding='utf-8')
+        url = out.as_uri()
+    page = open_page(browser, url)
+    figure = page.locator('#active-node a.figure-link', has=page.get_by_alt_text('The alphas'))
+    figure.wait_for()
+    page.wait_for_selector('#active-node a.figure-link[data-ref-file]')
+    figure.focus()
+    page.keyboard.press('Enter')
+    page.wait_for_selector(f'#repro-detail[data-file="{FIGURE}"]')
+    page.get_by_role('button', name='What this needs').first.click()
+    page.wait_for_function('JSON.stringify(_workspaceFilters).includes("fig.png")')
+
+    if surface == 'live':
+        page.close()
+        page = open_page(browser, url)
+        cell = page.locator('.artifact-embed[data-table-source][data-embed-state=shown]')
+        cell.wait_for()
+        cell.click()
+        page.wait_for_selector(f'#repro-detail[data-file="{TABLE}"]')
+    page.goto(url + '#/02-analysis?attachment=' + quote('attachments/fig.png'))
+    page.reload()
+    page.locator('.artifact-lineage').get_by_role('button', name='What this needs').click()
+    page.wait_for_function('JSON.stringify(_workspaceFilters).includes("fig.png")')
+    page.close()
+
+
+def test_a_picture_no_step_made_opens_its_own_page(browser, study):
+    page = open_page(browser, study.url)
+    page.locator('#active-node a.figure-link', has=page.get_by_alt_text('Not made by a step')).click()
+    page.wait_for_function("location.hash.includes('photo.png')")
+    expect(page.get_by_role('button', name='Back to task').first).to_be_visible()
+    page.wait_for_timeout(300)
+    assert page.locator('.artifact-lineage button').count() == 0
+    page.close()
+
+
 def test_the_offline_copy_has_neither_button(browser, study):
     study.edit('analysis', before='# reworded\n')
     out = study.base / 'dashboard.html'

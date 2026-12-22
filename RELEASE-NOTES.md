@@ -15,6 +15,7 @@
 - **Embed a PDF in task text** with the Markdown link title `"embed"`, as in `[Monthly estimates](attachments/estimates.pdf "embed")`. The dashboard keeps the source link and shows one page below the paragraph, with page controls only for a multi-page document. See [Inline PDFs](docs/dashboard-cards.md#inline-pdfs).
 - **Embedded files refresh in place.** Saving an embedded figure, PDF, table or HTML attachment updates that item on the open page. Other embeds, the scroll position and the current PDF page stay put.
 - **Accept a result from the dashboard.** **Accept** sits beside **Build** on a stale step, shows what changed and asks for a reason. It writes the same record as `superra repro accept`. An affected step links to its cause instead.
+- **A figure leads to its source.** Clicking a figure or table in a task opens its page, with what it needs one click away.
 
 ### Changed
 

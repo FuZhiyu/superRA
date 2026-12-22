@@ -514,9 +514,18 @@ function linkReaderFile(a, task, path, href) {
   if (!window.STANDALONE) a.dataset.peek = project ? file : taskRelOpenPath(task, file);
 }
 
+/* The link that names an embedded table or PDF, for a click on the page or table
+   itself. Its page controls, and text being selected, keep the click. */
+function embedSourceLink(target) {
+  var slot = target.closest('.artifact-embed[data-table-source],.artifact-embed[data-pdf-source]');
+  if (!slot || target.closest('a,button,input,select,summary') || String(window.getSelection())) return null;
+  var path = slot.dataset.tableSource || slot.dataset.pdfSource;
+  return Array.from(slot.closest('#active-node')?.querySelectorAll('a[data-ref-path]') || []).find(function(a) { return a.dataset.refPath === path; });
+}
 function openFilePageLink(e) {
-  var link = e.target.closest && e.target.closest('a[data-file-page],a[data-attachment-page],a[data-ref-file]');
-  if (!link || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  if (!e.target.closest || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  var link = e.target.closest('a[data-file-page],a[data-attachment-page],a[data-ref-file]');
+  if (!link) { embedSourceLink(e.target)?.click(); return; }
   e.preventDefault();
   filePeekClose();
   if (link.dataset.refFile) inspectFile(link.dataset.refFile, true);
@@ -825,9 +834,29 @@ function addArtifactOpen(row, taskPath, entry) {
   }
 }
 
+function attachmentProjectPath(taskPath, path) {
+  if (!window.STANDALONE || !RESOLVED_ROOT.startsWith(PROJECT_ROOT + '/')) return taskRelOpenPath(taskPath, path);
+  return RESOLVED_ROOT.slice(PROJECT_ROOT.length + 1) + '/' + (taskPath ? taskPath + '/' : '') + path;
+}
+/* A file the graph declares offers what made it and what uses it, wherever its
+   page was opened from. The buttons appear once the graph has loaded. */
+function addArtifactLineage(row, path) {
+  if (window.DOC_MODE) return;
+  loadReproData(false).then(function() {
+    var file = reproFileAt(path);
+    if (!file || !row.isConnected) return;
+    var slot = document.createElement('span');
+    slot.className = 'artifact-lineage';
+    slot.onclick = onReproClick;
+    slot.innerHTML = readerDependencyButtons('file-filter', file.logical);
+    row.firstElementChild.after(slot);
+  }).catch(function() {});
+}
+
 function buildArtifactActions(taskPath, entry) {
   var actions = artifactActionRow();
   addArtifactAction(actions, 'Back to task', function() { setActive(taskPath); });
+  addArtifactLineage(actions, entry.url ? entry.path.slice(1) : attachmentProjectPath(taskPath, entry.path));
   if (entry.url) {
     if (entry.size != null && !entry.online_only) {
       if (window.LOCAL_OPEN && entry.kind !== 'html') addArtifactOpen(actions, taskPath, entry);

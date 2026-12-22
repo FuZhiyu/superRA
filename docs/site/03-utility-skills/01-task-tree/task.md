@@ -142,6 +142,7 @@ Ask the agent to "open the dashboard"; it starts a local server and refreshes as
   - **Stop** ends the build. A step whose outputs were untouched reads as it did before, and one whose outputs changed reads `stale`.
   - After a failure, the page names the step and shows the end of its output.
 - **Accept.** On a stale step, **Accept** shows what changed and keeps the result once you write a reason, without a rerun. An `affected` step links to its cause instead.
+- **Follow a figure to its source.** Click a figure or table in a task to open its page, with what it needs one click away.
 
 ### Open the dashboard from another device
 

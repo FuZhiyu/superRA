@@ -224,6 +224,7 @@ function makeEl(tag) {
             _src: val, dataset: {},
             getAttribute: function (n) { return n === 'src' ? this._src : null; },
             setAttribute: function (n, v) { if (n === 'src') this._src = v; },
+            closest: function () { return {}; },  // as if already linked: only the src is under test
           });
         })(im[1]);
       }
