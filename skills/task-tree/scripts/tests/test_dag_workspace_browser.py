@@ -127,10 +127,15 @@ def test_task_title_and_step_inspect_and_disclosure_expands(browser, workspace, 
                       {..._reproViewport}, canvas.scrollLeft, canvas.scrollTop];
             }""")
 
-        before = geometry()
+        def heights():
+            return page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('body *')]
+              .filter(el => el.offsetHeight && !el.closest('.repro-canvas, #active-node'))
+              .map((el, i) => [i + ' ' + el.tagName + '#' + el.id + '.' + el.className, el.getBoundingClientRect().height]))""")
+
+        before, rows = geometry(), heights()
         row.click()
         assert page.locator('.repro-file-detail .repro-detail-name').inner_text() == filename
-        assert geometry() == before
+        assert geometry() == before, {k: (rows.get(k), v) for k, v in heights().items() if rows.get(k) != v}
         page.locator('[data-rp-action=file-close]').click()
         assert geometry() == before
 

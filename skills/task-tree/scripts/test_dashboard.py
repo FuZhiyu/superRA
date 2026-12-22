@@ -68,6 +68,13 @@ from data_preview_arrow import read_arrow
     return worker
 
 
+def _reader_error(worker, path):
+    """What the reader process printed; the dashboard shows only a general message."""
+    run = subprocess.run(["uv", "run", "--locked", "--no-build", "--script", str(worker), str(path), path.suffix],
+                         capture_output=True, text=True, timeout=45)
+    return f"reader exit {run.returncode}\n{run.stderr[-3000:]}"
+
+
 @pytest.fixture
 def plan_root(tmp_path):
     """Create a minimal plan tree for dashboard testing."""
@@ -619,7 +626,7 @@ class TestServerRoutes:
 
         def sample(name):
             response = client.post("/api/data-preview", json={"path": name})
-            assert response.status_code == 200, response.text
+            assert response.status_code == 200, response.text + _reader_error(worker, plan_root.parent / name)
             return response.json()
 
         numeric = sample("numeric.arrow")

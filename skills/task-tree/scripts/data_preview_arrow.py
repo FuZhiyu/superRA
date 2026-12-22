@@ -7,6 +7,7 @@
 # ///
 """Preview Parquet and Arrow IPC data in a separate process."""
 
+import io
 import mmap
 import os
 import struct
@@ -25,6 +26,7 @@ def read_arrow(path, extension):
 
     arrow.set_cpu_count(1)
     arrow.set_io_thread_count(1)
+    _start_io_thread(arrow, ipc)
     with decoder_input(path) as source:
         if extension != ".parquet":
             return _read_ipc(arrow, ipc, source)
@@ -34,6 +36,13 @@ def read_arrow(path, extension):
         schema = reader.schema_arrow
         batches = reader.iter_batches(batch_size=ROWS, columns=schema.names[:COLUMNS], use_threads=False)
         return _preview_batches(arrow, schema, batches, source)
+
+
+def _start_io_thread(arrow, ipc):
+    """Read a tiny file so Arrow's thread exists before the memory cap, which counts its stack on Linux."""
+    sink = arrow.BufferOutputStream()
+    ipc.new_file(sink, arrow.schema([])).close()
+    ipc.open_file(io.BytesIO(sink.getvalue().to_pybytes()))
 
 
 def _preview_batches(arrow, schema, batches, source):
