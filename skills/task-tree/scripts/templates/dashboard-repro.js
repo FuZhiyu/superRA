@@ -266,7 +266,7 @@ var _projectMap=false; /* a project-map selection can coexist with older file ch
 var _fileOverview=null; /* local return point, carried across browser history entries */
 var _reproFile = ''; /* the file the details pane shows in place of the step */
 var _reproNav = { selected: '', expanded: [] };
-var _reproEntered = false, _reproReaderClosed = false, _reproLegacyReveal = false;
+var _reproEntered = false, _reproReaderClosed = false, _reproReveal = false;
 var _reproNotice = '', _reproLayoutCache = null;
 var _reproViewport = { x: 0, y: 0, zoom: 1 }, _reproWorktrees = {};
 /* 'open' centers the selection, 'fit' shows the graph, 'restore' uses saved coordinates,
@@ -514,7 +514,7 @@ function reproReadState(fromHistory) {
     }
     _reproLinkOwner=step?parseHash():null;
     _reproInspectorClosed=false;_reproEntered=true;
-    _reproLegacyReveal=!!step||!!(n.roots||n.mode||n.tier)||!Array.isArray(n.expanded);
+    _reproReveal=!!step||!Array.isArray(n.expanded);
     _reproViewNext=history.state&&history.state.rpViewport?'restore':'open';
     if(_reproViewNext==='restore')_reproViewport=Object.assign({},history.state.rpViewport);
     var view=fromHistory&&!(_linkEntry&&n.layout)?currentView:n.layout==='tree'?'workspace':'reproduction';
@@ -584,7 +584,7 @@ function renderReproView(force) {
   loadReproData(force).then(function(data) {
     if (wt === ACTIVE_WT && data === _reproData) {
       var selected=workspaceStepIndex().byName[_reproSelected];
-      var reveal=!!selected&&_reproLegacyReveal;
+      var reveal=!!selected&&_reproReveal;
       if(_reproLinkOwner!==null&&(!selected||selected.task!==_reproLinkOwner)){
         _reproNotice='Step '+_reproSelected+' is not declared in '+reproTaskTitle(_reproLinkOwner)+'.';
         _reproSelected='';_reproNav.selected='';selected=null;reveal=false;
@@ -594,7 +594,7 @@ function renderReproView(force) {
         reproRevealOwner(selected.task);
         if(_reproViewNext!=='restore')_reproViewNext='step';
       }
-      _reproLegacyReveal=false;
+      _reproReveal=false;
       if(selected&&selected.task!==activePath){var was=restoring;restoring=true;setActive(selected.task);restoring=was;}
       drawReproView(container, data);
     }

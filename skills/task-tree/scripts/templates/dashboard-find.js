@@ -27,7 +27,7 @@ function workspaceStrings(list, allowed) {
 function workspaceScopeRoots(paths) {
   return paths.filter(function(p){return !paths.some(function(r){return r!==p&&reproWithin(p,r);});});
 }
-/* A legacy `tasks` selection becomes the one-list subtree filter (`In` or `Not in`) that
+/* A `tasks` selection from a v0.5 link becomes the one-list subtree filter (`In` or `Not in`) that
    matches the same tasks, or the fewest others: an unselected parent of a
    selected child cannot be expressed and shows as context. */
 function workspaceScopeFromSelection(selected) {
@@ -41,8 +41,8 @@ function workspaceScopeFromSelection(selected) {
   var a=form(false),b=form(true),best=b.misses<a.misses||(b.misses===a.misses&&b.paths.length<a.paths.length)?b:a;
   return best.neg?{in:[],out:best.paths}:{in:best.paths,out:[]};
 }
-/* Accepts the current hash shape and the legacy forms: `statuses`, a `tasks`
-   selection, and a `hidden` list, which maps to `Not in`. */
+/* Accepts the current hash shape and what v0.5 links carry: `statuses` and a `tasks`
+   selection. */
 function normalizeWorkspaceFilters(value) {
   value=value&&typeof value==='object'?value:{};
   var out=emptyWorkspaceFilters(),status=value.status&&typeof value.status==='object'?value.status:{values:value.statuses},scope=value.scope&&typeof value.scope==='object'?value.scope:null;
@@ -50,14 +50,13 @@ function normalizeWorkspaceFilters(value) {
   out.steps=workspaceStrings(value.steps,REPRO_STATES.map(function(s){return s.key;}));
   if(scope)out.scope={in:workspaceScopeRoots(workspaceStrings(scope.in)),out:workspaceScopeRoots(workspaceStrings(scope.out))};
   else if(Array.isArray(value.tasks))out.scope=workspaceScopeFromSelection(workspaceStrings(value.tasks));
-  else if(Array.isArray(value.hidden))out.scope.out=workspaceScopeRoots(workspaceStrings(value.hidden));
   if(!out.status.values.length)out.status.neg=false;
   out.lineage=normalizeLineageFilter(value.lineage);
   return out;
 }
 function workspaceAnchorKey(a) { return a.file?'file:'+a.file:a.step?'step:'+a.step:'task:'+a.task; }
 /* Dependency anchors, each {task}, {step}, or {file} with its direction. A file
-   anchor covers the step that writes it (up) and the steps that read it (down). A legacy
+   anchor covers the step that writes it (up) and the steps that read it (down). A v0.5 link's
    {anchors, direction} object gives every anchor the shared direction. */
 function normalizeLineageFilter(value) {
   var legacy=!!value&&!Array.isArray(value)&&Array.isArray(value.anchors),shared=legacy&&['up','down'].includes(value.direction)?value.direction:'both';

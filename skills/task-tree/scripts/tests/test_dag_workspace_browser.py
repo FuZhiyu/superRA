@@ -79,7 +79,7 @@ def workspace(tmp_path_factory):
 
 
 def enter(page, url, nav=None):
-    url += '#/analysis-0?repro=' + quote(json.dumps(nav or {'roots': [], 'view': 'graph'}))
+    url += '#/analysis-0?repro=' + quote(json.dumps(nav or {'layout': 'graph'}))
     page.goto(url)
     page.wait_for_selector('.rp-task')
     page.evaluate('fetchWorktrees()')
