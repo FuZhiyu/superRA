@@ -353,7 +353,7 @@ def _no_shell(command: str, cwd: Path) -> str:
 def _shared(task_root: Path, kind: str, build):
     if _SHARED is None:
         return build()
-    key = (task_root, kind)
+    key = (task_root.resolve(), kind)  # detection and the tool call may spell the root differently
     if key not in _SHARED:
         _SHARED[key] = build()
     return _SHARED[key]
