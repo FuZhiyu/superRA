@@ -508,8 +508,9 @@ def test_retired_tier_invocations_name_task_targets(argv, capsys):
 # DAG rendering
 # ---------------------------------------------------------------------------
 
-def test_repro_cli_renders_the_step_dag(project, capsys):
-    cli.main(["repro", "--task-root", str(project.task_root), "dag", "--mermaid"])
+@pytest.mark.parametrize("option", ["--root", "--task-root", "--plan-root"])
+def test_repro_cli_renders_the_step_dag(project, capsys, option):
+    cli.main(["repro", option, str(project.task_root), "dag", "--mermaid"])
     text = capsys.readouterr().out
     assert text.startswith("graph LR")
     assert 'build-a["build-a"]\n' in text

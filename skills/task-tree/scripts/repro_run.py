@@ -740,6 +740,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--task-root",
+        "--plan-root",
         "--root",
         dest="task_root",
         default=None,
