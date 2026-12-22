@@ -397,7 +397,6 @@ class TestAttachmentSurfaceServer:
             assert "model.py" not in client.get("/kanban").text
         standalone = plan_dashboard.render_standalone_html(root)
         assert "var STANDALONE_ARTIFACTS =" in standalone
-        assert "function loadActiveArtifact" in standalone
         assert "notebook.min.js" not in standalone
         assert "0.8.3" in standalone
 

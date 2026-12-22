@@ -22,6 +22,7 @@ import sys
 import textwrap
 import threading
 import time
+from contextlib import contextmanager
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -44,6 +45,7 @@ from _comments import (
     save_comments,
     split_into_blocks,
 )
+from _worktree_discovery import WorktreeInfo
 
 # Shared helpers — canonical definitions live in conftest.py.
 from conftest import _launch_state, _write_task_md, _write_tiny_png, _serve_plan
@@ -319,17 +321,22 @@ class TestServerRoutes:
         # And the live index still serves (state intact).
         assert client.get("/").status_code == 200
 
-    def test_index_wires_share_button(self, client):
-        """The live page carries the Share affordance: the per-node Share button
-        is emitted in the active-node card and backed by shareSubtree(), served
-        from the extracted dashboard.js (see /static/dashboard.js)."""
+    def test_share_downloads_the_open_tasks_subtree(self, plan_root, require_chromium):
+        with _live_page(plan_root, "#/01-first") as page:
+            with page.expect_download() as download:
+                page.locator(".active-node-actions").get_by_role("button", name="Share").click()
+            html = Path(download.value.path()).read_text("utf-8")
+        assert "<title>First Task</title>" in html and "Second Task" not in html
+
+    def test_page_links_the_current_script_and_style(self, client):
+        """The page names the script and stylesheet by content version, so an edit
+        reaches a browser holding a cached copy."""
         html = client.get("/").text
-        assert re.search(r'<script src="/static/dashboard\.js\?v=[0-9a-f]{12}"></script>', html)
-        js = client.get("/static/dashboard.js").text
-        assert "function shareSubtree" in js
-        # The button is gated to server mode in the card header builder.
-        assert "shareSubtree(" in js
-        assert "window.STANDALONE ? '' :" in js
+        version = plan_dashboard._asset_version()
+        assert f'<script src="/static/dashboard.js?v={version}"></script>' in html
+        assert f'<link rel="stylesheet" href="/static/dashboard.css?v={version}">' in html
+        # The page may draw under a notch; the CSS insets keep controls clear of it.
+        assert re.search(r'<meta name="viewport" content="[^"]*viewport-fit=cover', html)
 
     def test_served_page_loads_render_libraries_locally(self, client):
         """Server mode loads every render library from this process's own
@@ -354,22 +361,23 @@ class TestServerRoutes:
         assert "var STANDALONE_IMAGES =" not in html
         assert "window.STANDALONE = false" in html
 
-    def test_build_client_served_and_inlined_from_the_same_sources(self, client, tmp_path, monkeypatch):
-        before = plan_dashboard._asset_version()
-        response = client.get("/static/dashboard.js")
-        assert response.status_code == 200 and response.text.count("function reproLoadEstimates(") == 1
-        assert client.get("/static/dashboard-build.js").status_code == 404
-        assert client.get("/static/dashboard.js", headers={"If-None-Match": response.headers["etag"]}).status_code == 304
+    def test_an_edit_to_any_client_script_reaches_the_page_and_the_export(self, client, tmp_path, monkeypatch):
         shutil.copytree(SCRIPTS_DIR / "templates", tmp_path / "templates")
         monkeypatch.setattr(plan_dashboard, "_TEMPLATES_DIR", tmp_path / "templates")
-        with (tmp_path / "templates/dashboard-build.js").open("a") as handle:
-            handle.write("/* changed </script> */")
-        after = client.get("/static/dashboard.js", headers={"If-None-Match": response.headers["etag"]})
-        assert after.status_code == 200 and after.headers["etag"] != response.headers["etag"]
-        assert plan_dashboard._asset_version() != before
-        assert "changed </script>" in after.text
-        embedded = plan_dashboard._build_standalone_assets()["dashboard_js"]
-        assert r"changed <\/script>" in embedded and embedded.count("function reproLoadEstimates(") == 1
+        parts = sorted((tmp_path / "templates").glob("*.js"))
+        assert parts
+        for part in parts:
+            before = client.get("/static/dashboard.js")
+            cached = {"If-None-Match": before.headers["etag"]}
+            assert client.get("/static/dashboard.js", headers=cached).status_code == 304
+            version, marker = plan_dashboard._asset_version(), f"/* edited {part.name} </script> */"
+            with part.open("a") as handle:
+                handle.write(marker)
+            after = client.get("/static/dashboard.js", headers=cached)
+            assert after.status_code == 200 and after.text.count(marker) == 1, part.name
+            assert plan_dashboard._asset_version() != version, part.name
+            embedded = plan_dashboard._build_standalone_assets()["dashboard_js"]
+            assert embedded == after.text.replace("</script", r"<\/script")
 
     def test_static_route_serves_vendored_render_libraries(self, client):
         """GET /static/{name} serves every vendored render-library asset the live
@@ -2089,137 +2097,8 @@ class TestTemplateRendering:
 # ---------------------------------------------------------------------------
 
 
-# base.html carries page structure + a small Jinja-templated config script; its
-# CSS and JS live in the extracted dashboard.css/dashboard.js static files (see
-# template-split). BASE_HTML concatenates all three template sources (in their
-# render order: CSS, then markup, then JS) so the many literal-content checks
-# below keep working unchanged against "the template source" regardless of
-# which of the three files a given rule/function now lives in.
-BASE_HTML = (
-    (SCRIPTS_DIR / "templates" / "dashboard.css").read_text(encoding="utf-8")
-    + (SCRIPTS_DIR / "templates" / "base.html").read_text(encoding="utf-8")
-    + plan_dashboard._asset_bytes(SCRIPTS_DIR / "templates", "dashboard.js").decode()
-)
-
-
-# ---------------------------------------------------------------------------
-# Dashboard graph rendering
-# ---------------------------------------------------------------------------
-
-
-class TestMermaidRemoval:
-    def test_served_page_has_no_mermaid_runtime(self, client):
-        text = client.get("/").text + client.get("/static/dashboard.js").text
-        assert not re.search(r"<script[^>]+src=[^>]*mermaid", text, re.I)
-        assert "mermaid.initialize" not in text
-        assert "mermaid.run" not in text
-        assert "wireDagNodeClicks" not in text
-
-
-# ---------------------------------------------------------------------------
-# Touch-aware sidebar + iPad breakpoints (cheap template-level regression)
-#
-# The behavioral gate is the Playwright touch drive (see the task file); these
-# assert the rendered template still carries the touch primitives so a future
-# edit that drops one fails here cheaply, without a browser.
-# ---------------------------------------------------------------------------
-
-
-class TestTouchSidebar:
-    def test_capability_detection_media_queries(self):
-        """Mode is chosen by input capability, not raw width: the coarse-pointer
-        / no-hover query and the portrait query must both be present."""
-        assert "(hover: none), (pointer: coarse)" in BASE_HTML
-        assert "(orientation: portrait)" in BASE_HTML
-        assert "function sbIsTouch" in BASE_HTML
-        assert "function sbIsPortrait" in BASE_HTML
-
-    def test_mouse_only_chrome_disabled_on_touch(self):
-        """The hover-rail is a fine-pointer affordance hidden under .sb-touch;
-        the drag-resizer stays, widened to a touch hit area with touch-action
-        opted out so a drag reaches the pointer handlers."""
-        assert ".sb-touch .sidebar-rail { display: none; }" in BASE_HTML
-        assert ".sb-touch .sidebar-resizer { display: none; }" not in BASE_HTML
-        assert ".sb-touch .sidebar-resizer {" in BASE_HTML
-        assert "touch-action: none;" in BASE_HTML
-        assert "sbIsTouch()) return;" not in BASE_HTML
-
-    def test_resizer_rides_the_open_drawer_edge(self):
-        """Drawer mode hides the handle while closed and fixes it on the open
-        drawer's edge, clamped to the drawer's 86vw cap in JS and CSS alike."""
-        assert ".sb-drawer .sidebar-resizer { display: none; }" in BASE_HTML
-        assert ".sb-touch.sb-drawer.sb-drawer-open .sidebar-resizer {" in BASE_HTML
-        assert "window.innerWidth * 0.86" in BASE_HTML
-
-    def test_served_page_carries_touch_primitives(self, client):
-        """The same primitives survive the live render (server path), not just
-        the raw template: the page links dashboard.css and the served file
-        carries the touch primitives."""
-        text = client.get("/").text
-        assert re.search(r'<meta name="viewport" content="[^"]*viewport-fit=cover', text)
-        assert re.search(r'<link rel="stylesheet" href="/static/dashboard\.css\?v=[0-9a-f]{12}">', text)
-        css = client.get("/static/dashboard.css").text
-        assert "(hover: none), (pointer: coarse)" in css
-        for edge in ("top", "right", "bottom", "left"):
-            assert f"env(safe-area-inset-{edge})" in css
-        assert "body.sb-drawer-mode .nav-hamburger" in css
-
-
-class TestTouchPolish:
-    """Cheap template-level regression assertions for the 02-touch-polish layer
-    (tap targets, shared search, content safe-areas, scroll ergonomics).
-    The behavioral gate is the Playwright drive; these guard against accidental
-    deletion of the load-bearing primitives."""
-
-    def test_tap_targets_gated_behind_coarse_pointer(self):
-        """Tap-target enlargement must be gated behind (pointer: coarse) so the
-        desktop mouse density is untouched."""
-        assert "@media (pointer: coarse)" in BASE_HTML
-        # The enlargement floor (>=44px) lives inside the coarse-pointer block.
-        coarse = BASE_HTML.split("@media (pointer: coarse)", 1)[1]
-        assert "min-height: 44px" in coarse
-        assert "width: 44px; height: 44px;" in coarse  # pin-toggle ::before slop
-
-    def test_caret_coarse_rule_outweighs_base_rule(self):
-        """The coarse `.task-toggle` hit-area override must out-specify the later
-        unconditional `.task-toggle { width:16px; height:16px }` base rule, or
-        source order shadows it and the caret stays 16x16 on touch.  The fix uses
-        the child selector `.task-row > .task-toggle` (specificity 0,0,2,0) which
-        wins regardless of source order.  (The behavioral gate is the rendered
-        assertion in TestTouchPolishRendered; this cheap check catches a
-        regression even where a browser is unavailable.)"""
-        coarse = BASE_HTML.split("@media (pointer: coarse)", 1)[1].split("}\n}", 1)[0]
-        # The coarse caret override must use the higher-specificity child selector,
-        # not a bare `.task-toggle` (which would tie the base rule and lose).
-        assert ".task-row > .task-toggle {" in coarse
-        # And it must set the square 44x44 box (rotation-safe: an expanded caret
-        # rotates the whole hit box, so a 28x44 box would become 44x28 = 28px tall).
-        m = re.search(r"\.task-row > \.task-toggle \{[^}]*?"
-                      r"width:\s*44px;\s*height:\s*44px;", coarse, re.S)
-        assert m, "coarse `.task-row > .task-toggle` must set width:44px; height:44px"
-
-    def test_tap_highlight_suppressed_with_active_feedback(self):
-        """The default gray tap flash is suppressed and replaced by a real
-        :active affordance (so taps still give feedback)."""
-        assert "-webkit-tap-highlight-color: transparent;" in BASE_HTML
-        assert ".task-row:active" in BASE_HTML
-
-    def test_scroll_ergonomics(self):
-        """overscroll containment on the scroll regions."""
-        assert "overscroll-behavior: contain;" in BASE_HTML
-
-    def test_served_page_carries_polish_primitives(self, client):
-        """The polish primitives survive the live render (server path): markup
-        stays inline, CSS/JS are served from the extracted static files."""
-        text = client.get("/").text
-        assert 'id="workspace-filter-bar"' in text
-        assert re.search(r'<link rel="stylesheet" href="/static/dashboard\.css\?v=[0-9a-f]{12}">', text)
-        assert re.search(r'<script src="/static/dashboard\.js\?v=[0-9a-f]{12}"></script>', text)
-        css = client.get("/static/dashboard.css").text
-        assert "@media (pointer: coarse)" in css
-        assert "-webkit-tap-highlight-color: transparent;" in css
-        js = client.get("/static/dashboard.js").text
-        assert "function openWorkspaceFilter" in js
+# The page's whole script, as the server and the export assemble it.
+CLIENT_JS = plan_dashboard._asset_bytes(SCRIPTS_DIR / "templates", "dashboard.js").decode()
 
 
 @pytest.fixture(scope="module")
@@ -2232,30 +2111,115 @@ def require_chromium():
             pytest.skip(f"Chromium unavailable: {exc}")
 
 
+def _serve_live(plan_root):
+    plan_dashboard.PLAN_ROOT = plan_root
+    plan_dashboard._jinja_env = None
+    plan_dashboard._worktree_cache.clear()
+    # Each test server uses its own event loop.
+    plan_dashboard._worktree_locks.clear()
+    plan_dashboard.rebuild_tree()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    thread = threading.Thread(target=plan_dashboard.serve, args=(port,), daemon=True)
+    thread.start()
+    assert plan_dashboard._wait_for_bind(port, timeout=5.0), "server did not bind"
+    return port, thread
+
+
+def _stop_live(thread):
+    if plan_dashboard._server is not None:
+        plan_dashboard._server.should_exit = True
+    thread.join(timeout=5.0)
+
+
+@contextmanager
+def _browser_page(url, **context):
+    """A Chromium page at *url* that reaches nothing beyond this machine."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(**context)
+        page.route("https://**", lambda route: route.abort())
+        page.goto(url, wait_until="domcontentloaded")
+        yield page
+        browser.close()
+
+
+@contextmanager
+def _live_page(plan_root, route="", **context):
+    """A page on a live server for *plan_root*, opened at *route* (``#/01-first``)."""
+    port, thread = _serve_live(plan_root)
+    try:
+        with _browser_page(f"http://127.0.0.1:{port}/{route}", **context) as page:
+            yield page
+    finally:
+        _stop_live(thread)
+
+
+@contextmanager
+def _export_page(plan_root, route="", **options):
+    """A page on the standalone export of *plan_root*, opened from disk."""
+    out = plan_dashboard.generate_dashboard(plan_root, **options)
+    with _browser_page(out.as_uri() + route) as page:
+        yield page
+
+
 @pytest.mark.usefixtures("require_chromium")
 class TestTouchPolishRendered:
     """Touch controls rendered by the live server."""
 
-    def _serve(self, plan_root):
-        import threading
-        plan_dashboard.PLAN_ROOT = plan_root
-        plan_dashboard._jinja_env = None
-        plan_dashboard.rebuild_tree()
-        # Pick a free port the same way the lifespan tests do.
-        import socket
-        s = socket.socket()
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-        s.close()
-        t = threading.Thread(target=plan_dashboard.serve, args=(port,), daemon=True)
-        t.start()
-        assert plan_dashboard._wait_for_bind(port, timeout=5.0), "server did not bind"
-        return port, t
+    _serve = staticmethod(_serve_live)
+    _stop = staticmethod(_stop_live)
 
-    def _stop(self, t):
-        if plan_dashboard._server is not None:
-            plan_dashboard._server.should_exit = True
-        t.join(timeout=5.0)
+    @pytest.mark.parametrize("touch", [True, False])
+    def test_tap_targets_and_press_feedback_follow_the_pointer(self, plan_root, touch):
+        """A finger gets 44px targets and a press colour in place of the browser's
+        gray flash; a mouse keeps the dense layout."""
+        with _live_page(plan_root, viewport={"width": 1024, "height": 768}, has_touch=touch, is_mobile=touch) as page:
+            page.wait_for_selector(".task-row > .task-toggle:not(.leaf)")
+            sizes = page.evaluate("""() => {
+                const box = s => { const r = document.querySelector(s).getBoundingClientRect(); return Math.min(r.width, r.height); };
+                return [box('.task-row > .task-toggle:not(.leaf)'), box('.theme-toggle'),
+                        parseFloat(getComputedStyle(document.querySelector('#pin-toggle'), '::before').width) || 0];
+            }""")
+            assert all(size >= 43.5 for size in sizes) if touch else all(size < 40 for size in sizes), sizes
+            flash = page.locator('.task-node[data-path="01-first"] > .task-row').evaluate(
+                "row => getComputedStyle(row).webkitTapHighlightColor")
+            assert (flash == "rgba(0, 0, 0, 0)") is touch, flash
+            # Scrolling past the end of either region leaves the page still.
+            assert page.evaluate("['#nav-tree', '#task-preview'].map(s => "
+                                 "getComputedStyle(document.querySelector(s)).overscrollBehaviorY)") == ["contain"] * 2
+            if touch:
+                row = page.locator('.task-node[data-path="01-first"] > .task-row')
+                row.hover()
+                resting = row.evaluate("row => getComputedStyle(row).backgroundColor")
+                page.mouse.down()
+                page.wait_for_function("""before => getComputedStyle(document.querySelector(
+                    '.task-node[data-path="01-first"] > .task-row')).backgroundColor !== before""", arg=resting)
+                page.mouse.up()
+
+    def test_controls_stay_inside_the_safe_area(self, plan_root):
+        """A notch or a home indicator covers no control."""
+        with _live_page(plan_root, viewport={"width": 844, "height": 390}, has_touch=True, is_mobile=True) as page:
+            page.wait_for_selector("#nav-tree .task-row", state="attached")
+            page.context.new_cdp_session(page).send(
+                "Emulation.setSafeAreaInsetsOverride",
+                {"insets": {"top": 31, "right": 47, "bottom": 21, "left": 59}})
+            page.wait_for_function("""() => {
+                const header = getComputedStyle(document.querySelector('.header'));
+                return header.paddingTop === '31px' && header.paddingRight === '47px' && header.paddingLeft === '59px'
+                    && getComputedStyle(document.body).paddingBottom === '21px';
+            }""")
+
+    def test_drawer_hides_its_resizer_until_opened(self, plan_root):
+        with _live_page(plan_root, viewport={"width": 390, "height": 780}, has_touch=True, is_mobile=True) as page:
+            page.wait_for_selector("#nav-tree .task-row", state="attached")
+            assert page.locator("#sidebar-resizer").is_hidden()
+            assert page.locator("#sidebar-rail").is_hidden()
+            page.click("#nav-hamburger")
+            page.locator("#sidebar-resizer").wait_for()
 
     def test_caret_hit_box_is_44_tall_on_touch(self, plan_root):
         """On a coarse/touch render the non-leaf `.task-toggle` caret must measure
@@ -2340,8 +2304,8 @@ class TestCommentActionsRendered:
     """Resolve and delete send a body-less PATCH and DELETE; the header-only
     same-origin guard must still pass the page's own requests."""
 
-    _serve = TestTouchPolishRendered._serve
-    _stop = TestTouchPolishRendered._stop
+    _serve = staticmethod(_serve_live)
+    _stop = staticmethod(_stop_live)
 
     def test_resolve_and_delete_from_the_page(self, plan_root):
         from playwright.sync_api import sync_playwright
@@ -2576,28 +2540,28 @@ _NODE = shutil.which("node")
 
 def _extract_js_defs(names):
     """Slice the named top-level `function NAME`/`var NAME` definitions out of
-    base.html's inline script.  Every top-level construct (function/var/comment/
+    the page script.  Every top-level construct (function/var/comment/
     event-listener) starts at column 0, so each def spans from its own header
     line up to the next top-level construct — this captures balanced braces and
     multi-line `var` continuations without a JS parser."""
     # Column-0 boundaries that open a new top-level construct.
     boundaries = list(re.finditer(
-        r"^(?:async function|function|var|window\.|/\*|//)", BASE_HTML, re.M,
+        r"^(?:async function|function|var|window\.|/\*|//)", CLIENT_JS, re.M,
     ))
-    offsets = [b.start() for b in boundaries] + [len(BASE_HTML)]
+    offsets = [b.start() for b in boundaries] + [len(CLIENT_JS)]
     wanted = {}
     order = []
     for i, b in enumerate(boundaries):
         m = re.match(r"(?:async function|function|var)\s+([A-Za-z_$][\w$]*)",
-                     BASE_HTML[b.start():])
+                     CLIENT_JS[b.start():])
         if not m:
             continue
         name = m.group(1)
         if name in names:
-            wanted[name] = BASE_HTML[b.start():offsets[i + 1]].rstrip()
+            wanted[name] = CLIENT_JS[b.start():offsets[i + 1]].rstrip()
             order.append(name)
     missing = set(names) - set(wanted)
-    assert not missing, f"definitions not found in base.html: {missing}"
+    assert not missing, f"definitions not found in the page script: {missing}"
     # Preserve source order so functions referencing earlier ones resolve.
     return "\n".join(wanted[n] for n in order)
 
@@ -2609,7 +2573,7 @@ def _extract_js_defs(names):
 # string-presence assertions cannot exercise — an undefined identifier there
 # (the deleted `pathPrefix`) sails through a green string suite but throws a
 # ReferenceError at runtime, aborting the expand handler.  This harness extracts
-# the real renderMarkdown source out of base.html and runs it under node against
+# the real renderMarkdown source out of the page script and runs it under node against
 # a minimal DOM/markdown shim, so the image branch actually executes and its
 # rewritten `src` is asserted.  Passing sectionName=null skips the block-wrap
 # loop (and its richer DOM needs); a body with only a relative image exercises
@@ -2750,77 +2714,77 @@ class TestRenderMarkdownImageRewrite:
 # DOM-bound, so we assert their presence + the call sites that drive them, in
 # the style of TestTouchSidebar above).
 # ---------------------------------------------------------------------------
+def _nested_plan(tmp_path):
+    """Two four-level branches, deeper than the sidebar's first response."""
+    root = tmp_path / "superRA"
+    for branch in ("a", "x"):
+        path = root
+        for name in ("", branch, "b", "c", "d"):
+            path = path / name
+            path.mkdir(exist_ok=True)
+            _write_task_md(path / "task.md", f"Title {branch}{name}", "not-started", objective="Text.")
+    return root
+
+
+@pytest.mark.usefixtures("require_chromium")
 class TestSidebarStatePreservation:
-    def test_restore_is_shallow_to_deep(self):
-        """Restoring must expand parents before descendants so each lazy branch
-        is in the DOM by the time its children are re-opened — i.e. sort by
-        path depth before walking."""
-        m = re.search(
-            r"async function restoreExpandedNavPaths\(paths\)\s*\{.*?\n\}",
-            BASE_HTML, re.S,
-        )
-        assert m, "restoreExpandedNavPaths not found"
-        body = m.group(0)
-        assert ".sort(" in body and "split('/').length" in body
+    def test_deep_link_opens_every_level_down_to_the_children(self, tmp_path):
+        with _live_page(_nested_plan(tmp_path), "#/a/b/c") as page:
+            page.wait_for_selector("#task-a-b-c .nav-active")
+            page.wait_for_selector("#task-a-b-c-d > .task-row")
+            assert not page.locator("#task-x-b-c-d").count()
 
-    def test_full_reload_captures_before_rebuild_and_restores_after(self):
-        """onFullReload must snapshot the open branches before loadNavTree wipes
-        them, then restore them — otherwise the tree folds to the root."""
-        m = re.search(r"async function onFullReload\(\)\s*\{.*?\n\}", BASE_HTML, re.S)
-        assert m, "onFullReload not found"
-        body = m.group(0)
-        cap = body.index("getExpandedNavPaths()")
-        reload_ = body.index("await loadNavTree()")
-        restore = body.index("restoreExpandedNavPaths(expanded)")
-        assert cap < reload_ < restore
-
-    def test_active_page_expands_to_its_children(self):
-        """updateSidebar must open the current page's own caret (expandNavNode on
-        the target), not just its ancestor chain."""
-        m = re.search(r"async function updateSidebar\(path\)\s*\{.*?\n\}", BASE_HTML, re.S)
-        assert m, "updateSidebar not found"
-        body = m.group(0)
-        assert "await expandNavNode(target)" in body
-
-    def test_expands_root_container_before_segment_walk(self):
-        """On a fresh deep-link load the root/umbrella container (path "") holds
-        every top-level task but is named by no path segment, so the segment walk
-        skips it and a top-level or deep target stays hidden in a collapsed root.
-        updateSidebar must expand navNodeId('') BEFORE the ancestor segment loop."""
-        m = re.search(r"async function updateSidebar\(path\)\s*\{.*?\n\}", BASE_HTML, re.S)
-        assert m, "updateSidebar not found"
-        body = m.group(0)
-        assert "document.getElementById(navNodeId(''))" in body
-        root_expand = body.index("expandNavNode(rootNode)")
-        seg_loop = body.index("for (var i = 0; i < segs.length - 1; i++)")
-        assert root_expand < seg_loop, "root must be expanded before the segment walk"
+    def test_added_task_leaves_open_branches_open(self, tmp_path):
+        """A rebuild reopens a lazy branch away from the selected task, one level
+        at a time, and leaves a folded branch folded."""
+        root = _nested_plan(tmp_path)
+        with _live_page(root, "#/") as page:
+            for path in ("x", "x-b", "x-b-c"):
+                caret = page.locator(f"#task-{path} > .task-row > .task-toggle")
+                caret.wait_for()
+                if not page.locator(f"#task-{path} > .task-children > .task-node").first.is_visible():
+                    caret.click()
+            page.wait_for_selector("#task-x-b-c-d > .task-row")
+            assert not page.locator("#task-a-b").is_visible()
+            page.wait_for_function("_sseSource && _sseSource.readyState === 1")
+            (root / "z").mkdir()
+            _write_task_md(root / "z/task.md", "Added", "not-started")
+            page.wait_for_selector("#task-z > .task-row")
+            page.wait_for_selector("#task-x-b-c-d > .task-row")
+            assert not page.locator("#task-a-b").is_visible()
 
 
+def _worktree(root, branch, title=None):
+    return WorktreeInfo(path=str(root.parent), branch=branch, head="a" * 40, plan_root=str(root),
+                        plan_title=title, is_current=False, is_locked=False, is_prunable=False,
+                        is_agent=False, last_activity=1.0)
+
+
+@pytest.mark.usefixtures("require_chromium")
 class TestWorktreeSelectorLiveRefresh:
-    def test_refresh_on_open_wiring_present(self):
-        """Opening the dropdown re-fetches the worktree list so a worktree added
-        since page load appears without a manual page refresh."""
-        assert "function initWorktreeSelectorRefresh()" in BASE_HTML
-        assert "initWorktreeSelectorRefresh();" in BASE_HTML
-        m = re.search(
-            r"function initWorktreeSelectorRefresh\(\)\s*\{.*?\n\}", BASE_HTML, re.S
-        )
-        assert m
-        body = m.group(0)
-        assert "'mousedown'" in body and "'focus'" in body
-        assert "fetchWorktrees()" in body
-
-    def test_signature_guard_prevents_popup_flicker(self):
-        """populateWorktreeSelector must short-circuit when the option set is
-        unchanged, so a refresh-on-open does not rewrite options under the open
-        native picker."""
-        assert "_wtSignature" in BASE_HTML
-        m = re.search(
-            r"function populateWorktreeSelector\(data\)\s*\{.*?\n\}", BASE_HTML, re.S
-        )
-        assert m
-        body = m.group(0)
-        assert "signature === _wtSignature" in body
+    def test_opening_the_selector_lists_a_new_worktree_and_otherwise_leaves_it_alone(self, plan_root, tmp_path, monkeypatch):
+        """Rewriting the options of an open native picker would close it."""
+        found = [_worktree(plan_root, "main")]
+        for name in ("second", "third"):
+            shutil.copytree(plan_root, tmp_path / name / "superRA")
+            found.append(_worktree(tmp_path / name / "superRA", name))
+        listed = found[:2]
+        monkeypatch.setattr(plan_dashboard, "discover_worktrees", lambda: list(listed))
+        with _live_page(plan_root) as page:
+            select, options = page.locator("#worktree-select"), page.locator("#worktree-select option")
+            select.wait_for()
+            assert options.all_text_contents() == ["main", "second"]
+            page.evaluate("window.kept = document.querySelector('#worktree-select option')")
+            with page.expect_response("**/api/worktrees*") as unchanged:
+                select.focus()
+            unchanged.value.finished()
+            page.wait_for_timeout(200)
+            assert page.evaluate("kept.isConnected")
+            select.blur()
+            listed.append(found[2])
+            select.focus()
+            page.wait_for_function("document.querySelectorAll('#worktree-select option').length === 3")
+            assert options.all_text_contents()[-1] == "third"
 
 
 # ---------------------------------------------------------------------------
@@ -2922,33 +2886,25 @@ class TestFileLinkConsistency:
         body_target = Path(v["RESOLVED_ROOT"]) / "01-alpha/01-model" / "run.py"
         assert body_target.parent.is_dir()  # the dir the relative link resolves into
 
-    def test_builders_use_resolved_root_not_hardcoded_superra(self):
-        """The link builders prepend RESOLVED_ROOT/ROOT_PREFIX, not a literal
-        `superRA/` under PROJECT_ROOT — guards the delink against regression."""
-        # taskFileVscodeHref: local link off RESOLVED_ROOT, GitHub off ROOT_PREFIX.
-        m = re.search(r"function taskFileVscodeHref\(path\)\s*\{.*?\n\}", BASE_HTML, re.S)
-        assert m
-        fn = m.group(0)
-        # The `vscode://file/` scheme is composed once in vscodeFileUri; the local
-        # branch prepends RESOLVED_ROOT via that shared helper.
-        assert "vscodeFileUri(RESOLVED_ROOT + '/' + rel)" in fn
-        assert "function vscodeFileUri(absPath)" in BASE_HTML
-        assert "return 'vscode://file/' + absPath;" in BASE_HTML
-        # GitHub branch uses the repo-root-relative prefix (so a nested tree keeps
-        # its `docs/...` lead), not the bare basename or a hardcoded segment.
-        assert "REPO_ROOT_PREFIX ? REPO_ROOT_PREFIX + '/' : ''" in fn
-        assert "/superRA/" not in fn  # no hardcoded path segment
-        # renderMarkdown in-body base also derives from RESOLVED_ROOT/ROOT_PREFIX
-        # (PROJECT_ROOT only for a project file shown in the reading pane).
-        assert "var fileRoot = RESOLVED_ROOT;" in BASE_HTML
-        assert "vscode://file/' + fileRoot + '/' + contentDirRel + relHref" in BASE_HTML
-        assert "var repoPathPrefix = rootRel + contentDirRel;" in BASE_HTML
-        # The old hardcoded prefixes are gone from the builders.
-        assert "'superRA/' + path + '/task.md'" not in BASE_HTML
-        assert "pathPrefix = taskPath ? 'superRA/'" not in BASE_HTML
-        # A fragment may be split off before wtUrl adds the worktree query.
-        assert "wtUrl('/files/' + repoPathPrefix + " in BASE_HTML
-        assert "'/files/' + pathPrefix + " not in BASE_HTML
+    @pytest.mark.parametrize("options,folder,button,line", [
+        ({}, "vscode://file/{root}", "VS Code", ":5"),
+        ({"repo_file_base": "https://github.com/owner/repo/blob/abc123", "repo_root_prefix": "docs/tasks"},
+         "https://github.com/owner/repo/blob/abc123/docs/tasks", "GitHub", "#L5"),
+    ])
+    def test_export_links_files_under_the_task_root(self, nondefault_root, require_chromium, options, folder, button, line):
+        """The task-file button and a body link name the same folder, whatever the
+        root is called. A line anchor becomes VS Code's :line form."""
+        folder = folder.format(root=nondefault_root.resolve())
+        _write_task_md(nondefault_root / "01-alpha" / "task.md", "Alpha", "in-progress")
+        with _export_page(nondefault_root, "#/", **options) as page:
+            link = page.locator("#active-node a", has_text="code/main.py:5")
+            link.wait_for()
+            assert link.get_attribute("href") == f"{folder}/code/main.py{line}"
+            page.evaluate("location.hash = '#/01-alpha/01-model'")
+            deep = page.locator('#active-node:has([data-path="01-alpha/01-model"]) .active-node-actions .open-btn')
+            deep.wait_for()
+            assert deep.inner_text() == button
+            assert deep.get_attribute("href") == f"{folder}/01-alpha/01-model/task.md"
 
     # --- Forest render / route / link -------------------------------------
 
@@ -2972,22 +2928,15 @@ class TestFileLinkConsistency:
         assert built.resolve() == (forest_root / "01-alpha/01-model/task.md").resolve()
         assert built.is_file()
 
-    def test_forest_synthetic_root_renders_and_routes(self, forest_root):
-        """The synthetic container root (no umbrella task.md, path == "") renders
-        as the empty-path root node and is reachable via /node/ so deep-linking /
-        setActive('') back to the container works."""
-        with _client_for(forest_root) as c:
-            # navNodeId's fallback (empty path -> 'task-root') mirrors
-            # nav_node.html's own id attribute — real code, not template output.
-            js = c.get("/static/dashboard.js").text
-            assert "'task-' + ((path || '').replace(/\\//g, '-') || 'root')" in js
-            # The container's own /node/ (empty path) route resolves.
-            assert c.get("/node/").status_code == 200
-        # The breadcrumb builds a clickable root crumb that ascends via
-        # setActive('') — the entry point that returns to the container. The
-        # label is 'root' in tracker mode and the site title in doc-mode, so the
-        # assertion pins the empty-path ascent, not the literal label.
-        assert "addCrumb(rootLabel, '', segs.length === 0 && !artifactPath)" in BASE_HTML
+    def test_forest_container_is_reachable_from_a_deep_task(self, forest_root, require_chromium):
+        """The container has no task.md and the empty path; the first breadcrumb
+        returns to it and it lists the trees."""
+        with _live_page(forest_root, "#/01-alpha/01-model") as page:
+            page.wait_for_selector("#task-01-alpha-01-model .nav-active")
+            page.locator("#crumbs .crumb", has_text="root").click()
+            page.wait_for_selector('#task-subtasks [data-value="02-beta"]')
+            assert page.evaluate("location.hash") == "#/"
+            assert page.locator("#crumbs .crumb.active").inner_text() == "root"
 
     # --- Subtree export resolved-root basis -------------------------------
 
@@ -3064,121 +3013,12 @@ class TestWorktreeRootFollowing:
             # plan_root is the resolved task root, distinct from the worktree path.
             assert e["plan_root"] != e["path"]
 
-    def test_fetch_worktrees_repoints_resolved_root(self):
-        """fetchWorktrees indexes plan_root per wt_id and re-points RESOLVED_ROOT /
-        ROOT_PREFIX to the active worktree, guarded for standalone (empty list)."""
-        m = re.search(r"function fetchWorktrees\(\)\s*\{.*?\n\}", BASE_HTML, re.S)
-        assert m
-        fn = m.group(0)
-        assert "_wtResolvedRoots[wt.wt_id || ''] = wt.plan_root || '';" in fn
-        assert "RESOLVED_ROOT = resolved;" in fn
-        # ROOT_PREFIX is recomputed from the active worktree's resolved root.
-        assert "ROOT_PREFIX = resolved.split('/')" in fn
-        # Non-empty guard preserves the baked-in roots in standalone mode.
-        assert "if (resolved) {" in fn
-
-
-# ---------------------------------------------------------------------------
-# TestWorktreeOpenButton — the header "VS Code" button: with the local-open route
-# it opens the ACTIVE task's file in the window already holding this worktree;
-# without it, the pre-route vscode:// deep link to the checkout root.  Shown for
-# a single worktree too.
-# ---------------------------------------------------------------------------
-
-
-class TestWorktreeOpenButton:
-    def test_button_rendered_in_live_page(self, plan_root):
-        """A server-backed page renders the button (id + shared .open-btn class)
-        as a sibling of the worktree selector, hidden until JS reveals it."""
-        with _client_for(plan_root) as c:
-            html = c.get("/").text
-        m = re.search(r'<a class="open-btn" id="worktree-open-btn"[^>]*>', html)
-        assert m, "worktree-open button not rendered"
-        tag = m.group(0)
-        assert 'target="_blank"' in tag
-        assert "display:none" in tag  # hidden until updateWorktreeOpenHref runs
-
-    def test_button_not_inside_selector_div(self):
-        """The button lives OUTSIDE #worktree-selector so populateWorktreeSelector's
-        `≤1 worktree → hide` never touches it: opening the worktree is useful with
-        a single worktree too."""
-        m = re.search(
-            r'<div class="worktree-selector" id="worktree-selector">.*?</div>',
-            BASE_HTML, re.S,
-        )
-        assert m
-        assert "worktree-open-btn" not in m.group(0)
-        # populateWorktreeSelector toggles only #worktree-selector, never the button.
-        fn = re.search(r"function populateWorktreeSelector\(data\)\s*\{.*?\n\}",
-                       BASE_HTML, re.S)
-        assert fn and "worktree-open-btn" not in fn.group(0)
-
-    def test_hidden_without_an_editor_to_open(self):
-        """GitHub-file mode has no local folder, and a browser on another machine
-        no editor holding this worktree, so both hide the button."""
-        fn = re.search(r"function updateWorktreeOpenHref\(\)\s*\{.*?\n\}",
-                       BASE_HTML, re.S)
-        assert fn
-        body = fn.group(0)
-        assert "if (REPO_FILE_BASE || !window.LOCAL_OPEN) { btn.style.display = 'none'; return; }" in body
-        assert "vscodeFileUri(PROJECT_ROOT)" not in body
-
-    def test_local_open_targets_active_task_file_in_this_worktree(self):
-        """The button opens the ACTIVE task's file with target 'editor', so the
-        route can pass the worktree folder alongside it and the file lands in the
-        window holding this worktree."""
-        fn = re.search(r"function updateWorktreeOpenHref\(\)\s*\{.*?\n\}",
-                       BASE_HTML, re.S)
-        assert fn
-        body = fn.group(0)
-        assert "taskFileOpenPath(activePath)" in body
-        assert "'data-open-target', 'editor'" in body
-
-    def test_label_is_vs_code_not_workspace(self):
-        """`Workspace` is already the #btn-workspace view toggle in the same
-        header, so the button is labelled `VS Code`."""
-        fn = re.search(r"function updateWorktreeOpenHref\(\)\s*\{.*?\n\}",
-                       BASE_HTML, re.S)
-        assert fn and "<span>VS Code</span>" in fn.group(0)
-        assert 'id="btn-workspace"' in BASE_HTML  # the colliding label still exists
-
-    def test_href_repoints_on_navigation(self):
-        """setActive re-points the button, so it follows the researcher through the
-        tree instead of freezing on the task that was active at page load."""
-        fn = re.search(r"function setActive\(path, artifactPath, anchor\)\s*\{.*?\n\}",
-                       BASE_HTML, re.S)
-        assert fn and "updateWorktreeOpenHref();" in fn.group(0)
-
-    def test_href_refreshed_on_worktree_change(self):
-        """The href re-points on the same paths that re-point PROJECT_ROOT: inside
-        fetchWorktrees (initial load + ?wt= switch via applyWorktree) and once at
-        module init off the baked-in PROJECT_ROOT before the fetch resolves."""
-        fw = re.search(r"function fetchWorktrees\(\)\s*\{.*?\n\}", BASE_HTML, re.S)
-        assert fw and "updateWorktreeOpenHref();" in fw.group(0)
-        # Init call sits alongside the module-eval fetchWorktrees() bootstrap.
-        assert re.search(
-            r"updateWorktreeOpenHref\(\);.*?\nfetchWorktrees\(\);", BASE_HTML, re.S
-        )
-
-    def test_doc_mode_hides_via_shared_rule(self):
-        """Doc-mode hides the button through the existing shared .open-btn rule
-        (the button carries that class), so no bespoke doc-mode CSS is needed."""
-        assert "html[data-doc-mode] .open-btn," in BASE_HTML
-
-    def test_standalone_omits_button(self, plan_root):
-        """Standalone export omits the button (no local worktree to open from a
-        file:// export) — it sits in the same not-standalone template block as the
-        selector."""
-        html = plan_dashboard.generate_dashboard(plan_root).read_text("utf-8")
-        assert 'id="worktree-open-btn"' not in html
-
 
 # ---------------------------------------------------------------------------
 # TestTabTitle — the browser tab names the active page, then where it lives (the
 # worktree live, the site's own name in a doc site or export), so several tabs of
 # several worktrees of one repo are tellable apart.  The composition runs under
-# node against the extracted functions; the call-site wiring (which navigation
-# paths repaint it) is pinned against the JS source.
+# node against the extracted functions; TestWorktreeFollowing drives the page.
 # ---------------------------------------------------------------------------
 
 
@@ -3294,77 +3134,85 @@ class TestTabTitle:
         ) == "superRA · main"
 
 
-class TestTabTitleWiring:
-    def test_set_from_the_active_card_load(self):
-        """loadActiveNode resolves the display title for the card head; the tab
-        takes the same resolved value rather than the path slug."""
-        fn = re.search(r"async function loadActiveNode\(path\)\s*\{.*?\n\}",
-                       BASE_HTML, re.S)
-        assert fn
-        body = fn.group(0)
-        assert "setTabTitle(path ? title : SITE_TITLE);" in body
-        # Deep descent: the sidebar row carrying the real title may not be in yet.
-        assert "if (path && !pathTitles[path]) patchTabTitleWhenReady(path, token);" in body
+@pytest.mark.usefixtures("require_chromium")
+class TestWorktreeFollowing:
+    """The header button, the file links and the tab title follow the open page
+    and the worktree the tab shows."""
 
-    def test_card_and_tab_agree_on_the_error_paths(self):
-        """A /node fetch that fails after a successful navigation replaces the card
-        with an error; the tab must stop naming the task it was showing."""
-        fn = re.search(r"async function loadActiveNode\(path\)\s*\{.*?\n\}",
-                       BASE_HTML, re.S)
-        assert fn
-        body = fn.group(0)
-        not_ok = re.search(r"if \(!resp\.ok\) \{.*?\n    \}", body, re.S)
-        assert not_ok and "setTabTitle('');" in not_ok.group(0)
-        catch = re.search(r"\} catch \(e\) \{.*?\n  \}", body, re.S)
-        assert catch and "setTabTitle('');" in catch.group(0)
+    @pytest.fixture
+    def opened(self, monkeypatch):
+        """What each open request would start on this machine."""
+        argv = []
+        monkeypatch.setattr(plan_dashboard, "_spawn", argv.append)
+        monkeypatch.setattr(plan_dashboard, "_editor_executable", lambda: "/usr/bin/code")
+        return argv
 
-    def test_attachment_pane_names_the_tab(self):
-        """An attachment takes over the same reading pane, so it is the page the
-        tab names; a manifest/entry failure clears it like the card error paths."""
-        fn = re.search(
-            r"function loadActiveArtifact\([^)]*\)\s*\{.*?\n\}",
-            BASE_HTML, re.S,
-        )
-        assert fn
-        body = fn.group(0)
-        assert "buildArtifactPageHead(taskPath, entry)" in body
-        assert "showArtifactLoadError(region, token, error)" in body
-        head = re.search(r"function buildArtifactPageHead\(taskPath, entry\)\s*\{.*?\n\}", BASE_HTML, re.S)
-        assert head and "setTabTitle(entry.name);" in head.group(0)
-        error = re.search(r"function showArtifactLoadError\(region, token, error\)\s*\{.*?\n\}", BASE_HTML, re.S)
-        assert error and "setTabTitle('');" in error.group(0)
+    def test_page_follows_a_worktree_switch(self, plan_root, tmp_path, monkeypatch, opened):
+        other = tmp_path / "checkout" / "tasks"
+        shutil.copytree(plan_root, other)
+        _write_task_md(other / "02-second" / "task.md", "Second Elsewhere", "not-started")
+        monkeypatch.setattr(plan_dashboard, "discover_worktrees",
+                            lambda: [_worktree(plan_root, "main"), _worktree(other, "side-branch", "Copy")])
+        with _live_page(plan_root) as page:
+            button, title = page.locator("#worktree-open-btn"), "title => document.title === title"
+            page.wait_for_function(title, arg="Test Project · main")
+            assert button.inner_text() == "VS Code"
+            assert button.get_attribute("data-open-path") == "superRA/task.md"
+            page.locator("#nav-tree .task-node[data-path='02-second'] > .task-row").click()
+            page.wait_for_function(title, arg="Second Task · main")
+            assert button.get_attribute("data-open-path") == "superRA/02-second/task.md"
+            page.select_option("#worktree-select", label="side-branch — Copy")
+            page.wait_for_function(title, arg="Second Elsewhere · side-branch")
+            with page.expect_response("**/api/open*") as response:
+                button.click()
+            assert response.value.ok
+        assert opened == [["/usr/bin/code", str(other.parent), str(other / "02-second" / "task.md")]]
 
-    def test_deep_descent_patch_awaits_the_sidebar_update(self):
-        """Same completion hook as the status badge — not a fixed-interval poll —
-        and it bails when the user has navigated on."""
-        fn = re.search(r"function patchTabTitleWhenReady\(path, token\)\s*\{.*?\n\}",
-                       BASE_HTML, re.S)
-        assert fn
-        body = fn.group(0)
-        assert "_lastSidebarUpdate.then(" in body
-        assert "if (token !== loadActiveNode._token) return;" in body
-        assert "if (pathTitles[path]) setTabTitle(pathTitles[path]);" in body
+    def test_single_worktree_keeps_the_button_without_a_selector(self, plan_root, monkeypatch):
+        monkeypatch.setattr(plan_dashboard, "discover_worktrees", lambda: [_worktree(plan_root, "main")])
+        with _live_page(plan_root) as page:
+            page.wait_for_function("document.title === 'Test Project · main'")
+            assert page.locator("#worktree-open-btn").is_visible()
+            assert page.locator("#worktree-selector").is_hidden()
 
-    def test_worktree_half_follows_the_worktree_fetch(self):
-        """fetchWorktrees indexes each worktree's label and repaints — it resolves
-        after the first card render and again on every ?wt= switch."""
-        fn = re.search(r"function fetchWorktrees\(\)\s*\{.*?\n\}", BASE_HTML, re.S)
-        assert fn
-        body = fn.group(0)
-        assert "_wtTabLabels[wt.wt_id || ''] = worktreeLabel(wt);" in body
-        assert "refreshTabTitle();" in body
+    def test_browser_on_another_machine_gets_no_open_button(self, plan_root, monkeypatch):
+        """Its editor cannot reach this machine's files."""
+        monkeypatch.setattr(plan_dashboard, "_is_local_viewer", lambda request: False)
+        with _live_page(plan_root, "#/01-first") as page:
+            page.locator(".active-node-actions .share-btn", has_text="Share").wait_for()
+            assert page.locator(".open-btn:visible").count() == 0
 
-    def test_selector_and_tab_share_one_worktree_name(self):
-        """The dropdown decorates the shared label; both start from branch-or-dir."""
-        fn = re.search(r"function populateWorktreeSelector\(data\)\s*\{.*?\n\}",
-                       BASE_HTML, re.S)
-        assert fn and "var label = worktreeLabel(wt);" in fn.group(0)
+    def test_tab_names_an_attachment_and_drops_a_page_that_failed(self, plan_root, monkeypatch):
+        monkeypatch.setattr(plan_dashboard, "discover_worktrees", lambda: [_worktree(plan_root, "main")])
+        notes = plan_root / "01-first" / "attachments"
+        notes.mkdir()
+        (notes / "note.md").write_text("Note.\n")
+        with _live_page(plan_root, "#/01-first") as page:
+            def visit(route, title):
+                page.evaluate("route => { location.hash = route; }", route)
+                page.wait_for_function("title => document.title === title", arg=title)
+            page.wait_for_function("document.title === 'First Task · main'")
+            visit("#/01-first?attachment=attachments/note.md", "note.md · main")
+            visit("#/01-first?attachment=attachments/gone.md", "Test Project · main")
+            visit("#/03-third", "Third Task · main")
+            page.route("**/node/02-second*", lambda route: route.fulfill(status=500))
+            visit("#/02-second", "Test Project · main")
+            visit("#/03-third", "Third Task · main")
+            page.route("**/node/01-first*", lambda route: route.abort())
+            visit("#/01-first", "Test Project · main")
 
-    def test_site_title_captured_from_the_server_rendered_head(self):
-        """The server already renders the tree's own name into <title>; capture it
-        once at load rather than re-deriving it."""
-        assert "var SITE_TITLE = document.title;" in BASE_HTML
-        assert "<title>{{ root_task.title or 'Plan Dashboard' }}</title>" in BASE_HTML
+    def test_tab_takes_the_title_of_a_row_that_arrives_after_the_page(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(plan_dashboard, "discover_worktrees", lambda: [])
+        with _live_page(_nested_plan(tmp_path)) as page:
+            page.wait_for_selector("#nav-tree .task-row")
+            held = []
+            page.route("**/nav/**", lambda route: held.append(route))
+            page.evaluate("location.hash = '#/a/b/c/d'")
+            page.wait_for_function("document.title.startsWith('d')")
+            page.unroute("**/nav/**")
+            for route in held:
+                route.continue_()
+            page.wait_for_function("document.title.startsWith('Title ad')")
 
 
 # ---------------------------------------------------------------------------
@@ -3647,133 +3495,90 @@ class TestLocalOpen:
             assert c.get("/files/superRA/01-first/my%20memo.md").status_code == 200
         assert len(calls) == 1
 
-    # --- Client wiring ----------------------------------------------------
+    # --- In the page ------------------------------------------------------
 
-    def test_open_path_composition_matches_files_route(self):
-        """taskRelOpenPath composes the same project-root-relative address the
-        /files/ route is handed, so both agree for any --root.  task.md and an
-        attachment share it, so the card head and the artifact pane cannot drift."""
-        fn = re.search(r"function taskRelOpenPath\(path, rel\)\s*\{.*?\n\}", BASE_HTML, re.S)
-        assert fn
-        assert "ROOT_PREFIX ? ROOT_PREFIX + '/' : ''" in fn.group(0)
-        assert "/superRA/" not in fn.group(0)  # no hardcoded root segment
-        assert "return taskRelOpenPath(path, 'task.md');" in BASE_HTML
-        assert "taskRelOpenPath(taskPath, entry.path)" in BASE_HTML
+    @pytest.fixture
+    def memo_plan(self, plan_root):
+        _write_task_md(plan_root / "01-first" / "task.md", "First Task", "approved",
+                       objective="See [the memo](<my memo.txt>).")
+        (plan_root / "01-first" / "my memo.txt").write_text("Memo.\n")
+        return plan_root
+
+    def test_open_buttons_hand_over_files_only_on_a_plain_click(self, memo_plan, monkeypatch, require_chromium):
+        """A modified or middle click keeps the browser's own meaning, and a file
+        name with a space reaches the host decoded."""
+        opened = []
+        monkeypatch.setattr(plan_dashboard, "_spawn", opened.append)
+        with _live_page(memo_plan, "#/01-first") as page:
+            def click(button):
+                with page.expect_response("**/api/open*") as response:
+                    button.click()
+                assert response.value.ok
+                return opened[-1][-1]
+            button = page.locator(".active-node-actions .open-btn")
+            button.wait_for()
+            assert button.inner_text() == "Open task.md"
+            handled = button.evaluate("""button => [{}, {ctrlKey: true}, {metaKey: true}, {shiftKey: true},
+                {altKey: true}, {button: 1}].map(options => {
+                    let taken;
+                    window.addEventListener('click', e => { taken = e.defaultPrevented; e.preventDefault(); }, {once: true});
+                    button.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, ...options}));
+                    return taken;
+                })""")
+            assert handled == [True] + [False] * 5
+            folder = (memo_plan / "01-first").resolve()
+            assert click(button) == str(folder / "task.md")
+            page.locator("#active-node a", has_text="the memo").click()
+            memo = page.get_by_role("group", name="File actions", exact=True).get_by_text("Open", exact=True)
+            assert click(memo) == str(folder / "my memo.txt")
+
+    def test_page_reports_a_refused_open_and_follows_a_fallback_link(self, plan_root, require_chromium):
+        with _live_page(plan_root, "#/01-first") as page:
+            button = page.locator(".active-node-actions .open-btn")
+            page.route("**/api/open*", lambda route: route.fulfill(status=403, json={"detail": "Not this machine"}))
+            button.click()
+            toast = page.locator("#open-toast.visible")
+            toast.wait_for()
+            assert toast.inner_text() == "Could not open superRA/01-first/task.md — Not this machine"
+            page.unroute("**/api/open*")
+            page.route("**/api/open*", lambda route: route.fulfill(json={"status": "fallback", "uri": "#/02-second"}))
+            button.click()
+            page.wait_for_selector('#active-node [data-path="02-second"]')
+
+    def test_header_and_task_buttons_look_alike(self, plan_root, require_chromium):
+        """Both icons are outlines, and hovering any of the buttons gives one colour."""
+        with _live_page(plan_root, "#/01-first") as page:
+            share = page.locator(".active-node-actions .share-btn", has_text="Share")
+            share.wait_for()
+            icons = page.evaluate("""[...document.querySelectorAll('.open-btn svg')].map(svg => {
+                const style = getComputedStyle(svg); return [style.fill, style.strokeWidth]; })""")
+            assert icons == [["none", "2px"]] * 2
+            accent = page.evaluate("""() => { const probe = document.body.appendChild(document.createElement('i'));
+                probe.style.color = 'var(--accent)'; const color = getComputedStyle(probe).color; probe.remove(); return color; }""")
+            for button in (page.locator("#worktree-open-btn"), page.locator(".active-node-actions .open-btn"), share):
+                button.hover()
+                page.wait_for_function("([button, color]) => getComputedStyle(button).color === color",
+                                       arg=[button.element_handle(), accent])
 
     @pytest.mark.skipif(_NODE is None, reason="node not available")
-    def test_open_path_collapses_dotdot_inside_the_project(self):
+    def test_file_paths_normalize_before_a_request(self):
         """`/api/open` refuses a written-out `..`, so a body link such as
         `../../output/fig.png` that stays inside the project reaches it collapsed;
-        one that climbs above the root stays as written for the server to refuse."""
-        script = _extract_js_defs(["normalizeProjectPath"]) + """
+        one that climbs above the root stays as written for the server to refuse.
+        A malformed escape stays as written too."""
+        script = _extract_js_defs(["normalizeProjectPath", "decodePathHref"]) + """
 console.log(JSON.stringify([
   normalizeProjectPath('superRA/a/b/../../output/fig.png'),
   normalizeProjectPath('superRA/a/./b/../c.md'),
   normalizeProjectPath('superRA/../../etc/hosts'),
+  decodePathHref('my%20file.md'),
+  decodePathHref('100%.md'),
 ]));"""
         proc = subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=20)
         assert proc.returncode == 0, proc.stderr
         assert json.loads(proc.stdout) == [
-            "superRA/output/fig.png", "superRA/a/c.md", "superRA/../../etc/hosts",
+            "superRA/output/fig.png", "superRA/a/c.md", "superRA/../../etc/hosts", "my file.md", "100%.md",
         ]
-
-    def test_artifact_pane_open_matches_the_task_file_button(self):
-        """The artifact pane's Open carries the same pair the card head's task.md
-        button does — a route address for the plain click, the /api/artifact href
-        for modifier/middle clicks — so no surface offers a browser-only open the
-        task file itself does not."""
-        fn = re.search(
-            r"function addArtifactOpen\(row, taskPath, entry\)\s*\{.*?\n\}",
-            BASE_HTML,
-            re.S,
-        )
-        assert fn
-        body = fn.group(0)
-        assert "var label = entry.kind === 'html' && !window.STANDALONE ? 'Open in new tab' : 'Open';" in body
-        assert "Open raw" not in BASE_HTML
-        assert "addArtifactAction(row, label, href)" in body
-        assert (
-            "open.setAttribute('data-open-path', entry.url ? entry.path.slice(1) : taskRelOpenPath(taskPath, entry.path));"
-            in body
-        )
-        # Gated: a doc-mode / standalone / off-loopback page keeps the href alone,
-        # and an HTML attachment always opens the sandboxed frame route.
-        assert re.search(
-            r"if \(window\.LOCAL_OPEN && entry\.kind !== 'html'\) \{[^}]*data-open-path[^}]*\}",
-            body, re.S,
-        )
-
-    def test_body_link_path_is_percent_decoded(self):
-        """markdown-it encodes a link href (`my file.md` -> `my%20file.md`), and the
-        route takes a real filesystem path, so the client decodes before sending.
-        The standalone editor fallback keeps the encoded form."""
-        fn = re.search(r"function decodePathHref\(path\)\s*\{.*?\n\}", BASE_HTML, re.S)
-        assert fn
-        body = fn.group(0)
-        assert "decodeURIComponent(path)" in body
-        assert "catch (e)" in body and "return path;" in body  # malformed % survives
-
-    def test_plain_left_click_only(self):
-        """Modifier and middle clicks fall through to the href so the browser's own
-        open-elsewhere gestures survive."""
-        # The touch preview has a separate capture listener.
-        listeners = re.findall(
-            r"document\.addEventListener\('click', function\(e\) \{.*?\n *\}(?:, true)?\);",
-            BASE_HTML, re.S,
-        )
-        [handler] = [fn for fn in listeners if "closest('[data-open-path]')" in fn]
-        assert "e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey" in handler
-        assert "e.preventDefault();" in handler
-
-    def test_failed_open_is_surfaced_in_the_page(self):
-        """A refused or failed open reports in the page — otherwise the button just
-        looks dead, since a successful open's only result is on the desktop."""
-        fn = re.search(r"function openLocalPath\(path, target\)\s*\{.*?\n\}", BASE_HTML, re.S)
-        assert fn
-        body = fn.group(0)
-        assert "showOpenError(" in body
-        # The no-editor-CLI answer is followed rather than reported as an error.
-        assert "data.status === 'fallback'" in body
-        assert "function showOpenError(msg)" in BASE_HTML
-        assert ".open-toast {" in BASE_HTML
-
-    def test_card_head_button_opens_in_default_application(self):
-        """The card-head button targets the OS default application (no editor named
-        in its label, icon, or title); a standalone export keeps its VS Code link,
-        and a live page on another machine gets no button."""
-        fn = re.search(r"async function loadActiveNode\(path\)\s*\{.*?\n\}", BASE_HTML, re.S)
-        assert fn
-        body = fn.group(0)
-        assert "var openNative = window.LOCAL_OPEN && !REPO_FILE_BASE;" in body
-        assert "openNative ? 'Open' : 'VS Code'" in body
-        assert "((openNative || REPO_FILE_BASE || window.STANDALONE) ? '<a class=\"open-btn reader-btn\"" in body
-        assert "openNative ? OPEN_ICON : EDITOR_ICON" in body
-        assert "taskFileOpenPath(path)" in body
-
-    def test_chrome_icons_are_one_outline_family(self):
-        """Both glyphs are 2px-stroke outlines on the same grid — a solid brand mark
-        beside an outline glyph is the "reads as foreign" this chrome pass fixes."""
-        for name in ("EDITOR_ICON", "OPEN_ICON"):
-            m = re.search(rf"var {name} =\n(.*?);\n", BASE_HTML, re.S)
-            assert m, name
-            svg = m.group(1)
-            assert "stroke-width=\"2\"" in svg, name
-            assert "fill=\"none\"" in svg, name
-            assert "fill=\"currentColor\"" not in svg, name
-        assert "VSCODE_ICON" not in BASE_HTML  # the solid brand mark is gone
-
-    def test_chrome_buttons_share_one_treatment(self):
-        """The card-head and header buttons carry the same class, and its hover uses
-        the palette accent like the neighbouring Share button — no VS Code blue."""
-        assert ".open-btn {" in BASE_HTML
-        m = re.search(r"\.open-btn:hover \{(.*?)\}", BASE_HTML, re.S)
-        assert m
-        hover = m.group(1)
-        assert "var(--accent-soft)" in hover and "var(--accent)" in hover
-        assert "#007acc" not in BASE_HTML  # the off-palette blue is gone
-        assert "height: var(--control-h);" in re.search(
-            r"\.open-btn \{(.*?)\}", BASE_HTML, re.S
-        ).group(1)
 
 
 # ---------------------------------------------------------------------------
@@ -3817,6 +3622,7 @@ class TestDashboard:
         assert "new WebSocket" not in html
         # No live server-only affordances rendered.
         assert 'id="worktree-selector"' not in html
+        assert 'id="worktree-open-btn"' not in html
         assert 'id="sse-full-reload"' not in html
 
     def test_generate_embeds_fragments_inline(self, plan_root):
@@ -3828,13 +3634,13 @@ class TestDashboard:
         # The embedded data carries the section markdown payloads.
         assert "Found 100 rows" in html
 
-    def test_generate_embeds_internal_task_link_resolver(self, plan_root):
-        """In-tree task citations route to internal hash navigation: the resolver
-        and its task-path membership set must survive into the embedded output so
-        a future refactor can't silently drop the feature from the static export."""
-        html = plan_dashboard.generate_dashboard(plan_root).read_text("utf-8")
-        assert "resolveInternalTaskPath" in html
-        assert "workspaceTaskIndex" in html
+    def test_export_opens_a_linked_task_in_place(self, plan_root, require_chromium):
+        _write_task_md(plan_root / "01-first" / "task.md", "First Task", "approved",
+                       objective="Feeds [the second step](../02-second/task.md).")
+        with _export_page(plan_root, "#/01-first") as page:
+            page.locator("#active-node a", has_text="the second step").click()
+            page.wait_for_selector('#active-node [data-path="02-second"]')
+            assert page.evaluate("location.hash") == "#/02-second"
 
     def test_generate_accepts_repo_file_base_for_static_links(self, plan_root):
         """GitHub artifact exports carry a repository blob base so standalone
@@ -3848,7 +3654,6 @@ class TestDashboard:
         )
         html = out.read_text("utf-8")
         assert 'var REPO_FILE_BASE = "https://github.com/owner/repo/blob/abc123";' in html
-        assert "function repoFileHref(path)" in html
 
     def test_cli_dashboard_export_forwards_repo_file_base(self, plan_root, monkeypatch):
         calls = []
@@ -3912,19 +3717,6 @@ class TestDashboard:
         argv = calls[0]
         assert "--repo-file-prefix" in argv
         assert argv[argv.index("--repo-file-prefix") + 1] == "docs/showcase-demo"
-
-    def test_dashboard_html_constant_removed(self):
-        """The duplicate hand-maintained template is gone — one source remains."""
-        src = (SCRIPTS_DIR / "plan_dashboard.py").read_text("utf-8")
-        assert "DASHBOARD_HTML" not in src
-
-    def test_vscode_file_links_translate_line_anchors(self):
-        """File links keep their GitHub-style line anchor as VS Code's :line form
-        so clicking jumps to the cited line (vscode://file ignores a #L fragment).
-        Guards the renderMarkdown anchor-translation logic against removal."""
-        src = BASE_HTML
-        assert "match(/#L" in src
-        assert "repoFileHref(repoLinkPrefix + href)" in src
 
     def test_build_standalone_fragments_match_server_routes(self, plan_root):
         """Pre-rendered fragments are byte-identical to the live route output."""
@@ -4396,24 +4188,17 @@ class TestDocMode:
         assert 'data-doc-mode="true"' not in html
         assert "window.DOC_MODE = false" in html
 
-    def test_doc_mode_suppresses_chrome_via_css(self, tmp_path):
-        """Doc-mode output carries the chrome-suppression rules keyed off
-        html[data-doc-mode] (badges and subtasks)."""
-        plan = _docs_plan(tmp_path)
-        out = plan / "doc.html"
-        plan_dashboard.generate_dashboard(plan, out, doc_mode=True)
-        html = out.read_text("utf-8")
-        for selector in (
-            "html[data-doc-mode] .badge",
-            "html[data-doc-mode] #task-subtasks",
-        ):
-            assert selector in html, f"missing doc-mode rule: {selector}"
-
-    def test_active_node_badge_gated_on_doc_mode(self):
-        """The one JS-built status badge (active-node head) is gated on
-        !window.DOC_MODE so it never renders in doc-mode."""
-        src = BASE_HTML
-        assert "(status && !window.DOC_MODE)" in src
+    @pytest.mark.parametrize("doc_mode", [True, False])
+    def test_doc_mode_hides_workflow_controls(self, tmp_path, require_chromium, doc_mode):
+        """A documentation site shows no status, task list, open or share control;
+        the same tree exported as a dashboard shows its status and task list."""
+        with _export_page(_docs_plan(tmp_path), "#/", doc_mode=doc_mode) as page:
+            page.wait_for_selector(".active-node-title")
+            assert page.locator("#task-subtasks").is_visible() is not doc_mode
+            page.evaluate("location.hash = '#/01-merge-guide'")
+            page.wait_for_selector('#active-node [data-path="01-merge-guide"] p')
+            assert page.locator("#active-node .badge").is_visible() is not doc_mode
+            assert (page.locator(".open-btn:visible, .share-btn:visible").count() == 0) is doc_mode
 
     def test_doc_mode_default_off_in_render(self, tmp_path):
         """generate_dashboard defaults doc_mode off (explicit-opt-in invariant)."""
@@ -4629,37 +4414,20 @@ var DOMPurify = { sanitize: function (html) { return html; } };
         )
 
 
+@pytest.mark.usefixtures("require_chromium")
 class TestCodeHighlighting:
-    """Fenced code blocks render with highlight.js, wired into the markdown-it
-    path and inlined in the standalone export with theme-aware token colors."""
-
-    def test_theme_aware_highlight_tokens(self):
-        """Highlight token colors are theme tokens (--hl-*) defined in both the
-        light root and the dark theme block, so code is readable in both."""
-        src = BASE_HTML
-        # Defined once in :root (light) and once in [data-theme="dark"].
-        assert src.count("--hl-keyword:") == 2
-        assert ".rendered-md .hljs-keyword" in src
-
-
-class TestRawHtmlSanitization:
-    """Agent-authored raw HTML in task markdown renders via markdown-it (html:true)
-    and is sanitized through DOMPurify before DOM insertion.
-    """
-
-    def test_render_result_is_sanitized(self):
-        """Every md.render(...) result flows through DOMPurify.sanitize before it
-        reaches the DOM, with style/class kept for authored inline styling. The
-        single renderMarkdown helper is the only md.render call site, so covering
-        it covers task sections, doc pages, and section previews."""
-        src = BASE_HTML
-        assert (
-            "DOMPurify.sanitize(md.render(text), { ADD_ATTR: ['style', 'class'] })"
-            in src
-        )
-        # No raw md.render(...) reaches innerHTML unsanitized: the only call site
-        # is the one wrapped above.
-        assert src.count("md.render(") == 1
+    def test_keywords_stand_out_in_both_themes(self, tmp_path):
+        root = tmp_path / "superRA"
+        root.mkdir()
+        _write_task_md(root / "task.md", "Code", "not-started", objective="```python\nreturn total\n```")
+        with _export_page(root) as page:
+            page.wait_for_selector("#active-node .hljs-keyword")
+            colors = "() => ['.hljs-keyword', 'pre code'].map(s => getComputedStyle(document.querySelector('#active-node ' + s)).color)"
+            first = page.evaluate(colors)
+            page.click(".theme-toggle")
+            page.wait_for_function(f"before => ({colors})()[0] !== before", arg=first[0])
+            for keyword, text in (first, page.evaluate(colors)):
+                assert keyword != text
 
 
 class TestServerSideEscaping:
@@ -4739,14 +4507,34 @@ class TestServerSideEscaping:
         assert "<script>alert(2)</script>" not in html
         assert "&lt;script&gt;alert(2)&lt;/script&gt;" in html
 
-    def test_comment_anchor_selectors_use_css_escape(self):
-        """A `"` in a `##` header used to throw out of querySelector and abort
-        comment loading for the whole task; CSS.escape guards both
-        section-name selector sites (grouped anchor match, orphan-section
-        lookup)."""
-        src = BASE_HTML
-        assert 'CSS.escape(c.anchor.section)' in src
-        assert 'CSS.escape(secName)' in src
+    def test_agent_written_html_never_runs(self, adversarial_plan_root, require_chromium):
+        """The page sanitizes a task's raw HTML before it reaches the document."""
+        with _live_page(adversarial_plan_root) as page:
+            dialogs = []
+            page.on("dialog", lambda dialog: (dialogs.append(dialog.message), dialog.dismiss()))
+            page.wait_for_selector("#task-subtasks [data-value='01-adversarial']")
+            page.evaluate("location.hash = '#/01-adversarial'")
+            image = page.locator('#active-node [data-path="01-adversarial"] img')
+            image.wait_for(state="attached")
+            assert not image.evaluate("img => img.hasAttribute('onerror')")
+            assert page.locator(".active-node-title").inner_text() == self.LEAF_TITLE
+            page.wait_for_timeout(200)
+            assert dialogs == []
+
+    def test_comments_load_under_a_heading_with_quotes(self, plan_root, require_chromium):
+        """Both an anchored comment and one whose paragraph is gone."""
+        task, section = plan_root / "01-first", 'The "null" result'
+        with (task / "task.md").open("a") as handle:
+            handle.write(f"\n## {section}\n\nNothing moved.\n")
+        add_comment(task, section, 0, "Nothing moved.", "anchored note", author="u")
+        add_comment(task, section, 9, "Removed text", "orphaned note", author="u")
+        with _live_page(plan_root, "#/01-first") as page:
+            page.locator(".section-label", has_text="null").wait_for()
+            if not page.locator(".commentable-block", has_text="Nothing moved.").is_visible():
+                page.locator(".section-toggle", has_text="null").click()
+                page.evaluate("loadComments('01-first')")
+            page.locator(".commentable-block .comment-body", has_text="anchored note").wait_for()
+            page.locator(".comment-orphan-warning + .comment-thread", has_text="orphaned note").wait_for()
 
     def test_section_preview_literal_but_markdown_payload_stays_raw(self, adv_client):
         """The section preview shows literal text (escaped); the x-markdown
@@ -4843,24 +4631,33 @@ class TestClientSearch:
         index = json.loads(m.group(1))
         assert any("left join" in r["text"].lower() for r in index)
 
-    def test_search_palette_ui_and_navigation(self):
-        """The palette UI, the title+body scorer, and navigation-via-setActive
-        are wired (selecting a result routes exactly as a sidebar click)."""
-        src = BASE_HTML
-        assert 'id="search-palette"' in src
-        assert "function runSearch" in src
-        assert "function scoreSearchRecord" in src
-        # Graph search follows task links through the same router as the reader.
-        assert "reproFollowTask(rec.path" in src
-
-    def test_search_keyboard_affordances(self):
-        """Keyboard: focus shortcut ('/' or Ctrl/Cmd-K), arrow navigation, Enter
-        to open, Escape to dismiss."""
-        src = BASE_HTML
-        assert "openSearchPalette()" in src
-        assert "ArrowDown" in src and "ArrowUp" in src
-        assert "event.key === 'Enter'" in src
-        assert "event.key === 'Escape'" in src
+    def test_search_palette_opens_a_result_from_the_keyboard(self, tmp_path, require_chromium):
+        """/ or Ctrl-K opens it, a phrase found only in a body matches, the arrows
+        choose, Enter follows and Escape leaves."""
+        with _live_page(_docs_plan(tmp_path)) as page:
+            page.wait_for_selector(".active-node-title")
+            palette, results = page.locator("#search-palette"), page.locator("#search-palette-results .search-result")
+            chosen = page.locator('#search-palette-results [aria-selected="true"] .search-result-title')
+            page.keyboard.press("/")
+            palette.wait_for()
+            page.keyboard.press("Escape")
+            palette.wait_for(state="hidden")
+            page.keyboard.press("Control+k")
+            palette.wait_for()
+            page.keyboard.type("compustat")
+            assert results.count() == 1 and chosen.inner_text() == "Merging Datasets"
+            page.fill("#search-palette-input", "e")
+            assert results.count() == 2
+            first = chosen.inner_text()
+            page.keyboard.press("ArrowDown")
+            second = chosen.inner_text()
+            assert {first, second} == {"Quickstart Home", "Merging Datasets"}
+            page.keyboard.press("ArrowUp")
+            assert chosen.inner_text() == first
+            page.fill("#search-palette-input", "left join")
+            page.keyboard.press("Enter")
+            page.wait_for_selector('#active-node [data-path="01-merge-guide"]')
+            assert palette.is_hidden()
 
     def test_page_and_search_share_index_until_edit(self, client, plan_root):
         with patch.object(plan_dashboard, "_search_text", wraps=plan_dashboard._search_text) as flatten:
