@@ -42,12 +42,16 @@ CHIP_AUDIT = r"""async () => {
     const row = { name: chip.querySelector('.ref-name').textContent, kind: chip.className, text: ratio(s.color, s.backgroundColor),
       mark: ratio(ink(mark), s.backgroundColor), tag: tag ? ratio(getComputedStyle(tag).color, getComputedStyle(tag).backgroundColor) : null };
     const parent = chip.parentElement, line = parseFloat(getComputedStyle(parent).lineHeight);
-    row.height = chip.getBoundingClientRect().height; row.line = isNaN(line) ? null : line;
+    // A link in prose has one box per line it wraps over; a button is one block of lines.
+    const boxes = [...chip.getClientRects()], own = parseFloat(s.lineHeight);
+    const rows = s.display === 'inline' ? boxes.length : Math.max(1, Math.round((chip.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom)) / own));
+    row.height = s.display === 'inline' ? Math.max(...boxes.map(b => b.height)) : chip.getBoundingClientRect().height - (rows - 1) * own;
+    row.line = isNaN(line) ? null : line;
     // Compare against a probe in the surrounding text on the chip's own line.
     const box = chip.getBoundingClientRect(), name = chip.querySelector('.ref-name'), b = probe();
     name.insertBefore(b, name.firstChild);
     [chip.previousSibling, chip.nextSibling].forEach((text, i) => {
-      if (row.baseline != null || !text || text.nodeType !== 3 || !text.textContent.trim()) return;
+      if (row.baseline != null || rows > 1 || !text || text.nodeType !== 3 || !text.textContent.trim()) return;
       const a = probe(); parent.insertBefore(a, i ? chip.nextSibling : chip);
       const y = a.getBoundingClientRect().bottom;
       if (y > box.top && y < box.bottom) row.baseline = y - b.getBoundingClientRect().bottom;
@@ -92,7 +96,7 @@ def audit(page, names=True):
     reference_buttons = ','.join(f'#task-preview .hc-btn[data-rp-action="{a}"]' for a in REFERENCE_ACTIONS)
     assert page.locator(reference_buttons).count() == 0
     assert page.locator('#task-preview .hc-btn[data-rp-action=task]:not(#reader-back *)').count() == 0
-    assert page.evaluate("""() => [...document.querySelectorAll('#task-preview button.ref')].filter(b =>
+    assert page.evaluate("""() => [...document.querySelectorAll('#task-preview .ref[role=button]')].filter(b =>
       !['related', 'file-open', 'task', 'back-to-file'].includes(b.dataset.rpAction)
       || b.classList.contains('ref-step') && b.dataset.rpAction === 'related'
          && (workspaceStepIndex().byName[b.dataset.value].title || b.dataset.value) !== b.querySelector('.ref-name').textContent).length""") == 0
@@ -146,7 +150,7 @@ FILE_KINDS = r"""paths => paths.map(p => { const box = document.createElement('d
 def test_each_kind_shows_its_marker_and_state(browser, site):
     page = open_page(browser, site['url'], '02-model')
     page.wait_for_selector('#active-node .repro-steps')
-    assert page.evaluate(STEP_KINDS) == {status: [state, state, f'merge · {word}'] for status, state, word in [
+    assert page.evaluate(STEP_KINDS) == {status: [state, state, f'Step in 02-model · {word}'] for status, state, word in [
         ('fresh', 'fresh', 'fresh'), ('stale', 'stale', 'stale'), ('missing', 'never-run', 'never run'),
         ('failed', 'failed', 'failed'), ('unverified', 'unverified', 'unverified')]}
     files = page.evaluate(FILE_KINDS, ['out/archive-rows.txt', 'out/clean.csv', 'out/tables.txt', 'out/appendix.txt',
@@ -161,7 +165,10 @@ def test_each_kind_shows_its_marker_and_state(browser, site):
         ['missing', 'data', 'gone.csv', 'missing', False],      # a deleted external input
         ['none', 'data', 'vendor.csv', '', True],               # online-only keeps its cloud
     ]
-    assert all(f[6] == f[0] and f[7] == 'Show ' + f[0] for f in files)
+    assert [f[6].removesuffix(' · ' + f[0]) for f in files] == [
+        'File in 05-cloud · fresh', 'File in 01-clean · stale', 'File in 03-archive · missing', 'File in 03-archive · missing',
+        'File · stale · changed', 'File · input', 'File · missing', 'File · input · online-only']
+    assert all(f[7] == 'Show ' + f[0] for f in files)
     open_details(page)
     task = page.locator('#task-preview .rp-dep-task .ref-task').first
     task.wait_for()
@@ -206,16 +213,98 @@ def test_file_state_says_whether_a_build_would_redo_it(browser, site):
     page.close()
 
 
-def test_long_names_truncate_inside_a_narrow_reader(browser, site):
+LONG = 'A title long enough to need three or four lines inside a narrow reader'
+WRAPPED = """([label, prose]) => {
+  const host = document.createElement('div'); host.className = 'rendered-md'; host.style.width = '180px';
+  workspaceTaskIndex().byPath['sample'] = {status: 'in-progress', title: label};
+  if (prose) { host.innerHTML = '<p>See <a href="task.md"></a>, and more.</p>'; const a = host.querySelector('a'); a.textContent = label; }
+  else host.innerHTML = '<p>See ' + reproTaskLink('sample') + ', and more.</p>';
+  document.getElementById('active-node').append(host);
+  if (prose) proseRecordRef(host.querySelector('a'), prose, prose === 'step' ? 'merge' : 'sample');
+  const chip = host.querySelector('.ref'), after = document.createRange(), text = chip.nextSibling;
+  after.setStart(text, 0); after.setEnd(text, 1);
+  const comma = after.getBoundingClientRect(), boxes = [...chip.getClientRects()], last = boxes.at(-1), box = host.getBoundingClientRect();
+  const got = { lines: Math.round(chip.getBoundingClientRect().height / parseFloat(getComputedStyle(chip).lineHeight)),
+    inside: boxes.every(b => b.right <= box.right + 1), cut: chip.scrollWidth > chip.clientWidth + 1 && getComputedStyle(chip).display !== 'inline',
+    shown: chip.innerText.replace(/\\s+/g, ' ').trim(), joined: comma.bottom <= last.bottom + 4 && comma.top >= last.bottom - 30 && comma.left >= last.right - 2,
+    commaInside: comma.right <= box.right + 8, comma: [comma.left, comma.top, comma.bottom], last: [last.right, last.top, last.bottom], host: box.right };
+  host.remove(); return got; }"""
+
+
+@pytest.mark.parametrize('prose', ['', 'task', 'step'])
+def test_a_long_name_wraps_and_keeps_its_punctuation(browser, site, prose):
     page = open_page(browser, site['url'], '02-model', viewport='narrow')
     page.wait_for_selector('#active-node .repro-steps')
-    got = page.evaluate("""() => { const host = document.createElement('p'); host.style.width = '160px';
-      workspaceTaskIndex().byPath['sample'] = {status:'in-progress',title:'A task title long enough to need an ellipsis in a narrow reader'};
-      host.innerHTML = 'See ' + reproTaskLink('sample');
-      document.getElementById('task-preview').appendChild(host); const chip = host.querySelector('.ref');
-      const r = [chip.getBoundingClientRect().width <= 160, chip.scrollWidth > chip.clientWidth, getComputedStyle(chip).textOverflow, chip.title];
-      host.remove(); return r; }""")
-    assert got == [True, True, 'ellipsis', 'A task title long enough to need an ellipsis in a narrow reader · in-progress']
+    got = page.evaluate(WRAPPED, [LONG, prose])
+    assert got['lines'] >= 3 and not got['cut'], got
+    assert got['shown'] == ('Step: ' if prose == 'step' else 'Task: ') + LONG
+    assert got['inside'] and got['joined'] and got['commaInside'], json.dumps(got)
+    page.close()
+
+
+def chips(page):
+    """One chip of each kind in prose, with its border, radius and surface."""
+    return page.evaluate("""() => {
+      const box = document.createElement('p'); box.id = 'kinds'; box.className = 'rendered-md';
+      _reproData.graph.steps.find(s => s.name === 'wide-1').kind = 'check'; _workspaceStepMemo = null;
+      box.innerHTML = [reproTaskLink('01-clean'), reproStepLink('clean'), reproStepLink('merge'), reproStepLink('wide-1'),
+        reproFileLink('out/clean.csv'), reproFileLink('out/merged.csv'), reproFileLink('out/archive-rows.txt')].join(' ');
+      document.getElementById('active-node').prepend(box);
+      return [...box.children].map(c => { const s = getComputedStyle(c), n = c.querySelector('.ref-state');
+        return { text: c.innerText.replace(/\\s+/g, ' ').trim(), title: c.title, left: s.borderLeftWidth, top: s.borderTopWidth, radius: s.borderTopLeftRadius,
+          edge: s.borderLeftColor, hairline: s.borderTopColor, fill: s.backgroundColor, cue: n && n.dataset.state }; }); }""")
+
+
+def test_each_kind_has_its_own_word_and_shape(browser, site):
+    page = open_page(browser, site['url'], '02-model')
+    page.wait_for_selector('#active-node .repro-steps')
+    task, step, affected, check, stale_file, affected_file, fresh_file = chips(page)
+    assert [c['text'].split(':')[0] for c in (task, step, affected, check)] == ['Task', 'Step', 'Step', 'Check']
+    assert not any(word in c['text'] for c in (stale_file, affected_file, fresh_file) for word in ('Task:', 'Step:', 'Check:', 'File:'))
+    assert (task['left'], step['left'], check['left']) == ('1px', '3px', '1px')
+    assert task['edge'] == task['hairline'] and step['edge'] != step['hairline'] and check['edge'] == check['hairline'] == step['edge']
+    assert float(check['radius'][:-2]) > 10 and task['radius'] == step['radius'] == '4px'
+    assert task['title'].startswith('Task 01-clean · ') and step['title'] == 'Step in 01-clean · stale'
+    assert check['title'].startswith('Check in 04-wide · ')
+    # Color never carries a file's state alone, and an affected file has no tint.
+    assert [f['cue'] for f in (stale_file, affected_file, fresh_file)] == ['stale', 'affected', None]
+    assert len({f['fill'] for f in (stale_file, affected_file, fresh_file)}) == 3
+    page.close()
+
+
+def test_focus_says_what_hover_says(browser, site):
+    page = open_page(browser, site['url'], '02-model')
+    page.wait_for_selector('#active-node .repro-steps')
+    chips(page)
+    chip = page.locator('#kinds .ref-step').first
+    page.evaluate("document.querySelector('#kinds').previousElementSibling?.focus()")
+    chip.focus()
+    page.keyboard.press('Shift+Tab')
+    page.keyboard.press('Tab')
+    note = page.locator('#ref-note')
+    assert note.inner_text() == chip.get_attribute('title') == 'Step in 01-clean · stale'
+    ring = chip.evaluate("c => { const s = getComputedStyle(c); return [s.outlineStyle, s.outlineColor, getComputedStyle(document.body).getPropertyValue('--accent')]; }")
+    assert ring[0] == 'solid' and ring[1] == chip.evaluate('c => { const p = document.createElement("i"); p.style.color = "var(--text)"; c.append(p); const v = getComputedStyle(p).color; p.remove(); return v; }')
+    # The browser gives a screen reader the visible text as the name and the title as the description.
+    snapshot = page.context.new_cdp_session(page).send('Accessibility.getFullAXTree')['nodes']
+    node = next(n for n in snapshot if n.get('role', {}).get('value') == 'button'
+                and n.get('description', {}).get('value') == 'Step in 01-clean · stale')
+    assert ' '.join(node['name']['value'].split()) == 'Step: clean'
+    page.keyboard.press('Escape')
+    assert note.count() == 0
+    page.close()
+
+
+def test_chips_keep_shape_and_state_in_forced_colors(browser, site):
+    page = open_page(browser, site['url'], '02-model')
+    page.emulate_media(forced_colors='active')
+    page.wait_for_selector('#active-node .repro-steps')
+    task, step, affected, check, stale_file, affected_file, fresh_file = chips(page)
+    assert all(c['left'] != '0px' for c in (task, step, check, stale_file)) and step['left'] == '3px'
+    assert [f['cue'] for f in (stale_file, affected_file, fresh_file)] == ['stale', 'affected', None]
+    marks = page.locator('#kinds .rp-mark').evaluate_all("ms => ms.map(m => [m.getBoundingClientRect().width > 5, getComputedStyle(m).color])")
+    canvas = page.evaluate("() => { const p = document.createElement('i'); p.style.cssText = 'forced-color-adjust:none;color:Canvas'; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; }")
+    assert marks and all(wide and color != canvas for wide, color in marks)
     page.close()
 
 

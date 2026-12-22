@@ -565,7 +565,7 @@ def test_prose_record_chips_preserve_authored_labels_and_follow_title_changes(br
 
 def test_press_and_hold_previews_a_file_and_tap_still_opens_it(browser, site):
     page = open_page(browser, site['url'], '06-figure', 'dark', 'narrow', touch=True)
-    chip = page.locator('#step-plot button[data-peek="Data/guide.pdf"]')
+    chip = page.locator('#step-plot .ref[data-peek="Data/guide.pdf"]')
     chip.wait_for()
     page.evaluate('document.fonts.ready')
     chip.scroll_into_view_if_needed()
@@ -640,12 +640,14 @@ def test_arrow_link_aligns_and_caches_a_small_hover_sample(browser, site):
     page.evaluate('document.fonts.ready')
     # Measure actual text, without inserting a probe that can change the line box.
     delta = link.evaluate("""link => {
-        const top = node => {
+        const pen = document.createElement('canvas').getContext('2d');
+        const baseline = node => {
             const range = document.createRange();
             range.selectNodeContents(node);
-            return range.getBoundingClientRect().top;
+            pen.font = getComputedStyle(node.nodeType === 3 ? node.parentElement : node).font;
+            return range.getBoundingClientRect().top + pen.measureText('x').fontBoundingBoxAscent;
         };
-        return top(link.previousSibling) - top(link.querySelector('.ref-name'));
+        return baseline(link.previousSibling) - baseline(link.querySelector('.ref-name'));
     }""")
     assert abs(delta) <= 1
     requests = []

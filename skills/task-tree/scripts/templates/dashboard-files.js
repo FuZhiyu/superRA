@@ -87,6 +87,8 @@ function filePeekShow(anchor, touch) {
   var logical = anchor.dataset.refFile || (anchor.dataset.rpAction === 'file-open' && anchor.dataset.value);
   var file = logical && _reproData && reproFiles()[logical];
   if (file && !reproFileState(logical).cloud) card.firstChild.insertAdjacentHTML('beforebegin', readerFileState(file));
+  var writer = file && file.producers.length && workspaceStepIndex().byName[file.producers[0]];
+  if (writer) card.querySelector('.rp-float-head').insertAdjacentHTML('afterend', '<p class="file-peek-owner">Output' + escapeHtml(reproInTask(writer.task)) + '</p>');
   (anchor.closest('dialog[open]') || document.body).appendChild(card);
   filePeekPlace(card, anchor);
   readerPeek(path, card._abort.signal).then(function(peek) {
@@ -417,6 +419,26 @@ function renderDataPreview(body, status, data, hover, format) {
   scroll.appendChild(table);
   body.appendChild(scroll);
 }
+/* The browser shows a title on hover only. A chip reached with the keyboard
+   shows it too, unless the file preview says the same. Screen readers read the
+   title itself, so the note stays out of their way. */
+function hideRefNote() { var note = document.getElementById('ref-note'); if (note) note.remove(); }
+function showRefNote(anchor) {
+  hideRefNote();
+  if (!anchor.title || anchor.dataset.peek) return;
+  var note = document.createElement('div');
+  note.id = 'ref-note';
+  note.setAttribute('aria-hidden', 'true');
+  note.textContent = anchor.title;
+  (anchor.closest('dialog[open]') || document.body).appendChild(note);
+  var a = anchor.getBoundingClientRect();
+  placeFloat(note, { left: a.left, below: a.bottom + 6, above: a.top - 6 }, windowBox());
+}
+document.addEventListener('focusin', function(e) { if (e.target.matches('.ref:focus-visible')) showRefNote(e.target); else hideRefNote(); });
+document.addEventListener('focusout', hideRefNote);
+document.addEventListener('scroll', hideRefNote, {capture:true, passive:true});
+document.addEventListener('keydown', function(e) { if (e.key === 'Escape') hideRefNote(); }, true);
+
 /* Keep a tap as the direct path into the reader. On file buttons only,
    a still finger gets the desktop preview and can lift to read it. */
 (function() {
@@ -435,7 +457,7 @@ function renderDataPreview(body, status, data, hover, format) {
     if (e.target.closest('#file-peek.is-touch-peek')) return;
     dismiss();
     if (e.pointerType !== 'touch' || !e.isPrimary || e.button !== 0) return;
-    var anchor = e.target.closest('button[data-peek]:enabled');
+    var anchor = e.target.closest('button[data-peek]:enabled,.ref[role=button][data-peek]');
     if (!anchor) return;
     filePeekClose();
     pending = {id:e.pointerId, anchor:anchor, x:e.clientX, y:e.clientY, timer:setTimeout(function() {
@@ -455,7 +477,7 @@ function renderDataPreview(body, status, data, hover, format) {
   window.addEventListener('resize', dismiss);
   document.addEventListener('keydown', cancel, true);
   document.addEventListener('contextmenu', function(e) {
-    var anchor = e.target.closest('button[data-peek]');
+    var anchor = e.target.closest('button[data-peek],.ref[role=button][data-peek]');
     if (anchor && (pending && pending.anchor === anchor || held === anchor && e.pointerType === 'touch')) e.preventDefault();
   }, true);
   document.addEventListener('click', function(e) {

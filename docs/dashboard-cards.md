@@ -8,7 +8,7 @@ Use these presets everywhere a record appears. Change shared styles when a prese
 
 | Context | Form | Visible information | Primary action |
 | --- | --- | --- | --- |
-| Reading a sentence, a cause or a short cross-reference | Inline chip | Marker, descriptive link text or record title, relevant change or cloud | Open the record |
+| Reading a sentence, a cause or a short cross-reference | Inline chip | Marker, kind, then the link text or record title, with any change or cloud | Open the record |
 | Scanning Subtasks, the steps around a file or a file list | Compact card | Task, step and check rows with kind, title and state, or filename and folder | Open the record. Folding a group has its own target. |
 | Reading a declaration in Details or Step declarations | Step card | Standard step row, purpose, evidence and file chips grouped by type | Open the step, reveal its command or select a file |
 | Following a path on the graph | Task, step or check card, or a file row | Kind with the task's folder or the step's script, title or ID, and state. File rows carry the leaf and connection summary. | Select and highlight the record |
@@ -31,6 +31,19 @@ A hover preview supplements the corresponding control. A tap reaches the full re
 - **Task** — a white header over the steps it holds, with a light border and a larger title. It carries no state color and states its counts in words, such as `3 steps, 2 checks`, or `no steps`. A folded task with several steps looks like a stack.
 - **Step** — a white card with a colored left edge.
 - **Check** — a smaller rounded card with a colored border. Its button reads **Run check**.
+
+An **inline chip** takes the shape of the card it opens:
+
+| Chip | Shape | Reads |
+| --- | --- | --- |
+| Task | Light border, folder | `Task:` and the name |
+| Step | Colored left edge, round mark | `Step:` and the name |
+| Check | Rounded colored border, checkbox | `Check:` and the name |
+| File | Code font, file type icon, tint of its own state | The name, then a small state mark unless the file is current or a tag already gives the state |
+
+- **Hover, keyboard focus and screen readers** add the task and the state in words: `Check in 02-analysis · affected`.
+- **A long chip wraps** inside its line and keeps the punctuation that follows it.
+- **Focus** is a ring in the text color. **Selection** is a ring in the accent color.
 
 Mark state the same way in every form. Keep selection and keyboard focus distinct from state. **Give each fact one signal:** the word names the state, and the mark, edge and fill all agree with it.
 
@@ -111,7 +124,7 @@ Both layouts share one filter bar, shown while a filter is active. It holds a ch
 
 Use the same six icons from `REPRO_FILE_TYPES` in cards, prose, filters, attachments and the graph. A table grid identifies data, a landscape identifies figures, lines identify text and angle brackets identify code. Reserve the branching tree for directories, because the folder marks a task, and the folded page for other files. Check that the icons remain distinct in monochrome at inline size.
 
-File chips use the same freshness colors for the icon and a light background tint. Green means fresh, amber means stale, red means failed and purple means unverified. A file whose step is only affected keeps the amber icon on a plain background. Use **missing** for a file known to be absent. Use **no saved run** when the file exists but its source step has no saved result. An external input with no recorded change stays neutral. Spell out the state on hover or focus. Align the label with the surrounding text baseline within 1 px.
+File chips use the same freshness colors for the icon and a light background tint. Green means fresh, amber means stale, red means failed and purple means unverified. A file whose step is only affected keeps the amber icon on a plain background. The small state mark carries the same facts without color. Use **missing** for a file known to be absent. Use **no saved run** when the file exists but its source step has no saved result. An external input with no recorded change stays neutral. Spell out the state on hover or focus. Align the label with the surrounding text baseline within 1 px.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-file-icons-dark.png">

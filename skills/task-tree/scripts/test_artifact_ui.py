@@ -2600,7 +2600,7 @@ class TestFileTracingBrowser:
             dep = reader.locator('#dag-task-relations')
             dep.locator('> summary').press('Enter')
             assert dep.get_by_role('heading', name='Upstream').is_visible()
-            assert dep.get_by_role('button', name='Write', exact=True).is_visible()
+            assert dep.get_by_role('button', name='Task: Write', exact=True).is_visible()
             route = dep.locator('.rp-dep-evidence:not(.rp-dep-rest)')
             toolbar_height = reader.locator('.reader-topline').bounding_box()['height']
             route.locator('> summary').press('Enter')

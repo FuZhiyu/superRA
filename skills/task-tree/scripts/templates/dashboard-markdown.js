@@ -377,10 +377,10 @@ function proseRecordRef(a, kind, key) {
   a.classList.add('ref', 'ref-' + kind);
   if (kind === 'step') {
     a.dataset.refStep = key;
-    a.innerHTML = '<span class="ref-mark"></span> ';
+    a.innerHTML = '<span class="ref-mark"></span>&nbsp;' + reproRefKind('step');
   } else {
     a.dataset.refTask = key;
-    a.innerHTML = reproTaskMark() + ' ';
+    a.innerHTML = reproTaskMark() + '&nbsp;' + reproRefKind('task');
   }
   a.appendChild(label);
   updateProseRecord(a);
@@ -391,15 +391,18 @@ function updateProseRecord(a) {
     var name = a.dataset.refStep, index = workspaceStepIndex(), step = index?.byName[name];
     var state = index?.state[name] || 'unknown';
     a.dataset.state = state;
-    mark.outerHTML = reproStepMark(state, step?.kind === 'check');
-    a.title = [step?.title, name, reproStateWord(state), step?.description].filter(Boolean).join(' · ');
+    var check = step?.kind === 'check';
+    mark.outerHTML = reproStepMark(state, check);
+    a.querySelector('.ref-kind').textContent = check ? 'Check:' : 'Step:';
+    a.classList.toggle('is-check', check);
     if (label) label.textContent = workspaceStepLabel(name);
+    a.title = [reproStepNote(name, a.querySelector('.ref-name').textContent), step?.description].filter(Boolean).join(' · ');
     a.classList.toggle('has-title', !!(label && step?.title));
   } else {
     var path = a.dataset.refTask, status = reproTaskStatus(path), title = workspaceTaskTitle(path);
     a.dataset.status = status;
-    a.title = [title, status].filter(Boolean).join(' · ');
     if (label) label.textContent = title;
+    a.title = reproTaskNote(path, a.querySelector('.ref-name').textContent);
   }
 }
 /* A relative Markdown link can name a resolved file behind a logical
@@ -422,7 +425,7 @@ function setProseFileState(a) {
   if (!f) return;
   var state = reproFileState(f.logical), content = proseRefLabel(a);
   a.dataset.refTitle = a.title;
-  a.title = [a.title, f.logical, state.state === 'none' ? 'external input' : reproFileStateLabel(f, state)].filter(Boolean).join(' · ');
+  a.title = [reproFileNote(f, state), a.title].filter(Boolean).join(' · ');
   a.dataset.refFile = f.logical;
   if (!a.hasAttribute('href')) {
     a.dataset.refRecord = '';
@@ -430,7 +433,7 @@ function setProseFileState(a) {
   }
   a.dataset.state = state.state;
   a.classList.add('ref', 'ref-file');
-  a.insertAdjacentHTML('afterbegin', reproFileTypeTag(f.type, state.state, 'ref-mark', state.cloud) + ' ');
+  a.insertAdjacentHTML('afterbegin', reproFileTypeTag(f.type, state.state, 'ref-mark', state.cloud) + '&nbsp;');
   a.appendChild(content);
   a.insertAdjacentHTML('beforeend', reproFileTags(state));
 }

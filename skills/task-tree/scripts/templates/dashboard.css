@@ -1228,7 +1228,7 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .repro-detail-name, .repro-detail dd { min-width: 0; overflow-wrap: anywhere; }
 
 .repro-plot.is-zoomed-out :is(.repro-node-label, .rp-kind) { visibility: hidden; }
-#view-reproduction :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+#view-reproduction :focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
 
 /* The Status key: one row per word, with how many steps show it. */
 .repro-legend { width: 100%; border-collapse: collapse; font: var(--fs-meta)/1.4 var(--font-text); color: var(--text); }
@@ -1314,6 +1314,12 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 }
 .repro-node:hover { box-shadow: var(--shadow-md); transform: translateY(-1px); }
 .repro-node.is-selected { outline: 2px solid var(--accent); outline-offset: 1px; }
+.task-graph :is(.repro-node, .rp-task-title, .rp-task-fold):focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+:is(.repro-node, .rp-task).is-selected:focus-visible { box-shadow: 0 0 0 2px var(--accent); outline-offset: 4px; }
+@media (forced-colors: active) {
+  :is(.repro-node, .rp-task, .step-card).is-selected, .file-target[aria-current=true] { outline-color: Highlight; }
+  .rp-mark, .rp-ft { color: CanvasText; }
+}
 .repro-node.is-check { min-height: 0; gap: 3px; padding: 8px 14px 9px; border-width: 1px; border-radius: 18px; }
 /* What kind of card this is, then its folder or script. */
 .rp-kind { display: block; max-width: 100%; font: 11px/1.4 var(--font-mono); letter-spacing: .04em; color: var(--rp-ink-2); overflow-wrap: anywhere; }
@@ -1374,34 +1380,36 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .rp-fresh-recorded li { margin: 3px 0; overflow-wrap: anywhere; }
 
 /* ── Reference chips ──
-   One soft token per step, file or task a reader names: a hairline-bordered
-   tint at the surrounding text's size, sitting on its baseline and no taller
-   than the line. The marker says the kind: a state glyph (step), the graph's
-   type icon (file), a status bar (task); their inks clear 3:1 on the tint.
-   Inline content, not flex items, so a copied sentence keeps each chip on its
-   line. Set baseline-source after the vertical-align shorthand resets it. */
-.ref, .rendered-md a.ref { box-sizing:border-box;display:inline-block;max-width:100%;margin:0 1px;padding:0 6px 0 5px;overflow:hidden;text-overflow:ellipsis;border:0;border-radius:4px;background:var(--bg-card);box-shadow:inset 0 0 0 1px var(--border);color:var(--text);font:400 1em/1.4 var(--font-mono);vertical-align:baseline;baseline-source:first;white-space:nowrap;word-spacing:-.3em;text-align:left;text-decoration:none;cursor:pointer;transition:background-color .12s ease,box-shadow .12s ease,color .12s ease; }
-@supports not (baseline-source:first) {
-  /* WebKit uses the bottom edge as the baseline even with overflow:clip.
-     Clip long labels at paint time so the text still sets the baseline. */
-  .rendered-md a.ref { overflow:visible;contain:paint;max-width:calc(100% - 2px); }
-}
+   One token per step, check, file or task a reader names, in the shape of its
+   card: a task has a folder and a light border, a step a colored left edge, a
+   check a rounded colored border, and a file its type icon on its state's tint.
+   Borders carry the shapes, so they survive forced colors. A chip sits on the
+   surrounding baseline, no taller than the line. A long name breaks inside the
+   line and closes its box on each part, so the punctuation that follows stays
+   with it. */
+.ref, .rendered-md a.ref { box-sizing:border-box;display:inline;-webkit-box-decoration-break:clone;box-decoration-break:clone;max-width:100%;margin:0 1px;padding:0 7px;border:1px solid var(--border);border-radius:4px;background:var(--bg-card);color:var(--text);font:400 .92em/1.35 var(--font-text);vertical-align:baseline;white-space:normal;overflow-wrap:anywhere;text-align:left;text-decoration:none;cursor:pointer;transition:background-color .12s ease,border-color .12s ease,color .12s ease; }
+.ref.ref-step, .rendered-md a.ref.ref-step { border-left:3px solid var(--state-ink); }
+.ref.ref-step.is-check, .rendered-md a.ref.ref-step.is-check { padding:0 10px;border:1px solid var(--state-ink);border-radius:.85em; }
+.ref.ref-step:not(.has-title) .ref-name[data-auto-title], .ref.ref-step[role=button]:not(.has-title) .ref-name { font-family:var(--font-mono);font-size:.94em; }
+.ref.ref-file, .rendered-md a.ref.ref-file { background:var(--state-wash,var(--bg-alt));font-family:var(--font-mono);font-size:.86em;word-spacing:-.25em; }
+:is(.ref,.rendered-md a.ref).ref-file:is([data-state=none],[data-state=affected]) { background:var(--bg-alt); }
 .rendered-md a.ref-file .ref-name code { padding:0;background:none;font:inherit; }
-:is(.ref,.rendered-md a.ref):is(.ref-task,.ref-step.has-title) { font-family:var(--font-text);word-spacing:.1em; }
-.ref-name, .ref-tag { word-spacing:normal; }
-.ref:hover, .ref:focus-visible, .rendered-md a.ref:hover { background:var(--bg-card);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent),0 1px 3px rgba(0,0,0,.16);text-decoration:none; }
-.ref.ref-file, .rendered-md a.ref.ref-file { background:var(--state-wash,var(--bg-card));color:var(--text); }
-.ref.ref-file:is(:hover,:focus-visible), .rendered-md a.ref-file:is(:hover,:focus-visible) {
-  box-shadow:inset 0 0 0 1px var(--text-mid),0 1px 3px rgba(0,0,0,.16);
-}
-.ref:focus-visible { outline:2px solid var(--accent);outline-offset:1px; }
+.ref-kind { color:var(--text-mid); }
+.ref:hover, .rendered-md a.ref:hover { color:var(--accent);box-shadow:0 1px 3px rgba(0,0,0,.16);text-decoration:none; }
+.ref:not(.ref-step):hover, .rendered-md a.ref:not(.ref-step):hover { border-color:var(--accent); }
+.ref.ref-file:hover, .rendered-md a.ref-file:hover { color:var(--text);border-color:var(--text-mid); }
+/* Focus is a ring in the text color, clear of the chip. Selection is in the accent. */
+.ref:focus-visible, .rendered-md a.ref:focus-visible { outline:2px solid var(--text);outline-offset:2px; }
+#ref-note { position:fixed;z-index:1200;max-width:min(420px,calc(100vw - 24px));padding:4px 9px;border-radius:4px;background:var(--text);color:var(--bg);font:var(--fs-meta)/1.45 var(--font-text);overflow-wrap:anywhere;pointer-events:none; }
+.file-peek-owner { margin:0 0 6px;color:var(--text-mid);font:var(--fs-meta)/1.4 var(--font-text); }
 .ref .rp-ft { width:1em;height:1em;min-width:12px;min-height:12px;margin:0; }
 .ref small { color:var(--text-mute);font-size:var(--fs-micro); }
 .ref .repro-cloud { font-size:.9em; }
 .ref .rp-mark { margin-right:0; }
+.ref-state.rp-mark { width:1em;height:1em;margin:0 0 0 .3em; }
 .rp-task-mark { display:inline-block;width:1.1em;height:1.1em;vertical-align:-.16em;color:var(--text-mid); }
 .rp-task-mark svg { width:100%;height:100%;vertical-align:top; }
-.ref-tag { padding:0 4px;border-radius:3px;background:var(--rp-stale);color:var(--text);font:600 var(--fs-micro)/1.4 var(--font-text); }
+.ref-tag { white-space:nowrap;padding:0 4px;border-radius:3px;background:var(--rp-stale);color:var(--text);font:600 var(--fs-micro)/1.4 var(--font-text); }
 .ref-tag[data-tag=missing] { background:var(--rp-missing); }
 
 /* Steps and task prose occupy the same reader, with the task breadcrumb retained. */
@@ -2083,7 +2091,7 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 @media (pointer:coarse) {
   :is(#dag-reader-controls,#reader-back) .hc-btn,.rp-dep-evidence > summary { min-height:40px; }
   /* Chips that stand as their own row; chips inside sentences keep the line height. */
-  .rp-dep-task > .ref,.rp-dep-file,.repro-related > .ref { min-height:40px;line-height:40px; }
+  .rp-dep-task > .ref,.rp-dep-file,.repro-related > .ref { display:inline-block;min-height:40px;padding-block:9px; }
 }
 
 /* A background casing makes geometric crossings read as crossings, not joins. */
@@ -2110,6 +2118,9 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .repro-scope-name[data-peek]:hover { color:var(--accent); }
 .repro-scope-name[data-peek]:focus-visible { outline:2px solid var(--accent);outline-offset:-2px; }
 .repro-scope-name, #repro-step-count > .ref { min-width:0;margin-right:.6ch; }
+/* One line, so a selection never moves the map. The details show the full name. */
+#repro-step-count > .ref { flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+#repro-step-count > .ref ~ * { flex:none; }
 #repro-connection-label { position:absolute;left:12px;right:12px;top:12px;z-index:4;width:fit-content;max-width:calc(100% - 24px);padding:6px 10px;background:var(--bg);border:1px solid var(--border);border-radius:5px;font:12px var(--font-mono);pointer-events:none; }
 #repro-connection-label:empty { display:none; }
 
@@ -2439,14 +2450,14 @@ html[data-doc-mode] .active-node-actions:not(:has(> :not(.open-btn,.share-btn)))
   border-radius:8px;background:var(--bg-card);color:var(--text);
 }
 button.record-card:hover, .record-card:has(> button:hover) { border-color:var(--accent); }
-:is(button.record-card,.record-card > button):focus-visible { outline:2px solid var(--accent);outline-offset:1px; }
+:is(button.record-card,.record-card > button):focus-visible { outline:2px solid var(--text);outline-offset:1px; }
 /* The task owns the group. The step row also heads a declaration. */
 .record-row {
   display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;min-width:0;
   padding:5px 0;text-align:left;cursor:pointer;font:500 var(--fs-body)/1.4 var(--font-text);
 }
 .record-row:not(.record-card) { background:none;color:inherit;border:0; }
-.record-row:focus-visible { outline:2px solid var(--accent);outline-offset:1px; }
+.record-row:focus-visible { outline:2px solid var(--text);outline-offset:1px; }
 .record-row:hover .record-title { color:var(--accent); }
 .record-row .ref-mark { flex:none;text-align:center; }
 .record-row .record-title { flex:1;min-width:0;overflow-wrap:anywhere; }
@@ -2578,11 +2589,10 @@ task-graph-view { display:block;min-height:216px; }
 }
 .file-target.ref-file {
   display:inline-block;width:auto;max-width:100%;min-height:27px;margin:0;padding:3px 7px;
-  white-space:normal;overflow-wrap:anywhere;
 }
 .file-target.ref-file .rp-ft { width:1em;height:1em;margin:0; }
 .file-target.ref-file .rp-port-note { word-spacing:normal;color:var(--text-mid); }
-.file-target.ref-file[aria-current=true] { outline:2px solid var(--accent);outline-offset:1px; }
+.file-target.ref-file[aria-current=true]:not(:focus-visible) { outline:2px solid var(--accent);outline-offset:1px; }
 @media (pointer:coarse) {
   .file-target.ref-file, #task-preview .step-list .file-more summary.reader-disclosure { min-height:40px; }
 }
@@ -2606,7 +2616,7 @@ task-graph-view { display:block;min-height:216px; }
   .repro-file-rows :is(.rp-port-fold,.rp-port-more-steps,.ref-step), :is(.rp-dep-rest,.rp-edge-files) .rp-port { min-height:40px; }
 }
 
-button[data-peek] { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+:is(button,.ref)[data-peek] { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
 .file-peek.is-touch-peek { pointer-events:auto;overscroll-behavior:auto;max-width:calc(100vw - 24px);max-height:min(var(--touch-room,70vh),460px); }
 .file-peek.is-touch-peek .rp-float-head { overflow-wrap:anywhere; }
 .file-peek.is-touch-peek .file-peek-body img {max-height:min(300px, max(56px, var(--touch-room) - 136px));object-fit:contain;}

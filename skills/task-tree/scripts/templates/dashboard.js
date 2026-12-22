@@ -660,13 +660,14 @@ function patchTabTitleWhenReady(path, token) {
 var readerSubtasks = document.getElementById('task-subtasks');
 function refreshTaskReferences() {
   document.querySelectorAll('a.ref-task[data-ref-task]').forEach(updateProseRecord);
-  document.querySelectorAll('button.record-task,button.ref-task').forEach(function(button) {
+  document.querySelectorAll('button.record-task,.ref-task[role=button]').forEach(function(button) {
     var path = button.dataset.value, status = reproTaskStatus(path), title = workspaceTaskTitle(path);
-    var label = button.querySelector('.record-title,.ref-name');
-    if (label.textContent === title && button.dataset.status === status) return;
+    var label = button.querySelector('.record-title,.ref-name'), shown = button.dataset.refLabel || title;
+    if (button.classList.contains('ref')) button.title = reproTaskNote(path, shown);
+    if (label.textContent === shown && button.dataset.status === status) return;
     var template = document.createElement('template');
     template.innerHTML = button.classList.contains('record-task')
-      ? taskCardButton(path, button.classList.contains('fn-task')) : reproTaskLink(path);
+      ? taskCardButton(path, button.classList.contains('fn-task')) : reproTaskLink(path, button.dataset.refLabel);
     var next = template.content.firstElementChild;
     button.dataset.status = status;
     if (next.title) button.title = next.title;

@@ -523,14 +523,14 @@ function readerFileButton(f, info, compact, folders) {
   var label = [reproFileSummary(f), REPRO_TYPE_LABEL[f.type], status,
     tag !== status && tag, cloud && 'online-only', info.note].filter(Boolean).join(' · ');
   if (folders) return reproFileLink(path, 'file-open', path, label, {
-    cls:'file-target', current:path === _reproFile, rowEvidence:true,
+    cls:'file-target', current:path === _reproFile, rowEvidence:true, tagged:!!tag,
     tail:note || tags ? '<span class="rp-port-note">' + tags + escapeHtml(note) + '</span>' : ''
   });
   return '<button type="button" class="file-target ' + (compact ? 'record-card' : 'rp-port')
     + '" data-rp-action="file-open" data-value="' + escapeAttr(path) + '" aria-label="' + escapeAttr(label) + '"'
     + (peek || ' title="' + escapeAttr(path) + '"')
     + (path === _reproFile ? ' aria-current="true"' : '') + '>'
-    + reproFileTypeTag(f.type, state.state, '', cloud || state.cloud) + '<span class="file-identity"><span class="rp-port-name">' + escapeHtml(reproLeaf(path) || path) + '</span>'
+    + reproFileTypeTag(f.type, state.state, '', cloud || state.cloud) + '<span class="file-identity"><span class="rp-port-name">' + escapeHtml(reproLeaf(path) || path) + reproFileCue(state, !!tag) + '</span>'
     + (note || tags ? '<span class="rp-port-note">' + tags + escapeHtml(note) + '</span>' : '') + '</span></button>';
 }
 /* Only colliding basenames need a folder. Compare the whole list before
@@ -566,8 +566,8 @@ function reproPortHTML(f,side,nested,info,folders){
   var name = (folders?.get(f.logical) || '') + reproLeaf(f.logical);
   var members = open && !info ? reproFileFolders(f.members) : null;
   var target=info ? readerFileButton(f,info,false)+'<span class="rp-port-meta">'+meta+'</span>'
-    : '<button type="button" class="rp-port" data-rp-action="file-open" data-value="'+value+'"'+(f.logical===_reproFile?' aria-current="true"':'')+peek+' aria-label="'+escapeAttr(reproFileSummary(f))+'">'
-      +reproFileTypeTag(f.type,state.state,'',state.cloud)+'<span class="rp-port-name">'+escapeHtml(name)+'</span><span class="rp-port-meta">'+escapeHtml(meta)+'</span></button>';
+    : '<button type="button" class="rp-port" data-rp-action="file-open" data-value="'+value+'"'+(f.logical===_reproFile?' aria-current="true"':'')+peek+' aria-label="'+escapeAttr(reproFileSummary(f)+(state.state==='none'?'':' · '+reproFileStateLabel(f,state)))+'">'
+      +reproFileTypeTag(f.type,state.state,'',state.cloud)+'<span class="rp-port-name">'+escapeHtml(name)+'</span>'+reproFileCue(state)+'<span class="rp-port-meta">'+escapeHtml(meta)+'</span></button>';
   return '<div data-port-side="'+side+'" class="rp-port-row'+(info?' record-card':'')+(info&&info.selected?' is-context-file':'')+(info&&info.online?' is-online-only':'')+(info&&info.change?' is-changed':'')+'">'+target
     +(f.members.length&&!nested?'<button type="button" class="rp-port-fold" data-rp-action="port-fold" data-value="'+value+'" aria-expanded="'+open+'" aria-label="'+escapeAttr((open?'Hide the ':'Show the ')+f.members.length+' declared files in '+f.logical)+'" title="'+f.members.length+' declared files">'+(open?'▾':'▸')+'</button>':'')+'</div>'
     +(open?'<div class="rp-port-members">'+reproFileList(f.members, p=>p, p=>reproPortHTML(reproFiles()[p],side,true,info&&{},members))+'</div>':'');

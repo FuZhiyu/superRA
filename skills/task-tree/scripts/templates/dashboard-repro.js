@@ -160,19 +160,50 @@ function reproAbsentExternal(node) {
    and the file page's Freshness section all render through reproCausesHTML. */
 var REPRO_CAUSE_CAP = 4, REPRO_CHANGE_TAGS = { changed: 'changed', missing: 'missing', added: 'new input', unbaselined: 'needs baseline' };
 /* ── One inline reference for steps, files and tasks ──
-   A soft token that opens its record: a kind marker, then the name. A step
-   leads with its state mark, a file with its type icon in its state's ink,
-   a task with a status bar in the status ink. Record lists lead their rows
-   with the same markers (reproStepMark, reproFileTypeTag, reproTaskMark). */
+   The shape of the record's card, in the line: a mark, the kind, then the name.
+   A step or check leads with its state mark, a task with a folder, and a file
+   with its type icon in its state's ink. A file needs no word for its kind.
+   Hover, keyboard focus (showRefNote) and screen readers add the owning task
+   and the state from the title. Record lists use the same markers
+   (reproStepMark, reproFileTypeTag, reproTaskMark). */
+var REPRO_KIND_WORDS = { task: 'Task', step: 'Step', check: 'Check' };
+function reproRefKind(kind) { return '<span class="ref-kind">' + REPRO_KIND_WORDS[kind] + ':</span>&nbsp;'; }
+/* What a reference's title says: its kind and task, its state in words, then
+   any name or ID that *shown*, the visible text, leaves out. */
+function reproNote(parts, shown) {
+  return parts.filter(function(p, i) { return p && p !== shown && parts.indexOf(p) === i; }).join(' · ');
+}
+function reproInTask(path) { return ' in ' + (path ? path.split('/').pop() : 'the project root'); }
+function reproStepNote(name, shown) {
+  var index = workspaceStepIndex(), step = index && index.byName[name];
+  if (!step) return name;
+  return reproNote([(step.kind === 'check' ? 'Check' : 'Step') + reproInTask(step.task), reproStateWord(index.state[name]), step.title, name], shown);
+}
+function reproTaskNote(path, shown) {
+  var index = workspaceStepIndex(), names = index && index.under && index.under.get(path);
+  return reproNote([path ? 'Task ' + path.split('/').pop() : 'Project root', reproTaskStatus(path),
+    names ? reproRollup(names, reproStatusIndex(_reproData)).text : '', workspaceTaskTitle(path)], shown);
+}
+function reproFileNote(f, s) {
+  var writer = f.producers.length && workspaceStepIndex().byName[f.producers[0]];
+  return reproNote(['File' + (writer ? reproInTask(writer.task) : ''), s.state === 'none' ? 'input' : reproFileStateLabel(f, s), s.tag, s.cloud ? 'online-only' : '', f.logical]);
+}
 function reproRef(kind, action, value, mark, name, o) {
   o = o || {};
-  var face = 'ref ref-' + kind, nameHTML = mark + ' <span class="ref-name">' + escapeHtml(name) + '</span>' + (o.tail || '');
-  var cls = face + (o.cls ? ' ' + o.cls : '');
-  return '<button type="button" class="' + cls + '" data-rp-action="' + action + '" data-value="' + escapeAttr(value || '') + '"'
+  var face = 'ref ref-' + kind, nameHTML = mark + '&nbsp;' + (kind === 'file' ? '' : reproRefKind(o.check ? 'check' : kind)) + '<span class="ref-name">' + escapeHtml(name) + '</span>' + (o.tail || '');
+  var cls = face + (o.check ? ' is-check' : '') + (o.cls ? ' ' + o.cls : '');
+  /* Not a <button>, which cannot break across lines. activateRef gives it the keys. */
+  return '<span role="button" tabindex="0" class="' + cls + '" data-rp-action="' + action + '" data-value="' + escapeAttr(value || '') + '"'
     + (o.state ? ' data-state="' + o.state + '"' : '') + (o.status != null ? ' data-status="' + escapeAttr(o.status) + '"' : '')
     + (o.label ? ' aria-label="' + escapeAttr(o.label) + '"' : '') + (o.noTooltip ? '' : ' title="' + escapeAttr(o.title || name) + '"') + (o.attrs || '') + '>'
-    + nameHTML + '</button>';
+    + nameHTML + '</span>';
 }
+function activateRef(e) {
+  if ((e.key !== 'Enter' && e.key !== ' ') || !e.target.matches || !e.target.matches('.ref[role=button]')) return;
+  e.preventDefault();
+  e.target.click();
+}
+document.addEventListener('keydown', activateRef);
 function reproStepMark(state, check) { return reproStateMark(state, check, 'ref-mark ref-glyph'); }
 /* A task folder. Only its status word carries the workflow state. */
 function reproTaskMark() { return '<span class="ref-mark rp-task-mark" aria-hidden="true"><svg viewBox="0 0 14 14"><path d="M1.5 3.5h4l1.2 1.5h5.8v6.5h-11z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span>'; }
@@ -180,9 +211,9 @@ function reproTaskMark() { return '<span class="ref-mark rp-task-mark" aria-hidd
 function reproStepLink(name, action, value, o) {
   var index = workspaceStepIndex();
   if (!index || !Object.prototype.hasOwnProperty.call(index.state, name)) return '<code>' + escapeHtml(name) + '</code>';
-  var state = index.state[name], title = index.byName[name].title;
-  return reproRef('step', action || 'related', value != null ? value : name, reproStepMark(state, index.byName[name].kind === 'check'), workspaceStepLabel(name),
-    Object.assign({ state: state, title: name + ' · ' + reproStateWord(state), cls: title ? 'has-title' : '' }, o));
+  var state = index.state[name], title = index.byName[name].title, check = index.byName[name].kind === 'check', label = workspaceStepLabel(name);
+  return reproRef('step', action || 'related', value != null ? value : name, reproStepMark(state, check), label,
+    Object.assign({ state: state, check: check, title: reproStepNote(name, label), cls: title ? 'has-title' : '' }, o));
 }
 /* A declared file's state. An output takes its writer's state while a build may
    rewrite it, so one whose writer is only affected reads `affected`, and
@@ -212,8 +243,13 @@ function reproFileState(path) {
   } else if (tag) state = tag === 'missing' ? 'missing' : 'stale';
   return { state: state, tag: tag, cloud: memo.cloud[key], unavailable: !!(memo.unread[key] || memo.cloud[key]) };
 }
+/* A file's icon says its type, so its state rests on color. A small state mark
+   says it again, unless a tag already does; a current file needs none. */
+function reproFileCue(s, tagged) {
+  return tagged || s.state === 'none' || s.state === 'fresh' ? '' : '&nbsp;' + reproStateMark(s.state, false, 'ref-state');
+}
 function reproFileTags(s, noTag) {
-  return (s.tag && !noTag ? ' <span class="ref-tag" data-tag="' + escapeAttr(s.tag) + '">' + escapeHtml(s.tag) + '</span>' : '')
+  return reproFileCue(s, !!s.tag) + (s.tag && !noTag ? ' <span class="ref-tag" data-tag="' + escapeAttr(s.tag) + '">' + escapeHtml(s.tag) + '</span>' : '')
     + (s.cloud ? ' ' + REPRO_CLOUD_HTML : '');
 }
 /* A file reference: the leaf name, the full path in its title and accessible name.
@@ -224,10 +260,10 @@ function reproFileLink(path, action, value, label, o) {
   var s = reproFileState(path);
   o = o || {};
   return reproRef('file', action || 'file-open', value != null ? value : path, reproFileTypeTag(files[path].type, s.state, 'ref-mark', s.cloud), reproLeaf(path) || path, {
-    state: s.state, label: label || 'Show ' + path, title: path, cls: o.cls,
+    state: s.state, label: label || 'Show ' + path, title: reproFileNote(files[path], s), cls: o.cls,
     noTooltip:o.rowEvidence && !!filePeekAttrs(files[path]),
     attrs: filePeekAttrs(files[path]) + (o.current ? ' aria-current="true"' : ''),
-    tail: (o.tail ? ' ' + o.tail : '') + (o.rowEvidence ? '' : reproFileTags(s, o.noTag)) });
+    tail: (o.rowEvidence ? reproFileCue(s, o.tagged) : '') + (o.tail ? ' ' + o.tail : '') + (o.rowEvidence ? '' : reproFileTags(s, o.noTag)) });
 }
 /* The graph refreshes even when the linked task's sidebar branch is closed. */
 function reproTaskStatus(path) {
@@ -236,7 +272,7 @@ function reproTaskStatus(path) {
 function reproTaskLink(path, name) {
   var status = reproTaskStatus(path), title = workspaceTaskTitle(path);
   return reproRef('task', 'task', path, reproTaskMark(), name || title,
-    { status: status, title: title + (status ? ' · ' + status : '') });
+    { status: status, title: reproTaskNote(path, name || title), attrs: name ? ' data-ref-label="' + escapeAttr(name) + '"' : '' });
 }
 /* A comparison says which versions differ, not which is newer. Keep link
    targets separate from text so cards and readers use the same evidence. */

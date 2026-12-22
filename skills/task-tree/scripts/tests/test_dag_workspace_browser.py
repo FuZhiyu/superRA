@@ -312,7 +312,7 @@ UNLINKED_NAMES = """() => {
   const found = [], walker = document.createTreeWalker(document.getElementById('task-preview'), NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {
     const el = walker.currentNode.parentElement, text = walker.currentNode.textContent;
-    if (!el.getClientRects().length || el.closest('a,button,pre,.reader-title,.reader-slug,#dag-reader-controls')) continue;
+    if (!el.getClientRects().length || el.closest('a,button,[role=button],pre,.reader-title,.reader-slug,#dag-reader-controls')) continue;
     names.forEach(name => { if (text.includes(name)) found.push(name); });
   }
   return found;
