@@ -7,7 +7,8 @@ from urllib.parse import quote
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_readable_staleness_browser import browser, build_fixture, dashboard, serve
+from test_readable_staleness_browser import browser, build_fixture, serve
+import _dashboard_export
 
 
 @pytest.fixture(scope='module')
@@ -129,7 +130,7 @@ def test_task_order_and_direct_child_navigation(browser, site):
 @pytest.mark.parametrize('offline', [False, True])
 def test_grouped_lists_preserve_paths_late_exceptions_and_disclosures(browser, site, tmp_path, offline):
     page = browser.new_page(viewport={'width': 1360, 'height': 900})
-    url = dashboard.generate_dashboard(site['root'], tmp_path / 'lists.html').as_uri() if offline else site['url']
+    url = _dashboard_export.generate_dashboard(site['root'], tmp_path / 'lists.html').as_uri() if offline else site['url']
     visit(page, url, path='long-lists')
     card = page.locator('#step-compare-samples')
     card.locator('.step-files').first.wait_for()
@@ -244,7 +245,7 @@ def test_simultaneous_graphs(browser, site):
 
 
 def test_standalone_phone_and_cleanup(browser, site, tmp_path):
-    export = dashboard.generate_dashboard(site['root'], tmp_path / 'methods.html')
+    export = _dashboard_export.generate_dashboard(site['root'], tmp_path / 'methods.html')
     page = browser.new_page(viewport={'width': 390, 'height': 844}, has_touch=True)
     visit(page, export.as_uri())
     local = page.locator('.task-graph')
