@@ -47,7 +47,7 @@ import _dashboard_state
 import plan_dashboard
 from _comments import add_comment
 from _worktree_discovery import WorktreeInfo
-from test_dashboard import _write_task_md
+from conftest import _write_task_md
 
 
 # ---------------------------------------------------------------------------

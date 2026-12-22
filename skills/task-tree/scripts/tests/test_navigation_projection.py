@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from test_dashboard import _extract_js_defs
+from dashboard_fixtures import _extract_js_defs
 
 NODE = shutil.which('node')
 pytestmark = pytest.mark.skipif(not NODE, reason='Node required')

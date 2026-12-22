@@ -1533,12 +1533,6 @@ class TestPlanMigrate:
         assert "integration_status" not in root_content
 
 
-# Dashboard, server lifecycle, and standalone-export tests live in
-# test_dashboard.py — the canonical home for plan_dashboard tests.
-# (TestDashboard, TestDashboardArtifactWorkflow, TestStandaloneSelfContained,
-#  TestMasterDetailPartials, TestIdleShutdown, TestIdleShutdownLifespan,
-#  TestRuntimeFileKeying, TestPidHelpers, TestBackgroundLaunch)
-
 # --- parse_body_sections tests ---
 
 
