@@ -17,7 +17,7 @@ from _task_io import (
     iter_child_task_dirs,
     parse_task,
     resolve_path,
-    resolve_plan_root_arg,
+    resolve_task_root_arg,
     strip_root_prefix,
     write_task,
 )
@@ -41,6 +41,7 @@ def _files_from(graph, consumer: str, producer: str) -> str:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Manage task dependencies.")
     parser.add_argument(
+        "--task-root",
         "--plan-root",
         default=None,
         help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
@@ -52,7 +53,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def link_task(
-    plan_root: Path,
+    task_root: Path,
     task_path: str,
     depends_on: str,
     remove: bool = False,
@@ -64,11 +65,11 @@ def link_task(
         print(f"Error: dependency must be a sibling slug: {depends_on!r}", file=sys.stderr)
         sys.exit(1)
     try:
-        task_dir = resolve_path(plan_root, task_path)
+        task_dir = resolve_path(task_root, task_path)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
-    task_path = strip_root_prefix(plan_root, task_path)
+    task_path = strip_root_prefix(task_root, task_path)
     task_md = task_dir / "task.md"
     if not task_md.exists():
         print(f"Error: task not found: {task_md}", file=sys.stderr)
@@ -79,14 +80,14 @@ def link_task(
     if remove:
         parent = task_path.rsplit("/", 1)[0] + "/" if "/" in task_path else ""
         if depends_on not in task.depends_on:
-            files = _files_from(build_graph(plan_root, resolve_vars=False), task_path, parent + depends_on)
+            files = _files_from(build_graph(task_root, resolve_vars=False), task_path, parent + depends_on)
             detail = (f"; {task_path} reads {files} from {depends_on}, a file edge that orders builds "
                       "but never gates starting work") if files else ""
             print(f"Warning: {depends_on} is not in depends_on for {task_path}{detail}", file=sys.stderr)
             return
         task.depends_on.remove(depends_on)
         try:
-            graph = preflight(plan_root, lambda root, tasks: setattr(tasks[task_path], "depends_on", task.depends_on))
+            graph = preflight(task_root, lambda root, tasks: setattr(tasks[task_path], "depends_on", task.depends_on))
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             sys.exit(1)
@@ -114,7 +115,7 @@ def link_task(
 
         task.depends_on.append(depends_on)
         try:
-            graph = preflight(plan_root, lambda root, tasks: setattr(tasks[task_path], "depends_on", task.depends_on))
+            graph = preflight(task_root, lambda root, tasks: setattr(tasks[task_path], "depends_on", task.depends_on))
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             sys.exit(1)
@@ -125,12 +126,12 @@ def link_task(
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    plan_root = resolve_plan_root_arg(args.plan_root)
-    if plan_root is None:
-        print("Error: could not auto-detect task root. Use --plan-root.", file=sys.stderr)
+    task_root = resolve_task_root_arg(args.task_root)
+    if task_root is None:
+        print("Error: could not auto-detect task root. Use --task-root.", file=sys.stderr)
         sys.exit(1)
     link_task(
-        plan_root=plan_root,
+        task_root=task_root,
         task_path=args.path,
         depends_on=args.depends_on,
         remove=args.remove,

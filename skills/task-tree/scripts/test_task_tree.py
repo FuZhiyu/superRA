@@ -55,13 +55,13 @@ def _line_index(lines: list[str], text: str) -> int:
 
 
 @pytest.fixture
-def plan_root(tmp_path):
-    """Create a minimal plan tree for testing."""
+def task_root(tmp_path):
+    """Create a minimal task tree for testing."""
     root = tmp_path / "superRA"
     root.mkdir()
 
     _write_task_md(root / "task.md", "Test Project", "not-started",
-                   objective="A test plan.")
+                   objective="A test tree.")
 
     d1 = root / "01-first"
     d1.mkdir()
@@ -84,27 +84,27 @@ def plan_root(tmp_path):
     return root
 
 
-# plan_with_branches is defined in conftest.py and auto-injected by pytest.
+# tree_with_branches is defined in conftest.py and auto-injected by pytest.
 
 
 # --- _task_io tests ---
 
 
 class TestParseTask:
-    def test_parse_leaf_task(self, plan_root):
-        task = _task_io.parse_task(plan_root / "01-first" / "task.md")
+    def test_parse_leaf_task(self, task_root):
+        task = _task_io.parse_task(task_root / "01-first" / "task.md")
         assert task.title == "First Task"
         assert task.status == "approved"
         assert task.depends_on == []
         assert task.path == "01-first"
         assert task.is_leaf  # no children loaded yet
 
-    def test_parse_task_with_deps(self, plan_root):
-        task = _task_io.parse_task(plan_root / "02-second" / "task.md")
+    def test_parse_task_with_deps(self, task_root):
+        task = _task_io.parse_task(task_root / "02-second" / "task.md")
         assert task.depends_on == ["01-first"]
 
-    def test_parse_root(self, plan_root):
-        task = _task_io.parse_task(plan_root / "task.md")
+    def test_parse_root(self, task_root):
+        task = _task_io.parse_task(task_root / "task.md")
         assert task.title == "Test Project"
         assert task.is_root
 
@@ -122,7 +122,7 @@ class TestParseTask:
         assert task.status == "done"  # raw value preserved, not coerced
 
     def test_out_of_root_parse_errors(self, tmp_path):
-        # A task dir outside the supplied plan_root must error, not silently
+        # A task dir outside the supplied task_root must error, not silently
         # fall back to path == "" and masquerade as the root.
         outside = tmp_path / "elsewhere"
         outside.mkdir()
@@ -132,7 +132,7 @@ class TestParseTask:
         root_dir = tmp_path / "superRA"
         root_dir.mkdir()
         with pytest.raises(ValueError):
-            _task_io.parse_task(outside / "task.md", plan_root=root_dir)
+            _task_io.parse_task(outside / "task.md", task_root=root_dir)
 
     def test_legacy_fields_parse_and_are_dropped_on_rewrite(self, tmp_path):
         # Back-compat guarantee: a task.md still carrying the five retired fields
@@ -157,7 +157,7 @@ class TestParseTask:
             "---\n\n## Objective\n\nx\n",
             encoding="utf-8",
         )
-        task = _task_io.parse_task(task_md, plan_root=root_dir)
+        task = _task_io.parse_task(task_md, task_root=root_dir)
         assert task.title == "Legacy"
         assert task.status == "not-started"
         assert task.depends_on == []
@@ -168,31 +168,31 @@ class TestParseTask:
                     "some_future_key:"):
             assert key not in rewritten
         # And the rewritten file still round-trips cleanly.
-        assert _task_io.parse_task(task_md, plan_root=root_dir).title == "Legacy"
+        assert _task_io.parse_task(task_md, task_root=root_dir).title == "Legacy"
 
 
 class TestWriteTaskAtomic:
-    def test_write_is_atomic_no_tmp_left_behind(self, plan_root):
-        task = _task_io.parse_task(plan_root / "01-first" / "task.md", plan_root)
+    def test_write_is_atomic_no_tmp_left_behind(self, task_root):
+        task = _task_io.parse_task(task_root / "01-first" / "task.md", task_root)
         task.status = "in-progress"
         _task_io.write_task(task)
         # The temp file used by the atomic replace must not survive the write.
-        leftovers = list((plan_root / "01-first").glob("*.tmp"))
+        leftovers = list((task_root / "01-first").glob("*.tmp"))
         assert leftovers == []
-        reparsed = _task_io.parse_task(plan_root / "01-first" / "task.md", plan_root)
+        reparsed = _task_io.parse_task(task_root / "01-first" / "task.md", task_root)
         assert reparsed.status == "in-progress"
 
 
 class TestResolvePath:
-    def test_plan_root_relative_path_resolves(self, plan_root):
-        resolved = _task_io.resolve_path(plan_root, "01-first")
-        assert resolved == (plan_root / "01-first").resolve()
+    def test_task_root_relative_path_resolves(self, task_root):
+        resolved = _task_io.resolve_path(task_root, "01-first")
+        assert resolved == (task_root / "01-first").resolve()
 
-    def test_redundant_root_prefix_is_stripped(self, plan_root):
+    def test_redundant_root_prefix_is_stripped(self, task_root):
         # An agent that passes the fully-prefixed form (root basename first)
         # must resolve to the same task, not a doubled superRA/superRA/... path.
-        prefixed = _task_io.resolve_path(plan_root, f"{plan_root.name}/01-first")
-        plain = _task_io.resolve_path(plan_root, "01-first")
+        prefixed = _task_io.resolve_path(task_root, f"{task_root.name}/01-first")
+        plain = _task_io.resolve_path(task_root, "01-first")
         assert prefixed == plain
         assert (prefixed / "task.md").exists()
 
@@ -219,27 +219,27 @@ class TestResolvePath:
         assert resolved == (root / "superRA").resolve()
         assert (resolved / "task.md").exists()
 
-    def test_nonexistent_path_resolves_but_does_not_exist(self, plan_root):
+    def test_nonexistent_path_resolves_but_does_not_exist(self, task_root):
         # resolve_path stays a pure path operation; existence is the caller's
         # check (each verb exits 1 with a not-found message). Prefix tolerance
         # must not invent a directory.
-        resolved = _task_io.resolve_path(plan_root, "99-missing")
+        resolved = _task_io.resolve_path(task_root, "99-missing")
         assert not (resolved / "task.md").exists()
 
-    def test_traversal_escape_still_rejected(self, plan_root):
+    def test_traversal_escape_still_rejected(self, task_root):
         with pytest.raises(ValueError):
-            _task_io.resolve_path(plan_root, "../../etc")
+            _task_io.resolve_path(task_root, "../../etc")
 
 
 class TestStripRootPrefix:
-    def test_strips_matching_root_basename(self, plan_root):
+    def test_strips_matching_root_basename(self, task_root):
         assert (
-            _task_io.strip_root_prefix(plan_root, f"{plan_root.name}/01-first")
+            _task_io.strip_root_prefix(task_root, f"{task_root.name}/01-first")
             == "01-first"
         )
 
-    def test_keeps_path_without_prefix(self, plan_root):
-        assert _task_io.strip_root_prefix(plan_root, "01-first/02-sub") == "01-first/02-sub"
+    def test_keeps_path_without_prefix(self, task_root):
+        assert _task_io.strip_root_prefix(task_root, "01-first/02-sub") == "01-first/02-sub"
 
     def test_does_not_strip_when_segment_is_a_real_slug(self, tmp_path):
         # First segment equals a task slug but not the root basename -> kept.
@@ -256,56 +256,56 @@ class TestCliPrefixTolerantMutations:
     to ``superRA/superRA/...``.
     """
 
-    def test_task_update_accepts_prefixed_path(self, plan_root):
+    def test_task_update_accepts_prefixed_path(self, task_root):
         cli.main([
-            "task", "update", f"{plan_root.name}/02-second",
-            "--root", str(plan_root), "--status", "in-progress",
+            "task", "update", f"{task_root.name}/02-second",
+            "--root", str(task_root), "--status", "in-progress",
         ])
-        second = _task_io.parse_task(plan_root / "02-second" / "task.md")
+        second = _task_io.parse_task(task_root / "02-second" / "task.md")
         assert second.status == "in-progress"
 
-    def test_result_add_accepts_prefixed_path(self, plan_root):
+    def test_result_add_accepts_prefixed_path(self, task_root):
         cli.main([
-            "task", "result", "add", f"{plan_root.name}/02-second",
-            "--root", str(plan_root), "--finding", "prefixed result add works",
+            "task", "result", "add", f"{task_root.name}/02-second",
+            "--root", str(task_root), "--finding", "prefixed result add works",
         ])
-        second = _task_io.parse_task(plan_root / "02-second" / "task.md")
+        second = _task_io.parse_task(task_root / "02-second" / "task.md")
         assert "prefixed result add works" in second.body
 
-    def test_dep_add_accepts_prefixed_path(self, plan_root):
+    def test_dep_add_accepts_prefixed_path(self, task_root):
         cli.main([
-            "task", "dep", "add", f"{plan_root.name}/03-third",
-            "01-first", "--root", str(plan_root),
+            "task", "dep", "add", f"{task_root.name}/03-third",
+            "01-first", "--root", str(task_root),
         ])
-        third = _task_io.parse_task(plan_root / "03-third" / "task.md")
+        third = _task_io.parse_task(task_root / "03-third" / "task.md")
         assert "01-first" in third.depends_on
 
-    def test_status_cascade_accepts_prefixed_path(self, plan_root):
+    def test_status_cascade_accepts_prefixed_path(self, task_root):
         # Make 01-first a branch so cascade has children to walk.
-        leaf = plan_root / "01-first" / "01-leaf"
+        leaf = task_root / "01-first" / "01-leaf"
         leaf.mkdir()
         _write_task_md(leaf / "task.md", "Leaf", "approved")
         cli.main([
-            "task", "status", "cascade", f"{plan_root.name}/01-first",
-            "--root", str(plan_root), "--status", "archived",
+            "task", "status", "cascade", f"{task_root.name}/01-first",
+            "--root", str(task_root), "--status", "archived",
         ])
         child = _task_io.parse_task(leaf / "task.md")
         assert child.status == "archived"
 
-    def test_create_accepts_prefixed_path(self, plan_root):
+    def test_create_accepts_prefixed_path(self, task_root):
         cli.main([
-            "task", "create", f"{plan_root.name}/04-fourth",
-            "--root", str(plan_root), "--title", "Fourth",
+            "task", "create", f"{task_root.name}/04-fourth",
+            "--root", str(task_root), "--title", "Fourth",
         ])
-        assert (plan_root / "04-fourth" / "task.md").exists()
+        assert (task_root / "04-fourth" / "task.md").exists()
 
-    def test_move_accepts_prefixed_paths(self, plan_root):
+    def test_move_accepts_prefixed_paths(self, task_root):
         cli.main([
-            "task", "move", f"{plan_root.name}/03-third",
-            f"{plan_root.name}/03-renamed", "--root", str(plan_root),
+            "task", "move", f"{task_root.name}/03-third",
+            f"{task_root.name}/03-renamed", "--root", str(task_root),
         ])
-        assert (plan_root / "03-renamed" / "task.md").exists()
-        assert not (plan_root / "03-third").exists()
+        assert (task_root / "03-renamed" / "task.md").exists()
+        assert not (task_root / "03-third").exists()
 
     def test_autodetect_failure_reports_cleanly_not_missing_superra_dir(self, tmp_path, monkeypatch, capsys):
         # In a rootless directory the packaged mutation CLI must report the same
@@ -317,31 +317,31 @@ class TestCliPrefixTolerantMutations:
         assert excinfo.value.code == 1
         assert not (tmp_path / "superRA").exists()
 
-    def test_invalid_status_error_stays_on_public_surface(self, plan_root, capsys):
+    def test_invalid_status_error_stays_on_public_surface(self, task_root, capsys):
         # The public command must not leak the legacy mutator's internal flags
-        # (--plan-root / --path / --cascade) in its usage/error output. Direct
+        # (--task-root / --path / --cascade) in its usage/error output. Direct
         # function calls (not argv round-tripping) keep the surface single.
-        before = (plan_root / "02-second" / "task.md").read_bytes()
+        before = (task_root / "02-second" / "task.md").read_bytes()
         with pytest.raises(SystemExit) as excinfo:
             cli.main([
                 "task", "update", "02-second",
-                "--root", str(plan_root), "--status", "bogus",
+                "--root", str(task_root), "--status", "bogus",
             ])
         assert excinfo.value.code == 2
-        assert (plan_root / "02-second" / "task.md").read_bytes() == before
+        assert (task_root / "02-second" / "task.md").read_bytes() == before
 
 
-class TestWalkPlan:
-    def test_walk_flat(self, plan_root):
-        root = _task_io.walk_plan(plan_root)
+class TestWalkTree:
+    def test_walk_flat(self, task_root):
+        root = _task_io.walk_tree(task_root)
         assert root.title == "Test Project"
         assert len(root.children) == 3
         assert root.children[0].slug == "01-first"
         assert root.children[1].slug == "02-second"
         assert root.children[2].slug == "03-third"
 
-    def test_walk_nested(self, plan_with_branches):
-        root = _task_io.walk_plan(plan_with_branches)
+    def test_walk_nested(self, tree_with_branches):
+        root = _task_io.walk_tree(tree_with_branches)
         assert len(root.children) == 2
 
         data_prep = root.children[0]
@@ -368,7 +368,7 @@ class TestWalkPlan:
 
         with _warnings.catch_warnings(record=True) as caught:
             _warnings.simplefilter("always")
-            root = _task_io.walk_plan(root_dir)
+            root = _task_io.walk_tree(root_dir)
 
         assert len(root.children) == 2
         assert root.children[0].slug == "01-good"
@@ -377,41 +377,41 @@ class TestWalkPlan:
 
 
 class TestComputeStatus:
-    def test_leaf_status(self, plan_root):
-        root = _task_io.walk_plan(plan_root)
+    def test_leaf_status(self, task_root):
+        root = _task_io.walk_tree(task_root)
         assert root.children[0].effective_status() == "approved"
         assert root.children[1].effective_status() == "not-started"
 
-    def test_branch_rollup_partial(self, plan_with_branches):
-        root = _task_io.walk_plan(plan_with_branches)
+    def test_branch_rollup_partial(self, tree_with_branches):
+        root = _task_io.walk_tree(tree_with_branches)
         data_prep = root.children[0]
         assert data_prep.effective_status() == "in-progress"
 
-    def test_branch_rollup_all_approved(self, plan_with_branches):
-        root = _task_io.walk_plan(plan_with_branches)
+    def test_branch_rollup_all_approved(self, tree_with_branches):
+        root = _task_io.walk_tree(tree_with_branches)
         data_prep = root.children[0]
         data_prep.children[1].status = "approved"
         assert data_prep.effective_status() == "approved"
 
 
 class TestComputeFrontier:
-    def test_linear_chain(self, plan_root):
-        root = _task_io.walk_plan(plan_root)
+    def test_linear_chain(self, task_root):
+        root = _task_io.walk_tree(task_root)
         frontier = _frontier(root)
         paths = [t.path for t in frontier]
         assert "02-second" in paths
         assert "01-first" not in paths  # already approved
         assert "03-third" not in paths  # blocked by 02-second
 
-    def test_nested_frontier(self, plan_with_branches):
-        root = _task_io.walk_plan(plan_with_branches)
+    def test_nested_frontier(self, tree_with_branches):
+        root = _task_io.walk_tree(tree_with_branches)
         frontier = _frontier(root)
         paths = [t.path for t in frontier]
         assert "01-data-prep/02-merge" in paths
         assert "02-estimation" not in paths  # blocked by 01-data-prep not approved
 
-    def test_all_approved(self, plan_root):
-        root = _task_io.walk_plan(plan_root)
+    def test_all_approved(self, task_root):
+        root = _task_io.walk_tree(task_root)
         for child in root.children:
             child.status = "approved"
         frontier = _frontier(root)
@@ -426,7 +426,7 @@ class TestComputeFrontier:
             d.mkdir()
             _write_task_md(d / "task.md", name, "not-started",
                            objective="Do it.")
-        root = _task_io.walk_plan(root_dir)
+        root = _task_io.walk_tree(root_dir)
         frontier = _frontier(root)
         assert len(frontier) == 3
 
@@ -435,17 +435,17 @@ class TestComputeFrontier:
         # placeholder for a rootless forest — holds no dispatchable work.
         root_dir = tmp_path / "superRA"
         root_dir.mkdir()
-        root = _task_io.walk_plan(root_dir)  # no task.md, no children
+        root = _task_io.walk_tree(root_dir)  # no task.md, no children
         assert root.title == "(no root task.md)"
         assert _frontier(root) == []
 
-    def test_revise_and_implemented_on_frontier(self, plan_root):
+    def test_revise_and_implemented_on_frontier(self, task_root):
         """'revise' (ready to fix) and 'implemented' (approval decision open) are
         actionable, so they appear on the frontier; the per-task status tells
         the caller the next action. A dependency in either state is satisfied
         (its work product exists), so its dependents unlock alongside it.
         """
-        root = _task_io.walk_plan(plan_root)
+        root = _task_io.walk_tree(task_root)
         # 02-second depends on 01-first (approved), so deps are met.
         for state in ("revise", "implemented"):
             root.children[1].status = state
@@ -478,7 +478,7 @@ class TestComputeFrontier:
             d.mkdir()
             _write_task_md(d / "task.md", name, status,
                            depends_on=deps, objective="Do it.")
-        root = _task_io.walk_plan(root_dir)
+        root = _task_io.walk_tree(root_dir)
         frontier = _frontier(root)
         paths = [t.path for t in frontier]
         assert "02-B" in paths
@@ -518,7 +518,7 @@ class TestComputeFrontier:
         _write_task_md(l1b_leaf / "task.md", "Blocked Leaf", "not-started",
                        objective="Do it.")
 
-        root = _task_io.walk_plan(root_dir)
+        root = _task_io.walk_tree(root_dir)
         frontier = _frontier(root)
         paths = [t.path for t in frontier]
         # Deep leaf under L1-a is reachable (no blocking deps at any level)
@@ -529,8 +529,8 @@ class TestComputeFrontier:
             "ancestors_ready=False should propagate: L1-b is blocked by L1-a"
         )
 
-    def test_empty_plan_tree(self, tmp_path):
-        """A plan with only root task.md and no children.
+    def test_empty_task_tree(self, tmp_path):
+        """A tree with only root task.md and no children.
 
         When the root has no children, it is treated as a leaf by
         _collect_frontier. Since its status is 'not-started' and
@@ -541,7 +541,7 @@ class TestComputeFrontier:
         root_dir = tmp_path / "superRA"
         root_dir.mkdir()
         _write_task_md(root_dir / "task.md", "Empty", "not-started")
-        root = _task_io.walk_plan(root_dir)
+        root = _task_io.walk_tree(root_dir)
         frontier = _frontier(root)
         # Root with no children is itself a leaf and is on the frontier
         assert len(frontier) == 1
@@ -549,11 +549,11 @@ class TestComputeFrontier:
 
 
 class TestWriteTask:
-    def test_roundtrip(self, plan_root):
-        task = _task_io.parse_task(plan_root / "01-first" / "task.md")
+    def test_roundtrip(self, task_root):
+        task = _task_io.parse_task(task_root / "01-first" / "task.md")
         original_body = task.body
         _task_io.write_task(task)
-        task2 = _task_io.parse_task(plan_root / "01-first" / "task.md")
+        task2 = _task_io.parse_task(task_root / "01-first" / "task.md")
         assert task2.title == task.title
         assert task2.status == task.status
         assert task2.body == original_body
@@ -640,14 +640,14 @@ class TestFrontmatterParsing:
 
 
 class TestTaskCreate:
-    def test_create_basic(self, plan_root):
+    def test_create_basic(self, task_root):
         task_create.create_task(
-            plan_root=plan_root,
+            task_root=task_root,
             task_path="04-new-task",
             title="New Task",
             objective="A new objective.",
         )
-        task_md = plan_root / "04-new-task" / "task.md"
+        task_md = task_root / "04-new-task" / "task.md"
         assert task_md.exists()
         content = task_md.read_text(encoding="utf-8")
         assert "## Objective" in content
@@ -659,15 +659,15 @@ class TestTaskCreate:
         assert task.status == "not-started"
         assert task.depends_on == []
 
-    def test_create_with_details(self, plan_root):
+    def test_create_with_details(self, task_root):
         task_create.create_task(
-            plan_root=plan_root,
+            task_root=task_root,
             task_path="04-new-task",
             title="New Task",
             objective="A binding objective.",
             details="Consider starting from Code/example.py.",
         )
-        content = (plan_root / "04-new-task" / "task.md").read_text(
+        content = (task_root / "04-new-task" / "task.md").read_text(
             encoding="utf-8"
         )
         assert "## Objective\n\nA binding objective." in content
@@ -675,14 +675,14 @@ class TestTaskCreate:
         assert content.index("## Objective") < content.index("## Details")
         assert content.index("## Details") < content.index("## Results")
 
-    def test_create_without_details_omits_empty_section(self, plan_root):
+    def test_create_without_details_omits_empty_section(self, task_root):
         task_create.create_task(
-            plan_root=plan_root,
+            task_root=task_root,
             task_path="04-new-task",
             title="New Task",
             objective="A binding objective.",
         )
-        content = (plan_root / "04-new-task" / "task.md").read_text(
+        content = (task_root / "04-new-task" / "task.md").read_text(
             encoding="utf-8"
         )
         assert "## Details" not in content
@@ -695,112 +695,112 @@ class TestTaskCreate:
             ["--path", "x", "--title", "T", "--guidance", "Route A."]
         ).details == "Route A."
 
-    def test_create_with_deps(self, plan_root):
+    def test_create_with_deps(self, task_root):
         task_create.create_task(
-            plan_root=plan_root,
+            task_root=task_root,
             task_path="04-new-task",
             title="New Task",
             depends_on=["01-first"],
         )
-        task = _task_io.parse_task(plan_root / "04-new-task" / "task.md")
+        task = _task_io.parse_task(task_root / "04-new-task" / "task.md")
         assert task.depends_on == ["01-first"]
 
-    def test_create_duplicate_fails(self, plan_root):
+    def test_create_duplicate_fails(self, task_root):
         with pytest.raises(SystemExit) as exc_info:
             task_create.create_task(
-                plan_root=plan_root,
+                task_root=task_root,
                 task_path="01-first",
                 title="Duplicate",
             )
         assert exc_info.value.code == 1
 
-    def test_create_bad_dep_fails(self, plan_root):
+    def test_create_bad_dep_fails(self, task_root):
         with pytest.raises(SystemExit) as exc_info:
             task_create.create_task(
-                plan_root=plan_root,
+                task_root=task_root,
                 task_path="04-new",
                 title="New",
                 depends_on=["99-nonexistent"],
             )
         assert exc_info.value.code == 1
 
-    def test_create_root_task_does_not_generate_serve_script(self, plan_root):
+    def test_create_root_task_does_not_generate_serve_script(self, task_root):
         task_create.create_task(
-            plan_root=plan_root,
+            task_root=task_root,
             task_path="04-new-task",
             title="New Task",
         )
-        serve = plan_root / "serve"
+        serve = task_root / "serve"
         assert not serve.exists()
 
-    def test_create_root_task_does_not_overwrite_serve(self, plan_root):
-        serve = plan_root / "serve"
+    def test_create_root_task_does_not_overwrite_serve(self, task_root):
+        serve = task_root / "serve"
         serve.write_text("existing content", encoding="utf-8")
         task_create.create_task(
-            plan_root=plan_root,
+            task_root=task_root,
             task_path="04-new-task",
             title="New Task",
         )
         assert serve.read_text(encoding="utf-8") == "existing content"
 
-    def test_create_nested_task_does_not_generate_serve(self, plan_root):
+    def test_create_nested_task_does_not_generate_serve(self, task_root):
         # Create a parent for nesting
-        parent = plan_root / "04-parent"
+        parent = task_root / "04-parent"
         parent.mkdir()
         _write_task_md(parent / "task.md", "Parent", "not-started")
         task_create.create_task(
-            plan_root=plan_root,
+            task_root=task_root,
             task_path="04-parent/01-child",
             title="Child Task",
         )
-        serve = plan_root / "serve"
+        serve = task_root / "serve"
         assert not serve.exists()
 
-    def test_traversal_rejected(self, plan_root, tmp_path):
+    def test_traversal_rejected(self, task_root, tmp_path):
         """Path traversal via .. is rejected before any filesystem mutation."""
         with pytest.raises(SystemExit) as exc_info:
             task_create.create_task(
-                plan_root=plan_root,
+                task_root=task_root,
                 task_path="../escaped",
                 title="Escaped",
             )
         assert exc_info.value.code == 1
         assert not (tmp_path / "escaped").exists()
 
-    def test_absolute_path_outside_root_rejected(self, plan_root, tmp_path):
+    def test_absolute_path_outside_root_rejected(self, task_root, tmp_path):
         """An absolute path outside the task root is rejected."""
         outside = str(tmp_path / "outside")
         with pytest.raises(SystemExit) as exc_info:
             task_create.create_task(
-                plan_root=plan_root,
+                task_root=task_root,
                 task_path=outside,
                 title="Outside",
             )
         assert exc_info.value.code == 1
         assert not Path(outside).exists()
 
-    def test_valid_nested_create_succeeds(self, plan_root):
+    def test_valid_nested_create_succeeds(self, task_root):
         """A valid nested path (existing parent) is created without error."""
-        parent = plan_root / "04-parent"
+        parent = task_root / "04-parent"
         parent.mkdir()
         _write_task_md(parent / "task.md", "Parent", "not-started")
         task_create.create_task(
-            plan_root=plan_root,
+            task_root=task_root,
             task_path="04-parent/01-child",
             title="Child Task",
             objective="A nested task.",
         )
-        task_md = plan_root / "04-parent" / "01-child" / "task.md"
+        task_md = task_root / "04-parent" / "01-child" / "task.md"
         assert task_md.exists()
         task = _task_io.parse_task(task_md)
         assert task.title == "Child Task"
 
-    def test_create_child_under_approved_parent_rolls_up(self, plan_root):
+    def test_create_child_under_approved_parent_rolls_up(self, task_root):
         """Creating a not-started child under an approved parent must demote the parent.
 
         Regression test for the missing propagate_parent_status call in create_task.
         """
-        parent = plan_root / "04-parent"
+        parent = task_root / "04-parent"
         parent.mkdir()
         _write_task_md(parent / "task.md", "Parent", "approved")
 
@@ -809,7 +809,7 @@ class TestTaskCreate:
         assert before.status == "approved"
 
         task_create.create_task(
-            plan_root=plan_root,
+            task_root=task_root,
             task_path="04-parent/01-child",
             title="Child Task",
         )
@@ -823,25 +823,25 @@ class TestTaskCreate:
 
 
 class TestTaskUpdate:
-    def test_update_status(self, plan_root):
+    def test_update_status(self, task_root):
         task_update.update_task(
-            plan_root=plan_root,
+            task_root=task_root,
             task_path="02-second",
             status="in-progress",
         )
-        task = _task_io.parse_task(plan_root / "02-second" / "task.md")
+        task = _task_io.parse_task(task_root / "02-second" / "task.md")
         assert task.status == "in-progress"
 
-    def test_escaping_path_is_rejected_in_mutator(self, plan_root):
+    def test_escaping_path_is_rejected_in_mutator(self, task_root):
         # Containment is enforced inside the mutator, not only the CLI shim, so a
         # ``../outside`` path cannot rewrite a task.md outside the task root via
         # the direct-script entry surface.
-        outside = plan_root.parent / "outside"
+        outside = task_root.parent / "outside"
         outside.mkdir()
         _write_task_md(outside / "task.md", "Outside", "not-started")
         with pytest.raises(SystemExit) as excinfo:
             task_update.update_task(
-                plan_root=plan_root,
+                task_root=task_root,
                 task_path="../outside",
                 status="approved",
             )
@@ -849,56 +849,56 @@ class TestTaskUpdate:
         # The outside task.md was not touched.
         assert _task_io.parse_task(outside / "task.md").status == "not-started"
 
-    def test_prefixed_path_resolves_in_mutator(self, plan_root):
+    def test_prefixed_path_resolves_in_mutator(self, task_root):
         task_update.update_task(
-            plan_root=plan_root,
-            task_path=f"{plan_root.name}/02-second",
+            task_root=task_root,
+            task_path=f"{task_root.name}/02-second",
             status="in-progress",
         )
-        assert _task_io.parse_task(plan_root / "02-second" / "task.md").status == "in-progress"
+        assert _task_io.parse_task(task_root / "02-second" / "task.md").status == "in-progress"
 
 
 class TestTaskLink:
-    def test_add_dependency(self, plan_root):
+    def test_add_dependency(self, task_root):
         task_link.link_task(
-            plan_root=plan_root,
+            task_root=task_root,
             task_path="03-third",
             depends_on="01-first",
         )
-        task = _task_io.parse_task(plan_root / "03-third" / "task.md")
+        task = _task_io.parse_task(task_root / "03-third" / "task.md")
         assert "01-first" in task.depends_on
         assert "02-second" in task.depends_on
 
-    def test_remove_dependency(self, plan_root):
+    def test_remove_dependency(self, task_root):
         task_link.link_task(
-            plan_root=plan_root,
+            task_root=task_root,
             task_path="02-second",
             depends_on="01-first",
             remove=True,
         )
-        task = _task_io.parse_task(plan_root / "02-second" / "task.md")
+        task = _task_io.parse_task(task_root / "02-second" / "task.md")
         assert "01-first" not in task.depends_on
 
-    def test_non_sibling_dependency_is_rejected_in_mutator(self, plan_root):
+    def test_non_sibling_dependency_is_rejected_in_mutator(self, task_root):
         # A ``../outside`` dependency must not be written as a literal path edge
         # through any entry surface; the sibling-only check lives in the mutator.
         with pytest.raises(SystemExit) as excinfo:
             task_link.link_task(
-                plan_root=plan_root,
+                task_root=task_root,
                 task_path="03-third",
                 depends_on="../outside",
             )
         assert excinfo.value.code == 1
-        task = _task_io.parse_task(plan_root / "03-third" / "task.md")
+        task = _task_io.parse_task(task_root / "03-third" / "task.md")
         assert "../outside" not in task.depends_on
 
-    def test_escaping_task_path_is_rejected_in_mutator(self, plan_root):
-        outside = plan_root.parent / "outside"
+    def test_escaping_task_path_is_rejected_in_mutator(self, task_root):
+        outside = task_root.parent / "outside"
         outside.mkdir()
         _write_task_md(outside / "task.md", "Outside", "not-started")
         with pytest.raises(SystemExit) as excinfo:
             task_link.link_task(
-                plan_root=plan_root,
+                task_root=task_root,
                 task_path="../outside",
                 depends_on="01-first",
             )
@@ -906,16 +906,16 @@ class TestTaskLink:
 
 
 class TestTaskRename:
-    def test_rename_cascades(self, plan_root):
-        task_rename.rename_task(plan_root, "01-first", "01-first-renamed")
-        assert not (plan_root / "01-first").exists()
-        assert (plan_root / "01-first-renamed" / "task.md").exists()
+    def test_rename_cascades(self, task_root):
+        task_rename.rename_task(task_root, "01-first", "01-first-renamed")
+        assert not (task_root / "01-first").exists()
+        assert (task_root / "01-first-renamed" / "task.md").exists()
 
-        task2 = _task_io.parse_task(plan_root / "02-second" / "task.md")
+        task2 = _task_io.parse_task(task_root / "02-second" / "task.md")
         assert "01-first-renamed" in task2.depends_on
         assert "01-first" not in task2.depends_on
 
-    def test_rename_aborts_before_mutation_on_malformed_sibling(self, plan_root):
+    def test_rename_aborts_before_mutation_on_malformed_sibling(self, task_root):
         """A malformed sibling task.md aborts the rename before any FS mutation.
 
         Validation runs before `from_dir.rename(...)`, so a sibling that fails to
@@ -924,40 +924,40 @@ class TestTaskRename:
         """
         # Make a sibling's task.md unreadable so parse_task raises (the parser is
         # tolerant of malformed YAML, so use a hard read failure: task.md a dir).
-        sibling_md = plan_root / "03-third" / "task.md"
+        sibling_md = task_root / "03-third" / "task.md"
         sibling_md.unlink()
         sibling_md.mkdir()
         with pytest.raises(SystemExit) as excinfo:
-            task_rename.rename_task(plan_root, "01-first", "01-first-renamed")
+            task_rename.rename_task(task_root, "01-first", "01-first-renamed")
         assert excinfo.value.code == 1
         # No FS mutation: source still in place, destination not created.
-        assert (plan_root / "01-first" / "task.md").exists()
-        assert not (plan_root / "01-first-renamed").exists()
+        assert (task_root / "01-first" / "task.md").exists()
+        assert not (task_root / "01-first-renamed").exists()
         # No partial cascade: 02-second's edge is untouched.
-        task2 = _task_io.parse_task(plan_root / "02-second" / "task.md")
+        task2 = _task_io.parse_task(task_root / "02-second" / "task.md")
         assert task2.depends_on == ["01-first"]
 
     def test_rename_rejects_symlinked_source_task_md_before_mutation(
-        self, plan_root, tmp_path
+        self, task_root, tmp_path
     ):
-        source = plan_root / "01-first"
+        source = task_root / "01-first"
         source_md = source / "task.md"
         external_md = tmp_path / "external-task.md"
         external_bytes = source_md.read_bytes()
         external_md.write_bytes(external_bytes)
         source_md.unlink()
         source_md.symlink_to(external_md)
-        sibling_before = (plan_root / "02-second" / "task.md").read_bytes()
+        sibling_before = (task_root / "02-second" / "task.md").read_bytes()
 
         with pytest.raises(SystemExit) as excinfo:
-            task_rename.rename_task(plan_root, "01-first", "01-first-renamed")
+            task_rename.rename_task(task_root, "01-first", "01-first-renamed")
 
         assert excinfo.value.code == 1
         assert source.is_dir()
         assert source_md.is_symlink()
-        assert not (plan_root / "01-first-renamed").exists()
+        assert not (task_root / "01-first-renamed").exists()
         assert external_md.read_bytes() == external_bytes
-        assert (plan_root / "02-second" / "task.md").read_bytes() == sibling_before
+        assert (task_root / "02-second" / "task.md").read_bytes() == sibling_before
 
     @pytest.mark.parametrize("symlink_level", ["parent", "ancestor"])
     def test_move_rejects_symlinked_destination_ancestry_before_mutation(
@@ -1020,35 +1020,35 @@ class TestTaskMoveLinkSweep:
     def _append(self, md: Path, line: str) -> None:
         md.write_text(md.read_text(encoding="utf-8") + line, encoding="utf-8")
 
-    def test_move_rewrites_inbound_link(self, plan_root):
+    def test_move_rewrites_inbound_link(self, task_root):
         # A sibling elsewhere in the tree links INTO the task being moved.
-        self._append(plan_root / "02-second" / "task.md",
+        self._append(task_root / "02-second" / "task.md",
                      "\nSee [load step](../01-first/task.md).\n")
-        task_rename.rename_task(plan_root, "01-first", "01-first-renamed")
-        body = (plan_root / "02-second" / "task.md").read_text(encoding="utf-8")
+        task_rename.rename_task(task_root, "01-first", "01-first-renamed")
+        body = (task_root / "02-second" / "task.md").read_text(encoding="utf-8")
         assert "../01-first-renamed/task.md" in body
         assert "../01-first/task.md" not in body
 
-    def test_move_leaves_unrelated_inbound_links_untouched(self, plan_root):
+    def test_move_leaves_unrelated_inbound_links_untouched(self, task_root):
         # A link that does NOT point into the moved subtree must stay byte-identical
         # — the inbound sweep must not re-normalize unrelated links.
-        self._append(plan_root / "03-third" / "task.md",
+        self._append(task_root / "03-third" / "task.md",
                      "\nSee [sib](../02-second/task.md) and [self](./task.md).\n")
-        before = (plan_root / "03-third" / "task.md").read_text(encoding="utf-8")
-        task_rename.rename_task(plan_root, "01-first", "01-first-renamed")
-        after = (plan_root / "03-third" / "task.md").read_text(encoding="utf-8")
+        before = (task_root / "03-third" / "task.md").read_text(encoding="utf-8")
+        task_rename.rename_task(task_root, "01-first", "01-first-renamed")
+        after = (task_root / "03-third" / "task.md").read_text(encoding="utf-8")
         assert after == before
 
-    def test_move_handles_anchor_angle_and_fenced_links(self, plan_root):
+    def test_move_handles_anchor_angle_and_fenced_links(self, task_root):
         # Angle-bracketed inbound link with a #anchor must be re-pointed; a link
         # inside a fenced code block must be left alone even though it targets the
         # moved subtree.
         self._append(
-            plan_root / "02-second" / "task.md",
+            task_root / "02-second" / "task.md",
             "\nSee [s](<../01-first/task.md#sec>).\n\n```\n[x](../01-first/task.md)\n```\n",
         )
-        task_rename.rename_task(plan_root, "01-first", "01-first-renamed")
-        body = (plan_root / "02-second" / "task.md").read_text(encoding="utf-8")
+        task_rename.rename_task(task_root, "01-first", "01-first-renamed")
+        body = (task_root / "02-second" / "task.md").read_text(encoding="utf-8")
         assert "(<../01-first-renamed/task.md#sec>)" in body
         assert "[x](../01-first/task.md)" in body  # fenced link untouched
 
@@ -1108,7 +1108,7 @@ class TestTaskMoveLinkSweep:
 
     @pytest.mark.parametrize("queued_target_kind", ["outside", "symlink"])
     def test_move_rolls_back_unsafe_queued_rewrite_without_external_write(
-        self, plan_root, tmp_path, monkeypatch, queued_target_kind
+        self, task_root, tmp_path, monkeypatch, queued_target_kind
     ):
         external_md = tmp_path / "external-queue-target.md"
         external_bytes = b"external bytes stay fixed\n"
@@ -1116,7 +1116,7 @@ class TestTaskMoveLinkSweep:
         if queued_target_kind == "outside":
             queued_target = external_md
         else:
-            queued_target = plan_root / "queued-link.md"
+            queued_target = task_root / "queued-link.md"
             queued_target.symlink_to(external_md)
 
         monkeypatch.setattr(
@@ -1126,18 +1126,18 @@ class TestTaskMoveLinkSweep:
         )
 
         with pytest.raises(SystemExit) as excinfo:
-            task_rename.rename_task(plan_root, "01-first", "01-first-renamed")
+            task_rename.rename_task(task_root, "01-first", "01-first-renamed")
 
         assert excinfo.value.code == 1
-        assert (plan_root / "01-first").is_dir()
-        assert not (plan_root / "01-first-renamed").exists()
+        assert (task_root / "01-first").is_dir()
+        assert not (task_root / "01-first-renamed").exists()
         assert external_md.read_bytes() == external_bytes
 
     def test_move_restores_all_rewrites_when_later_target_is_read_only(
-        self, plan_root
+        self, task_root
     ):
-        first_md = plan_root / "02-second" / "task.md"
-        second_md = plan_root / "03-third" / "task.md"
+        first_md = task_root / "02-second" / "task.md"
+        second_md = task_root / "03-third" / "task.md"
         link = "\nSee [first](../01-first/task.md).\n"
         self._append(first_md, link)
         self._append(second_md, link)
@@ -1147,21 +1147,21 @@ class TestTaskMoveLinkSweep:
         try:
             with pytest.raises(SystemExit) as excinfo:
                 task_rename.rename_task(
-                    plan_root, "01-first", "01-first-renamed"
+                    task_root, "01-first", "01-first-renamed"
                 )
         finally:
             second_md.chmod(original_mode)
 
         assert excinfo.value.code == 1
-        assert (plan_root / "01-first").is_dir()
-        assert not (plan_root / "01-first-renamed").exists()
+        assert (task_root / "01-first").is_dir()
+        assert not (task_root / "01-first-renamed").exists()
         assert {path: path.read_bytes() for path in before} == before
 
     def test_move_restores_earlier_rewrites_after_second_write_fails(
-        self, plan_root, monkeypatch
+        self, task_root, monkeypatch
     ):
-        first_md = plan_root / "02-second" / "task.md"
-        second_md = plan_root / "03-third" / "task.md"
+        first_md = task_root / "02-second" / "task.md"
+        second_md = task_root / "03-third" / "task.md"
         link = "\nSee [first](../01-first/task.md).\n"
         self._append(first_md, link)
         self._append(second_md, link)
@@ -1179,19 +1179,19 @@ class TestTaskMoveLinkSweep:
         monkeypatch.setattr(_task_io, "_write_fd_bytes", fail_second_write)
 
         with pytest.raises(SystemExit) as excinfo:
-            task_rename.rename_task(plan_root, "01-first", "01-first-renamed")
+            task_rename.rename_task(task_root, "01-first", "01-first-renamed")
 
         assert excinfo.value.code == 1
         assert calls >= 4  # two forward attempts, then both targets restored
-        assert (plan_root / "01-first").is_dir()
-        assert not (plan_root / "01-first-renamed").exists()
+        assert (task_root / "01-first").is_dir()
+        assert not (task_root / "01-first-renamed").exists()
         assert {path: path.read_bytes() for path in before} == before
 
     def test_move_restores_all_rewrites_after_first_descriptor_close_fails(
-        self, plan_root, monkeypatch
+        self, task_root, monkeypatch
     ):
-        first_md = plan_root / "02-second" / "task.md"
-        second_md = plan_root / "03-third" / "task.md"
+        first_md = task_root / "02-second" / "task.md"
+        second_md = task_root / "03-third" / "task.md"
         link = "\nSee [first](../01-first/task.md).\n"
         self._append(first_md, link)
         self._append(second_md, link)
@@ -1216,14 +1216,14 @@ class TestTaskMoveLinkSweep:
         monkeypatch.setattr(_task_io, "_close_rewrite_fd", fail_first_close)
 
         with pytest.raises(SystemExit) as excinfo:
-            task_rename.rename_task(plan_root, "01-first", "01-first-renamed")
+            task_rename.rename_task(task_root, "01-first", "01-first-renamed")
 
         assert excinfo.value.code == 1
         assert len(forward_fds) == 2
         assert close_attempts[:2] == forward_fds
         assert close_attempts[-1] == forward_fds[0]
-        assert (plan_root / "01-first").is_dir()
-        assert not (plan_root / "01-first-renamed").exists()
+        assert (task_root / "01-first").is_dir()
+        assert not (task_root / "01-first-renamed").exists()
         assert {path: path.read_bytes() for path in before} == before
 
 
@@ -1231,22 +1231,22 @@ class TestTaskMoveCrossParentDeps:
     """Cross-parent moves drop sibling-only depends_on edges they strand, warning
     on each drop instead of aborting."""
 
-    def test_drops_moved_task_stranded_dep(self, plan_with_branches):
+    def test_drops_moved_task_stranded_dep(self, tree_with_branches):
         # 02-merge depends on its sibling 01-load. Moving it under 02-estimation
         # strands that edge (no 01-load sibling there) — drop it and warn.
-        task_rename.rename_task(plan_with_branches,
+        task_rename.rename_task(tree_with_branches,
                                 "01-data-prep/02-merge", "02-estimation/01-merge")
         moved = _task_io.parse_task(
-            plan_with_branches / "02-estimation" / "01-merge" / "task.md")
+            tree_with_branches / "02-estimation" / "01-merge" / "task.md")
         assert moved.depends_on == []
 
-    def test_drops_sibling_stranded_dep(self, plan_with_branches):
+    def test_drops_sibling_stranded_dep(self, tree_with_branches):
         # 02-merge stays put and depends on 01-load. Moving 01-load out from under
         # 01-data-prep strands 02-merge's edge — drop it from the sibling and warn.
-        task_rename.rename_task(plan_with_branches,
+        task_rename.rename_task(tree_with_branches,
                                 "01-data-prep/01-load", "02-estimation/01-load")
         merge = _task_io.parse_task(
-            plan_with_branches / "01-data-prep" / "02-merge" / "task.md")
+            tree_with_branches / "01-data-prep" / "02-merge" / "task.md")
         assert merge.depends_on == []
 
     def test_drops_self_edge_on_destination_slug(self, tmp_path):
@@ -1287,40 +1287,40 @@ class TestTaskMoveCrossParentDeps:
 
 
 class TestTaskAddResult:
-    def test_add_finding(self, plan_root):
+    def test_add_finding(self, task_root):
         task_add_result.add_result(
-            plan_root=plan_root,
+            task_root=task_root,
             task_path="02-second",
             finding="Found 42 interesting rows",
         )
-        task = _task_io.parse_task(plan_root / "02-second" / "task.md")
+        task = _task_io.parse_task(task_root / "02-second" / "task.md")
         assert "Found 42 interesting rows" in task.body
 
-    def test_escaping_path_is_rejected_in_mutator(self, plan_root):
-        outside = plan_root.parent / "outside"
+    def test_escaping_path_is_rejected_in_mutator(self, task_root):
+        outside = task_root.parent / "outside"
         outside.mkdir()
         _write_task_md(outside / "task.md", "Outside", "not-started")
         with pytest.raises(SystemExit) as excinfo:
             task_add_result.add_result(
-                plan_root=plan_root,
+                task_root=task_root,
                 task_path="../outside",
                 finding="should not land outside the root",
             )
         assert excinfo.value.code == 1
         assert "should not land outside" not in _task_io.parse_task(outside / "task.md").body
 
-    def test_add_finding_with_preexisting_results(self, plan_root):
+    def test_add_finding_with_preexisting_results(self, task_root):
         """Adding a finding to a task that already has ## Results and ### Key Findings.
 
         The existing content (01-first has 'Found 100 rows') should be
         preserved, and the new finding should be appended.
         """
         task_add_result.add_result(
-            plan_root=plan_root,
+            task_root=task_root,
             task_path="01-first",
             finding="Found 200 more rows",
         )
-        task = _task_io.parse_task(plan_root / "01-first" / "task.md")
+        task = _task_io.parse_task(task_root / "01-first" / "task.md")
         assert "Found 100 rows" in task.body, "Pre-existing finding should be preserved"
         assert "Found 200 more rows" in task.body, "New finding should be appended"
         # Verify structural integrity: exactly one ## Results and one ### Key Findings
@@ -1329,9 +1329,9 @@ class TestTaskAddResult:
 
 
 class TestReviewedCliTaskRootDefaults:
-    def test_reviewed_clis_autodetect_superra_from_repo_dir(self, plan_root, monkeypatch):
-        """Reviewed CLIs run from a repo dir without an explicit --plan-root."""
-        monkeypatch.chdir(plan_root.parent)
+    def test_reviewed_clis_autodetect_superra_from_repo_dir(self, task_root, monkeypatch):
+        """Reviewed CLIs run from a repo dir without an explicit --task-root."""
+        monkeypatch.chdir(task_root.parent)
 
         task_update.main(["--propagate-all"])
         task_update.main(["--path", "02-second", "--status", "in-progress"])
@@ -1352,15 +1352,16 @@ class TestReviewedCliTaskRootDefaults:
             task_check.main([])
         assert excinfo.value.code == 0
 
-        second = _task_io.parse_task(plan_root / "02-second" / "task.md")
-        third = _task_io.parse_task(plan_root / "03-third" / "task.md")
+        second = _task_io.parse_task(task_root / "02-second" / "task.md")
+        third = _task_io.parse_task(task_root / "03-third" / "task.md")
         assert second.status == "in-progress"
         assert "CLI autodetected the task root" in second.body
         assert "01-first-renamed" in second.depends_on
         assert "01-first-renamed" in third.depends_on
 
-    def test_explicit_plan_root_override_is_preserved(self, tmp_path, monkeypatch):
-        """An explicit legacy path overrides a visible superRA/ task root."""
+    @pytest.mark.parametrize("option", ["--task-root", "--plan-root"])
+    def test_explicit_task_root_override_is_preserved(self, tmp_path, monkeypatch, option):
+        """An explicit legacy path overrides a visible superRA/ task root, in the current and the older spelling."""
         superra_root = tmp_path / "superRA"
         superra_root.mkdir()
         _write_task_md(superra_root / "task.md", "SuperRA", "not-started")
@@ -1377,7 +1378,7 @@ class TestReviewedCliTaskRootDefaults:
 
         monkeypatch.chdir(tmp_path)
         task_add_result.main([
-            "--plan-root", str(legacy_root),
+            option, str(legacy_root),
             "--path", "01-target",
             "--finding", "explicit legacy override",
         ])
@@ -1387,7 +1388,7 @@ class TestReviewedCliTaskRootDefaults:
         assert "explicit legacy override" in legacy.body
         assert "explicit legacy override" not in current.body
 
-    def test_task_check_autodetects_legacy_plan_root(self, tmp_path, monkeypatch):
+    def test_task_check_autodetects_legacy_task_root(self, tmp_path, monkeypatch):
         """Legacy .plan/ remains readable when superRA/ is absent."""
         legacy_root = tmp_path / ".plan"
         legacy_root.mkdir()
@@ -1402,17 +1403,17 @@ class TestReviewedCliTaskRootDefaults:
         assert excinfo.value.code == 0
 
 class TestCollectAllTasks:
-    def test_depth_first_excluding_root(self, plan_root):
+    def test_depth_first_excluding_root(self, task_root):
         """collect_all_tasks returns depth-first ordered list excluding root."""
-        root = _task_io.walk_plan(plan_root)
+        root = _task_io.walk_tree(task_root)
         all_tasks = _task_io.collect_all_tasks(root)
         paths = [t.path for t in all_tasks]
         assert "" not in paths, "Root should be excluded"
         assert paths == ["01-first", "02-second", "03-third"]
 
-    def test_nested_depth_first(self, plan_with_branches):
-        """Nested plan returns children in depth-first order."""
-        root = _task_io.walk_plan(plan_with_branches)
+    def test_nested_depth_first(self, tree_with_branches):
+        """Nested tree returns children in depth-first order."""
+        root = _task_io.walk_tree(tree_with_branches)
         all_tasks = _task_io.collect_all_tasks(root)
         paths = [t.path for t in all_tasks]
         assert "" not in paths
@@ -1425,8 +1426,8 @@ class TestCollectAllTasks:
 
 
 class TestTaskQuery:
-    def test_tree_to_json(self, plan_root):
-        root = _task_io.walk_plan(plan_root)
+    def test_tree_to_json(self, task_root):
+        root = _task_io.walk_tree(task_root)
         data = task_query.tree_to_json(root)
         assert data["title"] == "Test Project"
         assert len(data["children"]) == 3
@@ -1438,17 +1439,17 @@ class TestTaskQuery:
         assert "Complete step 1." in first_child["objective"]
         assert "Found 100 rows" in first_child["results"]
 
-    def test_render_dag(self, plan_root):
-        root = _task_io.walk_plan(plan_root)
+    def test_render_dag(self, task_root):
+        root = _task_io.walk_tree(task_root)
         mermaid = task_query.render_dag(root)
         assert "graph LR" in mermaid
         assert "01-first" in mermaid
         assert "02-second" in mermaid
         assert "01-first --> 02-second" in mermaid
 
-    def test_render_dag_with_subtree_success(self, plan_with_branches):
+    def test_render_dag_with_subtree_success(self, tree_with_branches):
         """render_dag with a valid subtree_path renders only that subtree."""
-        root = _task_io.walk_plan(plan_with_branches)
+        root = _task_io.walk_tree(tree_with_branches)
         mermaid = task_query.render_dag(root, subtree_path="01-data-prep")
         assert "graph LR" in mermaid
         assert "01-load" in mermaid
@@ -1456,9 +1457,9 @@ class TestTaskQuery:
         # Should NOT contain the sibling estimation task
         assert "02-estimation" not in mermaid
 
-    def test_render_dag_with_nonexistent_subtree_exits(self, plan_root):
+    def test_render_dag_with_nonexistent_subtree_exits(self, task_root):
         """render_dag with a non-existent subtree_path calls sys.exit(1)."""
-        root = _task_io.walk_plan(plan_root)
+        root = _task_io.walk_tree(task_root)
         with pytest.raises(SystemExit) as exc_info:
             task_query.render_dag(root, subtree_path="99-nonexistent")
         assert exc_info.value.code == 1
@@ -1601,25 +1602,25 @@ class TestParseBodySections:
 class TestNoAutoRebuild:
     def setup_method(self):
         self.tmpdir = tempfile.mkdtemp()
-        self.plan_root = Path(self.tmpdir) / "superRA"
-        self.plan_root.mkdir()
+        self.task_root = Path(self.tmpdir) / "superRA"
+        self.task_root.mkdir()
         # Create root task.md — but no dashboard.
-        _write_task_md(self.plan_root / "task.md", "Root", "not-started")
-        self.dashboard = self.plan_root / "dashboard.html"
+        _write_task_md(self.task_root / "task.md", "Root", "not-started")
+        self.dashboard = self.task_root / "dashboard.html"
 
     def teardown_method(self):
         shutil.rmtree(self.tmpdir)
 
     def test_create_does_not_generate_dashboard(self):
-        task_create.create_task(self.plan_root, "01-first", "First Task")
+        task_create.create_task(self.task_root, "01-first", "First Task")
         assert not self.dashboard.exists()
 
     def test_update_does_not_touch_existing_dashboard(self):
         # An export produced a dashboard earlier; a later mutation leaves it as-is.
-        task_create.create_task(self.plan_root, "01-first", "First Task")
-        _dashboard_export.generate_dashboard(self.plan_root)
+        task_create.create_task(self.task_root, "01-first", "First Task")
+        _dashboard_export.generate_dashboard(self.task_root)
         exported_content = self.dashboard.read_text()
-        task_update.update_task(self.plan_root, "01-first", status="in-progress")
+        task_update.update_task(self.task_root, "01-first", status="in-progress")
         assert self.dashboard.read_text() == exported_content
 
 
@@ -1629,15 +1630,15 @@ class TestNoAutoRebuild:
 class TestMigrateV2:
     def setup_method(self):
         self.tmpdir = tempfile.mkdtemp()
-        self.plan_root = Path(self.tmpdir) / "superRA"
-        self.plan_root.mkdir()
+        self.task_root = Path(self.tmpdir) / "superRA"
+        self.task_root.mkdir()
 
     def teardown_method(self):
         shutil.rmtree(self.tmpdir)
 
     def test_upgrade_steps_to_objective(self):
         # Write a v1-format task.md with ## Steps and checkboxes
-        task_dir = self.plan_root / "01-task"
+        task_dir = self.task_root / "01-task"
         task_dir.mkdir()
         v1_content = (
             '---\ntitle: "Test Task"\nstatus: not-started\nreview_status: ~\n'
@@ -1650,9 +1651,9 @@ class TestMigrateV2:
         )
         (task_dir / "task.md").write_text(v1_content)
         # Also write root task.md
-        _write_task_md(self.plan_root / "task.md", "Root", "not-started")
+        _write_task_md(self.task_root / "task.md", "Root", "not-started")
 
-        modified = plan_migrate.upgrade_v1_to_v2(self.plan_root)
+        modified = plan_migrate.upgrade_v1_to_v2(self.task_root)
 
         assert len(modified) == 1  # only the v1 file, not root
         content = (task_dir / "task.md").read_text()
@@ -1665,7 +1666,7 @@ class TestMigrateV2:
         assert "## Results" in content  # results preserved
 
     def test_idempotent(self):
-        task_dir = self.plan_root / "01-task"
+        task_dir = self.task_root / "01-task"
         task_dir.mkdir()
         v2_content = (
             '---\ntitle: "Test Task"\nstatus: not-started\nreview_status: ~\n'
@@ -1675,9 +1676,9 @@ class TestMigrateV2:
             "## Results\n\n"
         )
         (task_dir / "task.md").write_text(v2_content)
-        _write_task_md(self.plan_root / "task.md", "Root", "not-started")
+        _write_task_md(self.task_root / "task.md", "Root", "not-started")
 
-        modified = plan_migrate.upgrade_v1_to_v2(self.plan_root)
+        modified = plan_migrate.upgrade_v1_to_v2(self.task_root)
         assert len(modified) == 0  # nothing changed
 
 
@@ -1687,21 +1688,21 @@ class TestMigrateV2:
 class TestUpgradeStatus:
     def setup_method(self):
         self.tmpdir = tempfile.mkdtemp()
-        self.plan_root = Path(self.tmpdir) / "superRA"
-        self.plan_root.mkdir()
-        _write_task_md(self.plan_root / "task.md", "Root", "not-started")
+        self.task_root = Path(self.tmpdir) / "superRA"
+        self.task_root.mkdir()
+        _write_task_md(self.task_root / "task.md", "Root", "not-started")
 
     def teardown_method(self):
         shutil.rmtree(self.tmpdir)
 
     def test_strips_review_and_integration_status(self):
         """Removes review_status and integration_status from frontmatter."""
-        task_dir = self.plan_root / "01-task"
+        task_dir = self.task_root / "01-task"
         task_dir.mkdir()
         _write_task_md(task_dir / "task.md", "Task A", "implemented",
                        review_status="approved", integration_status="~")
 
-        modified = plan_migrate.upgrade_status(self.plan_root)
+        modified = plan_migrate.upgrade_status(self.task_root)
         assert len(modified) >= 1
         content = (task_dir / "task.md").read_text(encoding="utf-8")
         assert "review_status" not in content
@@ -1709,12 +1710,12 @@ class TestUpgradeStatus:
 
     def test_review_status_takes_precedence_over_status(self):
         """review_status overrides status when integration_status is ~."""
-        task_dir = self.plan_root / "01-task"
+        task_dir = self.task_root / "01-task"
         task_dir.mkdir()
         _write_task_md(task_dir / "task.md", "Task A", "implemented",
                        review_status="approved", integration_status="~")
 
-        plan_migrate.upgrade_status(self.plan_root)
+        plan_migrate.upgrade_status(self.task_root)
         fm, _ = _task_io.parse_frontmatter(
             (task_dir / "task.md").read_text(encoding="utf-8")
         )
@@ -1722,12 +1723,12 @@ class TestUpgradeStatus:
 
     def test_integration_status_takes_precedence_over_review(self):
         """integration_status overrides both review_status and status."""
-        task_dir = self.plan_root / "01-task"
+        task_dir = self.task_root / "01-task"
         task_dir.mkdir()
         _write_task_md(task_dir / "task.md", "Task A", "implemented",
                        review_status="approved", integration_status="revise")
 
-        plan_migrate.upgrade_status(self.plan_root)
+        plan_migrate.upgrade_status(self.task_root)
         fm, _ = _task_io.parse_frontmatter(
             (task_dir / "task.md").read_text(encoding="utf-8")
         )
@@ -1735,12 +1736,12 @@ class TestUpgradeStatus:
 
     def test_status_preserved_when_no_overrides(self):
         """When review/integration are both ~, status is kept as-is."""
-        task_dir = self.plan_root / "01-task"
+        task_dir = self.task_root / "01-task"
         task_dir.mkdir()
         _write_task_md(task_dir / "task.md", "Task A", "in-progress",
                        review_status="~", integration_status="~")
 
-        plan_migrate.upgrade_status(self.plan_root)
+        plan_migrate.upgrade_status(self.task_root)
         fm, _ = _task_io.parse_frontmatter(
             (task_dir / "task.md").read_text(encoding="utf-8")
         )
@@ -1748,7 +1749,7 @@ class TestUpgradeStatus:
 
     def test_removes_workflow_status_section(self):
         """Strips ## Workflow Status sections from the task body."""
-        task_dir = self.plan_root / "01-task"
+        task_dir = self.task_root / "01-task"
         task_dir.mkdir()
         content = (
             '---\ntitle: "Task A"\nstatus: approved\nreview_status: approved\n'
@@ -1760,7 +1761,7 @@ class TestUpgradeStatus:
         )
         (task_dir / "task.md").write_text(content, encoding="utf-8")
 
-        plan_migrate.upgrade_status(self.plan_root)
+        plan_migrate.upgrade_status(self.task_root)
         new_content = (task_dir / "task.md").read_text(encoding="utf-8")
         assert "## Workflow Status" not in new_content
         assert "Phase: implementation" not in new_content
@@ -1769,35 +1770,35 @@ class TestUpgradeStatus:
 
     def test_dry_run_does_not_write(self):
         """--dry-run reports changes without modifying files."""
-        task_dir = self.plan_root / "01-task"
+        task_dir = self.task_root / "01-task"
         task_dir.mkdir()
         _write_task_md(task_dir / "task.md", "Task A", "implemented",
                        review_status="approved", integration_status="~")
         original = (task_dir / "task.md").read_text(encoding="utf-8")
 
-        modified = plan_migrate.upgrade_status(self.plan_root, dry_run=True)
+        modified = plan_migrate.upgrade_status(self.task_root, dry_run=True)
         assert len(modified) >= 1
         # File should be unchanged
         assert (task_dir / "task.md").read_text(encoding="utf-8") == original
 
     def test_idempotent_on_already_clean_files(self):
         """Files without review_status/integration_status are not touched."""
-        task_dir = self.plan_root / "01-task"
+        task_dir = self.task_root / "01-task"
         task_dir.mkdir()
         _write_task_md(task_dir / "task.md", "Task A", "approved")
 
-        modified = plan_migrate.upgrade_status(self.plan_root)
+        modified = plan_migrate.upgrade_status(self.task_root)
         assert len(modified) == 0
 
     def test_multiple_files_upgraded(self):
         """All task.md files in the tree are processed."""
         for i in range(1, 4):
-            d = self.plan_root / f"{i:02d}-task"
+            d = self.task_root / f"{i:02d}-task"
             d.mkdir()
             _write_task_md(d / "task.md", f"Task {i}", "implemented",
                            review_status="approved", integration_status="~")
 
-        modified = plan_migrate.upgrade_status(self.plan_root)
+        modified = plan_migrate.upgrade_status(self.task_root)
         # Root + 3 tasks, but root has no stale fields so only 3 modified
         assert len(modified) == 3
 
@@ -1884,41 +1885,41 @@ class TestMigrationMapping:
 
 
 class TestValidateFrontmatter:
-    def test_valid_task_no_warnings(self, plan_root):
-        task = _task_io.parse_task(plan_root / "01-first" / "task.md")
+    def test_valid_task_no_warnings(self, task_root):
+        task = _task_io.parse_task(task_root / "01-first" / "task.md")
         warnings = _task_validate.validate_frontmatter(task)
         assert warnings == []
 
-    def test_bad_status_value(self, plan_root):
-        task = _task_io.parse_task(plan_root / "02-second" / "task.md")
+    def test_bad_status_value(self, task_root):
+        task = _task_io.parse_task(task_root / "02-second" / "task.md")
         task.status = "done"  # invalid enum value
         warnings = _task_validate.validate_frontmatter(task)
         assert warnings
 
-    def test_depends_on_not_list(self, plan_root):
-        task = _task_io.parse_task(plan_root / "02-second" / "task.md")
+    def test_depends_on_not_list(self, task_root):
+        task = _task_io.parse_task(task_root / "02-second" / "task.md")
         task.depends_on = "01-first"  # string instead of list
         warnings = _task_validate.validate_frontmatter(task)
         assert warnings
 
-    def test_empty_title_warning(self, plan_root):
-        task = _task_io.parse_task(plan_root / "01-first" / "task.md")
+    def test_empty_title_warning(self, task_root):
+        task = _task_io.parse_task(task_root / "01-first" / "task.md")
         task.title = ""
         warnings = _task_validate.validate_frontmatter(task)
         assert warnings
 
 
-class TestValidatePlan:
-    def test_valid_plan_no_warnings(self, plan_root):
-        warnings = _task_validate.validate_plan(plan_root)
+class TestValidateTree:
+    def test_valid_tree_no_warnings(self, task_root):
+        warnings = _task_validate.validate_tree(task_root)
         assert warnings == []
 
 # --- Topological sort tests ---
 
 
 class TestTopologicalSort:
-    def _make_plan(self, tmp_path, specs):
-        """Create plan from list of (slug, title, deps) specs."""
+    def _make_tree(self, tmp_path, specs):
+        """Create a tree from a list of (slug, title, deps) specs."""
         root_dir = tmp_path / "superRA"
         root_dir.mkdir()
         _write_task_md(root_dir / "task.md", "Root", "not-started")
@@ -1930,33 +1931,33 @@ class TestTopologicalSort:
 
     def test_dep_order_b_after_a(self, tmp_path):
         """If B depends on A, order must be A then B (not alphabetical B before A)."""
-        root_dir = self._make_plan(tmp_path, [
+        root_dir = self._make_tree(tmp_path, [
             ("02-b", "B Task", ["01-a"]),
             ("01-a", "A Task", []),
         ])
-        root = _task_io.walk_plan(root_dir)
+        root = _task_io.walk_tree(root_dir)
         slugs = [c.slug for c in root.children]
         assert slugs.index("01-a") < slugs.index("02-b")
 
     def test_independent_tasks_alphabetical(self, tmp_path):
         """Independent tasks sorted alphabetically by slug (tiebreaker)."""
-        root_dir = self._make_plan(tmp_path, [
+        root_dir = self._make_tree(tmp_path, [
             ("03-c", "C", []),
             ("01-a", "A", []),
             ("02-b", "B", []),
         ])
-        root = _task_io.walk_plan(root_dir)
+        root = _task_io.walk_tree(root_dir)
         slugs = [c.slug for c in root.children]
         assert slugs == ["01-a", "02-b", "03-c"]
 
     def test_diamond_order(self, tmp_path):
         """Diamond: A and B independent, C depends on both A and B. Order: A, B, C."""
-        root_dir = self._make_plan(tmp_path, [
+        root_dir = self._make_tree(tmp_path, [
             ("01-a", "A", []),
             ("02-b", "B", []),
             ("03-c", "C", ["01-a", "02-b"]),
         ])
-        root = _task_io.walk_plan(root_dir)
+        root = _task_io.walk_tree(root_dir)
         slugs = [c.slug for c in root.children]
         assert slugs.index("01-a") < slugs.index("03-c")
         assert slugs.index("02-b") < slugs.index("03-c")
@@ -1965,11 +1966,11 @@ class TestTopologicalSort:
 
     def test_missing_dep_falls_back_to_alphabetical(self, tmp_path):
         """Missing dep slug: warn and fall back to alphabetical for that task."""
-        root_dir = self._make_plan(tmp_path, [
+        root_dir = self._make_tree(tmp_path, [
             ("02-b", "B", ["99-missing"]),
             ("01-a", "A", []),
         ])
-        root = _task_io.walk_plan(root_dir)
+        root = _task_io.walk_tree(root_dir)
         slugs = [c.slug for c in root.children]
         # Both tasks must appear; exact order may vary but no crash
         assert "01-a" in slugs
@@ -1980,30 +1981,30 @@ class TestTopologicalSort:
 
 
 class TestTaskRead:
-    def test_leaf_with_ancestor_context(self, plan_root):
+    def test_leaf_with_ancestor_context(self, task_root):
         """read task at 02-second — output contains ancestor chain and task header."""
-        ancestors = task_read._collect_ancestors(plan_root, "02-second")
+        ancestors = task_read._collect_ancestors(task_root, "02-second")
         assert len(ancestors) == 1  # root only
         assert ancestors[0].is_root
 
-    def test_root_task_no_ancestors(self, plan_root):
+    def test_root_task_no_ancestors(self, task_root):
         """Root task has no ancestors."""
-        ancestors = task_read._collect_ancestors(plan_root, "")
+        ancestors = task_read._collect_ancestors(task_root, "")
         assert ancestors == []
 
-    def test_focused_tree_marks_current_and_shows_siblings(self, plan_root):
+    def test_focused_tree_marks_current_and_shows_siblings(self, task_root):
         """Focused tree marks the current node and lists its siblings."""
-        target = _task_io.parse_task(plan_root / "02-second" / "task.md")
-        root = _task_io.walk_plan(plan_root)
+        target = _task_io.parse_task(task_root / "02-second" / "task.md")
+        root = _task_io.walk_tree(task_root)
         tree = task_query.format_focused_tree(root, target.path)
         # Current node is marked.
         assert "01-first" in tree
         assert "02-second" in tree
         assert "03-third" in tree
 
-    def test_focused_tree_shows_children_not_unrelated_branches(self, plan_with_branches):
+    def test_focused_tree_shows_children_not_unrelated_branches(self, tree_with_branches):
         """Focused tree shows the target's direct children but not unrelated ancestor branches."""
-        root = _task_io.walk_plan(plan_with_branches)
+        root = _task_io.walk_tree(tree_with_branches)
         # Target is the branch task 01-data-prep, which has children 01-load, 02-merge.
         tree = task_query.format_focused_tree(root, "01-data-prep")
         assert "01-data-prep" in tree
@@ -2016,9 +2017,9 @@ class TestTaskRead:
         for line in tree.splitlines():
             assert "estimation" not in line or "02-estimation" in line
 
-    def test_focused_tree_deep_leaf_no_ancestor_sibling_branches(self, plan_with_branches):
+    def test_focused_tree_deep_leaf_no_ancestor_sibling_branches(self, tree_with_branches):
         """For a deep leaf, ancestor-sibling branches are not expanded."""
-        root = _task_io.walk_plan(plan_with_branches)
+        root = _task_io.walk_tree(tree_with_branches)
         # Target 01-data-prep/02-merge: its parent's sibling (02-estimation)
         # must appear (it is an ancestor sibling) but unexpanded; the target's
         # own siblings (01-load) must appear.
@@ -2030,11 +2031,11 @@ class TestTaskRead:
         # show it at all.
         assert "02-estimation" not in tree
 
-    def test_json_output_keys(self, plan_root):
+    def test_json_output_keys(self, task_root):
         """render_json returns valid JSON with ancestors, task, dependencies keys."""
-        target = _task_io.parse_task(plan_root / "02-second" / "task.md")
-        ancestors = task_read._collect_ancestors(plan_root, target.path)
-        siblings = task_read._sibling_map(plan_root, target)
+        target = _task_io.parse_task(task_root / "02-second" / "task.md")
+        ancestors = task_read._collect_ancestors(task_root, target.path)
+        siblings = task_read._sibling_map(task_root, target)
         dep_pairs = task_read._dep_tasks(target, siblings)
         json_str = task_read.render_json(ancestors, target, dep_pairs)
         data = json.loads(json_str)
@@ -2043,9 +2044,9 @@ class TestTaskRead:
         assert "dependencies" in data
 
     @pytest.mark.parametrize("heading", ["## Details", "## Planner Guidance"])
-    def test_details_rendered_in_json_sections(self, plan_root, heading):
+    def test_details_rendered_in_json_sections(self, task_root, heading):
         """The legacy heading parses to the same section as the current one."""
-        task_md = plan_root / "02-second" / "task.md"
+        task_md = task_root / "02-second" / "task.md"
         task_md.write_text(
             task_md.read_text(encoding="utf-8")
             + f"\n{heading}\n\nUse the current helper if it fits.\n",
@@ -2057,67 +2058,67 @@ class TestTaskRead:
             "Use the current helper if it fits."
         )
 
-    def test_json_ancestors_list(self, plan_root):
+    def test_json_ancestors_list(self, task_root):
         """ancestors in JSON output is a list of dicts with path/title fields."""
-        target = _task_io.parse_task(plan_root / "02-second" / "task.md")
-        ancestors = task_read._collect_ancestors(plan_root, target.path)
-        siblings = task_read._sibling_map(plan_root, target)
+        target = _task_io.parse_task(task_root / "02-second" / "task.md")
+        ancestors = task_read._collect_ancestors(task_root, target.path)
+        siblings = task_read._sibling_map(task_root, target)
         dep_pairs = task_read._dep_tasks(target, siblings)
         data = json.loads(task_read.render_json(ancestors, target, dep_pairs))
         assert isinstance(data["ancestors"], list)
         assert all("path" in a and "title" in a for a in data["ancestors"])
 
-    def test_autodetect_plan_root(self, plan_root):
-        """Auto-detect plan root from a subdirectory inside the plan."""
-        detected = task_read.autodetect_plan_root(plan_root / "01-first")
-        assert detected == plan_root
+    def test_autodetect_task_root(self, task_root):
+        """Auto-detect task root from a subdirectory inside the tree."""
+        detected = task_read.autodetect_task_root(task_root / "01-first")
+        assert detected == task_root
 
-    def test_autodetect_plan_root_from_repo_subdirectory(self, plan_root):
+    def test_autodetect_task_root_from_repo_subdirectory(self, task_root):
         """Auto-detect sibling task root while walking up from normal repo dirs."""
-        repo_dir = plan_root.parent
+        repo_dir = task_root.parent
         nested = repo_dir / "skills" / "task-tree"
         nested.mkdir(parents=True)
-        detected = task_read.autodetect_plan_root(nested)
-        assert detected == plan_root
+        detected = task_read.autodetect_task_root(nested)
+        assert detected == task_root
 
-    def test_autodetect_returns_none_outside_plan(self, tmp_path):
+    def test_autodetect_returns_none_outside_task_tree(self, tmp_path):
         """Returns None when called from a directory with no task.md ancestry."""
-        detected = task_read.autodetect_plan_root(tmp_path)
+        detected = task_read.autodetect_task_root(tmp_path)
         assert detected is None
 
-    def test_no_ancestors_in_json(self, plan_root):
+    def test_no_ancestors_in_json(self, task_root):
         """--no-ancestors: JSON ancestors list is empty."""
-        target = _task_io.parse_task(plan_root / "02-second" / "task.md")
-        siblings = task_read._sibling_map(plan_root, target)
+        target = _task_io.parse_task(task_root / "02-second" / "task.md")
+        siblings = task_read._sibling_map(task_root, target)
         dep_pairs = task_read._dep_tasks(target, siblings)
         data = json.loads(
             task_read.render_json([], target, dep_pairs, show_ancestors=False)
         )
         assert data["ancestors"] == []
 
-    def test_nested_ancestor_chain(self, plan_with_branches):
+    def test_nested_ancestor_chain(self, tree_with_branches):
         """Two-level deep task has both root and immediate parent as ancestors."""
         ancestors = task_read._collect_ancestors(
-            plan_with_branches, "01-data-prep/02-merge"
+            tree_with_branches, "01-data-prep/02-merge"
         )
         paths = [a.path for a in ancestors]
         # root (path="") and 01-data-prep should be in ancestors
         assert "" in paths
         assert "01-data-prep" in paths
 
-    def test_ancestor_objective_field_in_json_preserves_keys(self, plan_root):
+    def test_ancestor_objective_field_in_json_preserves_keys(self, task_root):
         """JSON ancestors carry an explicit full `objective` field while keeping
         the existing keys (first_section, sections, path, title, status)."""
         long_objective = (
             "\n".join(f"Objective line {i}." for i in range(1, 16))
             + "\n\n### Constraints\n\nNever drop rows during the merge."
         )
-        root_md = plan_root / "task.md"
+        root_md = task_root / "task.md"
         _write_task_md(root_md, "Test Project", "not-started",
                        objective=long_objective)
-        ancestors = task_read._collect_ancestors(plan_root, "02-second")
-        target = _task_io.parse_task(plan_root / "02-second" / "task.md")
-        siblings = task_read._sibling_map(plan_root, target)
+        ancestors = task_read._collect_ancestors(task_root, "02-second")
+        target = _task_io.parse_task(task_root / "02-second" / "task.md")
+        siblings = task_read._sibling_map(task_root, target)
         dep_pairs = task_read._dep_tasks(target, siblings)
         data = json.loads(task_read.render_json(ancestors, target, dep_pairs))
         root_anc = next(a for a in data["ancestors"] if a["path"] == "")
@@ -2227,10 +2228,10 @@ class TestTaskHook:
     def _assert_empty_json(self, stdout: str) -> None:
         assert json.loads(stdout) == {}
 
-    def test_edit_non_task_markdown_under_tree_reminds(self, plan_root):
+    def test_edit_non_task_markdown_under_tree_reminds(self, task_root):
         payload = {
             "tool_name": "Edit",
-            "tool_input": {"file_path": str(plan_root / "01-first" / "README.md")},
+            "tool_input": {"file_path": str(task_root / "01-first" / "README.md")},
         }
         result = self._run_hook_result(payload)
         assert result.returncode == 0
@@ -2239,20 +2240,20 @@ class TestTaskHook:
         assert "superRA:communicate" in context
         assert "otherwise continue" in context
 
-    def test_ignores_non_edit_write_tools(self, plan_root):
+    def test_ignores_non_edit_write_tools(self, task_root):
         """Hook exits 0 immediately for tools other than Edit/Write."""
         payload = {
             "tool_name": "Read",
-            "tool_input": {"file_path": str(plan_root / "01-first" / "task.md")},
+            "tool_input": {"file_path": str(task_root / "01-first" / "task.md")},
         }
         code, _ = self._run_hook(payload)
         assert code == 0
 
-    def test_exits_zero_on_valid_task_md(self, plan_root):
+    def test_exits_zero_on_valid_task_md(self, task_root):
         """Hook reminds without blocking when processing a valid task.md."""
         payload = {
             "tool_name": "Edit",
-            "tool_input": {"file_path": str(plan_root / "01-first" / "task.md")},
+            "tool_input": {"file_path": str(task_root / "01-first" / "task.md")},
         }
         result = self._run_hook_result(payload)
         assert result.returncode == 0
@@ -2261,11 +2262,11 @@ class TestTaskHook:
             result.stdout
         )["hookSpecificOutput"]["additionalContext"]
 
-    def test_codex_empty_json_mode_valid_task_md_outputs_object(self, plan_root):
+    def test_codex_empty_json_mode_valid_task_md_outputs_object(self, task_root):
         """Codex no-feedback task.md paths emit parseable empty hook JSON."""
         payload = {
             "tool_name": "Edit",
-            "tool_input": {"file_path": str(plan_root / "01-first" / "task.md")},
+            "tool_input": {"file_path": str(task_root / "01-first" / "task.md")},
         }
         result = self._run_hook_result(
             payload,
@@ -2277,10 +2278,10 @@ class TestTaskHook:
         )["hookSpecificOutput"]["additionalContext"]
         assert result.stderr == ""
 
-    def test_exits_zero_on_validation_failure(self, plan_root):
+    def test_exits_zero_on_validation_failure(self, task_root):
         """Hook exits 0 even when validation fails (non-blocking)."""
         # Create a task with a bad dep so validation produces warnings
-        bad_dir = plan_root / "04-bad"
+        bad_dir = task_root / "04-bad"
         bad_dir.mkdir()
         _write_task_md(bad_dir / "task.md", "Bad Task", "not-started",
                        depends_on=["99-nonexistent"])
@@ -2291,9 +2292,9 @@ class TestTaskHook:
         code, _ = self._run_hook(payload)
         assert code == 0
 
-    def test_claude_edit_outputs_warnings_as_context_json(self, plan_root):
+    def test_claude_edit_outputs_warnings_as_context_json(self, task_root):
         """Claude Edit payloads inject validation warnings as model-visible JSON."""
-        bad_dir = plan_root / "04-bad"
+        bad_dir = task_root / "04-bad"
         bad_dir.mkdir()
         _write_task_md(bad_dir / "task.md", "Bad Task", "not-started",
                        depends_on=["99-nonexistent"])
@@ -2308,9 +2309,9 @@ class TestTaskHook:
         assert "additionalContext" not in data
         assert data["hookSpecificOutput"]["hookEventName"] == "PostToolUse"
 
-    def test_claude_write_invalid_status_outputs_context_json(self, plan_root):
+    def test_claude_write_invalid_status_outputs_context_json(self, task_root):
         """Claude Write payloads surface invalid enum edits without blocking."""
-        bad_md = plan_root / "01-first" / "task.md"
+        bad_md = task_root / "01-first" / "task.md"
         bad_md.write_text(
             re.sub(
                 r"^status: .+$",
@@ -2330,12 +2331,12 @@ class TestTaskHook:
         assert result.stderr == ""
         assert "hookSpecificOutput" in json.loads(result.stdout)
 
-    def test_codex_apply_patch_task_md_reconciles_plan_once(self, tmp_path):
+    def test_codex_apply_patch_task_md_reconciles_tree_once(self, tmp_path):
         """Codex apply_patch payloads reconcile .plan task.md edits."""
         root = tmp_path / ".plan"
         root.mkdir()
         _write_task_md(root / "task.md", "Codex Project", "not-started",
-                       objective="A Codex plan.")
+                       objective="A Codex tree.")
         child = root / "01-child"
         child.mkdir()
         _write_task_md(child / "task.md", "Child", "approved",
@@ -2365,7 +2366,7 @@ class TestTaskHook:
 
         after = _task_io.parse_task(root / "task.md")
         assert after.status == "approved", (
-            "apply_patch should run whole-tree status propagation for the plan root once"
+            "apply_patch should run whole-tree status propagation for the task root once"
         )
 
     def test_codex_apply_patch_invalid_status_outputs_context_json(self, tmp_path):
@@ -2373,7 +2374,7 @@ class TestTaskHook:
         root = tmp_path / ".plan"
         root.mkdir()
         _write_task_md(root / "task.md", "Codex Project", "not-started",
-                       objective="A Codex plan.")
+                       objective="A Codex tree.")
         child = root / "01-child"
         child.mkdir()
         _write_task_md(child / "task.md", "Child", "bogus",
@@ -2401,7 +2402,7 @@ class TestTaskHook:
         root = tmp_path / ".plan"
         root.mkdir()
         _write_task_md(root / "task.md", "Codex Project", "not-started",
-                       objective="A Codex plan.")
+                       objective="A Codex tree.")
 
         payload = {
             "tool_name": "apply_patch",
@@ -2521,7 +2522,7 @@ class TestTaskHook:
         assert result.returncode == 0
         self._assert_empty_json(result.stdout)
 
-    def test_file_not_in_plan_directory_exits_zero(self, tmp_path):
+    def test_file_not_in_task_tree_exits_zero(self, tmp_path):
         """Hook exits 0 for task.md files not inside a superRA/ directory."""
         # Create a task.md somewhere outside of superRA/
         other_task = tmp_path / "task.md"
@@ -2535,14 +2536,14 @@ class TestTaskHook:
 
     # --- Bash (manual move) branch ---
 
-    def test_bash_mv_triggers_propagation(self, plan_with_branches):
+    def test_bash_mv_triggers_propagation(self, tree_with_branches):
         """A Bash mv that re-parents a task rolls up parent status (no dashboard).
 
         Moving the lone not-started child out from under 01-data-prep (leaving
         only the approved 01-load) should let the parent roll up to approved
         once the post-move reconcile runs.
         """
-        root = plan_with_branches
+        root = tree_with_branches
 
         src = root / "01-data-prep" / "02-merge"
         dst = root / "02-merge"
@@ -2568,9 +2569,9 @@ class TestTaskHook:
             "parent should roll up to approved after its only remaining child is approved"
         )
 
-    def test_bash_mv_dangling_dep_warns_and_does_not_rewrite(self, plan_with_branches):
+    def test_bash_mv_dangling_dep_warns_and_does_not_rewrite(self, tree_with_branches):
         """A re-parent that strands a depends_on warns but never rewrites the edge."""
-        root = plan_with_branches
+        root = tree_with_branches
         # 02-merge depends_on 01-load, both under 01-data-prep. Move 02-merge to
         # the top level so its sibling dependency 01-load is no longer present.
         src = root / "01-data-prep" / "02-merge"
@@ -2590,16 +2591,16 @@ class TestTaskHook:
             "hook must not auto-cascade depends_on for a post-hoc move"
         )
 
-    def test_bash_readonly_plan_command_no_side_effects(self, plan_root):
+    def test_bash_readonly_task_command_no_side_effects(self, task_root):
         """A read-only superRA Bash command early-exits with no dashboard rebuild."""
-        dashboard = plan_root / "dashboard.html"
+        dashboard = task_root / "dashboard.html"
         if dashboard.exists():
             dashboard.unlink()
 
         payload = {
             "tool_name": "Bash",
             "tool_input": {
-                "command": f"python3 task_query.py --plan-root {plan_root} frontier"
+                "command": f"python3 task_query.py --task-root {task_root} frontier"
             },
         }
         code, _ = self._run_hook(payload)
@@ -2608,7 +2609,7 @@ class TestTaskHook:
             "read-only superRA command must not trigger a dashboard rebuild"
         )
 
-    def test_bash_command_without_plan_exits_zero(self):
+    def test_bash_command_without_task_root_exits_zero(self):
         """A Bash command touching no superRA tree exits 0 with no error."""
         payload = {
             "tool_name": "Bash",
@@ -2643,12 +2644,12 @@ class TestTaskHook:
         assert code == 0
         assert stderr == ""
 
-    def test_codex_bash_plan_mv_triggers_reconcile(self, tmp_path):
+    def test_codex_bash_task_mv_triggers_reconcile(self, tmp_path):
         """Codex Bash payloads structurally mutating .plan trigger reconcile."""
         root = tmp_path / ".plan"
         root.mkdir()
         _write_task_md(root / "task.md", "Codex Project", "not-started",
-                       objective="A Codex plan.")
+                       objective="A Codex tree.")
         parent = root / "01-parent"
         parent.mkdir()
         _write_task_md(parent / "task.md", "Parent", "not-started",
@@ -2677,14 +2678,14 @@ class TestTaskHook:
 
     # --- Bash same-parent rename: lossless depends_on auto-cascade ---
 
-    def test_bash_same_parent_rename_cascades_depends_on(self, plan_root):
+    def test_bash_same_parent_rename_cascades_depends_on(self, task_root):
         """A same-parent `mv` of a depended-on task auto-rewires sibling deps.
 
         02-second depends_on 01-first. Renaming 01-first -> 01-first-renamed in
         place must leave no dangling edge: the hook cascades the YAML metadata,
         the same lossless class it already auto-writes for status rollups.
         """
-        root = plan_root
+        root = task_root
         src = root / "01-first"
         dst = root / "01-first-renamed"
         shutil.move(str(src), str(dst))
@@ -2702,9 +2703,9 @@ class TestTaskHook:
             "same-parent rename must auto-cascade the sibling depends_on"
         )
 
-    def test_bash_git_mv_same_parent_rename_cascades(self, plan_root):
+    def test_bash_git_mv_same_parent_rename_cascades(self, task_root):
         """`git mv` of a depended-on task cascades sibling deps like plain mv."""
-        root = plan_root
+        root = task_root
         src = root / "01-first"
         dst = root / "01-first-renamed"
         shutil.move(str(src), str(dst))
@@ -2718,14 +2719,14 @@ class TestTaskHook:
         moved = _task_io.parse_task(root / "02-second" / "task.md")
         assert moved.depends_on == ["01-first-renamed"]
 
-    def test_bash_same_parent_rename_rewrites_inbound_links(self, plan_root):
+    def test_bash_same_parent_rename_rewrites_inbound_links(self, task_root):
         """A same-parent `mv` re-points relative links into the renamed task.
 
         The shared link core that `superra task move` uses also runs in the hook's
         confident rename branch, so a raw `mv` that breaks a sibling's link into the
         renamed task is repaired the same lossless way the depends_on cascade is.
         """
-        root = plan_root
+        root = task_root
         md = root / "02-second" / "task.md"
         md.write_text(md.read_text(encoding="utf-8")
                       + "\nSee [first](../01-first/task.md).\n", encoding="utf-8")
@@ -2743,14 +2744,14 @@ class TestTaskHook:
         assert "../01-first-renamed/task.md" in body
         assert "../01-first/task.md" not in body
 
-    def test_bash_cross_parent_move_does_not_rewrite_links(self, plan_with_branches):
+    def test_bash_cross_parent_move_does_not_rewrite_links(self, tree_with_branches):
         """A cross-parent raw `mv` is ambiguous, so the hook leaves links untouched.
 
         Link auto-rewrite lives only in the confident same-parent rename branch;
         a re-parent falls through to warn-only, preserving the never-auto-mutate-on-
         ambiguous-state invariant.
         """
-        root = plan_with_branches
+        root = tree_with_branches
         md = root / "02-estimation" / "task.md"
         md.write_text(md.read_text(encoding="utf-8")
                       + "\nSee [merge](../01-data-prep/02-merge/task.md).\n", encoding="utf-8")
@@ -2768,9 +2769,9 @@ class TestTaskHook:
         # The inbound link is left as-is (now dangling) — surfaced, not silently fixed.
         assert (root / "02-estimation" / "task.md").read_text(encoding="utf-8") == before
 
-    def test_bash_cross_parent_move_does_not_cascade(self, plan_with_branches):
+    def test_bash_cross_parent_move_does_not_cascade(self, tree_with_branches):
         """A cross-parent move warns and never auto-rewires (not a rename)."""
-        root = plan_with_branches
+        root = tree_with_branches
         # 02-merge depends_on 01-load, both under 01-data-prep. Move 02-merge up
         # to the top level — a re-parent, not a same-parent rename.
         src = root / "01-data-prep" / "02-merge"
@@ -2787,14 +2788,14 @@ class TestTaskHook:
         # Edge left untouched; surfaced as a dangling-dependency warning instead.
         assert moved.depends_on == ["01-load"]
 
-    def test_bash_delete_depended_on_task_warns_no_silent_drop(self, plan_root):
+    def test_bash_delete_depended_on_task_warns_no_silent_drop(self, task_root):
         """Deleting a depended-on task leaves a visible warning, not a silent drop.
 
         02-second depends_on 01-first. Removing 01-first must not auto-drop the
         edge (that changes execution ordering — closer to content loss than
         mechanical YAML upkeep); it surfaces as a dangling-dependency warning.
         """
-        root = plan_root
+        root = task_root
         target = root / "01-first"
         shutil.rmtree(str(target))
 
@@ -2808,7 +2809,7 @@ class TestTaskHook:
         consumer = _task_io.parse_task(root / "02-second" / "task.md")
         assert consumer.depends_on == ["01-first"]
 
-    def test_bash_rename_with_flag_does_not_cascade(self, plan_root):
+    def test_bash_rename_with_flag_does_not_cascade(self, task_root):
         """A flagged mv (e.g. `mv -f`) falls through to warn, never silent rewire.
 
         Flags break the two-operand rename shape, so the detector declines and
@@ -2816,7 +2817,7 @@ class TestTaskHook:
         mv simply does not get the auto-cascade (the depend-on edge would dangle
         and be surfaced as a warning), which is the safe default.
         """
-        root = plan_root
+        root = task_root
         src = root / "01-first"
         dst = root / "01-first-renamed"
         shutil.move(str(src), str(dst))
@@ -2832,7 +2833,7 @@ class TestTaskHook:
             "flagged mv must not be parsed as a clean rename"
         )
 
-    def test_bash_mv_into_existing_task_dir_does_not_cascade(self, plan_root):
+    def test_bash_mv_into_existing_task_dir_does_not_cascade(self, task_root):
         """A bare `mv x existing-task` (dest is a pre-existing task) is a re-parent.
 
         `mv 01-first 03-third` with no trailing slash lands 01-first at
@@ -2842,7 +2843,7 @@ class TestTaskHook:
         It must stay warn-only: 02-second's edge to the now-stranded 01-first is
         left untouched and surfaced as a dangling-dependency warning.
         """
-        root = plan_root
+        root = task_root
         src = root / "01-first"
         dst = root / "03-third"  # a pre-existing sibling task directory
         # Replicate `mv`'s real semantics: source lands inside the existing dir.
@@ -2898,25 +2899,25 @@ class TestTaskHook:
         )
         path.write_text(f"---\n{fm}---\n\n{body}", encoding="utf-8")
 
-    def test_edit_clean_md_emits_only_communicate_reminder(self, plan_root):
+    def test_edit_clean_md_emits_only_communicate_reminder(self, task_root):
         """A clean .md skips integrity findings but still gets the reminder."""
-        target = plan_root / "01-first" / "task.md"
+        target = task_root / "01-first" / "task.md"
         self._md_task_with_body(
             target,
             "## Objective\n\nThe estimator is\n\n$$\n\\hat\\beta = 1\n$$\n\nDone.\n",
         )
         payload = {"tool_name": "Edit", "tool_input": {"file_path": str(target)}}
-        result = self._run_hook_result(payload, cwd=plan_root.parent)
+        result = self._run_hook_result(payload, cwd=task_root.parent)
         assert result.returncode == 0
         assert result.stderr == ""
         context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
         assert "Markdown edited" in context
         assert "Markdown render-integrity issue" not in context
 
-    def test_file_citation_warns_once_without_blocking_or_rewriting(self, plan_root):
-        target = plan_root / "01-first" / "task.md"
-        (plan_root.parent / "data").mkdir()
-        (plan_root.parent / "data/panel.csv").touch()
+    def test_file_citation_warns_once_without_blocking_or_rewriting(self, task_root):
+        target = task_root / "01-first" / "task.md"
+        (task_root.parent / "data").mkdir()
+        (task_root.parent / "data/panel.csv").touch()
         self._md_task_with_body(target, "## Objective\n\nUse `data/panel.csv`.\n")
         original = target.read_bytes()
         payload = {"tool_name": "Edit", "tool_input": {"file_path": str(target)}}
@@ -2924,21 +2925,21 @@ class TestTaskHook:
         # should still appear when the author fixes those findings.
         from _task_validate import OUTPUT_CAP
         target.write_bytes(original + b"\\diag\n" * OUTPUT_CAP)
-        capped = self._run_hook_result(dict(payload, session_id="one"), cwd=plan_root.parent)
+        capped = self._run_hook_result(dict(payload, session_id="one"), cwd=task_root.parent)
         assert "more render-integrity" in capped.stdout and "[file-citation]" not in capped.stdout
         target.write_bytes(original)
         for session, expected in [("one", True), ("one", False), ("two", True)]:
-            result = self._run_hook_result(dict(payload, session_id=session), cwd=plan_root.parent)
+            result = self._run_hook_result(dict(payload, session_id=session), cwd=task_root.parent)
             assert result.returncode == 0 and result.stderr == ""
             context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
             assert ("[`data/panel.csv`](../../data/panel.csv)" in context) == expected
             assert "embed" not in context
             assert target.read_bytes() == original
 
-    def test_edit_non_md_file_is_silent(self, plan_root):
+    def test_edit_non_md_file_is_silent(self, task_root):
         """A non-.md edit under a task root produces no markdown feedback and
         short-circuits the cheap gate."""
-        target = plan_root / "01-first" / "script.py"
+        target = task_root / "01-first" / "script.py"
         target.write_text("x = 1\n", encoding="utf-8")
         payload = {"tool_name": "Edit", "tool_input": {"file_path": str(target)}}
         result = self._run_hook_result(payload)
@@ -2947,8 +2948,8 @@ class TestTaskHook:
 
     # --- reproduction reminder (05-reminder-hook) ---
 
-    def _write_repro_config(self, plan_root: Path) -> None:
-        (plan_root / "config.yaml").write_text(
+    def _write_repro_config(self, task_root: Path) -> None:
+        (task_root / "config.yaml").write_text(
             "reproduction:\n  runners:\n    julia: julia {script}\n", encoding="utf-8"
         )
 
@@ -2985,10 +2986,10 @@ class TestTaskHook:
     def test_reproduction_reminder_unregistered_companion_script(self, tmp_path):
         """A script under the task root that no step registers reminds with no
         owning step."""
-        plan_root = tmp_path / "superRA"
-        plan_root.mkdir()
-        self._write_repro_config(plan_root)
-        helper = plan_root / "01-first" / "attachments" / "helper.jl"
+        task_root = tmp_path / "superRA"
+        task_root.mkdir()
+        self._write_repro_config(task_root)
+        helper = task_root / "01-first" / "attachments" / "helper.jl"
         helper.parent.mkdir(parents=True)
         helper.write_text("# helper\n", encoding="utf-8")
 
@@ -3007,9 +3008,9 @@ class TestTaskHook:
 
     def test_reproduction_reminder_registered_dep(self, tmp_path):
         """A declared step dep reminds and names the owning step."""
-        plan_root = tmp_path / "superRA"
-        plan_root.mkdir()
-        task_dir = plan_root / "01-pipeline"
+        task_root = tmp_path / "superRA"
+        task_root.mkdir()
+        task_dir = task_root / "01-pipeline"
         self._write_repro_task(
             task_dir,
             "steps:\n"
@@ -3039,9 +3040,9 @@ class TestTaskHook:
     @pytest.mark.parametrize("details", [False, True])
     def test_reproduction_reminder_fires_again_after_section_edit(self, tmp_path, details):
         """Editing the owning task clears the file's marker."""
-        plan_root = tmp_path / "superRA"
-        plan_root.mkdir()
-        task_dir = plan_root / "01-pipeline"
+        task_root = tmp_path / "superRA"
+        task_root.mkdir()
+        task_dir = task_root / "01-pipeline"
         block = (
             "steps:\n"
             "  - name: build-panel\n"
@@ -3084,9 +3085,9 @@ class TestTaskHook:
 
     def test_reproduction_reminder_silent_without_config(self, tmp_path):
         """No reproduction config or section anywhere: the reminder stays silent."""
-        plan_root = tmp_path / "superRA"
-        plan_root.mkdir()
-        _write_task_md(plan_root / "task.md", "Root", "not-started", objective="Root.")
+        task_root = tmp_path / "superRA"
+        task_root.mkdir()
+        _write_task_md(task_root / "task.md", "Root", "not-started", objective="Root.")
         code_file = tmp_path / "Code" / "anything.jl"
         code_file.parent.mkdir(parents=True)
         code_file.write_text("# nothing declared\n", encoding="utf-8")
@@ -3102,10 +3103,10 @@ class TestTaskHook:
 
     # --- advisory signals (12-agent-protocol/02-agent-signals) ---
 
-    def _write_chain(self, plan_root: Path) -> None:
+    def _write_chain(self, task_root: Path) -> None:
         """Three chained steps: build-panel -> fit-model -> make-figure."""
         self._write_repro_task(
-            plan_root / "01-pipeline",
+            task_root / "01-pipeline",
             "steps:\n"
             "  - name: build-panel\n"
             "    cmd: julia Code/build.jl\n"
@@ -3127,7 +3128,7 @@ class TestTaskHook:
             "    outs:\n"
             "      - out/fig.png\n",
         )
-        code = plan_root.parent / "Code"
+        code = task_root.parent / "Code"
         code.mkdir(parents=True, exist_ok=True)
         for name in ("build.jl", "fit.jl", "fig.jl"):
             (code / name).write_text(f"# {name}\n", encoding="utf-8")
@@ -3141,9 +3142,9 @@ class TestTaskHook:
 
     def test_reproduction_reminder_lists_downstream_fan_out(self, tmp_path):
         """The reminder names every step the edit stales and its last duration."""
-        plan_root = tmp_path / "superRA"
-        plan_root.mkdir()
-        self._write_chain(plan_root)
+        task_root = tmp_path / "superRA"
+        task_root.mkdir()
+        self._write_chain(task_root)
         self._record_run(tmp_path, "build-panel", 12.4)
         self._record_run(tmp_path, "fit-model", 3.0)
 
@@ -3160,9 +3161,9 @@ class TestTaskHook:
         ) in context
 
     def _write_implemented_task(
-        self, plan_root: Path, results: str, *, status: str = "implemented"
+        self, task_root: Path, results: str, *, status: str = "implemented"
     ) -> Path:
-        task_dir = plan_root / "01-pipeline"
+        task_dir = task_root / "01-pipeline"
         task_dir.mkdir(parents=True, exist_ok=True)
         _write_task_md(
             task_dir / "task.md",
@@ -3190,10 +3191,10 @@ class TestTaskHook:
 
     def test_implemented_reminder_names_uncovered_files(self, tmp_path):
         """A leaf reaching `implemented` with an unregistered result reminds once."""
-        plan_root = tmp_path / "superRA"
-        plan_root.mkdir()
+        task_root = tmp_path / "superRA"
+        task_root.mkdir()
         task_dir = self._write_implemented_task(
-            plan_root, "The [figure](../../out/fig.png) shows the spread.\n"
+            task_root, "The [figure](../../out/fig.png) shows the spread.\n"
         )
         self._write_artifacts(tmp_path, "out/fig.png")
 
@@ -3214,12 +3215,12 @@ class TestTaskHook:
 
     def test_implemented_reminder_caps_file_list(self, tmp_path):
         """Uncovered files past the output cap collapse to a count."""
-        plan_root = tmp_path / "superRA"
-        plan_root.mkdir()
+        task_root = tmp_path / "superRA"
+        task_root.mkdir()
         cap = _task_validate.OUTPUT_CAP
         names = [f"out/fig{i:02d}.png" for i in range(cap + 3)]
         task_dir = self._write_implemented_task(
-            plan_root, "".join(f"[f](../../{n})\n" for n in names)
+            task_root, "".join(f"[f](../../{n})\n" for n in names)
         )
         self._write_artifacts(tmp_path, *names)
 
@@ -3268,10 +3269,10 @@ class TestResultsCoverageCheck:
             "      - out/tables/main.tex\n"
         ),
     ) -> Path:
-        plan_root = tmp_path / "superRA"
-        plan_root.mkdir()
-        _write_task_md(plan_root / "task.md", "Root", "not-started")
-        task_dir = plan_root / "01-pipeline"
+        task_root = tmp_path / "superRA"
+        task_root.mkdir()
+        _write_task_md(task_root / "task.md", "Root", "not-started")
+        task_dir = task_root / "01-pipeline"
         task_dir.mkdir()
         _write_task_md(
             task_dir / "task.md", "Pipeline", "implemented",
@@ -3282,17 +3283,17 @@ class TestResultsCoverageCheck:
             path = tmp_path / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"artifact")
-        return plan_root
+        return task_root
 
-    def _coverage_findings(self, plan_root: Path) -> list:
+    def _coverage_findings(self, task_root: Path) -> list:
         return [
-            f for f in task_check.run_checks(plan_root, category="reproduction")
+            f for f in task_check.run_checks(task_root, category="reproduction")
             if "## Results links" in f.message
         ]
 
     def test_uncovered_artifact_warns(self, tmp_path):
-        plan_root = self._tree(tmp_path, "See the [figure](../../out/fig.png).\n")
-        findings = self._coverage_findings(plan_root)
+        task_root = self._tree(tmp_path, "See the [figure](../../out/fig.png).\n")
+        findings = self._coverage_findings(task_root)
         assert len(findings) == 1
         assert findings[0].severity == "warning"
         assert findings[0].category == "reproduction"
@@ -3300,23 +3301,23 @@ class TestResultsCoverageCheck:
         assert "out/fig.png" in findings[0].message
 
     def test_declared_out_is_silent(self, tmp_path):
-        plan_root = self._tree(tmp_path, "See the [panel](../../out/panel.parquet).\n")
-        assert self._coverage_findings(plan_root) == []
+        task_root = self._tree(tmp_path, "See the [panel](../../out/panel.parquet).\n")
+        assert self._coverage_findings(task_root) == []
 
     def test_tex_warns_only_under_an_output_root(self, tmp_path):
         """A `.tex` beside the prose is a document; one in an out directory is a table."""
-        plan_root = self._tree(
+        task_root = self._tree(
             tmp_path,
             "See [the model](../../Paper/model.tex) and "
             "[the table](../../out/tables/summary.tex).\n",
         )
-        findings = self._coverage_findings(plan_root)
+        findings = self._coverage_findings(task_root)
         assert len(findings) == 1
         assert "out/tables/summary.tex" in findings[0].message
 
     def test_resolved_var_out_is_silent(self, tmp_path):
         """`task check` resolves `${VAR}`, so a var-declared out covers its link."""
-        plan_root = self._tree(
+        task_root = self._tree(
             tmp_path, "See the [figure](../../out/fig.png).\n",
             reproduction=(
                 "steps:\n"
@@ -3325,10 +3326,10 @@ class TestResultsCoverageCheck:
                 '    outs:\n      - "${OUT}/fig.png"\n'
             ),
         )
-        (plan_root / "config.yaml").write_text(
+        (task_root / "config.yaml").write_text(
             "reproduction:\n  vars:\n    OUT: out\n", encoding="utf-8"
         )
-        assert self._coverage_findings(plan_root) == []
+        assert self._coverage_findings(task_root) == []
 
 
 # --- Revision-note stale-leak validation tests ---
@@ -3338,10 +3339,10 @@ class TestResultsCoverageCheck:
     ("not-started", False), ("in-progress", False), ("revise", False),
     ("implemented", True), ("approved", True),
 ])
-def test_revision_note_warning_follows_task_status(plan_root, status, warns):
-    _write_task_md(plan_root / "01-first/task.md", "First", status,
+def test_revision_note_warning_follows_task_status(task_root, status, warns):
+    _write_task_md(task_root / "01-first/task.md", "First", status,
                    objective="Work.\n\n## Revision Notes\n\nRework X.")
-    findings = _task_validate.validate_plan(plan_root)
+    findings = _task_validate.validate_tree(task_root)
     if warns:
         assert len(findings) == 1
         assert findings[0].startswith(f"01-first: {status} task still carries a ## Revision Notes")
@@ -3356,9 +3357,9 @@ def test_revision_note_warning_follows_task_status(plan_root, status, warns):
     ("~~~\n## Revision Notes\n\nquoted\n~~~", False),
     ("```\n## Revision Notes\n```\n\n## Revision Notes\n\nRework X.", True),
 ])
-def test_only_real_nonempty_revision_notes_warn(plan_root, body, warns):
-    _write_task_md(plan_root / "01-first/task.md", "First", "approved", objective="Work.\n\n" + body)
-    findings = _task_validate.validate_plan(plan_root)
+def test_only_real_nonempty_revision_notes_warn(task_root, body, warns):
+    _write_task_md(task_root / "01-first/task.md", "First", "approved", objective="Work.\n\n" + body)
+    findings = _task_validate.validate_tree(task_root)
     assert bool(findings) == warns
     assert all("## Revision Notes" in warning for warning in findings)
 
@@ -3400,7 +3401,7 @@ def test_parked_prerequisites_and_the_frontier(tmp_path, status, expected):
         (root / name).mkdir()
         _write_task_md(root / name / "task.md", name, status if name == "dep" else "not-started",
                        depends_on=["dep"] if name == "consumer" else [])
-    tree = _task_io.walk_plan(root)
+    tree = _task_io.walk_tree(root)
     dep = next(t for t in tree.children if t.path == "dep")
     assert dep.status == status
     assert _task_validate.validate_frontmatter(dep) == []
@@ -3431,16 +3432,16 @@ def test_rollup_with_parked_children(tmp_path, children, expected):
         child = parent / str(i)
         child.mkdir()
         _write_task_md(child / "task.md", child.name, status)
-    assert _task_io.walk_plan(root).children[0].effective_status() == expected
+    assert _task_io.walk_tree(root).children[0].effective_status() == expected
 
 
 class TestCascade:
     @pytest.fixture(autouse=True)
     def branch(self, tmp_path):
-        self.plan_root = tmp_path / "superRA"
-        branch = self.plan_root / "01-branch"
+        self.task_root = tmp_path / "superRA"
+        branch = self.task_root / "01-branch"
         branch.mkdir(parents=True)
-        _write_task_md(self.plan_root / "task.md", "Root", "not-started")
+        _write_task_md(self.task_root / "task.md", "Root", "not-started")
         _write_task_md(branch / "task.md", "Branch", "not-started")
         self.leaves = [branch / slug / "task.md" for slug in ("01-leaf-a", "02-leaf-b")]
         for path, status in zip(self.leaves, ("not-started", "in-progress")):
@@ -3449,30 +3450,30 @@ class TestCascade:
 
     @pytest.mark.parametrize("status", ["approved", "not-started", "archived", "postponed"])
     def test_cascade_updates_both_leaves(self, status):
-        task_update.update_task(self.plan_root, "01-branch", status=status, cascade=True)
+        task_update.update_task(self.task_root, "01-branch", status=status, cascade=True)
         assert [_task_io.parse_task(p).status for p in self.leaves] == [status, status]
         if status == "postponed":
-            task_update.update_task(self.plan_root, "01-branch", status="not-started", cascade=True)
+            task_update.update_task(self.task_root, "01-branch", status="not-started", cascade=True)
             assert [_task_io.parse_task(p).status for p in self.leaves] == ["not-started"] * 2
 
     @pytest.mark.parametrize("status", ["not-started", "postponed"])
     def test_cascade_preserves_archived_leaves(self, status):
         _write_task_md(self.leaves[0], "Leaf A", "archived")
-        task_update.update_task(self.plan_root, "01-branch", status=status, cascade=True)
+        task_update.update_task(self.task_root, "01-branch", status=status, cascade=True)
         assert [_task_io.parse_task(p).status for p in self.leaves] == ["archived", status]
 
     @pytest.mark.parametrize("status", ["in-progress", "implemented", "revise"])
     def test_invalid_cascade_preserves_leaves(self, status):
         before = [p.read_bytes() for p in self.leaves]
         with pytest.raises(SystemExit) as exc:
-            task_update.update_task(self.plan_root, "01-branch", status=status, cascade=True)
+            task_update.update_task(self.task_root, "01-branch", status=status, cascade=True)
         assert exc.value.code == 1
         assert [p.read_bytes() for p in self.leaves] == before
 
     def test_branch_status_without_cascade_updates_only_branch(self):
         before = [p.read_bytes() for p in self.leaves]
         task_update.update_task(
-            self.plan_root, "01-branch",
+            self.task_root, "01-branch",
             status="approved",
         )
         assert [p.read_bytes() for p in self.leaves] == before
@@ -4060,11 +4061,11 @@ class TestHookParsesOnce:
     reproduction graph once per tree state."""
 
     def _tree(self, tmp_path: Path) -> Path:
-        plan_root = tmp_path / "superRA"
-        plan_root.mkdir()
-        _write_task_md(plan_root / "task.md", "Root", "in-progress")
+        task_root = tmp_path / "superRA"
+        task_root.mkdir()
+        _write_task_md(task_root / "task.md", "Root", "in-progress")
         for a in range(2):
-            branch = plan_root / f"b{a}"
+            branch = task_root / f"b{a}"
             branch.mkdir()
             _write_task_md(branch / "task.md", f"b{a}", "in-progress")
             for b in range(3):
@@ -4072,7 +4073,7 @@ class TestHookParsesOnce:
                 leaf.mkdir()
                 _write_task_md(leaf / "task.md", f"b{a}-l{b}", "in-progress")
         _write_task_md(
-            plan_root / "b0" / "l0" / "task.md", "b0-l0", "in-progress",
+            task_root / "b0" / "l0" / "task.md", "b0-l0", "in-progress",
             results="See the [panel](../../../out/panel.csv).\n",
             reproduction=(
                 "steps:\n  - name: build\n    cmd: python code/build.py\n"
@@ -4081,7 +4082,7 @@ class TestHookParsesOnce:
         )
         (tmp_path / "code").mkdir()
         (tmp_path / "code" / "build.py").write_text("print(1)\n", encoding="utf-8")
-        return plan_root
+        return task_root
 
     def _edit(self, tmp_path, monkeypatch, capsys, status: str):
         """Seed a baseline, set leaf b0/l0 to `status`, run the Edit hook; return
@@ -4089,7 +4090,7 @@ class TestHookParsesOnce:
         import io
         import _repro
 
-        plan_root = self._tree(tmp_path)
+        task_root = self._tree(tmp_path)
         monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
         session = {"session_id": "parse-once", "cwd": str(tmp_path)}
 
@@ -4099,7 +4100,7 @@ class TestHookParsesOnce:
                 task_hook.main()
 
         run({"hook_event_name": "UserPromptSubmit", **session})
-        leaf_md = plan_root / "b0" / "l0" / "task.md"
+        leaf_md = task_root / "b0" / "l0" / "task.md"
         leaf_md.write_text(
             leaf_md.read_text(encoding="utf-8").replace(
                 "status: in-progress", f"status: {status}"
@@ -4154,11 +4155,11 @@ class TestHookParsesOnce:
     def test_parse_task_rereads_same_size_rewrite(self, tmp_path):
         """A rewrite keeping size and mtime still reads back; a returned Task
         never shares mutable state with a later parse."""
-        plan_root = tmp_path / "superRA"
-        plan_root.mkdir()
-        task_md = plan_root / "task.md"
+        task_root = tmp_path / "superRA"
+        task_root.mkdir()
+        task_md = task_root / "task.md"
         _write_task_md(task_md, "Root", "approved")
-        first = _task_io.parse_task(task_md, plan_root)
+        first = _task_io.parse_task(task_md, task_root)
         stat_before = task_md.stat()
         task_md.write_text(
             task_md.read_text(encoding="utf-8").replace("approved", "archived"),
@@ -4167,14 +4168,14 @@ class TestHookParsesOnce:
         os.utime(task_md, ns=(stat_before.st_atime_ns, stat_before.st_mtime_ns))
         assert task_md.stat().st_size == stat_before.st_size
         assert task_md.stat().st_mtime_ns == stat_before.st_mtime_ns
-        assert _task_io.parse_task(task_md, plan_root).status == "archived"
+        assert _task_io.parse_task(task_md, task_root).status == "archived"
 
         first.depends_on.append("leak")
         task_md.write_text(
             task_md.read_text(encoding="utf-8").replace("archived", "approved"),
             encoding="utf-8",
         )
-        again = _task_io.parse_task(task_md, plan_root)
+        again = _task_io.parse_task(task_md, task_root)
         assert again.status == "approved" and again.depends_on == []
 
 
@@ -4243,7 +4244,7 @@ class TestPropagateAll:
         child.mkdir()
         _write_task_md(child / "task.md", "Child", "approved")
 
-        task_update.main(["--plan-root", str(root_dir), "--propagate-all"])
+        task_update.main(["--task-root", str(root_dir), "--propagate-all"])
         assert _task_io.parse_task(root_dir / "task.md").status == "approved"
 
 
@@ -4285,22 +4286,22 @@ def forest_root(tmp_path):
 
 class TestCanonicalPathBasisForest:
     def test_parse_task_path_is_root_relative_with_known_root(self, forest_root):
-        """parse_task(plan_root=...) keeps the top-level segment for forest tasks."""
+        """parse_task(task_root=...) keeps the top-level segment for forest tasks."""
         deep = forest_root / "01-alpha" / "01-model" / "01-derive" / "task.md"
         t = _task_io.parse_task(deep, forest_root)
         assert t.path == "01-alpha/01-model/01-derive"
 
     def test_parse_task_path_is_root_relative_bare(self, forest_root):
-        """A bare parse (no plan_root) agrees with the known-root walk: the
-        corrected _find_plan_root stops at the superRA/ task-root dir."""
+        """A bare parse (no task_root) agrees with the known-root walk: the
+        corrected _find_task_root stops at the superRA/ task-root dir."""
         deep = forest_root / "01-alpha" / "01-model" / "01-derive" / "task.md"
         t = _task_io.parse_task(deep)
         assert t.path == "01-alpha/01-model/01-derive"
 
-    def test_walk_plan_no_collision_in_forest(self, forest_root):
+    def test_walk_tree_no_collision_in_forest(self, forest_root):
         """Both top-level trees retain distinct, non-empty root-relative paths --
         the old descend made every top-level tree path == '' (a collision)."""
-        root = _task_io.walk_plan(forest_root)
+        root = _task_io.walk_tree(forest_root)
         assert root.path == ""  # synthetic container
         top_paths = sorted(c.path for c in root.children)
         assert top_paths == ["01-alpha", "02-beta"]
@@ -4312,20 +4313,20 @@ class TestCanonicalPathBasisForest:
 
     def test_resolve_path_round_trips_forest(self, forest_root):
         """resolve_path(root, path) returns the on-disk dir for every task path."""
-        root = _task_io.walk_plan(forest_root)
+        root = _task_io.walk_tree(forest_root)
         for t in _task_io.collect_all_tasks(root):
             resolved = _task_io.resolve_path(forest_root, t.path)
             assert resolved == t.dir_path.resolve()
 
-    def test_conventional_layout_unchanged(self, plan_root):
+    def test_conventional_layout_unchanged(self, task_root):
         """With an umbrella <root>/task.md, paths are exactly as before:
         root '' and children carry their own slug."""
-        root = _task_io.walk_plan(plan_root)
+        root = _task_io.walk_tree(task_root)
         assert root.path == ""
         assert root.title == "Test Project"
         assert sorted(c.path for c in root.children) == ["01-first", "02-second", "03-third"]
         # Bare parse of a conventional child also stays correct.
-        t = _task_io.parse_task(plan_root / "01-first" / "task.md")
+        t = _task_io.parse_task(task_root / "01-first" / "task.md")
         assert t.path == "01-first"
 
 
@@ -4333,38 +4334,38 @@ class TestForestDetection:
     def test_autodetect_resolves_forest_from_repo_root(self, forest_root):
         """A rootless forest is auto-detected from its containing repo dir."""
         repo = forest_root.parent
-        detected = _task_io.autodetect_plan_root(repo)
+        detected = _task_io.autodetect_task_root(repo)
         assert detected == forest_root
 
     def test_autodetect_resolves_forest_from_inside_root(self, forest_root):
         """Auto-detect also works when invoked from inside the forest root."""
-        detected = _task_io.autodetect_plan_root(forest_root / "01-alpha")
+        detected = _task_io.autodetect_task_root(forest_root / "01-alpha")
         assert detected.resolve() == forest_root.resolve()
 
     def test_worktree_discovery_keeps_forest_root(self, forest_root):
-        """_worktree_discovery._find_plan_root accepts a forest (no umbrella
+        """_worktree_discovery._find_task_root accepts a forest (no umbrella
         task.md), so filter_worktrees keeps a forest-root worktree."""
         import _worktree_discovery as wd
 
         worktree_path = str(forest_root.parent)
-        found, dirname = wd._find_plan_root(worktree_path, "superRA")
+        found, dirname = wd._find_task_root(worktree_path, "superRA")
         assert found is not None
         assert found.name == "superRA"
         assert dirname == "superRA"
 
         # A WorktreeInfo built around this root must survive filter_worktrees.
         info = wd.WorktreeInfo(
-            path=worktree_path, branch="b", head="abc", plan_root=str(found),
-            plan_title=None, is_current=False, is_locked=False,
+            path=worktree_path, branch="b", head="abc", task_root=str(found),
+            tree_title=None, is_current=False, is_locked=False,
             is_prunable=False, is_agent=False, last_activity=None,
         )
-        kept = wd.filter_worktrees([info], require_plan=True)
+        kept = wd.filter_worktrees([info], require_tree=True)
         assert kept == [info]
 
     def test_task_check_paths_root_relative_on_forest(self, forest_root):
         """task_check's own walk reports root-relative paths (its happy path no
         longer descends past the resolved root)."""
-        root = _task_io.walk_plan(forest_root)
+        root = _task_io.walk_tree(forest_root)
         all_paths = {t.path for t in _task_io.collect_all_tasks(root)}
         assert "01-alpha/01-model/01-derive" in all_paths
         assert "02-beta/01-data" in all_paths
@@ -4374,13 +4375,13 @@ class TestForestDetection:
         rootless forest from the repo root and from inside the root -- the read
         commands (tree/frontier/dag/list) all route through this."""
         repo = forest_root.parent
-        assert task_query.autodetect_plan_root(repo) == forest_root
-        from_inside = task_query.autodetect_plan_root(forest_root / "01-alpha")
+        assert task_query.autodetect_task_root(repo) == forest_root
+        from_inside = task_query.autodetect_task_root(forest_root / "01-alpha")
         assert from_inside.resolve() == forest_root.resolve()
 
     def test_task_query_main_tree_runs_on_forest(self, forest_root, monkeypatch, capsys):
         """`task tree --json` drives the full CLI read path on a forest without
-        --plan-root: it must not error and must report root-relative top-level
+        --task-root: it must not error and must report root-relative top-level
         paths (this is the path finding 1's stale copy broke)."""
         monkeypatch.chdir(forest_root.parent)
         task_query.main(["--tree", "--json"])
@@ -4391,7 +4392,7 @@ class TestForestDetection:
 
     def test_task_query_main_frontier_runs_on_forest_from_inside(self, forest_root, monkeypatch, capsys):
         """`task frontier --json` auto-detects the forest even when invoked from
-        inside a top-level tree dir, with no --plan-root."""
+        inside a top-level tree dir, with no --task-root."""
         monkeypatch.chdir(forest_root / "01-alpha")
         task_query.main(["--frontier", "--json"])
         out = capsys.readouterr().out
@@ -4603,7 +4604,7 @@ class TestTreeHookInvariants:
         root, _parent = self._tree(tmp_path)
         cap = _task_validate.OUTPUT_CAP
         monkeypatch.setattr(
-            _task_validate, "validate_plan",
+            _task_validate, "validate_tree",
             lambda _root: [f"t{i}: warning {i}" for i in range(cap + 4)],
         )
         feedback = task_hook._reconcile(root, task_path=None)

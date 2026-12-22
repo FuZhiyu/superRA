@@ -16,7 +16,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 import _worktree_discovery as wd
 from _worktree_discovery import (
     WorktreeInfo,
-    _parse_plan_title,
+    _parse_tree_title,
     _parse_porcelain,
     discover_worktrees,
     filter_worktrees,
@@ -67,8 +67,8 @@ def _make_worktree(
     path: str = "/tmp/wt",
     branch: str | None = "main",
     head: str = "abc123",
-    plan_root: str | None = "/tmp/wt/superRA",
-    plan_title: str | None = "Test Plan",
+    task_root: str | None = "/tmp/wt/superRA",
+    tree_title: str | None = "Test Plan",
     is_current: bool = False,
     is_locked: bool = False,
     is_prunable: bool = False,
@@ -79,8 +79,8 @@ def _make_worktree(
         path=path,
         branch=branch,
         head=head,
-        plan_root=plan_root,
-        plan_title=plan_title,
+        task_root=task_root,
+        tree_title=tree_title,
         is_current=is_current,
         is_locked=is_locked,
         is_prunable=is_prunable,
@@ -147,15 +147,15 @@ class TestParsePorcelain:
 
 
 # ===========================================================================
-# _parse_plan_title tests
+# _parse_tree_title tests
 # ===========================================================================
 
 
-class TestParsePlanTitle:
+class TestParseTreeTitle:
     def test_normal_title(self, tmp_path):
         task_md = tmp_path / "task.md"
         _write_task_md(task_md, "My Project")
-        assert _parse_plan_title(task_md) == "My Project"
+        assert _parse_tree_title(task_md) == "My Project"
 
     def test_quoted_title(self, tmp_path):
         task_md = tmp_path / "task.md"
@@ -163,27 +163,27 @@ class TestParsePlanTitle:
             '---\ntitle: "Quoted Title"\nstatus: not-started\n---\n\nBody.\n',
             encoding="utf-8",
         )
-        assert _parse_plan_title(task_md) == "Quoted Title"
+        assert _parse_tree_title(task_md) == "Quoted Title"
 
     def test_no_frontmatter(self, tmp_path):
         task_md = tmp_path / "task.md"
         task_md.write_text("Just some text, no frontmatter.\n", encoding="utf-8")
-        assert _parse_plan_title(task_md) is None
+        assert _parse_tree_title(task_md) is None
 
     def test_no_title_field(self, tmp_path):
         task_md = tmp_path / "task.md"
         task_md.write_text("---\nstatus: not-started\n---\n\nBody.\n", encoding="utf-8")
-        assert _parse_plan_title(task_md) is None
+        assert _parse_tree_title(task_md) is None
 
     def test_nonexistent_file(self, tmp_path):
         task_md = tmp_path / "nonexistent.md"
-        assert _parse_plan_title(task_md) is None
+        assert _parse_tree_title(task_md) is None
 
     def test_broken_file_returns_none(self, tmp_path):
         """A file with valid frontmatter but no title field returns None."""
         task_md = tmp_path / "task.md"
         task_md.write_text("---\nfoo: bar\n---\n\n## Objective\n", encoding="utf-8")
-        assert _parse_plan_title(task_md) is None
+        assert _parse_tree_title(task_md) is None
 
 
 # ===========================================================================
@@ -234,7 +234,7 @@ def _git_responses(porcelain, activity=""):
 class TestDiscoverWorktrees:
     @patch("_worktree_discovery._get_current_worktree_path")
     @patch("_worktree_discovery.subprocess.run")
-    def test_discovers_worktrees_with_plans(
+    def test_discovers_worktrees_with_task_trees(
         self, mock_run, mock_current, tmp_path
     ):
         # Set up two worktrees with superRA/ directories
@@ -260,9 +260,9 @@ class TestDiscoverWorktrees:
 
         result = discover_worktrees()
         assert len(result) == 2
-        assert result[0].plan_title == "Main Plan"
+        assert result[0].tree_title == "Main Plan"
         assert result[0].is_current is True
-        assert result[1].plan_title == "Feature Plan"
+        assert result[1].tree_title == "Feature Plan"
         assert result[1].is_current is False
         assert result[0].branch == "main"
         assert result[1].branch == "feature"
@@ -281,10 +281,10 @@ class TestDiscoverWorktrees:
 
     @patch("_worktree_discovery._get_current_worktree_path")
     @patch("_worktree_discovery.subprocess.run")
-    def test_prunable_skips_plan_check(
+    def test_prunable_skips_task_root_check(
         self, mock_run, mock_current, tmp_path
     ):
-        """Prunable worktrees skip filesystem checks; plan_root remains None."""
+        """Prunable worktrees skip filesystem checks; task_root remains None."""
         wt = tmp_path / "prunable-wt"
         wt.mkdir()
         _write_task_md(wt / "superRA" / "task.md", "Should be skipped")
@@ -301,15 +301,15 @@ class TestDiscoverWorktrees:
         result = discover_worktrees()
         assert len(result) == 1
         assert result[0].is_prunable is True
-        assert result[0].plan_root is None
+        assert result[0].task_root is None
 
     @patch("_worktree_discovery._get_current_worktree_path")
     @patch("_worktree_discovery.subprocess.run")
-    def test_no_plan_dir_sets_plan_root_none(
+    def test_no_task_root_dir_sets_task_root_none(
         self, mock_run, mock_current, tmp_path
     ):
-        """Worktree without a task-root directory has plan_root=None."""
-        wt = tmp_path / "no-plan"
+        """Worktree without a task-root directory has task_root=None."""
+        wt = tmp_path / "no-tree"
         wt.mkdir()  # no task-root directory inside
 
         porcelain = (
@@ -322,12 +322,12 @@ class TestDiscoverWorktrees:
 
         result = discover_worktrees()
         assert len(result) == 1
-        assert result[0].plan_root is None
-        assert result[0].plan_title is None
+        assert result[0].task_root is None
+        assert result[0].tree_title is None
 
     @patch("_worktree_discovery._get_current_worktree_path")
     @patch("_worktree_discovery.subprocess.run")
-    def test_discovers_legacy_plan_root(
+    def test_discovers_legacy_task_root(
         self, mock_run, mock_current, tmp_path
     ):
         """Legacy .plan/ worktrees remain visible during migration."""
@@ -345,20 +345,20 @@ class TestDiscoverWorktrees:
 
         result = discover_worktrees()
         assert len(result) == 1
-        assert result[0].plan_root == str((wt / ".plan").resolve())
-        assert result[0].plan_title == "Legacy Plan"
+        assert result[0].task_root == str((wt / ".plan").resolve())
+        assert result[0].tree_title == "Legacy Plan"
 
     @patch("_worktree_discovery._get_current_worktree_path")
     @patch("_worktree_discovery.subprocess.run")
-    def test_broken_task_md_sets_plan_title_none(
+    def test_broken_task_md_sets_tree_title_none(
         self, mock_run, mock_current, tmp_path
     ):
-        """Worktree with superRA/task.md but broken frontmatter has plan_root set, title None."""
+        """Worktree with superRA/task.md but broken frontmatter has task_root set, title None."""
         wt = tmp_path / "broken"
         wt.mkdir()
-        plan_dir = wt / "superRA"
-        plan_dir.mkdir()
-        (plan_dir / "task.md").write_text("No frontmatter here.\n", encoding="utf-8")
+        tree_dir = wt / "superRA"
+        tree_dir.mkdir()
+        (tree_dir / "task.md").write_text("No frontmatter here.\n", encoding="utf-8")
 
         porcelain = (
             f"worktree {wt}\n"
@@ -370,8 +370,8 @@ class TestDiscoverWorktrees:
 
         result = discover_worktrees()
         assert len(result) == 1
-        assert result[0].plan_root is not None
-        assert result[0].plan_title is None
+        assert result[0].task_root is not None
+        assert result[0].tree_title is None
 
     @patch("_worktree_discovery._get_current_worktree_path")
     @patch("_worktree_discovery.subprocess.run")
@@ -444,17 +444,17 @@ class TestDiscoverWorktrees:
 class TestFilterWorktrees:
     def test_default_excludes_prunable(self):
         wts = [
-            _make_worktree(path="/a", is_prunable=True, plan_root="/a/superRA"),
-            _make_worktree(path="/b", is_prunable=False, plan_root="/b/superRA"),
+            _make_worktree(path="/a", is_prunable=True, task_root="/a/superRA"),
+            _make_worktree(path="/b", is_prunable=False, task_root="/b/superRA"),
         ]
         result = filter_worktrees(wts)
         assert len(result) == 1
         assert result[0].path == "/b"
 
-    def test_default_excludes_no_plan(self):
+    def test_default_excludes_no_tree(self):
         wts = [
-            _make_worktree(path="/a", plan_root=None),
-            _make_worktree(path="/b", plan_root="/b/superRA"),
+            _make_worktree(path="/a", task_root=None),
+            _make_worktree(path="/b", task_root="/b/superRA"),
         ]
         result = filter_worktrees(wts)
         assert len(result) == 1
@@ -462,24 +462,24 @@ class TestFilterWorktrees:
 
     def test_default_keeps_agent_worktrees(self):
         wts = [
-            _make_worktree(path="/agent", is_agent=True, plan_root="/agent/superRA"),
-            _make_worktree(path="/normal", is_agent=False, plan_root="/normal/superRA"),
+            _make_worktree(path="/agent", is_agent=True, task_root="/agent/superRA"),
+            _make_worktree(path="/normal", is_agent=False, task_root="/normal/superRA"),
         ]
         result = filter_worktrees(wts)
         assert len(result) == 2
 
     def test_include_prunable_override(self):
         wts = [
-            _make_worktree(path="/prunable", is_prunable=True, plan_root="/p/superRA"),
+            _make_worktree(path="/prunable", is_prunable=True, task_root="/p/superRA"),
         ]
         result = filter_worktrees(wts, include_prunable=True)
         assert len(result) == 1
 
-    def test_require_plan_false(self):
+    def test_require_tree_false(self):
         wts = [
-            _make_worktree(path="/no-plan", plan_root=None),
+            _make_worktree(path="/no-tree", task_root=None),
         ]
-        result = filter_worktrees(wts, require_plan=False)
+        result = filter_worktrees(wts, require_tree=False)
         assert len(result) == 1
 
     def test_empty_input(self):
@@ -535,44 +535,44 @@ class TestSortWorktrees:
 
 class TestDefaultPort:
     def test_consistent_port_from_git_common_dir(self, tmp_path):
-        """Same git_common_dir produces the same port regardless of plan root."""
+        """Same git_common_dir produces the same port regardless of task root."""
         from _dashboard_launch import _default_port
 
-        plan_root_a = tmp_path / "wt-a" / "superRA"
-        plan_root_b = tmp_path / "wt-b" / "superRA"
-        plan_root_a.mkdir(parents=True)
-        plan_root_b.mkdir(parents=True)
+        task_root_a = tmp_path / "wt-a" / "superRA"
+        task_root_b = tmp_path / "wt-b" / "superRA"
+        task_root_a.mkdir(parents=True)
+        task_root_b.mkdir(parents=True)
         common_dir = str(tmp_path / ".git")
 
-        port_a = _default_port(plan_root_a, git_common_dir=common_dir)
-        port_b = _default_port(plan_root_b, git_common_dir=common_dir)
+        port_a = _default_port(task_root_a, git_common_dir=common_dir)
+        port_b = _default_port(task_root_b, git_common_dir=common_dir)
         assert port_a == port_b
 
-    def test_fallback_to_plan_root_hashing(self, tmp_path):
-        """Without git_common_dir, port is derived from plan_root."""
+    def test_fallback_to_task_root_hashing(self, tmp_path):
+        """Without git_common_dir, port is derived from task_root."""
         from _dashboard_launch import _default_port
 
-        plan_root = tmp_path / "superRA"
-        plan_root.mkdir()
-        port = _default_port(plan_root, git_common_dir=None)
+        task_root = tmp_path / "superRA"
+        task_root.mkdir()
+        port = _default_port(task_root, git_common_dir=None)
         assert 8100 <= port <= 8999 or port == 0
 
     def test_port_in_valid_range(self, tmp_path):
         from _dashboard_launch import _default_port
 
-        plan_root = tmp_path / "superRA"
-        plan_root.mkdir()
-        port = _default_port(plan_root, git_common_dir="/some/git/dir")
+        task_root = tmp_path / "superRA"
+        task_root.mkdir()
+        port = _default_port(task_root, git_common_dir="/some/git/dir")
         assert 8100 <= port <= 8999 or port == 0
 
     def test_different_repos_likely_different_ports(self, tmp_path):
         """Different git common dirs should produce different ports (probabilistic)."""
         from _dashboard_launch import _default_port
 
-        plan_root = tmp_path / "superRA"
-        plan_root.mkdir()
-        port_a = _default_port(plan_root, git_common_dir="/repo-a/.git")
-        port_b = _default_port(plan_root, git_common_dir="/repo-b/.git")
+        task_root = tmp_path / "superRA"
+        task_root.mkdir()
+        port_a = _default_port(task_root, git_common_dir="/repo-a/.git")
+        port_b = _default_port(task_root, git_common_dir="/repo-b/.git")
         # With 900 possible ports, collision is ~0.1% for two random inputs.
         # We accept this test is probabilistic.
         assert port_a != port_b
@@ -593,20 +593,20 @@ class TestWorktreeRoutes:
 
     @pytest.fixture(autouse=True)
     def setup_app(self, tmp_path):
-        """Set up the FastAPI app with a temporary plan root before each test."""
+        """Set up the FastAPI app with a temporary task root before each test."""
         import _dashboard_state
 
-        self._plan_root = tmp_path / "superRA"
-        self._plan_root.mkdir()
-        _write_task_md(self._plan_root / "task.md", "Test Dashboard")
+        self._task_root = tmp_path / "superRA"
+        self._task_root.mkdir()
+        _write_task_md(self._task_root / "task.md", "Test Dashboard")
 
         # Save original module state
-        self._orig_plan_root = _dashboard_state.PLAN_ROOT
+        self._orig_task_root = _dashboard_state.TASK_ROOT
         self._orig_worktree_cache = dict(_dashboard_state._worktree_cache)
         self._orig_launch_wt_id = _dashboard_state._launch_wt_id
 
         # Set module-level state
-        _dashboard_state.PLAN_ROOT = self._plan_root
+        _dashboard_state.TASK_ROOT = self._task_root
 
         # Build the task tree
         _dashboard_state.rebuild_tree()
@@ -614,7 +614,7 @@ class TestWorktreeRoutes:
         yield
 
         # Restore original state
-        _dashboard_state.PLAN_ROOT = self._orig_plan_root
+        _dashboard_state.TASK_ROOT = self._orig_task_root
         _dashboard_state._worktree_cache.clear()
         _dashboard_state._worktree_cache.update(self._orig_worktree_cache)
         _dashboard_state._launch_wt_id = self._orig_launch_wt_id
@@ -630,11 +630,11 @@ class TestWorktreeRoutes:
     def test_get_worktrees_returns_json(self, mock_discover):
         mock_discover.return_value = [
             WorktreeInfo(
-                path=str(self._plan_root.parent),
+                path=str(self._task_root.parent),
                 branch="main",
                 head="abc123",
-                plan_root=str(self._plan_root),
-                plan_title="Test Dashboard",
+                task_root=str(self._task_root),
+                tree_title="Test Dashboard",
                 is_current=True,
                 is_locked=False,
                 is_prunable=False,
@@ -656,11 +656,11 @@ class TestWorktreeRoutes:
     def test_get_worktrees_fields(self, mock_discover):
         mock_discover.return_value = [
             WorktreeInfo(
-                path=str(self._plan_root.parent),
+                path=str(self._task_root.parent),
                 branch="main",
                 head="abc123",
-                plan_root=str(self._plan_root),
-                plan_title="Test Dashboard",
+                task_root=str(self._task_root),
+                tree_title="Test Dashboard",
                 is_current=True,
                 is_locked=False,
                 is_prunable=False,

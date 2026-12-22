@@ -545,12 +545,12 @@ class TestBaseline:
         assert _edit_detect.detect(project / "superRA", "s", lambda: []) == []
         assert not _repro_layout.state_dir(project).exists()
 
-    def test_plan_root_lookup_stops_at_a_repository_top(self, tmp_path):
+    def test_task_root_lookup_stops_at_a_repository_top(self, tmp_path):
         (tmp_path / "superRA").mkdir()
         repo = tmp_path / "repo"
         (repo / ".git").mkdir(parents=True)
         (repo / "src").mkdir()
-        assert _edit_detect.plan_roots(repo / "src", [], "") == []
+        assert _edit_detect.task_roots(repo / "src", [], "") == []
 
 
 class TestSlowCallGuard:

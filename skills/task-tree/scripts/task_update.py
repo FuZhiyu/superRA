@@ -19,9 +19,9 @@ from _task_io import (
     parse_task,
     propagate_parent_status,
     resolve_path,
-    resolve_plan_root_arg,
+    resolve_task_root_arg,
     strip_root_prefix,
-    walk_plan,
+    walk_tree,
     write_task,
 )
 
@@ -32,6 +32,7 @@ _CASCADE_ALLOWED = ("approved", "not-started", "archived", "postponed")
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Update task frontmatter fields.")
     parser.add_argument(
+        "--task-root",
         "--plan-root",
         default=None,
         help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
@@ -51,9 +52,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _collect_descendant_leaves(task_dir: Path, plan_root: Path) -> list[Path]:
+def _collect_descendant_leaves(task_dir: Path, task_root: Path) -> list[Path]:
     """Walk subdirectories of *task_dir* and return task.md paths for all descendant leaves."""
-    root = walk_plan(task_dir)
+    root = walk_tree(task_dir)
     leaves: list[Path] = []
 
     def _walk(t) -> None:
@@ -66,7 +67,7 @@ def _collect_descendant_leaves(task_dir: Path, plan_root: Path) -> list[Path]:
             for child in t.children:
                 _walk(child)
 
-    # The root returned by walk_plan is task_dir itself.  We want its
+    # The root returned by walk_tree is task_dir itself.  We want its
     # descendant leaves, not the branch task itself.
     for child in root.children:
         _walk(child)
@@ -74,7 +75,7 @@ def _collect_descendant_leaves(task_dir: Path, plan_root: Path) -> list[Path]:
 
 
 def update_task(
-    plan_root: Path,
+    task_root: Path,
     task_path: str,
     status: str | None = None,
     cascade: bool = False,
@@ -85,11 +86,11 @@ def update_task(
     # rejects ``../`` escapes and strips a redundant leading task-root segment;
     # canonicalize task_path so downstream joins (propagate_parent_status) agree.
     try:
-        task_dir = resolve_path(plan_root, task_path)
+        task_dir = resolve_path(task_root, task_path)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
-    task_path = strip_root_prefix(plan_root, task_path)
+    task_path = strip_root_prefix(task_root, task_path)
     task_md = task_dir / "task.md"
     if not task_md.exists():
         print(f"Error: task not found: {task_md}", file=sys.stderr)
@@ -138,14 +139,14 @@ def update_task(
             else:
                 target.status = status
         try:
-            edit = preflight(plan_root, proposed, written=[task_path])
+            edit = preflight(task_root, proposed, written=[task_path])
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             sys.exit(1)
 
     # --- Cascade application -------------------------------------------------
     if cascade and status is not None:
-        leaves = _collect_descendant_leaves(task_dir, plan_root)
+        leaves = _collect_descendant_leaves(task_dir, task_root)
         n_updated = 0
         for leaf_md in leaves:
             leaf = parse_task(leaf_md)
@@ -175,7 +176,7 @@ def update_task(
         write_task(task)
         print(f"Updated {task_md}")
         # Propagate status to ancestors
-        propagated = propagate_parent_status(plan_root, task_path)
+        propagated = propagate_parent_status(task_root, task_path)
         if propagated:
             print(f"Propagated status to {propagated} ancestor(s).")
         if edit:
@@ -184,7 +185,7 @@ def update_task(
         print("No changes.")
 
 
-def fix_status_consistency(plan_root: Path) -> int:
+def fix_status_consistency(task_root: Path) -> int:
     """Scan the tree and fix status mismatches.
 
     For branch (non-leaf) tasks, sets the frontmatter `status` field to
@@ -192,7 +193,7 @@ def fix_status_consistency(plan_root: Path) -> int:
 
     Returns the number of tasks fixed.
     """
-    root = walk_plan(plan_root)
+    root = walk_tree(task_root)
     all_tasks = collect_all_tasks(root)
     fixed_count = 0
 
@@ -214,7 +215,7 @@ def fix_status_consistency(plan_root: Path) -> int:
     return fixed_count
 
 
-def propagate_all(plan_root: Path) -> int:
+def propagate_all(task_root: Path) -> int:
     """Walk the entire tree bottom-up, recomputing all parent statuses.
 
     Processes branch tasks deepest-first so that by the time a parent is
@@ -224,7 +225,7 @@ def propagate_all(plan_root: Path) -> int:
     """
     from _task_io import _walk_children
 
-    root = walk_plan(plan_root)
+    root = walk_tree(task_root)
     all_tasks = collect_all_tasks(root)
     # Include root if it has children
     if not root.is_leaf:
@@ -241,7 +242,7 @@ def propagate_all(plan_root: Path) -> int:
         # Re-read from disk (children may have been updated in earlier iterations)
         task_md = task.dir_path / "task.md"
         fresh = parse_task(task_md)
-        fresh.children = _walk_children(task.dir_path, plan_root)
+        fresh.children = _walk_children(task.dir_path, task_root)
 
         if fresh.is_leaf:
             continue
@@ -262,14 +263,14 @@ def propagate_all(plan_root: Path) -> int:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    plan_root = resolve_plan_root_arg(args.plan_root)
-    if plan_root is None:
-        print("Error: could not auto-detect task root. Use --plan-root.", file=sys.stderr)
+    task_root = resolve_task_root_arg(args.task_root)
+    if task_root is None:
+        print("Error: could not auto-detect task root. Use --task-root.", file=sys.stderr)
         sys.exit(1)
 
     if args.fix:
-        print(f"Scanning {plan_root} for status consistency issues...")
-        fixed = fix_status_consistency(plan_root)
+        print(f"Scanning {task_root} for status consistency issues...")
+        fixed = fix_status_consistency(task_root)
         if fixed:
             print(f"Fixed {fixed} task(s).")
         else:
@@ -277,8 +278,8 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     if getattr(args, "propagate_all", False):
-        print(f"Propagating parent statuses in {plan_root}...")
-        updated = propagate_all(plan_root)
+        print(f"Propagating parent statuses in {task_root}...")
+        updated = propagate_all(task_root)
         if updated:
             print(f"Updated {updated} parent task(s).")
         else:
@@ -290,7 +291,7 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(1)
 
     update_task(
-        plan_root=plan_root,
+        task_root=task_root,
         task_path=args.path,
         status=args.status,
         cascade=args.cascade,

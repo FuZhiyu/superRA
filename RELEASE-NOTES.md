@@ -24,6 +24,7 @@
   - Build progress and results show in Tree and Graph alike. A lost status check retries without starting a second build.
   - Task and step references use the same [cards](docs/dashboard-cards.md) everywhere: a task shows its review status and its steps show freshness.
 - **Large task trees cost less.** On a generated 1,000-task project, the check after a `task.md` edit takes about a third less CPU time and `superra task check` about half.
+- **The task-tree scripts take `--task-root`.** `--plan-root` still works, so scripts that run them directly need no change. Python code that imports their modules needs the new names: `walk_tree`, `validate_tree`, `autodetect_task_root` and `resolve_task_root_arg` replace the ones with `plan`. `superra` commands keep `--root`.
 
 ### Fixed
 

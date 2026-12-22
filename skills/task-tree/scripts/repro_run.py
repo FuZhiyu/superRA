@@ -79,7 +79,7 @@ from _repro_state import (  # noqa: E402
     write_lock_entry,
     write_run_record,
 )
-from _task_io import TASK_ROOT_DIRNAME, resolve_plan_root_arg  # noqa: E402
+from _task_io import TASK_ROOT_DIRNAME, resolve_task_root_arg  # noqa: E402
 from _repro_layout import ROOT_RECORDS  # noqa: E402
 
 REEXEC_ENV = "SUPERRA_REPRO_REEXEC"
@@ -739,9 +739,9 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
-        "--plan-root",
+        "--task-root",
         "--root",
-        dest="plan_root",
+        dest="task_root",
         default=None,
         help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
     )
@@ -872,7 +872,7 @@ def _behind_selection(graph, paths: RunnerPaths, targets: list[str]) -> list:
     return [e for e in full.producers if e.status in BLOCKING]
 
 
-def _explain(args, graph, paths: RunnerPaths, plan_name: str) -> None:
+def _explain(args, graph, paths: RunnerPaths, task_root_name: str) -> None:
     from _repro_provenance import explain, format_explain, resolve_target, target_ref
     kind, value = resolve_target(graph, args.target, paths.project_root)
     if kind == "step":
@@ -885,7 +885,7 @@ def _explain(args, graph, paths: RunnerPaths, plan_name: str) -> None:
     cache = HashCache(paths.cache_file)
     report = compute_status(graph, paths, targets=targets, cache=cache, upstream=True,
                             live_build=lock_holder(paths))
-    result = explain(report, paths, cache, kind, value, full_diff=args.diff, plan_name=plan_name)
+    result = explain(report, paths, cache, kind, value, full_diff=args.diff, task_root_name=task_root_name)
     cache.flush()
     if args.as_json:
         if kind == "step":
@@ -990,7 +990,7 @@ def _refuse(errors, result=None) -> None:
 def _command_word(argv: list[str]) -> str | None:
     args = iter(argv)
     for arg in args:
-        if arg in ("--plan-root", "--root"):
+        if arg in ("--task-root", "--plan-root", "--root"):
             next(args, None)
         elif not arg.startswith("-"):
             return arg
@@ -1005,23 +1005,23 @@ def main(argv: list[str] | None = None, *, build_result: dict | None = None) -> 
     if args.command in ('build', 'status') and not args.targets:
         build_parser().error(NO_TARGET_ERROR)
 
-    plan_root = resolve_plan_root_arg(args.plan_root)
-    if plan_root is None:
+    task_root = resolve_task_root_arg(args.task_root)
+    if task_root is None:
         print("Error: could not auto-detect task root. Use --root.", file=sys.stderr)
         sys.exit(1)
-    if not plan_root.is_dir():
-        print(f"Error: task root not found: {plan_root}", file=sys.stderr)
+    if not task_root.is_dir():
+        print(f"Error: task root not found: {task_root}", file=sys.stderr)
         sys.exit(1)
-    project_root = plan_root.resolve().parent
+    project_root = task_root.resolve().parent
     if args.command != "migrate":
-        adopt_root_state(project_root, plan_root)
-    paths = runner_paths(project_root, plan_root)
+        adopt_root_state(project_root, task_root)
+    paths = runner_paths(project_root, task_root)
     if args.command in LOCK_READERS and not TOML_AVAILABLE and paths.reads_legacy_lock:
         sys.exit(_reexec(argv, args.command))
     if args.command == "migrate":
         from _repro_migrate import migrate
         try:
-            lines, code = migrate(project_root, plan_root, dry_run=args.dry_run)
+            lines, code = migrate(project_root, task_root, dry_run=args.dry_run)
         except (ReproStateError, OSError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             sys.exit(1)
@@ -1030,10 +1030,10 @@ def main(argv: list[str] | None = None, *, build_result: dict | None = None) -> 
     _warn_root_leftovers(paths)
 
     from _repro_acceptance import bind_sources, source_signature
-    signature = source_signature(plan_root) if args.command in ("build", "accept") else None
-    graph = build_graph(plan_root, project_root=project_root)
+    signature = source_signature(task_root) if args.command in ("build", "accept") else None
+    graph = build_graph(task_root, project_root=project_root)
     if signature is not None:
-        bind_sources(graph, plan_root, signature)
+        bind_sources(graph, task_root, signature)
 
     if args.command == "dag":
         print(render_dag(graph, mermaid=args.mermaid))
@@ -1050,7 +1050,7 @@ def main(argv: list[str] | None = None, *, build_result: dict | None = None) -> 
         from _repro_acceptance import accept, format_impact, impact, revoke
         try:
             if args.command == "impact":
-                result = impact(graph, paths, args.paths, args.scope, config_file=plan_root / "config.yaml")
+                result = impact(graph, paths, args.paths, args.scope, config_file=task_root / "config.yaml")
             elif args.command == "revoke":
                 result = revoke(graph, paths, args.targets)
             else:
@@ -1113,7 +1113,7 @@ def main(argv: list[str] | None = None, *, build_result: dict | None = None) -> 
 
     try:
         if args.command == "explain":
-            _explain(args, graph, paths, plan_root.name)
+            _explain(args, graph, paths, task_root.name)
             return
         from _repro_acceptance import lock_holder
         report = compute_status(graph, paths, targets=args.targets, upstream=not args.only,

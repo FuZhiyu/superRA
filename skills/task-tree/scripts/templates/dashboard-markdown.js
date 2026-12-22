@@ -296,7 +296,7 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
 
   /* Rewrite relative image sources. In server mode they resolve via the /files/
      route; in standalone mode there is no server, so resolve them relative to
-     the dashboard file (STANDALONE_PLAN_DIR points at the embedded task tree)
+     the dashboard file (STANDALONE_TREE_DIR points at the embedded task tree)
      so figures load from a file:// open. */
   container.querySelectorAll('img[src]').forEach(function(img) {
     var src = img.getAttribute('src');
@@ -319,7 +319,7 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
         if (STANDALONE_IMAGES.hasOwnProperty(key)) {
           img.setAttribute('src', STANDALONE_IMAGES[key]);
         } else {
-          var rel = taskPath ? STANDALONE_PLAN_DIR + taskPath + '/' + src : STANDALONE_PLAN_DIR + src;
+          var rel = taskPath ? STANDALONE_TREE_DIR + taskPath + '/' + src : STANDALONE_TREE_DIR + src;
           img.setAttribute('src', rel);
         }
       } else {

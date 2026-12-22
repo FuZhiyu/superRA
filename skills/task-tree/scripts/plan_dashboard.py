@@ -11,7 +11,7 @@
 Usage:
     uv run plan_dashboard.py serve [--root superRA/] [--port 8080] [--no-open] [--foreground]
     uv run plan_dashboard.py stop [--root superRA/]
-    uv run plan_dashboard.py generate --plan-root PATH [--output PATH]
+    uv run plan_dashboard.py generate --task-root PATH [--output PATH]
 
 This is the low-level interface. The user-facing `dashboard` argument delegates
 here via cli.py; `generate` is the deprecated alias of `dashboard export`.
@@ -168,7 +168,7 @@ async def index(request: Request):
     # (the VS Code link base) follows it.  Empty for the launch worktree so the
     # default URL stays clean (``/`` with no ``?wt=``).
     wt_id = "" if state.wt_id == _dashboard_state._launch_wt_id else state.wt_id
-    resolved_root = str(state.plan_root.resolve())
+    resolved_root = str(state.task_root.resolve())
     html = template.render(
         root_task=state.root_task,
         all_tasks=all_tasks,
@@ -433,7 +433,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--port",
         type=int,
         default=None,
-        help="Server port (default: deterministic port derived from plan root)",
+        help="Server port (default: deterministic port derived from task root)",
     )
     serve_p.add_argument(
         "--host",
@@ -510,14 +510,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     # --- generate (backward compat) ---
     gen_p = subparsers.add_parser("generate", help="Generate a static HTML dashboard")
     gen_p.add_argument(
+        "--task-root",
         "--plan-root",
         required=True,
-        help="Path to the plan root directory",
+        help="Path to the task root directory",
     )
     gen_p.add_argument(
         "--output",
         default="",
-        help="Output HTML path (default: <plan-root>/dashboard.html)",
+        help="Output HTML path (default: <task-root>/dashboard.html)",
     )
     gen_p.add_argument(
         "--root",
@@ -581,19 +582,19 @@ def main(argv: list[str] | None = None) -> None:
             args.idle_timeout = 0
         if args.local and args.host != "127.0.0.1":
             sys.exit("--local requires the default loopback host")
-        _dashboard_state.PLAN_ROOT = Path(args.root).resolve()
+        _dashboard_state.TASK_ROOT = Path(args.root).resolve()
         _dashboard_state.DOC_MODE = args.doc_mode
 
-        if not _dashboard_state.PLAN_ROOT.exists():
-            print(f"Error: plan root not found: {_dashboard_state.PLAN_ROOT}", file=sys.stderr)
+        if not _dashboard_state.TASK_ROOT.exists():
+            print(f"Error: task root not found: {_dashboard_state.TASK_ROOT}", file=sys.stderr)
             sys.exit(1)
 
         git_common_dir = get_git_common_dir()
         # Report the launcher-supplied identity when present so /healthz matches
         # the token the supervisor probes against; else derive it here.
-        _dashboard_state.REPO_ID = args.repo_id or _dashboard_launch._repo_id(git_common_dir, _dashboard_state.PLAN_ROOT)
-        port = args.port if args.port is not None else _dashboard_launch._default_port(_dashboard_state.PLAN_ROOT, git_common_dir)
-        url = _dashboard_launch._dashboard_url(port, _dashboard_state.PLAN_ROOT, args.host, args.route or "")
+        _dashboard_state.REPO_ID = args.repo_id or _dashboard_launch._repo_id(git_common_dir, _dashboard_state.TASK_ROOT)
+        port = args.port if args.port is not None else _dashboard_launch._default_port(_dashboard_state.TASK_ROOT, git_common_dir)
+        url = _dashboard_launch._dashboard_url(port, _dashboard_state.TASK_ROOT, args.host, args.route or "")
 
         if args.foreground:
             # Blocking console mode: logs on stdout, Ctrl+C or idle self-exit.
@@ -602,22 +603,22 @@ def main(argv: list[str] | None = None) -> None:
             if (not _dashboard_state.DOC_MODE and args.host == "127.0.0.1" and os.name == "posix"
                     and os.environ.get("SUPERRA_DASHBOARD_LOCAL") != "1"):
                 try:
-                    _dashboard_state._remote = dashboard_remote.Remote(app, _dashboard_state.PLAN_ROOT, _dashboard_state.REPO_ID, args.local, _dashboard_live.IDLE_TIMEOUT == 0, url, git_common_dir)
+                    _dashboard_state._remote = dashboard_remote.Remote(app, _dashboard_state.TASK_ROOT, _dashboard_state.REPO_ID, args.local, _dashboard_live.IDLE_TIMEOUT == 0, url, git_common_dir)
                 except (ValueError, OSError, subprocess.SubprocessError):
                     print("Local only: check dashboard state permissions", file=sys.stderr)
             if args.port is None:
-                source = git_common_dir if git_common_dir else str(_dashboard_state.PLAN_ROOT)
+                source = git_common_dir if git_common_dir else str(_dashboard_state.TASK_ROOT)
                 print(f"Starting dashboard at {url} (port derived from {source})")
             else:
                 print(f"Starting dashboard at {url}")
-            print(f"Watching: {_dashboard_state.PLAN_ROOT}")
+            print(f"Watching: {_dashboard_state.TASK_ROOT}")
             if not args.no_open:
                 _dashboard_launch._open_browser_async(url)
             serve(port, host=args.host)
         else:
             # Default: detach a background server, wait for bind, return.
             rc = _dashboard_launch.serve_background(
-                _dashboard_state.PLAN_ROOT,
+                _dashboard_state.TASK_ROOT,
                 port,
                 git_common_dir,
                 host=args.host,
@@ -650,21 +651,21 @@ def main(argv: list[str] | None = None) -> None:
             sys.exit("No matching Tailscale dashboard." if isinstance(exc, OSError) else str(exc))
 
     elif args.command == "stop":
-        plan_root = Path(args.root).resolve()
+        task_root = Path(args.root).resolve()
         git_common_dir = get_git_common_dir()
-        rc = _dashboard_launch.stop_background(plan_root, git_common_dir)
+        rc = _dashboard_launch.stop_background(task_root, git_common_dir)
         sys.exit(rc)
 
     elif args.command == "generate":
-        plan_root = Path(args.plan_root)
-        if not plan_root.exists():
-            print(f"Error: plan root not found: {plan_root}", file=sys.stderr)
+        task_root = Path(args.task_root)
+        if not task_root.exists():
+            print(f"Error: task root not found: {task_root}", file=sys.stderr)
             sys.exit(1)
         output = Path(args.output) if args.output else None
         subtree_root = args.subtree_root or None
         try:
             _dashboard_export.generate_dashboard(
-                plan_root, output, root=subtree_root,
+                task_root, output, root=subtree_root,
                 repo_file_base=args.repo_file_base,
                 repo_root_prefix=args.repo_root_prefix,
                 doc_mode=args.doc_mode,

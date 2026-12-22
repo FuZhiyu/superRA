@@ -102,7 +102,7 @@ run_gen() {
 
 # --- 1. The docs site (doc-mode, repo-root-relative authority links) --------
 run_gen \
-  --plan-root "$docs_tree" \
+  --task-root "$docs_tree" \
   --output "$out_dir/index.html" \
   --doc-mode \
   --repo-file-base "$repo_file_base" \
@@ -115,7 +115,7 @@ run_gen \
 # The real asset-pricing study is a subtree of superRA, so scope the full repo
 # tree to it with --root and prefix its file links accordingly.
 run_gen \
-  --plan-root "$dev_tree" \
+  --task-root "$dev_tree" \
   --root showcase-analysis \
   --output "$out_dir/showcase-analysis-tree.html" \
   --repo-file-base "$repo_file_base" \
@@ -129,14 +129,14 @@ run_gen \
 # These fixtures are intentionally frozen and NOT synced to later live edits —
 # see the header comment before "fixing" any drift.
 run_gen \
-  --plan-root "$fixture_after_planning" \
+  --task-root "$fixture_after_planning" \
   --root showcase-analysis \
   --output "$out_dir/showcase-after-planning.html" \
   --repo-file-base "$repo_file_base" \
   --repo-file-prefix "$dev_tree/showcase-analysis"
 
 run_gen \
-  --plan-root "$fixture_mid_implement" \
+  --task-root "$fixture_mid_implement" \
   --root showcase-analysis \
   --output "$out_dir/showcase-mid-implement.html" \
   --repo-file-base "$repo_file_base" \

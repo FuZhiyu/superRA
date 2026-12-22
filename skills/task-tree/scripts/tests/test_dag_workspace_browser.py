@@ -59,8 +59,8 @@ def workspace(tmp_path_factory):
         owner.mkdir(parents=True, exist_ok=True)
         name = path.replace('/', '-')
         (owner / 'task.md').write_text(f'---\ntitle: {path}\nstatus: in-progress\n---\n\n## Objective\n\nInspect nested work.\n\n## Reproduction\n\n```yaml\nsteps:\n  - name: {name}\n    cmd: echo nested\n    outs: [out/{name}.txt]\n```\n')
-    previous = _dashboard_state.PLAN_ROOT
-    _dashboard_state.PLAN_ROOT = root
+    previous = _dashboard_state.TASK_ROOT
+    _dashboard_state.TASK_ROOT = root
     _dashboard_state.rebuild_tree()
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
@@ -75,7 +75,7 @@ def workspace(tmp_path_factory):
     yield {'url': f'http://127.0.0.1:{port}', 'base': base}
     server.should_exit = True
     thread.join(5)
-    _dashboard_state.PLAN_ROOT = previous
+    _dashboard_state.TASK_ROOT = previous
 
 
 def enter(page, url, nav=None):

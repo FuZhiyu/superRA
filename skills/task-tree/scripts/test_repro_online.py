@@ -196,7 +196,7 @@ def test_the_no_match_check_never_lists_an_online_only_folder(tmp_path, monkeypa
     proj.write("Data/panel/y2020/p.csv", "1\n")
     offline = Offline(monkeypatch, proj.root)
     offline.evict("Data/panel")
-    assert not any("matches no file" in f.message for f in run_checks(proj.plan_root, "reproduction"))
+    assert not any("matches no file" in f.message for f in run_checks(proj.task_root, "reproduction"))
     assert os.path.realpath(proj.root / "Data/panel") not in offline.listed
 
 
@@ -350,8 +350,8 @@ def test_edit_detection_never_opens_an_online_only_file_or_lists_an_online_only_
     offline = Offline(monkeypatch, proj.root)
     offline.evict("Data/panel/y2021")
     offline.evict("Data/panel/y2020/p.csv")
-    watch = task_hook._repro_watch(proj.plan_root)
-    assert _edit_detect.detect(proj.plan_root, "s1", lambda: watch[0], lambda: watch[1]) == []
+    watch = task_hook._repro_watch(proj.task_root)
+    assert _edit_detect.detect(proj.task_root, "s1", lambda: watch[0], lambda: watch[1]) == []
     assert os.path.realpath(proj.root / "Data/panel/y2021") not in offline.listed
     baseline = json.loads(next((proj.root / "superRA/.repro/local/hook-baseline").glob("s1.json")).read_text())
     assert baseline["files"][str(proj.root / "Data/panel/y2020/p.csv")][2] is None  # kept, never hashed

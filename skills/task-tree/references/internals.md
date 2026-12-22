@@ -17,7 +17,7 @@ All scripts share `_task_io.py` as the data layer:
 ```python
 @dataclass
 class Task:
-    path: str           # relative path from plan root (empty string for root)
+    path: str           # relative path from task root (empty string for root)
     dir_path: Path      # absolute path to the task directory
     title: str
     status: str         # not-started | in-progress | implemented | revise | approved | archived | postponed
@@ -46,8 +46,8 @@ Key properties:
 | `serialize_frontmatter(fm)` | Serialize frontmatter dict back to YAML (without `---` delimiters). Field order is fixed. |
 | `parse_task(path)` | Parse a `task.md` file into a `Task` object. Tolerates an unknown status (warns, preserves raw value); strict status validation lives in `task check`. |
 | `write_task(task)` | Write a `Task` back to disk, preserving body content. Atomic: temp file + `os.replace`, so concurrent readers never see a half-written file. |
-| `walk_plan(plan_root)` | Recursively walk plan directory, return root `Task` with populated children. |
-| `resolve_path(plan_root, task_path)` | Resolve a relative task path to its directory. Rejects paths that escape the root. |
+| `walk_tree(task_root)` | Recursively walk the task root, return root `Task` with populated children. |
+| `resolve_path(task_root, task_path)` | Resolve a relative task path to its directory. Rejects paths that escape the root. |
 | `compute_status(task)` | Roll up status from children. Excludes parked (archived/postponed) children; an all-parked branch rolls up to `postponed` if any child is postponed, else `archived`. |
 | `collect_all_tasks(root)` | Flatten the tree depth-first (excluding root). |
 
@@ -70,7 +70,7 @@ The serialized `dependencies` object carries `valid`, `complete`, `tasks`, `edge
 | `validate_frontmatter(task)` | Validate status enums, title non-empty, list types. Returns list of warning strings. |
 | `validate_revision_notes(task)` | Warn when a task past `implemented` still carries a `## Revision Notes` section. A note is legitimate on `not-started`, `in-progress`, and `revise` — a fresh note on `revise` is the prescribed planner-to-implementer handoff. |
 | `validate_review_notes(task)` | Warn when an `approved` task retains a `[BLOCKING]` item in `## Review Notes`. |
-| `validate_plan(plan_root)` | Walk the entire plan tree, run all validations at each level. Returns aggregated prefixed warnings. |
+| `validate_tree(task_root)` | Walk the entire task tree, run all validations at each level. Returns aggregated prefixed warnings. |
 
 ### Enum constants
 
@@ -112,7 +112,7 @@ The reproduction YAML subset ([contract](task-file-contract.md#the-yaml-subset))
 - Detection fails open: any error is silence. Codex's matcher covers `apply_patch`; `task_hook.py` also accepts `tool_name: "apply_patch"` payloads.
 - **Slow calls** — a call slower than `SLOW_CALL_SECONDS` appends one JSON line to `superRA/.repro/local/slow-calls.log` (event, tool, changed-path count, exclusive milliseconds per phase, phases skipped), rotated to `slow-calls.log.1` past `SLOW_CALL_LOG_BYTES`. Past `TIME_BUDGET_SECONDS` the call skips validation, implemented-coverage reminders, and reproduction reminders and says so in one line naming `superra task check` and `superra repro status .`; rollup, marker clearing, and the own-writes detection still run. Logging and timing fail open.
 
-**Reconcile.** On a match the hook runs `validate_plan` and `propagate_parent_status`, each in its own try/except, never blocking, always exit 0. A `task.md` edit reports validation warnings for the edited tasks only; a structural Bash command reports the whole tree. Either way errors come first and at most `OUTPUT_CAP` lines are listed, then a count pointing to `superra task check --all`. While the checkout has an unfinished merge, cherry-pick, revert, or rebase, or an edited `task.md` has conflict markers, the hook validates only: no propagation, rename cascade, or link rewrite, and one line says so.
+**Reconcile.** On a match the hook runs `validate_tree` and `propagate_parent_status`, each in its own try/except, never blocking, always exit 0. A `task.md` edit reports validation warnings for the edited tasks only; a structural Bash command reports the whole tree. Either way errors come first and at most `OUTPUT_CAP` lines are listed, then a count pointing to `superra task check --all`. While the checkout has an unfinished merge, cherry-pick, revert, or rebase, or an edited `task.md` has conflict markers, the hook validates only: no propagation, rename cascade, or link rewrite, and one line says so.
 
 **Communicate reminder and render-integrity check.** Every changed `.md` under a task root emits one non-blocking reminder to apply `superRA:communicate` when the text is user-facing. The same files run through `_markdown_integrity_feedback` (imports `check()` from `communicate/scripts/md_integrity.py`): findings (display `$$` blocks not blank-line separated, TeX-only KaTeX macros) merge into that payload, capped at `OUTPUT_CAP` across all files with a count pointing to `check_markdown.py`, followed by a line telling the agent to load `communicate`. Checker failure is swallowed and never breaks the hook.
 
@@ -123,7 +123,7 @@ The reproduction YAML subset ([contract](task-file-contract.md#the-yaml-subset))
 
 **Reproduction reminder at `implemented`.** When a `task.md` edit leaves a leaf at `status: implemented`, `_implemented_coverage_reminder` reports the generated-looking files its `## Results` links that no step produces or reads (`references/task-file-contract.md` §Validation, same rule as the `task check` warning), pointing at `superRA:reproducibility`. Its marker key is the task rather than the session, cleared whenever the task is not `implemented`, so the reminder follows the transition rather than the session. Cheap gates — status, leaf, a link in `## Results` — run before any graph build, and that build uses `_hook_graph` like the edit reminder. An out or dep still carrying an unresolved `${VAR}` is matched on its literal tail, found as a run of whole path segments, so a variable-rooted directory (`${OUT}/estimates`) covers the files under it and a declaration that is only a variable covers everything.
 
-**Same-parent rename auto-cascade.** On a same-parent `mv`/`git mv` rename (`_detect_same_parent_rename`: two-operand move, no flags, same parent, differing slug, both inside a task root, destination is a task), the hook runs `superra task move`'s task-tree maintenance via the shared `_task_io` core, leaving tracked source files to `task move` — cascading sibling `depends_on` (`cascade_depends_on_rename`) and re-pointing relative Markdown links and root-relative task paths in task-tree Markdown (`compute_move_link_rewrites`) before reconcile, so `validate_plan` sees a coherent tree. Cross-parent moves, task deletes, and merges are ambiguous post-hoc state with no clean from→to: they warn via normal dangling-dependency validation rather than auto-mutating.
+**Same-parent rename auto-cascade.** On a same-parent `mv`/`git mv` rename (`_detect_same_parent_rename`: two-operand move, no flags, same parent, differing slug, both inside a task root, destination is a task), the hook runs `superra task move`'s task-tree maintenance via the shared `_task_io` core, leaving tracked source files to `task move` — cascading sibling `depends_on` (`cascade_depends_on_rename`) and re-pointing relative Markdown links and root-relative task paths in task-tree Markdown (`compute_move_link_rewrites`) before reconcile, so `validate_tree` sees a coherent tree. Cross-parent moves, task deletes, and merges are ambiguous post-hoc state with no clean from→to: they warn via normal dangling-dependency validation rather than auto-mutating.
 
 **Dashboard.** The hook does not regenerate the dashboard. Only `superra dashboard export` writes a static file.
 

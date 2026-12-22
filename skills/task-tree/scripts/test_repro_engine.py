@@ -267,7 +267,7 @@ def test_dry_run_writes_no_lock_record_receipt_or_acceptance(project):
 
 def _interrupt_build(project, sig, *argv):
     """Start `build` in its own process group, signal the group once a step runs, and wait."""
-    command = [sys.executable, str(SCRIPTS / "repro_run.py"), "--plan-root", str(project.plan_root),
+    command = [sys.executable, str(SCRIPTS / "repro_run.py"), "--task-root", str(project.task_root),
                "build", *argv]
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                start_new_session=True)

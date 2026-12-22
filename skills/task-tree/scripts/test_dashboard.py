@@ -45,7 +45,7 @@ from _comments import (
 )
 from conftest import _launch_state, _write_task_md, _write_tiny_png
 from dashboard_fixtures import (
-    plan_root,
+    task_root,
     client,
     require_chromium,
     _serve_live,
@@ -54,7 +54,7 @@ from dashboard_fixtures import (
     _export_page,
     _NODE,
     _extract_js_defs,
-    _nested_plan,
+    _nested_tree,
     _client_for,
 )
 
@@ -86,8 +86,8 @@ def _reader_error(worker, path):
 
 
 @pytest.fixture
-def postponed_plan_root(tmp_path):
-    """Plan tree exercising postponed rendering: a postponed leaf, a sibling
+def postponed_task_root(tmp_path):
+    """Task tree exercising postponed rendering: a postponed leaf, a sibling
     blocked by a postponed dependency, an approved leaf, and a branch whose
     children are all postponed (rolls up to postponed)."""
     root = tmp_path / "superRA"
@@ -125,8 +125,8 @@ def postponed_plan_root(tmp_path):
 
 
 @pytest.fixture
-def flow_plan_root(tmp_path):
-    """A plan tree with one parent whose direct children form a branching
+def flow_task_root(tmp_path):
+    """A task tree with one parent whose direct children form a branching
     dependency chain (a -> b, a -> c, b -> d) and a second parent whose
     children have no inter-child dependency.
 
@@ -135,7 +135,7 @@ def flow_plan_root(tmp_path):
     root = tmp_path / "superRA"
     root.mkdir()
     _write_task_md(root / "task.md", "Test Project", "not-started",
-                   objective="A test plan.")
+                   objective="A test tree.")
 
     # Parent with a branching dependency chain among its direct children.
     flow = root / "00-flow"
@@ -169,11 +169,11 @@ def flow_plan_root(tmp_path):
 
 
 @pytest.fixture
-def flow_client(flow_plan_root):
-    """TestClient pointed at the branching-dependency plan tree."""
+def flow_client(flow_task_root):
+    """TestClient pointed at the branching-dependency task tree."""
     from starlette.testclient import TestClient
 
-    _dashboard_state.PLAN_ROOT = flow_plan_root
+    _dashboard_state.TASK_ROOT = flow_task_root
     _dashboard_render._jinja_env = None
     _dashboard_state.rebuild_tree()
     with TestClient(plan_dashboard.app, raise_server_exceptions=True) as c:
@@ -280,8 +280,8 @@ class TestServerRoutes:
         # And the live index still serves (state intact).
         assert client.get("/").status_code == 200
 
-    def test_share_downloads_the_open_tasks_subtree(self, plan_root, require_chromium):
-        with _live_page(plan_root, "#/01-first") as page:
+    def test_share_downloads_the_open_tasks_subtree(self, task_root, require_chromium):
+        with _live_page(task_root, "#/01-first") as page:
             with page.expect_download() as download:
                 page.locator(".active-node-actions").get_by_role("button", name="Share").click()
             html = Path(download.value.path()).read_text("utf-8")
@@ -382,9 +382,9 @@ class TestServerRoutes:
         assert client.get("/static/unknown.js").status_code == 404
         assert client.get("/static/../plan_dashboard.py").status_code in (404, 400)
 
-    def test_files_serves_existing_file(self, client, plan_root):
+    def test_files_serves_existing_file(self, client, task_root):
         # Create a test file in the project root
-        project_root = plan_root.parent
+        project_root = task_root.parent
         test_file = project_root / "test_image.txt"
         test_file.write_text("file content here")
         resp = client.get("/files/test_image.txt")
@@ -398,11 +398,11 @@ class TestServerRoutes:
         resp = client.get("/files/no_such_file.txt")
         assert resp.status_code == 404
 
-    def test_file_peek_answers_kind_size_and_bounded_head(self, client, plan_root):
+    def test_file_peek_answers_kind_size_and_bounded_head(self, client, task_root):
         """The hover preview reads a stat plus at most PEEK_HEAD_BYTES, marks an
         image or PDF previewable only under the preview limit, and answers a
         missing output as not built rather than an error."""
-        root = plan_root.parent
+        root = task_root.parent
         (root / "out").mkdir()
         (root / "out" / "table.csv").write_text("a,b\n" + "1,2\n" * 5000)
         _write_tiny_png(root / "out" / "fig.png")
@@ -424,13 +424,13 @@ class TestServerRoutes:
         assert client.get("/api/file-peek", params={"path": "../../etc/passwd"}).status_code == 403
         assert client.get("/api/file-peek", params={"path": "out/fig.png\0x"}).status_code == 400
 
-    def test_file_peek_answers_an_online_only_file_from_its_stat(self, client, plan_root, monkeypatch):
+    def test_file_peek_answers_an_online_only_file_from_its_stat(self, client, task_root, monkeypatch):
         """An `SF_DATALESS` file or folder, or a legacy Dropbox placeholder, is
         never opened or listed: the route returns `online_only` and the size the
         stat knows."""
         import builtins
         import _online_only
-        root = plan_root.parent
+        root = task_root.parent
         (root / "cloud").mkdir()
         (root / "cloud" / "vendor.csv").write_text("v\n" * 1000)
         (root / "cloud" / "folder").mkdir()
@@ -455,10 +455,10 @@ class TestServerRoutes:
         assert peek("cloud/placeholder.csv")["online_only"] and peek("cloud/placeholder.csv")["size"] is None
         assert client.post("/api/data-preview", json={"path": "cloud/vendor.csv"}).status_code == 409
 
-    def test_data_preview_limits_csv_rows_columns_and_cells(self, client, plan_root):
+    def test_data_preview_limits_csv_rows_columns_and_cells(self, client, task_root):
         columns = [f"col{i}" for i in range(40)]
         sample = '"<b>quoted, text</b>","line one\nline two",' + "x" * 500
-        path = plan_root.parent / "table.csv"
+        path = task_root.parent / "table.csv"
         path.write_text(",".join(columns) + "\n" + (sample + "\n") * 60)
 
         response = client.post("/api/data-preview", json={"path": "table.csv"})
@@ -479,10 +479,10 @@ class TestServerRoutes:
         path.write_text('a,b\n1,"unclosed\n')
         assert client.post("/api/data-preview", json={"path": "table.csv"}).status_code == 422
 
-    def test_data_preview_csv_types_and_bounded_records(self, client, plan_root):
+    def test_data_preview_csv_types_and_bounded_records(self, client, task_root):
         import _data_preview
 
-        path = plan_root.parent / "table.csv"
+        path = task_root.parent / "table.csv"
         path.write_bytes(b"id,n,b,empty,mix,code\r1,2.5,true,,5,001\r2,3,FALSE,,word,002\r")
         post = lambda: client.post("/api/data-preview", json={"path": path.name})
         data = post().json()
@@ -499,10 +499,10 @@ class TestServerRoutes:
             data = post().json()
             assert len(data["rows"]) == 50 and not data["input_limited"]
 
-    def test_data_preview_caps_input_and_response_bytes(self, client, plan_root, monkeypatch):
+    def test_data_preview_caps_input_and_response_bytes(self, client, task_root, monkeypatch):
         import _data_preview
 
-        path = plan_root.parent / "table.csv"
+        path = task_root.parent / "table.csv"
         path.write_text("id\n12345\n")
         monkeypatch.setattr(_data_preview, "BINARY_BYTES", 4)
         with pytest.raises(_data_preview.PreviewError, match="input budget"):
@@ -525,12 +525,12 @@ class TestServerRoutes:
             assert client.post(url, json={"path": "panel.arrow"}, headers=headers).status_code == 403
 
     @pytest.mark.parametrize("extension", [".parquet", ".arrow", ".arrows", ".feather", ".dta"])
-    def test_data_preview_real_binary_readers(self, client, plan_root, extension):
+    def test_data_preview_real_binary_readers(self, client, task_root, extension):
         fixtures = SCRIPTS_DIR.parents[2] / "tests" / "fixtures" / "data-preview"
         # Format comes from the project entry, while authorization follows the link.
-        target = plan_root.parent / "data"
+        target = task_root.parent / "data"
         shutil.copyfile(fixtures / ("panel" + extension), target)
-        link = plan_root.parent / ("table" + extension)
+        link = task_root.parent / ("table" + extension)
         link.symlink_to(target)
         response = client.post("/api/data-preview", json={"path": link.name})
         assert response.status_code == 200, response.text
@@ -545,7 +545,7 @@ class TestServerRoutes:
             assert data["rows"][0] == ["0", None, "<2 items>"]
             assert data["rows"][-1] == ["49", "café", "<2 items>"]
 
-    def test_data_preview_arrow_large_batches_and_partial_results(self, client, plan_root, tmp_path, monkeypatch):
+    def test_data_preview_arrow_large_batches_and_partial_results(self, client, task_root, tmp_path, monkeypatch):
         import _data_preview
 
         worker = _arrow_preview_worker(tmp_path, """
@@ -588,12 +588,12 @@ class TestServerRoutes:
                 p.run_reader(read_arrow)
         """)
         subprocess.run(["uv", "run", "--locked", "--no-build", "--script", str(worker),
-                        "--fixtures", str(plan_root.parent)], check=True, timeout=45)
+                        "--fixtures", str(task_root.parent)], check=True, timeout=45)
         monkeypatch.setattr(_data_preview, "__file__", str(tmp_path / "_data_preview.py"))
 
         def sample(name):
             response = client.post("/api/data-preview", json={"path": name})
-            assert response.status_code == 200, response.text + _reader_error(worker, plan_root.parent / name)
+            assert response.status_code == 200, response.text + _reader_error(worker, task_root.parent / name)
             return response.json()
 
         numeric = sample("numeric.arrow")
@@ -607,7 +607,7 @@ class TestServerRoutes:
         wide = sample("wide.parquet")
         assert wide["column_count"] == 25 and wide["rows"] == [["False"] * 24] * 50
 
-    def test_data_preview_serves_requests_during_native_decode(self, client, plan_root, tmp_path, monkeypatch):
+    def test_data_preview_serves_requests_during_native_decode(self, client, task_root, tmp_path, monkeypatch):
         from concurrent.futures import ThreadPoolExecutor
         import _data_preview
 
@@ -630,8 +630,8 @@ p.run_reader(read_arrow)
 """)
         monkeypatch.setattr(_data_preview, "__file__", str(tmp_path / "_data_preview.py"))
         fixtures = SCRIPTS_DIR.parents[2] / "tests" / "fixtures" / "data-preview"
-        shutil.copyfile(fixtures / "groups.feather", plan_root.parent / "groups.feather")
-        (plan_root.parent / "status.csv").write_text("ok\n1\n")
+        shutil.copyfile(fixtures / "groups.feather", task_root.parent / "groups.feather")
+        (task_root.parent / "status.csv").write_text("ok\n1\n")
         with ThreadPoolExecutor(2) as pool:
             pending = pool.submit(client.post, "/api/data-preview", json={"path": "groups.feather"})
             try:
@@ -688,7 +688,7 @@ p.run_reader(read_arrow)
         kill.assert_called_once_with(42, _data_preview.signal.SIGKILL)
         assert not _data_preview._reader_slot.locked()
 
-    def test_symlinked_folders_and_declared_external_paths_are_readable(self, plan_root, tmp_path_factory):
+    def test_symlinked_folders_and_declared_external_paths_are_readable(self, task_root, tmp_path_factory):
         """A symlink inside the project is the researcher's own inclusion, and a path
         the reproduction graph declares is too; `..` and anything else outside stay
         refused."""
@@ -699,14 +699,14 @@ p.run_reader(read_arrow)
         external = tmp_path_factory.mktemp("external")
         (external / "result.csv").write_text("a\n1\n")
         (external / "other.csv").write_text("no")
-        (plan_root.parent / "data").symlink_to(outside, target_is_directory=True)
-        task = plan_root / "05-external"
+        (task_root.parent / "data").symlink_to(outside, target_is_directory=True)
+        task = task_root / "05-external"
         task.mkdir()
         (task / "task.md").write_text(
             "---\ntitle: External output\nstatus: in-progress\n---\n\n## Objective\n\nWrite outside.\n\n"
             f"## Reproduction\n\n```yaml\nsteps:\n  - name: ext\n    cmd: echo hi\n    outs: [{external / 'result.csv'}]\n```\n"
         )
-        with _client_for(plan_root) as c:
+        with _client_for(task_root) as c:
             def peek(path):
                 return c.get("/api/file-peek", params={"path": path})
             assert c.get("/files/data/raw.csv").text == "id,x\n1,2\n"
@@ -809,7 +809,7 @@ p.run_reader(read_arrow)
             _dashboard_state._worktree_watchers.clear()
             loop.close()
 
-    def test_comment_api_crud(self, client, plan_root):
+    def test_comment_api_crud(self, client, task_root):
         """Test the full comment lifecycle: create -> list -> resolve -> delete."""
         # POST create
         resp = client.post(
@@ -854,12 +854,12 @@ p.run_reader(read_arrow)
         assert resp.status_code == 200
         assert resp.json() == {}
 
-    def test_comments_summary_counts_unresolved(self, client, plan_root):
+    def test_comments_summary_counts_unresolved(self, client, task_root):
         """GET /api/comments/summary returns counts of unresolved comments per task."""
         # Add comments to different tasks
-        add_comment(plan_root / "01-first", "Objective", 0, "p1", "body1", author="u")
-        add_comment(plan_root / "01-first", "Results", 0, "p2", "body2", author="u")
-        add_comment(plan_root / "02-second", "Objective", 0, "p3", "body3", author="u")
+        add_comment(task_root / "01-first", "Objective", 0, "p1", "body1", author="u")
+        add_comment(task_root / "01-first", "Results", 0, "p2", "body2", author="u")
+        add_comment(task_root / "02-second", "Objective", 0, "p3", "body3", author="u")
 
         resp = client.get("/api/comments/summary")
         assert resp.status_code == 200
@@ -868,10 +868,10 @@ p.run_reader(read_arrow)
         assert data["02-second"] == 1
         assert "03-third" not in data  # no comments
 
-    def test_comments_summary_excludes_resolved(self, client, plan_root):
+    def test_comments_summary_excludes_resolved(self, client, task_root):
         """Resolved comments are not counted in the summary."""
-        c = add_comment(plan_root / "01-first", "Objective", 0, "p", "body", author="u")
-        resolve_comment(plan_root / "01-first", c.id)
+        c = add_comment(task_root / "01-first", "Objective", 0, "p", "body", author="u")
+        resolve_comment(task_root / "01-first", c.id)
 
         resp = client.get("/api/comments/summary")
         assert resp.status_code == 200
@@ -879,9 +879,9 @@ p.run_reader(read_arrow)
         # c is resolved, so 01-first should not appear (count == 0)
         assert "01-first" not in data
 
-    def test_comments_summary_nested_tasks(self, client, plan_root):
+    def test_comments_summary_nested_tasks(self, client, task_root):
         """Summary includes comments on nested child tasks."""
-        child = plan_root / "01-first" / "sub"
+        child = task_root / "01-first" / "sub"
         child.mkdir()
         _write_task_md(child / "task.md", "Sub Task", "not-started",
                        objective="A child.")
@@ -909,7 +909,7 @@ p.run_reader(read_arrow)
         resp = client.delete("/api/task/01-first/comment/9999")
         assert resp.status_code == 404
 
-    def test_comment_create_refuses_a_blind_or_cross_site_post(self, client, plan_root):
+    def test_comment_create_refuses_a_blind_or_cross_site_post(self, client, task_root):
         """A sandboxed project page from /files/ can send a text/plain POST
         without a preflight; create takes same-origin JSON only."""
         url = "/api/task/01-first/comment"
@@ -918,19 +918,19 @@ p.run_reader(read_arrow)
         assert client.post(url, content=body, headers={"content-type": "text/plain"}).status_code == 415
         assert client.post(url, content=body, headers={**json_type, "sec-fetch-site": "cross-site"}).status_code == 403
         assert client.post(url, content=body, headers={**json_type, "host": "evil.example.com:8995"}).status_code == 403
-        assert load_comments(plan_root / "01-first") == []
+        assert load_comments(task_root / "01-first") == []
 
     @pytest.mark.parametrize("method", ["PATCH", "DELETE"])
-    def test_comment_edit_resolve_delete_refuse_cross_site(self, client, plan_root, method):
+    def test_comment_edit_resolve_delete_refuse_cross_site(self, client, task_root, method):
         """Edit, resolve, and delete need a trusted Host and a same-origin
         Sec-Fetch-Site; a body-less same-origin request still works."""
-        c = add_comment(plan_root / "01-first", "Objective", 0, "p", "keep", author="u")
+        c = add_comment(task_root / "01-first", "Objective", 0, "p", "keep", author="u")
         url = f"/api/task/01-first/comment/{c.id}"
         edit = {"content": json.dumps({"body": "forged"})} if method == "PATCH" else {}
         for headers in ({"sec-fetch-site": "cross-site"}, {"sec-fetch-site": "same-site"},
                         {"host": "evil.example.com:8995"}):
             assert client.request(method, url, headers=headers, **edit).status_code == 403
-        [kept] = load_comments(plan_root / "01-first")
+        [kept] = load_comments(task_root / "01-first")
         assert (kept.body, kept.resolved) == ("keep", False)
         assert client.request(method, url, headers={"sec-fetch-site": "same-origin"}).status_code == 200
 
@@ -1038,8 +1038,8 @@ class TestTemplateRendering:
         """Reset the Jinja env so each test gets a clean state."""
         _dashboard_render._jinja_env = None
 
-    def test_nav_row_carries_task_status_and_update_target(self, plan_root):
-        _dashboard_state.PLAN_ROOT = plan_root
+    def test_nav_row_carries_task_status_and_update_target(self, task_root):
+        _dashboard_state.TASK_ROOT = task_root
         _dashboard_state.rebuild_tree()
         task = _launch_state().task_index["01-first"]
         html = _dashboard_render._render_nav_node(task)
@@ -1048,12 +1048,12 @@ class TestTemplateRendering:
         assert "badge-approved" in html
         assert 'data-path="01-first"' in html
 
-    def test_render_nav_node_shows_parse_error(self, plan_root):
+    def test_render_nav_node_shows_parse_error(self, task_root):
         """A task carrying `parse_error` renders a visible error badge, so a
         broken task.md is a loud client-side signal, not silent staleness."""
         import dataclasses
 
-        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.TASK_ROOT = task_root
         _dashboard_state.rebuild_tree()
         task = _launch_state().task_index["01-first"]
         errored = dataclasses.replace(task, parse_error="UnicodeDecodeError: boom")
@@ -1066,19 +1066,19 @@ class TestTemplateRendering:
         assert "data-parse-error" not in clean_html
         assert "badge-error" not in clean_html
 
-    def test_postponed_renders_badge_and_status(self, postponed_plan_root):
-        _dashboard_state.PLAN_ROOT = postponed_plan_root
+    def test_postponed_renders_badge_and_status(self, postponed_task_root):
+        _dashboard_state.TASK_ROOT = postponed_task_root
         _dashboard_state.rebuild_tree()
         task = _launch_state().task_index["01-postponed-leaf"]
         html = _dashboard_render._render_nav_node(task)
         assert "badge-postponed" in html
         assert 'data-status="postponed"' in html
 
-    def test_root_or_children_template_is_shared_and_precompiled(self, plan_root):
+    def test_root_or_children_template_is_shared_and_precompiled(self, task_root):
         """`/nav` and the standalone export render the root-or-children
         fragment from one cached compiled Template, not a fresh
         `from_string` recompile per call."""
-        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.TASK_ROOT = task_root
         _dashboard_state.rebuild_tree()
         state = _launch_state()
 
@@ -1091,19 +1091,19 @@ class TestTemplateRendering:
         # Second call reuses the same compiled Template object.
         assert _dashboard_render._root_or_children_tmpl is tmpl_after_first_call
 
-    def test_vscode_link_filter(self, plan_root):
-        _dashboard_state.PLAN_ROOT = plan_root
+    def test_vscode_link_filter(self, task_root):
+        _dashboard_state.TASK_ROOT = task_root
         env = _dashboard_render._get_jinja_env()
         result = env.filters["vscode_link"]("src/main.py", "/project")
         assert result == "vscode://file//project/src/main.py"
 
-    def test_file_url_filter(self, plan_root):
-        _dashboard_state.PLAN_ROOT = plan_root
+    def test_file_url_filter(self, task_root):
+        _dashboard_state.TASK_ROOT = task_root
         env = _dashboard_render._get_jinja_env()
         result = env.filters["file_url"]("images/fig1.png")
         assert result == "/files/images/fig1.png"
 
-    def test_script_payload_escapes_closing_script_tag(self, plan_root):
+    def test_script_payload_escapes_closing_script_tag(self, task_root):
         """</script> in markdown content must be escaped so it cannot break out
         of the <script type="text/x-markdown"> payload container.
 
@@ -1111,10 +1111,10 @@ class TestTemplateRendering:
         name — but was moved to a <script type="text/x-markdown"> tag, whose
         only breakout sequence is </script>.)
         """
-        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.TASK_ROOT = task_root
 
         # Write a task whose body contains a literal </script>
-        task_md = plan_root / "01-first" / "task.md"
+        task_md = task_root / "01-first" / "task.md"
         content = task_md.read_text()
         content = content.replace("Complete step 1.", "Use </script> tag in code.")
         task_md.write_text(content)
@@ -1136,10 +1136,10 @@ class TestTouchPolishRendered:
     _stop = staticmethod(_stop_live)
 
     @pytest.mark.parametrize("touch", [True, False])
-    def test_tap_targets_and_press_feedback_follow_the_pointer(self, plan_root, touch):
+    def test_tap_targets_and_press_feedback_follow_the_pointer(self, task_root, touch):
         """A finger gets 44px targets and a press colour in place of the browser's
         gray flash; a mouse keeps the dense layout."""
-        with _live_page(plan_root, viewport={"width": 1024, "height": 768}, has_touch=touch, is_mobile=touch) as page:
+        with _live_page(task_root, viewport={"width": 1024, "height": 768}, has_touch=touch, is_mobile=touch) as page:
             page.wait_for_selector(".task-row > .task-toggle:not(.leaf)")
             sizes = page.evaluate("""() => {
                 const box = s => { const r = document.querySelector(s).getBoundingClientRect(); return Math.min(r.width, r.height); };
@@ -1162,9 +1162,9 @@ class TestTouchPolishRendered:
                     '.task-node[data-path="01-first"] > .task-row')).backgroundColor !== before""", arg=resting)
                 page.mouse.up()
 
-    def test_controls_stay_inside_the_safe_area(self, plan_root):
+    def test_controls_stay_inside_the_safe_area(self, task_root):
         """A notch or a home indicator covers no control."""
-        with _live_page(plan_root, viewport={"width": 844, "height": 390}, has_touch=True, is_mobile=True) as page:
+        with _live_page(task_root, viewport={"width": 844, "height": 390}, has_touch=True, is_mobile=True) as page:
             page.wait_for_selector("#nav-tree .task-row", state="attached")
             page.context.new_cdp_session(page).send(
                 "Emulation.setSafeAreaInsetsOverride",
@@ -1175,21 +1175,21 @@ class TestTouchPolishRendered:
                     && getComputedStyle(document.body).paddingBottom === '21px';
             }""")
 
-    def test_drawer_hides_its_resizer_until_opened(self, plan_root):
-        with _live_page(plan_root, viewport={"width": 390, "height": 780}, has_touch=True, is_mobile=True) as page:
+    def test_drawer_hides_its_resizer_until_opened(self, task_root):
+        with _live_page(task_root, viewport={"width": 390, "height": 780}, has_touch=True, is_mobile=True) as page:
             page.wait_for_selector("#nav-tree .task-row", state="attached")
             assert page.locator("#sidebar-resizer").is_hidden()
             assert page.locator("#sidebar-rail").is_hidden()
             page.click("#nav-hamburger")
             page.locator("#sidebar-resizer").wait_for()
 
-    def test_caret_hit_box_is_44_tall_on_touch(self, plan_root):
+    def test_caret_hit_box_is_44_tall_on_touch(self, task_root):
         """On a coarse/touch render the non-leaf `.task-toggle` caret must measure
         >=44px tall — the regression that caught the shadowed coarse rule (the
         caret was stuck at 16x16 because the later base rule won on source
         order)."""
         from playwright.sync_api import sync_playwright
-        port, t = self._serve(plan_root)
+        port, t = self._serve(task_root)
         try:
             with sync_playwright() as p:
                 b = p.chromium.launch()
@@ -1213,9 +1213,9 @@ class TestTouchPolishRendered:
         finally:
             self._stop(t)
 
-    def test_touch_header_and_drawer_across_rotation(self, plan_root):
+    def test_touch_header_and_drawer_across_rotation(self, task_root):
         from playwright.sync_api import sync_playwright
-        port, t = self._serve(plan_root)
+        port, t = self._serve(task_root)
         try:
             with sync_playwright() as p:
                 browser = p.chromium.launch()
@@ -1269,10 +1269,10 @@ class TestCommentActionsRendered:
     _serve = staticmethod(_serve_live)
     _stop = staticmethod(_stop_live)
 
-    def test_resolve_and_delete_from_the_page(self, plan_root):
+    def test_resolve_and_delete_from_the_page(self, task_root):
         from playwright.sync_api import sync_playwright
-        add_comment(plan_root / "01-first", "Objective", 0, "Complete step 1.", "check this", author="u")
-        port, t = self._serve(plan_root)
+        add_comment(task_root / "01-first", "Objective", 0, "Complete step 1.", "check this", author="u")
+        port, t = self._serve(task_root)
         try:
             with sync_playwright() as p:
                 b = p.chromium.launch()
@@ -1282,19 +1282,19 @@ class TestCommentActionsRendered:
                 item.wait_for(timeout=5000)
                 item.locator("button", has_text="Resolve").click()
                 pg.wait_for_selector(".comment-item.comment-resolved", timeout=5000)
-                assert load_comments(plan_root / "01-first")[0].resolved
+                assert load_comments(task_root / "01-first")[0].resolved
                 pg.locator(".comment-item button", has_text="Delete").click()
                 pg.wait_for_function("() => !document.querySelector('.comment-item')", timeout=5000)
                 b.close()
-            assert load_comments(plan_root / "01-first") == []
+            assert load_comments(task_root / "01-first") == []
         finally:
             self._stop(t)
 
-    def test_refused_write_shows_its_reason(self, plan_root, monkeypatch):
+    def test_refused_write_shows_its_reason(self, task_root, monkeypatch):
         from playwright.sync_api import sync_playwright
-        add_comment(plan_root / "01-first", "Objective", 0, "Complete step 1.", "check this", author="u")
+        add_comment(task_root / "01-first", "Objective", 0, "Complete step 1.", "check this", author="u")
         monkeypatch.setattr(_dashboard_access, "_is_trusted_authority", lambda authority: False)
-        port, t = self._serve(plan_root)
+        port, t = self._serve(task_root)
         try:
             with sync_playwright() as p:
                 b = p.chromium.launch()
@@ -1307,7 +1307,7 @@ class TestCommentActionsRendered:
                 toast.wait_for(timeout=5000)
                 assert toast.inner_text() == "Comment not saved: Untrusted Host header"
                 b.close()
-            assert not load_comments(plan_root / "01-first")[0].resolved
+            assert not load_comments(task_root / "01-first")[0].resolved
         finally:
             self._stop(t)
 
@@ -1330,12 +1330,12 @@ class TestFrontendPolishRendered:
     `uvicorn.Server` on a real socket, driven by a real browser over SSE); only
     the disk-watch trigger is replaced with a direct, deterministic broadcast."""
 
-    def _serve(self, plan_root):
+    def _serve(self, task_root):
         import threading
 
         import uvicorn
 
-        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.TASK_ROOT = task_root
         _dashboard_render._jinja_env = None
         _dashboard_state.rebuild_tree()
         import socket
@@ -1493,7 +1493,7 @@ class TestFrontendPolishRendered:
 @pytest.mark.usefixtures("require_chromium")
 class TestSidebarStatePreservation:
     def test_deep_link_opens_every_level_down_to_the_children(self, tmp_path):
-        with _live_page(_nested_plan(tmp_path), "#/a/b/c") as page:
+        with _live_page(_nested_tree(tmp_path), "#/a/b/c") as page:
             page.wait_for_selector("#task-a-b-c .nav-active")
             page.wait_for_selector("#task-a-b-c-d > .task-row")
             assert not page.locator("#task-x-b-c-d").count()
@@ -1501,7 +1501,7 @@ class TestSidebarStatePreservation:
     def test_added_task_leaves_open_branches_open(self, tmp_path):
         """A rebuild reopens a lazy branch away from the selected task, one level
         at a time, and leaves a folded branch folded."""
-        root = _nested_plan(tmp_path)
+        root = _nested_tree(tmp_path)
         with _live_page(root, "#/") as page:
             for path in ("x", "x-b", "x-b-c", "x-b-c-d", "x-b-c-d-e"):
                 caret = page.locator(f"#task-{path} > .task-row > .task-toggle")
@@ -1518,7 +1518,7 @@ class TestSidebarStatePreservation:
             assert not page.locator("#task-a-b").is_visible()
 
     def test_late_sidebar_response_leaves_the_tab_title_alone(self, tmp_path):
-        with _live_page(_nested_plan(tmp_path), "#/") as page:
+        with _live_page(_nested_tree(tmp_path), "#/") as page:
             page.wait_for_selector("#task-x > .task-row")
             held = []
             page.route("**/nav/a**", lambda route: held.append(route))
@@ -1542,8 +1542,8 @@ class TestSidebarStatePreservation:
 # Dual-use dashboard features: doc-mode, code highlighting, client search
 # ---------------------------------------------------------------------------
 
-def _docs_plan(tmp_path):
-    """A two-node plan: a root landing page and one child doc page, each with a
+def _docs_tree(tmp_path):
+    """A two-node tree: a root landing page and one child doc page, each with a
     fenced code block — the minimum to exercise doc-mode, highlighting, and
     search over titles + body text."""
     root = tmp_path / "superRA"
@@ -1563,12 +1563,12 @@ def _docs_plan(tmp_path):
     return root
 
 
-def _docs_client(plan_root):
-    """A TestClient serving *plan_root* — mirrors the `client` fixture setup so
-    doc-mode/highlight/search tests can serve the docs plan directly."""
+def _docs_client(task_root):
+    """A TestClient serving *task_root* — mirrors the `client` fixture setup so
+    doc-mode/highlight/search tests can serve the docs tree directly."""
     from starlette.testclient import TestClient
 
-    _dashboard_state.PLAN_ROOT = plan_root
+    _dashboard_state.TASK_ROOT = task_root
     _dashboard_render._jinja_env = None
     _dashboard_state.rebuild_tree()
     return TestClient(plan_dashboard.app, raise_server_exceptions=True)
@@ -1580,9 +1580,9 @@ class TestDocMode:
 
     def test_doc_mode_sets_attribute_and_flag(self, tmp_path):
         """--doc-mode marks <html data-doc-mode> and sets window.DOC_MODE true."""
-        plan = _docs_plan(tmp_path)
-        out = plan / "doc.html"
-        _dashboard_export.generate_dashboard(plan, out, doc_mode=True)
+        tree = _docs_tree(tmp_path)
+        out = tree / "doc.html"
+        _dashboard_export.generate_dashboard(tree, out, doc_mode=True)
         html = out.read_text("utf-8")
         assert 'data-doc-mode="true"' in html
         assert "window.DOC_MODE = true" in html
@@ -1590,9 +1590,9 @@ class TestDocMode:
     def test_default_export_is_not_doc_mode(self, tmp_path):
         """Without the flag the export carries no doc-mode attribute and the flag
         is false — the default dashboard is unchanged."""
-        plan = _docs_plan(tmp_path)
-        out = plan / "default.html"
-        _dashboard_export.generate_dashboard(plan, out)
+        tree = _docs_tree(tmp_path)
+        out = tree / "default.html"
+        _dashboard_export.generate_dashboard(tree, out)
         html = out.read_text("utf-8")
         assert 'data-doc-mode="true"' not in html
         assert "window.DOC_MODE = false" in html
@@ -1601,7 +1601,7 @@ class TestDocMode:
     def test_doc_mode_hides_workflow_controls(self, tmp_path, require_chromium, doc_mode):
         """A documentation site shows no status, task list, open or share control;
         the same tree exported as a dashboard shows its status and task list."""
-        with _export_page(_docs_plan(tmp_path), "#/", doc_mode=doc_mode) as page:
+        with _export_page(_docs_tree(tmp_path), "#/", doc_mode=doc_mode) as page:
             page.wait_for_selector(".active-node-title")
             assert page.locator("#task-subtasks").is_visible() is not doc_mode
             page.evaluate("location.hash = '#/01-merge-guide'")
@@ -1612,43 +1612,43 @@ class TestDocMode:
 
     def test_doc_mode_default_off_in_render(self, tmp_path):
         """generate_dashboard defaults doc_mode off (explicit-opt-in invariant)."""
-        plan = _docs_plan(tmp_path)
-        out = plan / "default.html"
-        _dashboard_export.generate_dashboard(plan, out)
+        tree = _docs_tree(tmp_path)
+        out = tree / "default.html"
+        _dashboard_export.generate_dashboard(tree, out)
         assert 'data-doc-mode' not in out.read_text("utf-8").split("\n")[1]
 
     def test_serve_index_carries_doc_mode_flag(self, tmp_path, monkeypatch):
         """The live index route honors the module DOC_MODE flag set by
         `serve --doc-mode`."""
-        plan = _docs_plan(tmp_path)
+        tree = _docs_tree(tmp_path)
         monkeypatch.setattr(_dashboard_state, "DOC_MODE", True)
-        with _docs_client(plan) as client:
+        with _docs_client(tree) as client:
             html = client.get("/").text
         assert 'data-doc-mode="true"' in html
         assert "window.DOC_MODE = true" in html
 
     def test_serve_index_default_not_doc_mode(self, tmp_path, monkeypatch):
         """With DOC_MODE off (default) the served page carries no doc-mode."""
-        plan = _docs_plan(tmp_path)
+        tree = _docs_tree(tmp_path)
         monkeypatch.setattr(_dashboard_state, "DOC_MODE", False)
-        with _docs_client(plan) as client:
+        with _docs_client(tree) as client:
             html = client.get("/").text
         assert 'data-doc-mode="true"' not in html
         assert "window.DOC_MODE = false" in html
 
     def test_cli_generate_doc_mode_flag(self, tmp_path):
         """`generate --doc-mode` reaches generate_dashboard."""
-        plan = _docs_plan(tmp_path)
-        out = plan / "cli-doc.html"
+        tree = _docs_tree(tmp_path)
+        out = tree / "cli-doc.html"
         plan_dashboard.main(
-            ["generate", "--plan-root", str(plan), "--output", str(out), "--doc-mode"]
+            ["generate", "--task-root", str(tree), "--output", str(out), "--doc-mode"]
         )
         assert 'data-doc-mode="true"' in out.read_text("utf-8")
 
     def test_cli_dashboard_export_doc_mode_forwards(self, tmp_path, monkeypatch):
         """`cli dashboard export --doc-mode` forwards --doc-mode to generate."""
-        plan = _docs_plan(tmp_path)
-        out = plan / "cli-exp.html"
+        tree = _docs_tree(tmp_path)
+        out = tree / "cli-exp.html"
         captured = {}
 
         def fake_main(argv):
@@ -1656,27 +1656,27 @@ class TestDocMode:
 
         monkeypatch.setattr(cli, "_module_main", lambda mod, argv: fake_main(argv))
         cli.main([
-            "dashboard", "--root", str(plan), "export",
+            "dashboard", "--root", str(tree), "export",
             "--output", str(out), "--doc-mode",
         ])
         assert "--doc-mode" in captured["argv"]
 
     def test_cli_dashboard_export_doc_mode_before_subcommand(self, tmp_path, monkeypatch):
         """--doc-mode also works placed before the `export` subcommand."""
-        plan = _docs_plan(tmp_path)
+        tree = _docs_tree(tmp_path)
         captured = {}
         monkeypatch.setattr(cli, "_module_main",
                             lambda mod, argv: captured.__setitem__("argv", argv))
-        cli.main(["dashboard", "--root", str(plan), "--doc-mode", "export"])
+        cli.main(["dashboard", "--root", str(tree), "--doc-mode", "export"])
         assert "--doc-mode" in captured["argv"]
 
     def test_doc_local_links_embedded(self, tmp_path):
         """--doc-local-link basenames land in the embedded DOC_LOCAL_LINKS so the
         client leaves those sibling-artifact links relative; default is empty."""
-        plan = _docs_plan(tmp_path)
-        out = plan / "doc.html"
+        tree = _docs_tree(tmp_path)
+        out = tree / "doc.html"
         _dashboard_export.generate_dashboard(
-            plan, out, doc_mode=True,
+            tree, out, doc_mode=True,
             doc_local_links=["demo-tree.html", "superra-dev-tree.html"],
         )
         html = out.read_text("utf-8")
@@ -1685,17 +1685,17 @@ class TestDocMode:
 
     def test_doc_local_links_default_empty(self, tmp_path):
         """Without --doc-local-link the embedded list is empty (no regression)."""
-        plan = _docs_plan(tmp_path)
-        out = plan / "doc.html"
-        _dashboard_export.generate_dashboard(plan, out, doc_mode=True)
+        tree = _docs_tree(tmp_path)
+        out = tree / "doc.html"
+        _dashboard_export.generate_dashboard(tree, out, doc_mode=True)
         assert "var DOC_LOCAL_LINKS = [];" in out.read_text("utf-8")
 
     def test_cli_generate_doc_local_link_repeatable(self, tmp_path):
         """`generate --doc-local-link` is repeatable and reaches the export."""
-        plan = _docs_plan(tmp_path)
-        out = plan / "cli-doc.html"
+        tree = _docs_tree(tmp_path)
+        out = tree / "cli-doc.html"
         plan_dashboard.main([
-            "generate", "--plan-root", str(plan), "--output", str(out),
+            "generate", "--task-root", str(tree), "--output", str(out),
             "--doc-mode",
             "--doc-local-link", "demo-tree.html",
             "--doc-local-link", "superra-dev-tree.html",
@@ -1705,12 +1705,12 @@ class TestDocMode:
 
     def test_cli_dashboard_export_doc_local_link_forwards(self, tmp_path, monkeypatch):
         """`cli dashboard export --doc-local-link` forwards each to generate."""
-        plan = _docs_plan(tmp_path)
+        tree = _docs_tree(tmp_path)
         captured = {}
         monkeypatch.setattr(cli, "_module_main",
                             lambda mod, argv: captured.__setitem__("argv", argv))
         cli.main([
-            "dashboard", "--root", str(plan), "export", "--doc-mode",
+            "dashboard", "--root", str(tree), "export", "--doc-mode",
             "--doc-local-link", "demo-tree.html",
             "--doc-local-link", "superra-dev-tree.html",
         ])
@@ -1869,7 +1869,7 @@ class TestServerSideEscaping:
     )
 
     @pytest.fixture
-    def adversarial_plan_root(self, tmp_path):
+    def adversarial_task_root(self, tmp_path):
         root = tmp_path / "superRA"
         root.mkdir()
         root.joinpath("task.md").write_text(
@@ -1895,10 +1895,10 @@ class TestServerSideEscaping:
         return root
 
     @pytest.fixture
-    def adv_client(self, adversarial_plan_root):
+    def adv_client(self, adversarial_task_root):
         from starlette.testclient import TestClient
 
-        _dashboard_state.PLAN_ROOT = adversarial_plan_root
+        _dashboard_state.TASK_ROOT = adversarial_task_root
         _dashboard_render._jinja_env = None
         _dashboard_state.rebuild_tree()
         with TestClient(plan_dashboard.app, raise_server_exceptions=True) as c:
@@ -1917,9 +1917,9 @@ class TestServerSideEscaping:
         assert "<script>alert(2)</script>" not in html
         assert "&lt;script&gt;alert(2)&lt;/script&gt;" in html
 
-    def test_agent_written_html_never_runs(self, adversarial_plan_root, require_chromium):
+    def test_agent_written_html_never_runs(self, adversarial_task_root, require_chromium):
         """The page sanitizes a task's raw HTML before it reaches the document."""
-        with _live_page(adversarial_plan_root) as page:
+        with _live_page(adversarial_task_root) as page:
             dialogs = []
             page.on("dialog", lambda dialog: (dialogs.append(dialog.message), dialog.dismiss()))
             page.wait_for_selector("#task-subtasks [data-value='01-adversarial']")
@@ -1931,14 +1931,14 @@ class TestServerSideEscaping:
             page.wait_for_timeout(200)
             assert dialogs == []
 
-    def test_comments_load_under_a_heading_with_quotes(self, plan_root, require_chromium):
+    def test_comments_load_under_a_heading_with_quotes(self, task_root, require_chromium):
         """Both an anchored comment and one whose paragraph is gone."""
-        task, section = plan_root / "01-first", 'The "null" result'
+        task, section = task_root / "01-first", 'The "null" result'
         with (task / "task.md").open("a") as handle:
             handle.write(f"\n## {section}\n\nNothing moved.\n")
         add_comment(task, section, 0, "Nothing moved.", "anchored note", author="u")
         add_comment(task, section, 9, "Removed text", "orphaned note", author="u")
-        with _live_page(plan_root, "#/01-first") as page:
+        with _live_page(task_root, "#/01-first") as page:
             page.locator(".section-label", has_text="null").wait_for()
             if not page.locator(".commentable-block", has_text="Nothing moved.").is_visible():
                 page.locator(".section-toggle", has_text="null").click()
@@ -1971,7 +1971,7 @@ class TestServerSideEscaping:
         assert " --> " in payload
 
     def test_standalone_export_escapes_titles_and_previews(
-        self, adversarial_plan_root, tmp_path
+        self, adversarial_task_root, tmp_path
     ):
         """The same escaping holds in a standalone export. The root title
         renders directly (server-escaped as in the live page); per-task nav
@@ -1980,7 +1980,7 @@ class TestServerSideEscaping:
         text is additionally JSON-string-encoded (`<` -> `\\u003c` etc.)
         rather than appearing as a literal `&lt;` substring."""
         out = tmp_path / "export.html"
-        _dashboard_export.generate_dashboard(adversarial_plan_root, out)
+        _dashboard_export.generate_dashboard(adversarial_task_root, out)
         html = out.read_text("utf-8")
 
         assert "<script>alert(1)</script>" not in html
@@ -2006,7 +2006,7 @@ class TestClientSearch:
     both the live server and the standalone export."""
 
     def test_search_endpoint_indexes_root_and_task_titles_and_body(self, tmp_path):
-        with _docs_client(_docs_plan(tmp_path)) as client:
+        with _docs_client(_docs_tree(tmp_path)) as client:
             index = client.get("/api/search-index").json()
         by_path = {r["path"]: r for r in index}
         assert "" in by_path and "01-merge-guide" in by_path
@@ -2031,9 +2031,9 @@ class TestClientSearch:
 
     def test_search_index_embedded_in_export(self, tmp_path):
         """The standalone export embeds SEARCH_INDEX so search runs offline."""
-        plan = _docs_plan(tmp_path)
-        out = plan / "doc.html"
-        _dashboard_export.generate_dashboard(plan, out)
+        tree = _docs_tree(tmp_path)
+        out = tree / "doc.html"
+        _dashboard_export.generate_dashboard(tree, out)
         html = out.read_text("utf-8")
         assert "var SEARCH_INDEX =" in html
         m = re.search(r"var SEARCH_INDEX = (\[.*?\]);", html, re.DOTALL)
@@ -2044,7 +2044,7 @@ class TestClientSearch:
     def test_search_palette_opens_a_result_from_the_keyboard(self, tmp_path, require_chromium):
         """/ or Ctrl-K opens it, a phrase found only in a body matches, the arrows
         choose, Enter follows and Escape leaves."""
-        with _live_page(_docs_plan(tmp_path)) as page:
+        with _live_page(_docs_tree(tmp_path)) as page:
             page.wait_for_selector(".active-node-title")
             palette, results = page.locator("#search-palette"), page.locator("#search-palette-results .search-result")
             chosen = page.locator('#search-palette-results [aria-selected="true"] .search-result-title')
@@ -2069,14 +2069,14 @@ class TestClientSearch:
             page.wait_for_selector('#active-node [data-path="01-merge-guide"]')
             assert palette.is_hidden()
 
-    def test_page_and_search_share_index_until_edit(self, client, plan_root):
+    def test_page_and_search_share_index_until_edit(self, client, task_root):
         with patch.object(_dashboard_render, "_search_text", wraps=_dashboard_render._search_text) as flatten:
             page = client.get("/", headers={"Accept-Encoding": "gzip"})
             assert page.headers["content-encoding"] == "gzip"
             before = client.get("/api/search-index", headers={"Accept-Encoding": "gzip;q=0"})
             assert "content-encoding" not in before.headers
             assert flatten.call_count == len(before.json())
-            _write_task_md(plan_root / "task.md", "New root", "in-progress", objective="Revised.")
+            _write_task_md(task_root / "task.md", "New root", "in-progress", objective="Revised.")
             _dashboard_state.rebuild_task("")
             after = client.get("/api/search-index")
             assert after.headers["content-encoding"] == "gzip"
@@ -2096,8 +2096,8 @@ class TestClientSearch:
 class TestMasterDetailPartials:
     """Shape checks for the additive master-detail server endpoints."""
 
-    def _deep_plan(self, tmp_path):
-        """A plan tree deep enough (>=4 levels) to exercise lazy nav loading."""
+    def _deep_tree(self, tmp_path):
+        """A task tree deep enough (>=4 levels) to exercise lazy nav loading."""
         root = tmp_path / "superRA"
         root.mkdir()
         _write_task_md(root / "task.md", "Root", "not-started",
@@ -2128,14 +2128,14 @@ class TestMasterDetailPartials:
                        objective="deeper obj.")
         return root
 
-    def _client(self, plan_root):
+    def _client(self, task_root):
         pytest.importorskip("httpx")
         from fastapi.testclient import TestClient
-        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.TASK_ROOT = task_root
         return TestClient(plan_dashboard.app)
 
     def test_nav_is_body_free(self, tmp_path):
-        with self._client(self._deep_plan(tmp_path)) as c:
+        with self._client(self._deep_tree(tmp_path)) as c:
             r = c.get("/nav")
             assert r.status_code == 200
             # Rows for the whole tree, but no body / section markup.
@@ -2149,25 +2149,25 @@ class TestMasterDetailPartials:
             assert "badge-approved" in r.text
 
     def test_nav_lazy_loads_deep_children(self, tmp_path):
-        with self._client(self._deep_plan(tmp_path)) as c:
+        with self._client(self._deep_tree(tmp_path)) as c:
             r = c.get("/nav")
             assert 'data-needs-load="true"' in r.text
             assert 'id="02-b-02-y-01-deep-children"' in r.text
             assert 'id="task-02-b-02-y-01-deep-01-deeper"' not in r.text
 
     def test_nav_path_returns_deep_children_body_free(self, tmp_path):
-        with self._client(self._deep_plan(tmp_path)) as c:
+        with self._client(self._deep_tree(tmp_path)) as c:
             r = c.get("/nav/02-b/02-y/01-deep")
             assert r.status_code == 200
             assert 'id="task-02-b-02-y-01-deep-01-deeper"' in r.text
             assert 'class="task-body"' not in r.text
 
     def test_nav_path_missing_404(self, tmp_path):
-        with self._client(self._deep_plan(tmp_path)) as c:
+        with self._client(self._deep_tree(tmp_path)) as c:
             assert c.get("/nav/does-not-exist").status_code == 404
 
     def test_node_is_body_only(self, tmp_path):
-        with self._client(self._deep_plan(tmp_path)) as c:
+        with self._client(self._deep_tree(tmp_path)) as c:
             r = c.get("/node/01-a")
             assert r.status_code == 200
             assert 'data-section="Objective"' in r.text
@@ -2179,9 +2179,9 @@ class TestMasterDetailPartials:
 
     def test_node_has_no_depends_pill(self, tmp_path):
         """Prerequisites read in the reader's Connections, not a body pill."""
-        with self._client(self._deep_plan(tmp_path)) as c:
+        with self._client(self._deep_tree(tmp_path)) as c:
             assert 'class="task-meta"' not in c.get("/node/02-b").text
 
     def test_node_missing_404(self, tmp_path):
-        with self._client(self._deep_plan(tmp_path)) as c:
+        with self._client(self._deep_tree(tmp_path)) as c:
             assert c.get("/node/does-not-exist").status_code == 404

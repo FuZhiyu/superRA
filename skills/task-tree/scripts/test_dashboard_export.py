@@ -13,7 +13,7 @@ import _dashboard_state
 import plan_dashboard
 import cli
 from conftest import _write_task_md, _write_tiny_png
-from dashboard_fixtures import plan_root, require_chromium, _export_page
+from dashboard_fixtures import task_root, require_chromium, _export_page
 
 
 # ---------------------------------------------------------------------------
@@ -27,9 +27,9 @@ class TestDashboard:
     """The static `generate` path renders base.html in standalone mode — one
     template, server-less, with all fragments embedded inline."""
 
-    def test_generate_dashboard(self, plan_root):
-        output = plan_root / "dashboard.html"
-        ret = _dashboard_export.generate_dashboard(plan_root, output)
+    def test_generate_dashboard(self, task_root):
+        output = task_root / "dashboard.html"
+        ret = _dashboard_export.generate_dashboard(task_root, output)
         assert ret == output
         html = output.read_text(encoding="utf-8")
         # Rendered from base.html: real titles, not the old fallback string.
@@ -38,19 +38,19 @@ class TestDashboard:
         assert "window.STANDALONE = true" in html
         assert "STANDALONE_FRAGMENTS =" in html
 
-    def test_generate_defaults_output_into_plan_root(self, plan_root):
-        ret = _dashboard_export.generate_dashboard(plan_root)
-        assert ret == plan_root / "dashboard.html"
+    def test_generate_defaults_output_into_task_root(self, task_root):
+        ret = _dashboard_export.generate_dashboard(task_root)
+        assert ret == task_root / "dashboard.html"
         assert ret.exists()
 
-    def test_generate_has_no_live_server_calls(self, plan_root):
+    def test_generate_has_no_live_server_calls(self, task_root):
         """The export must make zero network/SSE calls for task data. The
         htmx SSE extension is inlined (like every other render library — see
         vendor/README.md), but it only opens a connection for an element
         carrying `sse-connect`/`hx-ext="sse"`, and no such element is emitted
         in standalone output, so the inlined (inert) library code is not a
         live call."""
-        html = _dashboard_export.generate_dashboard(plan_root).read_text("utf-8")
+        html = _dashboard_export.generate_dashboard(task_root).read_text("utf-8")
         assert "sse-connect=" not in html
         assert 'hx-ext="sse"' not in html
         assert "new WebSocket" not in html
@@ -59,37 +59,37 @@ class TestDashboard:
         assert 'id="worktree-open-btn"' not in html
         assert 'id="sse-full-reload"' not in html
 
-    def test_generate_embeds_fragments_inline(self, plan_root):
+    def test_generate_embeds_fragments_inline(self, task_root):
         """Every fragment the standalone client fetches is pre-rendered inline."""
-        html = _dashboard_export.generate_dashboard(plan_root).read_text("utf-8")
+        html = _dashboard_export.generate_dashboard(task_root).read_text("utf-8")
         # Nav tree and per-node bodies.
         assert "/nav" in html
         assert "/node/01-first" in html
         # The embedded data carries the section markdown payloads.
         assert "Found 100 rows" in html
 
-    def test_export_opens_a_linked_task_in_place(self, plan_root, require_chromium):
-        _write_task_md(plan_root / "01-first" / "task.md", "First Task", "approved",
+    def test_export_opens_a_linked_task_in_place(self, task_root, require_chromium):
+        _write_task_md(task_root / "01-first" / "task.md", "First Task", "approved",
                        objective="Feeds [the second step](../02-second/task.md).")
-        with _export_page(plan_root, "#/01-first") as page:
+        with _export_page(task_root, "#/01-first") as page:
             page.locator("#active-node a", has_text="the second step").click()
             page.wait_for_selector('#active-node [data-path="02-second"]')
             assert page.evaluate("location.hash") == "#/02-second"
 
-    def test_generate_accepts_repo_file_base_for_static_links(self, plan_root):
+    def test_generate_accepts_repo_file_base_for_static_links(self, task_root):
         """GitHub artifact exports carry a repository blob base so standalone
         file links and the task-file button open GitHub instead of local editor
         links."""
-        out = plan_root / "dashboard.html"
+        out = task_root / "dashboard.html"
         _dashboard_export.generate_dashboard(
-            plan_root,
+            task_root,
             out,
             repo_file_base="https://github.com/owner/repo/blob/abc123/",
         )
         html = out.read_text("utf-8")
         assert 'var REPO_FILE_BASE = "https://github.com/owner/repo/blob/abc123";' in html
 
-    def test_cli_dashboard_export_forwards_repo_file_base(self, plan_root, monkeypatch):
+    def test_cli_dashboard_export_forwards_repo_file_base(self, task_root, monkeypatch):
         calls = []
 
         def fake_module_main(module_name, argv=None, *, pass_argv=True):
@@ -100,7 +100,7 @@ class TestDashboard:
             "dashboard",
             "export",
             "--root",
-            str(plan_root),
+            str(task_root),
             "--repo-file-base",
             "https://github.com/owner/repo/blob/abc123",
         ])
@@ -109,42 +109,42 @@ class TestDashboard:
             "plan_dashboard",
             [
                 "generate",
-                "--plan-root",
-                str(plan_root),
+                "--task-root",
+                str(task_root),
                 "--repo-file-base",
                 "https://github.com/owner/repo/blob/abc123",
             ],
             True,
         )]
 
-    def test_generate_repo_file_prefix_for_nested_root(self, plan_root):
+    def test_generate_repo_file_prefix_for_nested_root(self, task_root):
         """--repo-file-prefix sets the repo-root-relative prefix for repo links,
         so a tree below the repo root keeps its leading path instead of the bare
         basename; default keeps the basename (REPO_ROOT_PREFIX falls back)."""
-        out = plan_root / "dashboard.html"
+        out = task_root / "dashboard.html"
         _dashboard_export.generate_dashboard(
-            plan_root, out,
+            task_root, out,
             repo_file_base="https://github.com/owner/repo/blob/abc123",
             repo_root_prefix="docs/showcase-demo",
         )
         html = out.read_text("utf-8")
         assert 'var REPO_ROOT_PREFIX = "docs/showcase-demo" || ROOT_PREFIX;' in html
 
-    def test_generate_repo_file_prefix_default_falls_back(self, plan_root):
+    def test_generate_repo_file_prefix_default_falls_back(self, task_root):
         """No --repo-file-prefix -> empty literal, so REPO_ROOT_PREFIX || ROOT_PREFIX
         resolves to the basename (a tree at the repo root is unaffected)."""
-        out = plan_root / "dashboard.html"
-        _dashboard_export.generate_dashboard(plan_root, out)
+        out = task_root / "dashboard.html"
+        _dashboard_export.generate_dashboard(task_root, out)
         assert 'var REPO_ROOT_PREFIX = "" || ROOT_PREFIX;' in out.read_text("utf-8")
 
-    def test_cli_dashboard_export_forwards_repo_file_prefix(self, plan_root, monkeypatch):
+    def test_cli_dashboard_export_forwards_repo_file_prefix(self, task_root, monkeypatch):
         calls = []
         monkeypatch.setattr(
             cli, "_module_main",
             lambda mod, argv, **kw: calls.append(argv),
         )
         cli.main([
-            "dashboard", "export", "--root", str(plan_root),
+            "dashboard", "export", "--root", str(task_root),
             "--repo-file-base", "https://github.com/owner/repo/blob/abc123",
             "--repo-file-prefix", "docs/showcase-demo",
         ])
@@ -152,20 +152,20 @@ class TestDashboard:
         assert "--repo-file-prefix" in argv
         assert argv[argv.index("--repo-file-prefix") + 1] == "docs/showcase-demo"
 
-    def test_build_standalone_fragments_match_server_routes(self, plan_root):
+    def test_build_standalone_fragments_match_server_routes(self, task_root):
         """Pre-rendered fragments are byte-identical to the live route output."""
         pytest.importorskip("httpx")
         from fastapi.testclient import TestClient
 
-        _dashboard_state.PLAN_ROOT = plan_root
-        _dashboard_export.generate_dashboard(plan_root)
+        _dashboard_state.TASK_ROOT = task_root
+        _dashboard_export.generate_dashboard(task_root)
         # render_standalone_html builds its render state as parameters rather
         # than module globals, so build the same whole-tree state here to
         # reproduce its fragment map.
         state = _dashboard_state.WorktreeState(
-            wt_id="", plan_root=plan_root,
-            project_root=str(plan_root.resolve().parent),
-            root_task=_dashboard_state.walk_plan(plan_root),
+            wt_id="", task_root=task_root,
+            project_root=str(task_root.resolve().parent),
+            root_task=_dashboard_state.walk_tree(task_root),
         )
         fragments = _dashboard_export._build_standalone_fragments(state)
 
@@ -173,7 +173,7 @@ class TestDashboard:
             assert fragments["/nav"] == c.get("/nav").text
             assert fragments["/node/01-first"] == c.get("/node/01-first").text
 
-    def test_standalone_embeds_root_node_body(self, plan_with_branches):
+    def test_standalone_embeds_root_node_body(self, tree_with_branches):
         """The root's OWN /node/ body must be embedded, not just descendants'.
 
         collect_all_tasks excludes the root, so without including it the root
@@ -181,27 +181,27 @@ class TestDashboard:
         task" — and a leaf-only subtree export (a re-based root with no children)
         embeds no node body at all.
         """
-        _dashboard_state.PLAN_ROOT = plan_with_branches
+        _dashboard_state.TASK_ROOT = tree_with_branches
 
         # Whole tree: the root's /node/ (empty path) fragment is embedded.
-        whole = _dashboard_export.render_standalone_html(plan_with_branches, root=None)
+        whole = _dashboard_export.render_standalone_html(tree_with_branches, root=None)
         assert '"/node/"' in whole
 
         # Leaf subtree: the re-based root has the empty path; its body must be
         # present and reachable (the exact case that rendered "Could not load").
         leaf = _dashboard_export.render_standalone_html(
-            plan_with_branches, root="01-data-prep/02-merge"
+            tree_with_branches, root="01-data-prep/02-merge"
         )
         assert '"/node/"' in leaf
         assert "Merge Data" in leaf
 
-    def test_subtree_export_scopes_paths_to_subtree(self, plan_with_branches):
+    def test_subtree_export_scopes_paths_to_subtree(self, tree_with_branches):
         """A --root export re-bases every embedded task path so the subtree node
         is the root: paths are relative to it and out-of-subtree siblings are
         absent."""
-        out = plan_with_branches / "sub.html"
+        out = tree_with_branches / "sub.html"
         _dashboard_export.generate_dashboard(
-            plan_with_branches, out, root="01-data-prep"
+            tree_with_branches, out, root="01-data-prep"
         )
         html = out.read_text("utf-8")
         m = re.search(r"var SEARCH_INDEX = (\[.*?\]);", html)
@@ -215,12 +215,12 @@ class TestDashboard:
         # The out-of-subtree sibling never enters the embedded path set.
         assert "02-estimation" not in paths
 
-    def test_subtree_export_fragments_cover_only_subtree(self, plan_with_branches):
+    def test_subtree_export_fragments_cover_only_subtree(self, tree_with_branches):
         """The pre-rendered fragment map covers exactly the subtree, keyed by
         re-based paths, with no whole-tree-only fragments leaking in."""
-        out = plan_with_branches / "sub.html"
+        out = tree_with_branches / "sub.html"
         _dashboard_export.generate_dashboard(
-            plan_with_branches, out, root="01-data-prep"
+            tree_with_branches, out, root="01-data-prep"
         )
         html = out.read_text("utf-8")
         assert '"/node/01-load"' in html
@@ -230,14 +230,14 @@ class TestDashboard:
         # No un-rebased full-path fragment keys survive.
         assert '/node/01-data-prep/' not in html
 
-    def test_subtree_export_is_offline_clean(self, plan_with_branches):
+    def test_subtree_export_is_offline_clean(self, tree_with_branches):
         """The subtree export inherits the standalone offline-clean property:
         embedded data, no SSE/worktree controls. (The inlined htmx SSE
         extension is inert without a `sse-connect`/`hx-ext="sse"` element —
         see test_generate_has_no_live_server_calls.)"""
-        out = plan_with_branches / "sub.html"
+        out = tree_with_branches / "sub.html"
         _dashboard_export.generate_dashboard(
-            plan_with_branches, out, root="01-data-prep"
+            tree_with_branches, out, root="01-data-prep"
         )
         html = out.read_text("utf-8")
         assert "window.STANDALONE = true" in html
@@ -247,20 +247,20 @@ class TestDashboard:
         assert 'id="worktree-selector"' not in html
         assert 'id="sse-full-reload"' not in html
 
-    def test_subtree_export_unknown_root_raises(self, plan_with_branches):
+    def test_subtree_export_unknown_root_raises(self, tree_with_branches):
         with pytest.raises(KeyError):
             _dashboard_export.generate_dashboard(
-                plan_with_branches, plan_with_branches / "x.html", root="no/such"
+                tree_with_branches, tree_with_branches / "x.html", root="no/such"
             )
 
-    def test_whole_tree_export_unchanged_by_root_param(self, plan_root):
+    def test_whole_tree_export_unchanged_by_root_param(self, task_root):
         """generate_dashboard(root=None) is byte-identical to the bare call —
         adding the subtree-scoping branch did not perturb the whole-tree path."""
-        output_dir = plan_root.parent / "exports"
+        output_dir = task_root.parent / "exports"
         output_dir.mkdir()
-        a = _dashboard_export.generate_dashboard(plan_root, output_dir / "a.html")
+        a = _dashboard_export.generate_dashboard(task_root, output_dir / "a.html")
         b = _dashboard_export.generate_dashboard(
-            plan_root, output_dir / "b.html", root=None
+            task_root, output_dir / "b.html", root=None
         )
         assert a.read_text("utf-8") == b.read_text("utf-8")
 
@@ -419,7 +419,7 @@ class TestStandaloneSelfContained:
     """
 
     @pytest.fixture
-    def fig_math_plan(self, tmp_path):
+    def fig_math_tree(self, tmp_path):
         """Export the child as root to exercise rebasing and offline rendering."""
         root = tmp_path / "superRA"
         root.mkdir()
@@ -438,12 +438,12 @@ class TestStandaloneSelfContained:
         )
         return root
 
-    def test_figure_embedded_as_data_uri(self, fig_math_plan):
+    def test_figure_embedded_as_data_uri(self, fig_math_tree):
         """A relative figure in a task body is base64-embedded under the exact
         client key, and its data URI carries the correct PNG MIME."""
-        out = fig_math_plan / "export.html"
+        out = fig_math_tree / "export.html"
         _dashboard_export.generate_dashboard(
-            fig_math_plan, out, root="01-figmath"
+            fig_math_tree, out, root="01-figmath"
         )
         html = out.read_text("utf-8")
         # The map var is present and contains a PNG data URI for the figure.
@@ -453,12 +453,12 @@ class TestStandaloneSelfContained:
         # key is the bare src, not a task-path-prefixed one.
         assert "attachments/demo.png" in html
 
-    def test_image_map_keys_and_mime(self, fig_math_plan):
+    def test_image_map_keys_and_mime(self, fig_math_tree):
         """_build_standalone_images keys by the client-computed string and picks
         MIME by extension; the bytes round-trip through the data URI."""
         import base64
 
-        full = _dashboard_state.walk_plan(fig_math_plan)
+        full = _dashboard_state.walk_tree(fig_math_tree)
         # Whole-tree (un-rebased) tree: the child keeps its real path "01-figmath",
         # so the key is "01-figmath/attachments/demo.png".
         images = _dashboard_export._build_standalone_images(full)
@@ -484,7 +484,7 @@ class TestStandaloneSelfContained:
                       "![c](/abs.png) ![d](data:image/png;base64,AAAA)",
         )
         images = _dashboard_export._build_standalone_images(
-            _dashboard_state.walk_plan(root)
+            _dashboard_state.walk_tree(root)
         )
         assert "01-mixed/local.png" in images
         assert not any("https://x/y.png" in k for k in images)
@@ -504,16 +504,16 @@ class TestStandaloneSelfContained:
             objective='An image: <img src="pic.png" alt="p">',
         )
         images = _dashboard_export._build_standalone_images(
-            _dashboard_state.walk_plan(root)
+            _dashboard_state.walk_tree(root)
         )
         assert "01-html/pic.png" in images
 
-    def test_standalone_inlines_render_libraries(self, fig_math_plan):
+    def test_standalone_inlines_render_libraries(self, fig_math_tree):
         """Standalone output inlines the vendored markdown-it/texmath/KaTeX/htmx/sse
         JS and the font-inlined KaTeX CSS — and drops the CDN tags for all of
         them (every render library is offline-functional)."""
-        out = fig_math_plan / "export.html"
-        _dashboard_export.generate_dashboard(fig_math_plan, out, root="01-figmath")
+        out = fig_math_tree / "export.html"
+        _dashboard_export.generate_dashboard(fig_math_tree, out, root="01-figmath")
         html = out.read_text("utf-8")
         assets = _dashboard_export._build_standalone_assets()
         for key in ("htmx_js", "sse_js", "markdown_it_js", "katex_js", "texmath_js",
@@ -527,11 +527,11 @@ class TestStandaloneSelfContained:
         assert "fonts.googleapis.com" in html
         assert 'display=swap" rel="stylesheet">' in html  # the export keeps the blocking link
 
-    def test_export_renders_offline(self, fig_math_plan, require_chromium):
+    def test_export_renders_offline(self, fig_math_tree, require_chromium):
         from playwright.sync_api import sync_playwright
 
-        out = fig_math_plan / "export.html"
-        _dashboard_export.generate_dashboard(fig_math_plan, out, root="01-figmath")
+        out = fig_math_tree / "export.html"
+        _dashboard_export.generate_dashboard(fig_math_tree, out, root="01-figmath")
         with sync_playwright() as p:
             browser = p.chromium.launch()
             page = browser.new_page(offline=True)

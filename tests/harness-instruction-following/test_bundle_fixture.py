@@ -12,15 +12,15 @@ FIXTURE_ROOT = (
     REPO_ROOT / "tests" / "fixtures" / "task-trees" / "bundle-two-tasks"
 )
 TASK_READ = REPO_ROOT / "skills" / "task-tree" / "scripts" / "task_read.py"
-PLAN_ROOT = FIXTURE_ROOT / "superRA"
+TASK_ROOT = FIXTURE_ROOT / "superRA"
 
 
 def _task_read(path: str, *, as_json: bool = False) -> str:
     cmd = [
         sys.executable,
         str(TASK_READ),
-        "--plan-root",
-        str(PLAN_ROOT),
+        "--task-root",
+        str(TASK_ROOT),
         "--path",
         path,
     ]

@@ -33,7 +33,7 @@ if __package__:
         TASK_ROOT_DIRNAME,
         VALID_STATUSES,
         resolve_path,
-        resolve_plan_root_arg,
+        resolve_task_root_arg,
     )
     from .dashboard_artifact_workflow import (
         DEFAULT_ARTIFACT_PREFIX,
@@ -50,7 +50,7 @@ else:  # pragma: no cover - exercised by direct script users, not package import
         TASK_ROOT_DIRNAME,
         VALID_STATUSES,
         resolve_path,
-        resolve_plan_root_arg,
+        resolve_task_root_arg,
     )
     from dashboard_artifact_workflow import (
         DEFAULT_ARTIFACT_PREFIX,
@@ -81,13 +81,13 @@ def _module_main(module_name: str, argv: list[str] | None = None, *, pass_argv: 
 def _root_args(root: str | None) -> list[str]:
     if root is None:
         return []
-    return ["--plan-root", root]
+    return ["--task-root", root]
 
 
 def _resolved_root_value(root: str | None) -> str:
     if root is not None:
         return root
-    detected = resolve_plan_root_arg(None)
+    detected = resolve_task_root_arg(None)
     if detected is not None:
         return str(detected)
     return TASK_ROOT_DIRNAME
@@ -107,7 +107,7 @@ def _wrapper_only_root() -> Path | None:
     return None
 
 
-def _plan_root(root: str | None) -> Path:
+def _task_root(root: str | None) -> Path:
     """Resolved task root as a Path for direct mutator-function calls.
 
     Mirrors the direct scripts: on autodetect failure with no explicit root,
@@ -116,7 +116,7 @@ def _plan_root(root: str | None) -> Path:
     """
     if root is not None:
         return Path(root)
-    detected = resolve_plan_root_arg(None)
+    detected = resolve_task_root_arg(None)
     wrapper_root = _wrapper_only_root()
     # A nearer wrapper-initialized root wins over a farther autodetected tree.
     if wrapper_root is not None and (
@@ -160,7 +160,7 @@ def _append_repeated(argv: list[str], flag: str, values: list[str] | None) -> No
 def _run_dashboard(args: argparse.Namespace) -> None:
     root = _resolved_root_value(args.root)
     if args.dashboard_command == "export":
-        argv = ["generate", "--plan-root", root]
+        argv = ["generate", "--task-root", root]
         _append_optional(argv, "--output", args.output)
         _append_optional(argv, "--root", args.subtree)
         _append_optional(argv, "--repo-file-base", args.repo_file_base)
@@ -294,9 +294,9 @@ def _run_check(args: argparse.Namespace) -> None:
 
 
 def _run_create(args: argparse.Namespace) -> None:
-    plan_root = _plan_root(args.root)
+    task_root = _task_root(args.root)
     _load("task_create").create_task(
-        plan_root=plan_root,
+        task_root=task_root,
         task_path=args.path,
         title=args.title,
         objective=args.objective or "",
@@ -306,9 +306,9 @@ def _run_create(args: argparse.Namespace) -> None:
 
 
 def _run_update(args: argparse.Namespace) -> None:
-    plan_root = _plan_root(args.root)
+    task_root = _task_root(args.root)
     _load("task_update").update_task(
-        plan_root=plan_root,
+        task_root=task_root,
         task_path=args.path,
         status=args.status,
         title=args.title,
@@ -316,9 +316,9 @@ def _run_update(args: argparse.Namespace) -> None:
 
 
 def _run_status_cascade(args: argparse.Namespace) -> None:
-    plan_root = _plan_root(args.root)
+    task_root = _task_root(args.root)
     _load("task_update").update_task(
-        plan_root=plan_root,
+        task_root=task_root,
         task_path=args.path,
         status=args.status,
         cascade=True,
@@ -336,9 +336,9 @@ def _run_status_fix(args: argparse.Namespace) -> None:
 
 
 def _run_result_add(args: argparse.Namespace) -> None:
-    plan_root = _plan_root(args.root)
+    task_root = _task_root(args.root)
     _load("task_add_result").add_result(
-        plan_root=plan_root,
+        task_root=task_root,
         task_path=args.path,
         finding=args.finding,
         figure=args.figure,
@@ -349,9 +349,9 @@ def _run_result_add(args: argparse.Namespace) -> None:
 
 def _run_dep(args: argparse.Namespace) -> None:
     _check_sibling_slug(args.sibling_slug)
-    plan_root = _plan_root(args.root)
+    task_root = _task_root(args.root)
     _load("task_link").link_task(
-        plan_root=plan_root,
+        task_root=task_root,
         task_path=args.path,
         depends_on=args.sibling_slug,
         remove=args.dep_command == "remove",
@@ -359,8 +359,8 @@ def _run_dep(args: argparse.Namespace) -> None:
 
 
 def _run_task_move(args: argparse.Namespace) -> None:
-    plan_root = _plan_root(args.root)
-    _load("task_rename").rename_task(plan_root, args.from_path, args.to_path)
+    task_root = _task_root(args.root)
+    _load("task_rename").rename_task(task_root, args.from_path, args.to_path)
 
 
 def _run_move(args: argparse.Namespace) -> None:
@@ -369,10 +369,10 @@ def _run_move(args: argparse.Namespace) -> None:
 
 def _run_rename(args: argparse.Namespace) -> None:
     root_value = _resolved_root_value(args.root)
-    plan_root = Path(root_value)
+    task_root = Path(root_value)
     try:
-        from_parent = resolve_path(plan_root, args.from_path).parent
-        to_parent = resolve_path(plan_root, args.to_path).parent
+        from_parent = resolve_path(task_root, args.from_path).parent
+        to_parent = resolve_path(task_root, args.to_path).parent
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -384,7 +384,7 @@ def _run_rename(args: argparse.Namespace) -> None:
 
 def _run_comment(args: argparse.Namespace) -> None:
     command = "list-tree" if args.comment_command == "tree" else args.comment_command
-    argv = ["--plan-root", _resolved_root_value(args.root), command]
+    argv = ["--task-root", _resolved_root_value(args.root), command]
     if args.comment_command in {"list", "resolve"}:
         argv.append(args.path)
     if args.comment_command == "resolve":
@@ -402,11 +402,11 @@ def _run_migrate(args: argparse.Namespace) -> None:
         _append_optional(argv, "--results-md", args.results_md)
         _append_optional(argv, "--output", args.output)
     elif args.migrate_command == "upgrade-status":
-        argv = ["--upgrade-status", "--plan-root", _resolved_root_value(args.root)]
+        argv = ["--upgrade-status", "--task-root", _resolved_root_value(args.root)]
         if args.dry_run:
             argv.append("--dry-run")
     else:
-        argv = ["--upgrade", "--plan-root", _resolved_root_value(args.root)]
+        argv = ["--upgrade", "--task-root", _resolved_root_value(args.root)]
     _module_main("plan_migrate", argv)
 
 

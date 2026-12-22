@@ -28,13 +28,13 @@ from conftest import _write_task_md
 
 
 @pytest.fixture
-def plan_root(tmp_path):
-    """Create a minimal plan tree for dashboard testing."""
+def task_root(tmp_path):
+    """Create a minimal task tree for dashboard testing."""
     root = tmp_path / "superRA"
     root.mkdir()
 
     _write_task_md(root / "task.md", "Test Project", "not-started",
-                   objective="A test plan.")
+                   objective="A test tree.")
 
     d1 = root / "01-first"
     d1.mkdir()
@@ -58,12 +58,12 @@ def plan_root(tmp_path):
 
 
 @pytest.fixture
-def client(plan_root):
-    """Create a TestClient with the dashboard server pointed at plan_root."""
+def client(task_root):
+    """Create a TestClient with the dashboard server pointed at task_root."""
     from starlette.testclient import TestClient
 
     # Reset module-level state
-    _dashboard_state.PLAN_ROOT = plan_root
+    _dashboard_state.TASK_ROOT = task_root
     _dashboard_render._jinja_env = None
     _dashboard_state.rebuild_tree()
 
@@ -97,8 +97,8 @@ def _free_port():
     return port
 
 
-def _serve_live(plan_root):
-    _dashboard_state.PLAN_ROOT = plan_root
+def _serve_live(task_root):
+    _dashboard_state.TASK_ROOT = task_root
     _dashboard_render._jinja_env = None
     _dashboard_state._worktree_cache.clear()
     # Each test server uses its own event loop.
@@ -134,9 +134,9 @@ def _browser_page(url, **context):
 
 
 @contextmanager
-def _live_page(plan_root, route="", **context):
-    """A page on a live server for *plan_root*, opened at *route* (``#/01-first``)."""
-    port, thread = _serve_live(plan_root)
+def _live_page(task_root, route="", **context):
+    """A page on a live server for *task_root*, opened at *route* (``#/01-first``)."""
+    port, thread = _serve_live(task_root)
     try:
         with _browser_page(f"http://127.0.0.1:{port}/{route}", **context) as page:
             yield page
@@ -145,9 +145,9 @@ def _live_page(plan_root, route="", **context):
 
 
 @contextmanager
-def _export_page(plan_root, route="", **options):
-    """A page on the standalone export of *plan_root*, opened from disk."""
-    out = _dashboard_export.generate_dashboard(plan_root, **options)
+def _export_page(task_root, route="", **options):
+    """A page on the standalone export of *task_root*, opened from disk."""
+    out = _dashboard_export.generate_dashboard(task_root, **options)
     with _browser_page(out.as_uri() + route) as page:
         yield page
 
@@ -281,7 +281,7 @@ def _render_markdown_image_src(
     return json.loads(proc.stdout.strip().splitlines()[-1])["src"]
 
 
-def _nested_plan(tmp_path):
+def _nested_tree(tmp_path):
     """Two six-level branches, deeper than the sidebar's first response."""
     root = tmp_path / "superRA"
     for branch in ("a", "x"):
@@ -293,8 +293,8 @@ def _nested_plan(tmp_path):
     return root
 
 
-def _client_for(plan_root, base_url: str | None = None, peer: str | None = None):
-    """Build a TestClient pointed at *plan_root* (any basename), launch worktree.
+def _client_for(task_root, base_url: str | None = None, peer: str | None = None):
+    """Build a TestClient pointed at *task_root* (any basename), launch worktree.
 
     *base_url* overrides the default ``http://testserver`` origin and *peer* the
     client address; both matter only where the page asks whether the browser is
@@ -302,7 +302,7 @@ def _client_for(plan_root, base_url: str | None = None, peer: str | None = None)
     """
     from starlette.testclient import TestClient
 
-    _dashboard_state.PLAN_ROOT = plan_root
+    _dashboard_state.TASK_ROOT = task_root
     _dashboard_render._jinja_env = None
     _dashboard_state._worktree_cache.clear()
     _dashboard_state.rebuild_tree()

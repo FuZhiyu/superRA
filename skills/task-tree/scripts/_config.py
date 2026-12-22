@@ -348,8 +348,8 @@ def user_config_path() -> Path:
     return Path.home() / ".config" / "superra" / CONFIG_FILENAME
 
 
-def config_paths(plan_root: Path) -> tuple[Path, Path]:
-    return user_config_path(), plan_root / CONFIG_FILENAME
+def config_paths(task_root: Path) -> tuple[Path, Path]:
+    return user_config_path(), task_root / CONFIG_FILENAME
 
 
 def _merge(defaults: dict, overrides: dict, path: tuple[str, ...]) -> dict:
@@ -377,11 +377,11 @@ class Section:
         return f"{CONFIG_FILENAME}: {message} ({level} settings)"
 
 
-def read_section(plan_root: Path, section: str, keys: tuple[str, ...],
+def read_section(task_root: Path, section: str, keys: tuple[str, ...],
                  retired: tuple[str, ...] = ()) -> Section:
     """Read both layers without evaluating settings from unrelated sections."""
     result = Section()
-    for level, path in zip(("user", "project"), config_paths(plan_root)):
+    for level, path in zip(("user", "project"), config_paths(task_root)):
         try:
             document = parse_yaml_subset(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -420,8 +420,8 @@ def read_section(plan_root: Path, section: str, keys: tuple[str, ...],
     return result
 
 
-def dashboard_mode(plan_root: Path) -> str:
-    section = read_section(plan_root, "dashboard", ("tailscale",))
+def dashboard_mode(task_root: Path) -> str:
+    section = read_section(task_root, "dashboard", ("tailscale",))
     if section.errors:
         raise ValueError(section.errors[0])
     value = section.values.get("tailscale", "auto")

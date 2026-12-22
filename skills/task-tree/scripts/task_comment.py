@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _comments import anchored_block, load_comments, resolve_anchors, resolve_comment
-from _task_io import TASK_ROOT_DIRNAME, collect_all_tasks, resolve_path, walk_plan
+from _task_io import TASK_ROOT_DIRNAME, collect_all_tasks, resolve_path, walk_tree
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -27,6 +27,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description="Read and resolve task comments.",
     )
     parser.add_argument(
+        "--task-root",
         "--plan-root",
         default=TASK_ROOT_DIRNAME,
         help=f"Path to the task root directory (default: {TASK_ROOT_DIRNAME})",
@@ -36,7 +37,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     # --- list ---
     p_list = sub.add_parser("list", help="List comments for a task")
-    p_list.add_argument("task_path", help="Task path (relative to plan root)")
+    p_list.add_argument("task_path", help="Task path (relative to task root)")
     p_list.add_argument("--all", action="store_true", dest="show_all",
                         help="Show resolved comments too")
     p_list.add_argument("--json", action="store_true", dest="as_json",
@@ -49,7 +50,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     # --- list-tree ---
     p_tree = sub.add_parser("list-tree",
-                            help="Show unresolved comment counts across the plan")
+                            help="Show unresolved comment counts across the task tree")
     p_tree.add_argument("--json", action="store_true", dest="as_json",
                         help="Output as JSON")
 
@@ -75,9 +76,9 @@ def _comment_to_json(c, body: str) -> dict:
 
 
 def cmd_list(args: argparse.Namespace) -> None:
-    plan_root = Path(args.plan_root)
+    task_root = Path(args.task_root)
     try:
-        task_dir = resolve_path(plan_root, args.task_path)
+        task_dir = resolve_path(task_root, args.task_path)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -130,9 +131,9 @@ def cmd_list(args: argparse.Namespace) -> None:
 
 
 def cmd_resolve(args: argparse.Namespace) -> None:
-    plan_root = Path(args.plan_root)
+    task_root = Path(args.task_root)
     try:
-        task_dir = resolve_path(plan_root, args.task_path)
+        task_dir = resolve_path(task_root, args.task_path)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -149,12 +150,12 @@ def cmd_resolve(args: argparse.Namespace) -> None:
 
 
 def cmd_list_tree(args: argparse.Namespace) -> None:
-    plan_root = Path(args.plan_root)
-    if not plan_root.exists():
-        print(f"Error: plan root not found: {plan_root}", file=sys.stderr)
+    task_root = Path(args.task_root)
+    if not task_root.exists():
+        print(f"Error: task root not found: {task_root}", file=sys.stderr)
         sys.exit(1)
 
-    root = walk_plan(plan_root)
+    root = walk_tree(task_root)
     all_tasks = collect_all_tasks(root)
 
     entries: list[dict] = []
@@ -172,7 +173,7 @@ def cmd_list_tree(args: argparse.Namespace) -> None:
         return
 
     if not entries:
-        print("No unresolved comments in the plan tree.")
+        print("No unresolved comments in the task tree.")
         return
 
     for entry in entries:

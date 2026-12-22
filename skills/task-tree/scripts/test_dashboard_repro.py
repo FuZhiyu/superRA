@@ -21,7 +21,7 @@ import _dashboard_repro
 import _dashboard_state
 import plan_dashboard
 from conftest import _write_task_md
-from dashboard_fixtures import plan_root, client, _NODE, _extract_js_defs, _client_for
+from dashboard_fixtures import task_root, client, _NODE, _extract_js_defs, _client_for
 
 
 # ---------------------------------------------------------------------------
@@ -100,7 +100,7 @@ steps:
 
 
 @pytest.fixture
-def repro_plan(tmp_path):
+def repro_tree(tmp_path):
     """A tree declaring three steps across two owner tasks: a pair (one a check
     step) and a third step consuming the first task's out, so the payload
     carries a cross-task edge and both step kinds."""
@@ -121,10 +121,10 @@ def repro_plan(tmp_path):
     return root
 
 
-def _repro_client(plan_root):
+def _repro_client(task_root):
     pytest.importorskip("httpx")
     from fastapi.testclient import TestClient
-    _dashboard_state.PLAN_ROOT = plan_root
+    _dashboard_state.TASK_ROOT = task_root
     return TestClient(plan_dashboard.app)
 
 
@@ -134,18 +134,18 @@ class TestReproRoutes:
         ("data/*.csv", "a.csv"), ("data/a.csv", "a.csv"),
         ("data/parts", "parts/a.txt"), ("data/archive/a.csv", "archive"),
     ])
-    def test_resolved_lineage_live_and_offline(self, repro_plan, dep, member):
-        (repro_plan / "config.yaml").write_text(REPRO_CONFIG.replace("OUT: build", "OUT: data"))
-        (repro_plan / "02-panel/task.md").write_text(REPRO_PANEL.replace("panel.csv", "panel.txt"))
+    def test_resolved_lineage_live_and_offline(self, repro_tree, dep, member):
+        (repro_tree / "config.yaml").write_text(REPRO_CONFIG.replace("OUT: build", "OUT: data"))
+        (repro_tree / "02-panel/task.md").write_text(REPRO_PANEL.replace("panel.csv", "panel.txt"))
         outputs = ["a.csv", "b.txt", ".hidden.csv", "parts/a.txt", "archive"]
         writer, reader = REPRO_INGEST.split("  - name: check-ingest")
         out = '\n'.join('      - "${OUT}/' + name + '"' for name in outputs)
-        (repro_plan / "01-ingest/task.md").write_text(
+        (repro_tree / "01-ingest/task.md").write_text(
             writer.replace('      - "${OUT}/crsp.csv"', out) + "  - name: check-ingest"
             + reader.replace("${OUT}/crsp.csv", dep))
-        with _repro_client(repro_plan) as client:
+        with _repro_client(repro_tree) as client:
             graph = client.get("/api/repro/graph").json()
-        offline = TestReproExportSnapshot()._fragments(_dashboard_export.render_standalone_html(repro_plan))
+        offline = TestReproExportSnapshot()._fragments(_dashboard_export.render_standalone_html(repro_tree))
         assert graph == offline["/api/repro/graph"]
         path = "${OUT}/" + member
         assert graph["file_matches"][dep] == {path: dep in ("data/*.csv", "data/parts")}
@@ -163,8 +163,8 @@ console.log(JSON.stringify([reproFiles()[edge.via].members,members.filter(f=>f.r
         assert children == ([path] if dep in ("data/*.csv", "data/parts") else [])
         assert matched == [[path, ["check-ingest"], True]]
 
-    def test_parallel_graph_and_status_build_once(self, repro_plan, monkeypatch):
-        state = _dashboard_state._build_worktree_state("parallel", repro_plan)
+    def test_parallel_graph_and_status_build_once(self, repro_tree, monkeypatch):
+        state = _dashboard_state._build_worktree_state("parallel", repro_tree)
         original = _dashboard_repro.build_graph
         started = threading.Barrier(2)
 
@@ -190,8 +190,8 @@ console.log(JSON.stringify([reproFiles()[edge.via].members,members.filter(f=>f.r
             _dashboard_repro._repro_graph_payload(state)
             assert build.call_count == 2
 
-    def test_graph_route_serves_the_declared_graph(self, repro_plan):
-        with _repro_client(repro_plan) as c:
+    def test_graph_route_serves_the_declared_graph(self, repro_tree):
+        with _repro_client(repro_tree) as c:
             body = c.get("/api/repro/graph").json()
         assert [s["name"] for s in body["steps"]] == [
             "fetch-crsp", "check-ingest", "merge-panel",
@@ -206,13 +206,13 @@ console.log(JSON.stringify([reproFiles()[edge.via].members,members.filter(f=>f.r
         assert [o["path"]["logical"] for o in merge["outs"]] == ["${OUT}/panel.csv"]
         assert [s["kind"] for s in body["steps"]] == ["build", "check", "build"]
 
-    def test_status_route_serves_the_runner_contract(self, repro_plan):
-        with _repro_client(repro_plan) as c:
+    def test_status_route_serves_the_runner_contract(self, repro_tree):
+        with _repro_client(repro_tree) as c:
             c.get("/api/repro/graph")
             body = c.get("/api/repro/status").json()
         # A dashboard GET writes no runner state into the project.
-        assert not (repro_plan.parent / ".superra-repro").exists() and not (repro_plan / ".repro").exists()
-        assert not (repro_plan.parent / ".gitignore").exists()
+        assert not (repro_tree.parent / ".superra-repro").exists() and not (repro_tree / ".repro").exists()
+        assert not (repro_tree.parent / ".gitignore").exists()
         assert body["summary"] == {
             "fresh": 0, "stale": 0, "missing": 3, "failed": 0, "unverified": 0,
             "total": 3, "producers": {
@@ -229,8 +229,8 @@ console.log(JSON.stringify([reproFiles()[edge.via].members,members.filter(f=>f.r
             assert key in entry
 
     @pytest.mark.parametrize("route", ["/api/repro/graph", "/api/repro/status"])
-    def test_payload_is_compressed_only_for_a_client_that_accepts_gzip(self, repro_plan, route):
-        with _repro_client(repro_plan) as c:
+    def test_payload_is_compressed_only_for_a_client_that_accepts_gzip(self, repro_tree, route):
+        with _repro_client(repro_tree) as c:
             packed = c.get(route, headers={"Accept-Encoding": "gzip, br"})
             plain = c.get(route, headers={"Accept-Encoding": "identity"})
         assert packed.headers["content-encoding"] == "gzip"
@@ -239,7 +239,7 @@ console.log(JSON.stringify([reproFiles()[edge.via].members,members.filter(f=>f.r
         assert packed.json() == plain.json() and packed.json()["steps"]
 
     def test_status_route_degrades_when_the_lock_cannot_be_read(
-        self, repro_plan, monkeypatch
+        self, repro_tree, monkeypatch
     ):
         """Without `tomllib` (Python < 3.11) the runner cannot read the lock; the
         payload keeps its shape and names the reason instead of failing."""
@@ -247,7 +247,7 @@ console.log(JSON.stringify([reproFiles()[edge.via].members,members.filter(f=>f.r
             raise _dashboard_repro.ReproStateError("reading pytask.lock needs Python 3.11+")
 
         monkeypatch.setattr(_dashboard_repro, "compute_status", _boom)
-        with _repro_client(repro_plan) as c:
+        with _repro_client(repro_tree) as c:
             resp = c.get("/api/repro/status")
         assert resp.status_code == 200
         body = resp.json()
@@ -255,21 +255,21 @@ console.log(JSON.stringify([reproFiles()[edge.via].members,members.filter(f=>f.r
         assert body["summary"]["total"] == 0
         assert "Python 3.11" in body["unavailable"]
 
-    def test_tree_with_no_reproduction_sections_serves_empty_payloads(self, plan_root):
-        with _repro_client(plan_root) as c:
+    def test_tree_with_no_reproduction_sections_serves_empty_payloads(self, task_root):
+        with _repro_client(task_root) as c:
             graph = c.get("/api/repro/graph").json()
             status = c.get("/api/repro/status").json()
         assert graph["steps"] == [] and graph["tasks"] == [] and graph["findings"] == []
         assert status["steps"] == [] and status["summary"]["total"] == 0
         assert status["ok"] is True
 
-    def test_findings_travel_once_in_the_graph_payload(self, repro_plan):
+    def test_findings_travel_once_in_the_graph_payload(self, repro_tree):
         """The view reads findings off the graph; the status payload and the
         dependency block do not repeat them."""
-        (repro_plan / "01-ingest" / "task.md").write_text(
+        (repro_tree / "01-ingest" / "task.md").write_text(
             REPRO_INGEST.replace("sh code/fetch.sh", "[unclosed"), encoding="utf-8"
         )
-        with _repro_client(repro_plan) as c:
+        with _repro_client(repro_tree) as c:
             graph = c.get("/api/repro/graph").json()
             status = c.get("/api/repro/status").json()
         assert graph["findings"]
@@ -304,19 +304,19 @@ def _wait_for(predicate, timeout=20.0):
 
 class TestReproBuildRoutes:
     @pytest.fixture
-    def plan(self, repro_plan, monkeypatch):
+    def tree(self, repro_tree, monkeypatch):
         """The repro fixture with a fetch step that writes its out after *SLOW* seconds,
         served on a loopback authority, building with this process's environment."""
-        code = repro_plan.parent / "code"
+        code = repro_tree.parent / "code"
         (code / "fetch.sh").write_text(
             '#!/bin/sh\nsleep "${SLOW:-0}"\nmkdir -p build\necho crsp > build/crsp.csv\n', encoding="utf-8")
         monkeypatch.setattr(_dashboard_state, "DOC_MODE", False)
         monkeypatch.setattr(_dashboard_repro.dashboard_jobs, "_login_env", lambda root: dict(os.environ, PWD=str(root)))
         monkeypatch.delenv("SLOW", raising=False)
-        return repro_plan
+        return repro_tree
 
-    def _client(self, plan_root, base_url="http://127.0.0.1:8995"):
-        return _client_for(plan_root, base_url=base_url)
+    def _client(self, task_root, base_url="http://127.0.0.1:8995"):
+        return _client_for(task_root, base_url=base_url)
 
     def _finish(self, c):
         return _wait_for(lambda: (lambda s: s if not s["running"] and s["job"] and "returncode" in s["job"] else None)(
@@ -324,24 +324,24 @@ class TestReproBuildRoutes:
 
     # --- Render-time flag -------------------------------------------------
 
-    def test_flag_true_for_live_page_even_off_loopback(self, plan, monkeypatch):
-        with self._client(plan) as c:
+    def test_flag_true_for_live_page_even_off_loopback(self, tree, monkeypatch):
+        with self._client(tree) as c:
             assert _read_repro_actions_flag(c.get("/").text) == "true"
 
-    def test_flag_false_in_doc_mode_and_export(self, plan, monkeypatch):
+    def test_flag_false_in_doc_mode_and_export(self, tree, monkeypatch):
         monkeypatch.setattr(_dashboard_state, "DOC_MODE", True)
-        with self._client(plan) as c:
+        with self._client(tree) as c:
             assert _read_repro_actions_flag(c.get("/").text) == "false"
         monkeypatch.setattr(_dashboard_state, "DOC_MODE", False)
-        html = _dashboard_export.generate_dashboard(plan).read_text("utf-8")
+        html = _dashboard_export.generate_dashboard(tree).read_text("utf-8")
         assert _read_repro_actions_flag(html) == "false"
 
     # --- Refusals ---------------------------------------------------------
 
-    def test_refuses_what_is_not_a_same_origin_request_for_a_graph_target(self, plan, monkeypatch):
+    def test_refuses_what_is_not_a_same_origin_request_for_a_graph_target(self, tree, monkeypatch):
         spawned = []
         monkeypatch.setattr(_dashboard_repro.dashboard_jobs, "_start_build_sync", lambda *a: spawned.append(a) or {})
-        with self._client(plan) as c:
+        with self._client(tree) as c:
             ok = {"target": "01-ingest"}
             assert c.post("/api/repro/build", content=json.dumps(ok),
                           headers={"content-type": "text/plain"}).status_code == 415
@@ -381,8 +381,8 @@ class TestReproBuildRoutes:
 
     # --- Lifecycle --------------------------------------------------------
 
-    def test_build_runs_reports_and_refreshes_state(self, plan):
-        with self._client(plan) as c:
+    def test_build_runs_reports_and_refreshes_state(self, tree):
+        with self._client(tree) as c:
             assert c.get("/api/repro/build").json() == {"enabled": True, "running": False, "job": None, "steps": []}
             r = c.post("/api/repro/build", json={"target": "01-ingest#fetch-crsp"})
             assert r.status_code == 200, r.text
@@ -394,11 +394,11 @@ class TestReproBuildRoutes:
         assert status["fetch-crsp"]["status"] == "fresh"
         assert status["fetch-crsp"]["duration"] is not None
 
-    def test_only_request_scopes_the_build_and_a_blocked_build_lists_its_files(self, plan):
+    def test_only_request_scopes_the_build_and_a_blocked_build_lists_its_files(self, tree):
         """`only` reaches the runner as `--only`; a build whose step the download gate
         blocks returns the gate's file list as `detail`."""
-        (plan.parent / "code" / "fetch.sh").unlink()
-        with self._client(plan) as c:
+        (tree.parent / "code" / "fetch.sh").unlink()
+        with self._client(tree) as c:
             r = c.post("/api/repro/build", json={"target": "01-ingest#fetch-crsp", "only": True})
             assert r.status_code == 200, r.text
             assert r.json()["command"] == "superra repro build --only '01-ingest#fetch-crsp'"
@@ -410,11 +410,11 @@ class TestReproBuildRoutes:
         assert job["detail"][1].split()[:2] == ["code/fetch.sh", "-"]
         assert "no step produces it" in job["detail"][1]
 
-    def test_failure_survives_log_replacement_and_rejects_an_old_result(self, plan):
+    def test_failure_survives_log_replacement_and_rejects_an_old_result(self, tree):
         jobs = _dashboard_repro.dashboard_jobs
-        paths = jobs.runner_paths(plan.parent, plan)
-        (plan.parent / "code/fetch.sh").write_text("exit 42\n")
-        with self._client(plan) as c:
+        paths = jobs.runner_paths(tree.parent, tree)
+        (tree.parent / "code/fetch.sh").write_text("exit 42\n")
+        with self._client(tree) as c:
             c.post("/api/repro/build", json={"target": "01-ingest"})
             job = self._finish(c)["job"]
             assert job["returncode"] == 1 and job["counts"] == {"failed": 1, "skipped": 1}
@@ -439,9 +439,9 @@ class TestReproBuildRoutes:
         assert len(detail) == jobs.BUILD_DETAIL_LINES + 1
         assert max(map(len, detail)) <= 1024 and "8 more" in detail[-1]
 
-    def test_running_build_reads_running_refuses_a_second_and_stops(self, plan, monkeypatch):
+    def test_running_build_reads_running_refuses_a_second_and_stops(self, tree, monkeypatch):
         monkeypatch.setenv("SLOW", "30")
-        with self._client(plan) as c:
+        with self._client(tree) as c:
             assert c.post("/api/repro/build", json={"target": "01-ingest"}).status_code == 200
             state = _wait_for(lambda: (lambda s: s if s["steps"] else None)(c.get("/api/repro/build").json()))
             assert state["running"] and state["job"]["alive"]
@@ -461,21 +461,21 @@ class TestReproBuildRoutes:
         assert state["job"]["returncode"] != 0
         assert state["job"]["interrupted"] is True
         assert entry["status"] == "failed"
-        with self._client(plan) as c:
+        with self._client(tree) as c:
             assert c.post("/api/repro/build/stop", json={}).status_code == 409
 
-    def test_stop_before_the_runner_installs_its_handler(self, plan, monkeypatch):
+    def test_stop_before_the_runner_installs_its_handler(self, tree, monkeypatch):
         from types import SimpleNamespace
 
         jobs = _dashboard_repro.dashboard_jobs
-        paths = jobs.runner_paths(plan.parent, plan)
+        paths = jobs.runner_paths(tree.parent, tree)
         jobs.ensure_state_dir(paths)
         job = {"id": "starting", "pid": 123, "target": "01-ingest"}
         jobs._write_job(paths, job)
         signals = []
         monkeypatch.setattr(jobs, "_job_alive", lambda current, holder: "returncode" not in current)
         monkeypatch.setattr(jobs.os, "killpg", lambda pid, sig: signals.append((pid, sig)))
-        with self._client(plan) as c:
+        with self._client(tree) as c:
             assert c.post("/api/repro/build/stop", json={"id": job["id"]}).status_code == 200
             assert signals == [(job["pid"], jobs.signal.SIGTERM)]
             jobs._reap_build(SimpleNamespace(wait=lambda: -jobs.signal.SIGTERM), paths, job)
@@ -484,14 +484,14 @@ class TestReproBuildRoutes:
         assert state["job"]["interrupted"] is True
         assert state["job"]["summary"] == "Stopped before a result was recorded."
 
-    def test_a_build_outside_the_dashboard_refuses_the_page(self, plan):
+    def test_a_build_outside_the_dashboard_refuses_the_page(self, tree):
         """A CLI build holds the lock: the page cannot start or stop one, and a
         step a crashed build left in flight still reads interrupted."""
         from _repro_store import ensure_state_dir, mutation_lock, runner_paths, write_run_record
-        paths = runner_paths(plan.parent)
+        paths = runner_paths(tree.parent)
         ensure_state_dir(paths)
         write_run_record(paths, "fetch-crsp", {"outcome": "running", "started_at": 1.0, "pid": 999999})
-        with mutation_lock(paths), self._client(plan) as c:
+        with mutation_lock(paths), self._client(tree) as c:
             state = c.get("/api/repro/build").json()
             assert state["running"] is True and state["steps"] == []
             entry = {e["name"]: e for e in c.get("/api/repro/status").json()["steps"]}["fetch-crsp"]
@@ -499,22 +499,22 @@ class TestReproBuildRoutes:
             assert c.post("/api/repro/build", json={"target": "01-ingest"}).status_code == 409
             assert c.post("/api/repro/build/stop", json={}).status_code == 409
 
-    def test_stop_refuses_a_job_whose_pid_is_not_the_build(self, plan):
+    def test_stop_refuses_a_job_whose_pid_is_not_the_build(self, tree):
         """A job left without an exit code, whose pid now names another process,
         is not stopped."""
         from _repro_store import ensure_state_dir, runner_paths
-        paths = runner_paths(plan.parent)
+        paths = runner_paths(tree.parent)
         ensure_state_dir(paths)
         _dashboard_repro.dashboard_jobs._write_job(paths, {"pid": os.getpid(), "target": "01-ingest", "started_at": 1.0})
-        with self._client(plan) as c:
+        with self._client(tree) as c:
             assert c.get("/api/repro/build").json()["job"]["alive"] is False
             assert c.post("/api/repro/build/stop", json={}).status_code == 409
 
-    def test_project_pages_are_served_sandboxed(self, plan):
+    def test_project_pages_are_served_sandboxed(self, tree):
         for name in ("page.html", "page.xht", "feed.rss", "fig.svg", "data.xml"):
-            (plan.parent / name).write_text("<script>fetch('/api/repro/build')</script>", encoding="utf-8")
-        (plan.parent / "fig.png").write_bytes(b"\x89PNG\r\n\x1a\n")
-        with self._client(plan) as c:
+            (tree.parent / name).write_text("<script>fetch('/api/repro/build')</script>", encoding="utf-8")
+        (tree.parent / "fig.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        with self._client(tree) as c:
             for name in ("page.html", "page.xht", "feed.rss", "fig.svg", "data.xml"):
                 policy = c.get(f"/files/{name}").headers.get("content-security-policy", "")
                 assert policy.startswith("sandbox allow-scripts"), name
@@ -523,8 +523,8 @@ class TestReproBuildRoutes:
 
     # --- Explain ----------------------------------------------------------
 
-    def test_explain_answers_for_a_task_or_step_and_writes_nothing(self, plan):
-        with self._client(plan) as c:
+    def test_explain_answers_for_a_task_or_step_and_writes_nothing(self, tree):
+        with self._client(tree) as c:
             task = c.get("/api/repro/explain", params={"target": "02-panel"})
             step = c.get("/api/repro/explain", params={"target": "01-ingest#fetch-crsp"})
             path = c.get("/api/repro/explain", params={"target": "code/fetch.sh"})
@@ -536,7 +536,7 @@ class TestReproBuildRoutes:
         assert path.json()["consumers"] == ["01-ingest#fetch-crsp"] and path.json()["producer"] is None
         assert path.json()["current_evidence"]
         assert unknown.status_code == 400
-        assert not (plan.parent / ".superra-repro").exists() and not (plan / ".repro").exists()
+        assert not (tree.parent / ".superra-repro").exists() and not (tree / ".repro").exists()
 
 
     @pytest.mark.parametrize("output,dep,present,refused", [
@@ -547,10 +547,10 @@ class TestReproBuildRoutes:
         ("${OUT}/crsp.csv", "build/*.csv", "build/other.csv", False),
         ("${OUT}/crsp.csv", "build", None, False),
     ])
-    def test_only_estimate_matches_whole_build_refusal(self, plan, output, dep, present, refused):
+    def test_only_estimate_matches_whole_build_refusal(self, tree, output, dep, present, refused):
         import repro_run
 
-        (plan / "01-ingest/task.md").write_text(REPRO_INGEST.replace("${OUT}/crsp.csv", output))
+        (tree / "01-ingest/task.md").write_text(REPRO_INGEST.replace("${OUT}/crsp.csv", output))
         panel = REPRO_PANEL.replace("${OUT}/crsp.csv", dep).replace("${OUT}/panel.csv", "report.csv")
         panel = panel.replace("  - name: merge-panel", """  - name: independent
     kind: check
@@ -558,20 +558,20 @@ class TestReproBuildRoutes:
     deps:
       - code/check.sh
   - name: merge-panel""")
-        (plan / "02-panel/task.md").write_text(panel)
-        marker = plan.parent / "sibling-ran"
-        (plan.parent / "code/check.sh").write_text("touch sibling-ran\n")
+        (tree / "02-panel/task.md").write_text(panel)
+        marker = tree.parent / "sibling-ran"
+        (tree.parent / "code/check.sh").write_text("touch sibling-ran\n")
         if present:
-            (plan.parent / present).parent.mkdir(parents=True)
-            (plan.parent / present).write_text("saved")
-        with self._client(plan) as c:
+            (tree.parent / present).parent.mkdir(parents=True)
+            (tree.parent / present).write_text("saved")
+        with self._client(tree) as c:
             assert c.get("/api/repro/status").json()["steps"]
             with patch.object(_dashboard_repro, "_repro_graph", side_effect=AssertionError("rescanned graph")), \
                  patch.object(repro_run.HashCache, "path_state", side_effect=AssertionError("rescanned input")):
                 estimate = c.get("/api/repro/estimate?target=02-panel").json()["only"]
         result = {}
         with pytest.raises(SystemExit) as exit_code:
-            repro_run.main(["--root", str(plan), "build", "02-panel", "--only"], build_result=result)
+            repro_run.main(["--root", str(tree), "build", "02-panel", "--only"], build_result=result)
         assert exit_code.value.code == 1
         assert marker.exists() is not refused
         if refused:
@@ -583,9 +583,9 @@ class TestReproBuildRoutes:
             assert "refusal" not in estimate and estimate["run"] == 1
             assert result["counts"] == {"executed": 1, "blocked": 1}
 
-    def test_slow_status_keeps_its_own_graph_after_cache_refresh(self, plan, monkeypatch):
-        (plan / "02-panel/task.md").write_text(REPRO_PANEL.replace("${OUT}/crsp.csv", "build/crsp.csv"))
-        state = _dashboard_state._build_worktree_state("slow", plan)
+    def test_slow_status_keeps_its_own_graph_after_cache_refresh(self, tree, monkeypatch):
+        (tree / "02-panel/task.md").write_text(REPRO_PANEL.replace("${OUT}/crsp.csv", "build/crsp.csv"))
+        state = _dashboard_state._build_worktree_state("slow", tree)
         original = _dashboard_repro.compute_status
         reading, release = threading.Event(), threading.Event()
 
@@ -601,7 +601,7 @@ class TestReproBuildRoutes:
             pending = asyncio.create_task(_dashboard_repro._repro_status_within_budget(state))
             try:
                 assert await asyncio.to_thread(reading.wait, 5)
-                (plan / "config.yaml").write_text(REPRO_CONFIG.replace("OUT: build", "OUT: new"))
+                (tree / "config.yaml").write_text(REPRO_CONFIG.replace("OUT: build", "OUT: new"))
                 refreshed = await asyncio.to_thread(_dashboard_repro._repro_graph_payload, state)
                 assert all(edge["to"] != "merge-panel" for edge in refreshed["step_edges"])
             finally:
@@ -618,8 +618,8 @@ class TestReproBuildRoutes:
         monkeypatch.setattr(_dashboard_repro, "REPRO_STATUS_BUDGET", 10)
         asyncio.run(scenario())
 
-    def test_estimates_reuse_the_completed_snapshot(self, plan, monkeypatch):
-        with self._client(plan) as c:
+    def test_estimates_reuse_the_completed_snapshot(self, tree, monkeypatch):
+        with self._client(tree) as c:
             assert c.get("/api/repro/status").json()["steps"]
             def unexpected(*args, **kwargs):
                 pytest.fail("menu re-scanned project")
@@ -713,8 +713,8 @@ class TestReproExportSnapshot:
         assert match, "standalone export carries no fragment map"
         return json.loads(match.group(1))
 
-    def test_repeated_details_share_source_indices_across_live_and_export(self, repro_plan):
-        path = repro_plan / "02-panel/task.md"
+    def test_repeated_details_share_source_indices_across_live_and_export(self, repro_tree):
+        path = repro_tree / "02-panel/task.md"
         path.write_text(REPRO_PANEL + """
 ## Planner Guidance
 
@@ -736,10 +736,10 @@ name: second
 cmd: echo second
 ```
 """)
-        with _repro_client(repro_plan) as c:
+        with _repro_client(repro_tree) as c:
             node = c.get("/node/02-panel").text
             graph = c.get("/api/repro/graph").json()
-        export = self._fragments(_dashboard_export.render_standalone_html(repro_plan))
+        export = self._fragments(_dashboard_export.render_standalone_html(repro_tree))
         assert export["/node/02-panel"] == node
         assert 'data-section="Not a heading"' not in node
         assert 'data-section="Planner Guidance" data-repro-section="Details" data-repro-start="0"' in node
@@ -749,9 +749,9 @@ cmd: echo second
             ("first", 0), ("second", 1)
         ]
 
-    def test_export_embeds_the_graph_and_status_snapshot(self, repro_plan):
+    def test_export_embeds_the_graph_and_status_snapshot(self, repro_tree):
         fragments = self._fragments(
-            _dashboard_export.render_standalone_html(repro_plan)
+            _dashboard_export.render_standalone_html(repro_tree)
         )
         graph = fragments["/api/repro/graph"]
         status = fragments["/api/repro/status"]
@@ -766,7 +766,7 @@ cmd: echo second
 
 class TestReproLockWatch:
     """A build rewrites the committed lock, which in a project not yet migrated
-    sits at the project root, outside the watched plan root. The watcher adds
+    sits at the project root, outside the watched task root. The watcher adds
     that one file and turns a change to it into the `repro-updated` broadcast
     the view refreshes on."""
 
@@ -776,13 +776,13 @@ class TestReproLockWatch:
         _dashboard_state._worktree_watchers.clear()
         _dashboard_state._worktree_locks.clear()
 
-    def test_watcher_signals_details_add_change_remove_and_skips_prose(self, repro_plan, monkeypatch):
+    def test_watcher_signals_details_add_change_remove_and_skips_prose(self, repro_tree, monkeypatch):
         import watchfiles
 
-        state = _dashboard_state._build_worktree_state("methods", repro_plan)
+        state = _dashboard_state._build_worktree_state("methods", repro_tree)
         queue = asyncio.Queue()
         monkeypatch.setitem(_dashboard_state._worktree_clients, "methods", {queue})
-        path = repro_plan / "task.md"
+        path = repro_tree / "task.md"
         original = path.read_text()
         details = original + "\n## Details\n\nMethod.\n\n```repro\nname: extra\ncmd: echo hi\n```\n"
 
@@ -800,11 +800,11 @@ class TestReproLockWatch:
         assert edit(original)
         assert _dashboard_repro._repro_graph(state).step("extra") is None
 
-    def test_a_new_folder_event_finds_the_task_already_inside(self, repro_plan, monkeypatch):
+    def test_a_new_folder_event_finds_the_task_already_inside(self, repro_tree, monkeypatch):
         """Linux can report only the folder when its task.md is written at once."""
         import watchfiles
 
-        state = _dashboard_state._build_worktree_state("methods", repro_plan)
+        state = _dashboard_state._build_worktree_state("methods", repro_tree)
         monkeypatch.setitem(_dashboard_state._worktree_cache, "methods", state)
         queue = asyncio.Queue()
         monkeypatch.setitem(_dashboard_state._worktree_clients, "methods", {queue})
@@ -814,7 +814,7 @@ class TestReproLockWatch:
             events = [queue.get_nowait() for _ in range(queue.qsize())]
             return any("event: full-reload" in event for event in events)
 
-        folder = repro_plan / "new" / "nested"
+        folder = repro_tree / "new" / "nested"
         folder.mkdir(parents=True)
         assert not reloads(folder.parent)
         _write_task_md(folder.parent / "task.md", "New", "not-started")

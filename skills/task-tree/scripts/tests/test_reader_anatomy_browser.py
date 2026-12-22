@@ -56,7 +56,7 @@ def site(tmp_path_factory):
                                             '  - name: verify-plot\n    kind: check\n    cmd: test -s out/plot.png\n'
                                             '    deps: [out/plot.png, Data/guide.pdf, Data/plot.png, Data/panel.arrow]\n```\n')
     try:
-        repro_run.main(['--plan-root', str(root), 'build', '--only', '06-figure#plot'])
+        repro_run.main(['--task-root', str(root), 'build', '--only', '06-figure#plot'])
     except SystemExit as exc:
         assert not exc.code
     # This output exists even though its step has no saved run.

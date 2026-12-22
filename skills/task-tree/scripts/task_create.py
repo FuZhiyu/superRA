@@ -39,11 +39,12 @@ depends_on: {depends_on}
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Create a new task.")
     parser.add_argument(
+        "--task-root",
         "--plan-root",
         default=TASK_ROOT_DIRNAME,
         help=f"Path to the task root directory (default: {TASK_ROOT_DIRNAME})",
     )
-    parser.add_argument("--path", required=True, help="Task path relative to plan root (e.g., 01-data-prep/01-load)")
+    parser.add_argument("--path", required=True, help="Task path relative to task root (e.g., 01-data-prep/01-load)")
     parser.add_argument("--title", required=True, help="Task title")
     parser.add_argument("--objective", default="", help="Task objective (one-line description)")
     parser.add_argument("--details", "--guidance", default="", help="Optional Details section")
@@ -52,7 +53,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def create_task(
-    plan_root: Path,
+    task_root: Path,
     task_path: str,
     title: str,
     objective: str = "",
@@ -62,9 +63,9 @@ def create_task(
     depends_on = depends_on or []
 
     # Tolerate a redundant leading task-root segment regardless of entry surface.
-    task_path = strip_root_prefix(plan_root, task_path)
+    task_path = strip_root_prefix(task_root, task_path)
     try:
-        task_dir = resolve_path(plan_root, task_path)
+        task_dir = resolve_path(task_root, task_path)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -105,7 +106,7 @@ def create_task(
         tasks[parent].children.append(Task(path=task_path, dir_path=task_dir, title=title,
                                            depends_on=depends_on, body=f"## Objective\n{objective}\n{details}"))
     try:
-        graph = preflight(plan_root, proposed, written=[task_path])
+        graph = preflight(task_root, proposed, written=[task_path])
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -117,7 +118,7 @@ def create_task(
 
     # Propagate parent chain status now that a new not-started child exists.
     # This mirrors the same call in task_update.py and task_hook.py.
-    propagate_parent_status(plan_root, task_path)
+    propagate_parent_status(task_root, task_path)
     print_edit_notes(graph)
 
     return task_dir
@@ -126,7 +127,7 @@ def create_task(
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     create_task(
-        plan_root=Path(args.plan_root),
+        task_root=Path(args.task_root),
         task_path=args.path,
         title=args.title,
         objective=args.objective,

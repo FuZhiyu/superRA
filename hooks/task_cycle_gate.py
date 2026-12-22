@@ -51,13 +51,13 @@ def _refusal(edits: dict[Path, str]) -> str | None:
     changed = {p: t for p, t in edits.items() if _graph_inputs(t) != _graph_inputs(disk_text(p))}
     if not changed:
         return None
-    from _task_io import _find_plan_root, is_opaque_task_path
+    from _task_io import _find_task_root, is_opaque_task_path
     from _task_snapshot import edit_adds_cycles
     from task_hook import _writes_frozen
 
     by_root: dict[Path, dict[Path, str]] = {}
     for path, text in changed.items():
-        root = _find_plan_root(path.parent)
+        root = _find_task_root(path.parent)
         if root is not None and root.is_dir() and not is_opaque_task_path(path, root):
             by_root.setdefault(root.resolve(), {})[path] = text
     for root, overlays in by_root.items():

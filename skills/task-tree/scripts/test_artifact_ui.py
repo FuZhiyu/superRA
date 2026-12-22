@@ -309,10 +309,10 @@ def _have_chromium() -> bool:
         return False
 
 
-def _start_server(plan_root: Path):
+def _start_server(task_root: Path):
     import uvicorn
 
-    _dashboard_state.PLAN_ROOT = plan_root
+    _dashboard_state.TASK_ROOT = task_root
     _dashboard_render._jinja_env = None
     _dashboard_state._worktree_cache.clear()
     # Each test server uses its own event loop.
@@ -353,7 +353,7 @@ def _broadcast_manifest(loop, task_path):
     async def broadcast():
         state = _dashboard_state._worktree_cache[_dashboard_state._launch_wt_id]
         manifest = _artifacts.build_manifest(
-            state.plan_root, state.task_index[task_path]
+            state.task_root, state.task_index[task_path]
         )
         await _dashboard_state._broadcast(
             f"artifacts:{task_path}",
@@ -381,7 +381,7 @@ class TestAttachmentSurfaceServer:
         from starlette.testclient import TestClient
 
         root = _attachment_tree(tmp_path)
-        _dashboard_state.PLAN_ROOT = root
+        _dashboard_state.TASK_ROOT = root
         _dashboard_render._jinja_env = None
         _dashboard_state.rebuild_tree()
         with TestClient(plan_dashboard.app) as client:
@@ -1887,8 +1887,8 @@ $\widehat{\beta}$ & 0.45\sym{***} & $0.29\sym{**}$ \\
                 path=str(root.parent),
                 branch=branch,
                 head="a" * 40,
-                plan_root=str(root),
-                plan_title=branch,
+                task_root=str(root),
+                tree_title=branch,
                 is_current=branch == "main",
                 is_locked=False,
                 is_prunable=False,

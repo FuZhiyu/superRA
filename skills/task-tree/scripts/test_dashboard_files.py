@@ -16,7 +16,7 @@ import _dashboard_render
 import _dashboard_state
 from conftest import _write_task_md
 from dashboard_fixtures import (
-    plan_root,
+    task_root,
     require_chromium,
     _live_page,
     _export_page,
@@ -192,18 +192,18 @@ class TestFileLinkConsistency:
 
     # --- Subtree export resolved-root basis -------------------------------
 
-    def test_subtree_export_resolved_root_is_subtree_dir(self, plan_root):
+    def test_subtree_export_resolved_root_is_subtree_dir(self, task_root):
         """A --root subtree export re-bases paths to the subtree, so RESOLVED_ROOT
-        must be the subtree dir (not the full plan root) — else re-based links
+        must be the subtree dir (not the full task root) — else re-based links
         drop the subtree segment and point at missing files."""
         _dashboard_render._jinja_env = None
         # Give the subtree a child so a re-based deep path exists.
-        sub = plan_root / "01-first" / "01-leaf"
+        sub = task_root / "01-first" / "01-leaf"
         sub.mkdir()
         _write_task_md(sub / "task.md", "Leaf", "not-started", objective="x.")
-        html = _dashboard_export.render_standalone_html(plan_root, root="01-first")
+        html = _dashboard_export.render_standalone_html(task_root, root="01-first")
         v = _injected_root_vars(html)
-        assert v["RESOLVED_ROOT"] == str((plan_root / "01-first").resolve())
+        assert v["RESOLVED_ROOT"] == str((task_root / "01-first").resolve())
         # Re-based "01-leaf/task.md" resolves under the subtree dir, on disk.
         built = Path(v["RESOLVED_ROOT"]) / "01-leaf" / "task.md"
         assert built.resolve() == (sub / "task.md").resolve()
@@ -211,28 +211,28 @@ class TestFileLinkConsistency:
 
     # --- Conventional layout unchanged ------------------------------------
 
-    def test_conventional_superra_layout_unchanged(self, plan_root):
+    def test_conventional_superra_layout_unchanged(self, task_root):
         """With an umbrella superRA/task.md, RESOLVED_ROOT is the superRA dir and
         ROOT_PREFIX is `superRA` — the conventional links keep resolving exactly
         as before the delink."""
-        with _client_for(plan_root) as c:
+        with _client_for(task_root) as c:
             v = _injected_root_vars(c.get("/").text)
-        assert v["RESOLVED_ROOT"] == str(plan_root.resolve())
+        assert v["RESOLVED_ROOT"] == str(task_root.resolve())
         assert v["ROOT_PREFIX"] == "superRA"
         built = Path(v["RESOLVED_ROOT"]) / "01-first" / "task.md"
         assert built.is_file()
 
     # --- Server vscode_link filter ----------------------------------------
 
-    def test_vscode_link_filter_joins_resolved_root(self, plan_root):
+    def test_vscode_link_filter_joins_resolved_root(self, task_root):
         """The server vscode_link filter joins whatever base it is handed with the
         path (no hardcoded `superRA/`): handed the resolved root, it yields a real
         file URI; the conventional and non-default roots behave identically."""
-        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.TASK_ROOT = task_root
         _dashboard_render._jinja_env = None
         env = _dashboard_render._get_jinja_env()
         vscode_link = env.filters["vscode_link"]
-        resolved = str(plan_root.resolve())
+        resolved = str(task_root.resolve())
         result = vscode_link("01-first/task.md", resolved)
         assert result == f"vscode://file/{resolved}/01-first/task.md"
         # Non-default root: same join, no `superRA/` assumption baked into the filter.
@@ -260,37 +260,37 @@ def _read_local_open_flag(html: str) -> str:
 class TestLocalOpen:
     # --- Render-time flag -------------------------------------------------
 
-    def test_flag_true_for_a_browser_on_this_machine(self, plan_root, monkeypatch):
+    def test_flag_true_for_a_browser_on_this_machine(self, task_root, monkeypatch):
         """Loopback, or the address the connection arrived on (the researcher's own
         desktop reaching an off-loopback bind through its own LAN/Tailscale IP)."""
         monkeypatch.setattr(_dashboard_state, "DOC_MODE", False)
         for base, peer in (("http://127.0.0.1:8995", "127.0.0.1"), ("http://localhost:8995", "::1"),
                            ("http://100.64.0.5:8995", "100.64.0.5")):
-            with _client_for(plan_root, base_url=base, peer=peer) as c:
+            with _client_for(task_root, base_url=base, peer=peer) as c:
                 assert _read_local_open_flag(c.get("/").text) == "true", base
 
-    def test_flag_false_for_another_machine(self, plan_root, monkeypatch):
+    def test_flag_false_for_another_machine(self, task_root, monkeypatch):
         """A phone or another computer has nothing here to open a file with, so its
         page opens files in the reading pane and never calls the route."""
         monkeypatch.setattr(_dashboard_state, "DOC_MODE", False)
-        with _client_for(plan_root, base_url="http://100.64.0.5:8995", peer="100.64.0.9") as c:
+        with _client_for(task_root, base_url="http://100.64.0.5:8995", peer="100.64.0.9") as c:
             assert _read_local_open_flag(c.get("/").text) == "false"
 
-    def test_flag_false_behind_a_reverse_proxy(self, plan_root, monkeypatch):
+    def test_flag_false_behind_a_reverse_proxy(self, task_root, monkeypatch):
         """A proxy on this machine connects from loopback but forwards the public
         name, so the browser behind it is not taken for a local one."""
         monkeypatch.setattr(_dashboard_state, "DOC_MODE", False)
-        with _client_for(plan_root, base_url="http://127.0.0.1:8995", peer="127.0.0.1") as c:
+        with _client_for(task_root, base_url="http://127.0.0.1:8995", peer="127.0.0.1") as c:
             page = c.get("/", headers={"host": "mac.tailnet.ts.net"}).text
             assert _read_local_open_flag(page) == "false"
 
-    def test_flag_false_in_doc_mode(self, plan_root, monkeypatch):
+    def test_flag_false_in_doc_mode(self, task_root, monkeypatch):
         monkeypatch.setattr(_dashboard_state, "DOC_MODE", True)
-        with _client_for(plan_root, base_url="http://127.0.0.1:8995", peer="127.0.0.1") as c:
+        with _client_for(task_root, base_url="http://127.0.0.1:8995", peer="127.0.0.1") as c:
             assert _read_local_open_flag(c.get("/").text) == "false"
 
-    def test_flag_false_in_standalone_export(self, plan_root):
-        html = _dashboard_export.generate_dashboard(plan_root).read_text("utf-8")
+    def test_flag_false_in_standalone_export(self, task_root):
+        html = _dashboard_export.generate_dashboard(task_root).read_text("utf-8")
         assert _read_local_open_flag(html) == "false"
 
     def test_loopback_host_predicate(self):
@@ -308,28 +308,28 @@ class TestLocalOpen:
         monkeypatch.setattr(_dashboard_state, "DOC_MODE", False)
         return calls
 
-    def _client(self, plan_root):
+    def _client(self, task_root):
         """A loopback client with a loopback ``Host`` authority — what a browser on
         the researcher's own machine sends, and what the route requires."""
-        return _client_for(plan_root, base_url="http://127.0.0.1:8995", peer="127.0.0.1")
+        return _client_for(task_root, base_url="http://127.0.0.1:8995", peer="127.0.0.1")
 
-    def test_native_open_hands_file_to_os(self, plan_root, monkeypatch):
+    def test_native_open_hands_file_to_os(self, task_root, monkeypatch):
         calls = self._spawns(monkeypatch)
-        with self._client(plan_root) as c:
+        with self._client(task_root) as c:
             r = c.post("/api/open", json={"path": "superRA/01-first/task.md"})
         assert r.status_code == 200
         assert r.json() == {"status": "opened", "target": "native"}
         assert len(calls) == 1
         argv = calls[0]
         assert argv[0] in ("open", "xdg-open")  # the platform's default-app opener
-        assert argv[1] == str((plan_root / "01-first" / "task.md").resolve())
+        assert argv[1] == str((task_root / "01-first" / "task.md").resolve())
 
-    def test_editor_open_passes_worktree_folder_with_the_file(self, plan_root, monkeypatch):
+    def test_editor_open_passes_worktree_folder_with_the_file(self, task_root, monkeypatch):
         """`code <folder> <file>` reuses the window already holding that folder, so
         with several worktrees of one repo open the file lands in the right one."""
         calls = self._spawns(monkeypatch)
         monkeypatch.setattr(_dashboard_files, "_editor_executable", lambda: "/usr/local/bin/code")
-        with self._client(plan_root) as c:
+        with self._client(task_root) as c:
             r = c.post(
                 "/api/open",
                 json={"path": "superRA/01-first/task.md", "target": "editor"},
@@ -338,16 +338,16 @@ class TestLocalOpen:
         assert r.json() == {"status": "opened", "target": "editor"}
         assert calls == [[
             "/usr/local/bin/code",
-            str(plan_root.resolve().parent),
-            str((plan_root / "01-first" / "task.md").resolve()),
+            str(task_root.resolve().parent),
+            str((task_root / "01-first" / "task.md").resolve()),
         ]]
 
-    def test_editor_falls_back_to_vscode_uri_without_a_cli(self, plan_root, monkeypatch):
+    def test_editor_falls_back_to_vscode_uri_without_a_cli(self, task_root, monkeypatch):
         """No editor CLI on PATH → hand the vscode:// URI back to the page (the
         pre-route behavior) rather than failing the click."""
         calls = self._spawns(monkeypatch)
         monkeypatch.setattr(_dashboard_files, "_editor_executable", lambda: None)
-        with self._client(plan_root) as c:
+        with self._client(task_root) as c:
             r = c.post(
                 "/api/open",
                 json={"path": "superRA/01-first/task.md", "target": "editor"},
@@ -355,7 +355,7 @@ class TestLocalOpen:
         assert r.status_code == 200
         body = r.json()
         assert body["status"] == "fallback"
-        assert body["uri"] == f"vscode://file/{(plan_root / '01-first' / 'task.md').resolve()}"
+        assert body["uri"] == f"vscode://file/{(task_root / '01-first' / 'task.md').resolve()}"
         assert calls == []
 
     def test_editor_executable_is_env_overridable(self, monkeypatch):
@@ -382,26 +382,26 @@ class TestLocalOpen:
 
     # --- Refusals ---------------------------------------------------------
 
-    def test_refuses_another_machine(self, plan_root, monkeypatch):
+    def test_refuses_another_machine(self, task_root, monkeypatch):
         calls = self._spawns(monkeypatch)
-        with _client_for(plan_root, base_url="http://100.64.0.5:8995", peer="100.64.0.9") as c:
+        with _client_for(task_root, base_url="http://100.64.0.5:8995", peer="100.64.0.9") as c:
             r = c.post("/api/open", json={"path": "superRA/01-first/task.md"})
         assert r.status_code == 403
         assert calls == []
 
-    def test_refuses_in_doc_mode(self, plan_root, monkeypatch):
+    def test_refuses_in_doc_mode(self, task_root, monkeypatch):
         calls = self._spawns(monkeypatch)
         monkeypatch.setattr(_dashboard_state, "DOC_MODE", True)
-        with self._client(plan_root) as c:
+        with self._client(task_root) as c:
             r = c.post("/api/open", json={"path": "superRA/01-first/task.md"})
         assert r.status_code == 403
         assert calls == []
 
-    def test_refuses_non_json_content_type(self, plan_root, monkeypatch):
+    def test_refuses_non_json_content_type(self, task_root, monkeypatch):
         """Requiring application/json forces a preflight on any cross-origin fetch,
         and no CORS middleware answers it."""
         calls = self._spawns(monkeypatch)
-        with self._client(plan_root) as c:
+        with self._client(task_root) as c:
             r = c.post(
                 "/api/open",
                 content=b'{"path": "superRA/01-first/task.md"}',
@@ -410,11 +410,11 @@ class TestLocalOpen:
         assert r.status_code == 415
         assert calls == []
 
-    def test_refuses_cross_site_request(self, plan_root, monkeypatch):
+    def test_refuses_cross_site_request(self, task_root, monkeypatch):
         """Sec-Fetch-Site closes the simple-form-POST path that would skip the
         preflight; same-origin and a direct navigation (`none`) stay allowed."""
         calls = self._spawns(monkeypatch)
-        with self._client(plan_root) as c:
+        with self._client(task_root) as c:
             body = {"path": "superRA/01-first/task.md"}
             assert c.post(
                 "/api/open", json=body, headers={"sec-fetch-site": "cross-site"}
@@ -425,24 +425,24 @@ class TestLocalOpen:
             ).status_code == 200
         assert len(calls) == 1
 
-    def test_refuses_path_outside_project_root(self, plan_root, monkeypatch):
+    def test_refuses_path_outside_project_root(self, task_root, monkeypatch):
         calls = self._spawns(monkeypatch)
-        with self._client(plan_root) as c:
+        with self._client(task_root) as c:
             for escape in ("../../../../etc/hosts", "/etc/hosts"):
                 r = c.post("/api/open", json={"path": escape})
                 assert r.status_code == 403, escape
         assert calls == []
 
-    def test_missing_file_is_404(self, plan_root, monkeypatch):
+    def test_missing_file_is_404(self, task_root, monkeypatch):
         calls = self._spawns(monkeypatch)
-        with self._client(plan_root) as c:
+        with self._client(task_root) as c:
             r = c.post("/api/open", json={"path": "superRA/nope/task.md"})
         assert r.status_code == 404
         assert calls == []
 
-    def test_unknown_target_is_rejected(self, plan_root, monkeypatch):
+    def test_unknown_target_is_rejected(self, task_root, monkeypatch):
         calls = self._spawns(monkeypatch)
-        with self._client(plan_root) as c:
+        with self._client(task_root) as c:
             r = c.post(
                 "/api/open",
                 json={"path": "superRA/01-first/task.md", "target": "browser"},
@@ -450,7 +450,7 @@ class TestLocalOpen:
         assert r.status_code == 400
         assert calls == []
 
-    def test_refuses_foreign_host_authority(self, plan_root, monkeypatch):
+    def test_refuses_foreign_host_authority(self, task_root, monkeypatch):
         """DNS rebinding defeats both origin checks: a page on evil.example.com that
         rebinds the name to 127.0.0.1 is same-origin to the browser, so it needs no
         preflight and sends `Sec-Fetch-Site: same-origin` freely.  What it cannot
@@ -458,7 +458,7 @@ class TestLocalOpen:
         this machine.  The deterministic 8100–8999 port makes the precondition cheap to meet,
         and the route starts processes."""
         calls = self._spawns(monkeypatch)
-        with self._client(plan_root) as c:
+        with self._client(task_root) as c:
             r = c.post(
                 "/api/open",
                 json={"path": "superRA/01-first/task.md", "target": "editor"},
@@ -484,32 +484,32 @@ class TestLocalOpen:
         assert _dashboard_access._names_this_machine(req, "::ffff:127.0.0.1")
         assert not _dashboard_access._names_this_machine(req, "192.168.1.6")
 
-    def test_refuses_a_directory(self, plan_root, monkeypatch):
+    def test_refuses_a_directory(self, task_root, monkeypatch):
         """Files only, matching /files/.  No surface sends a directory, and on macOS
         an .app bundle is a directory that `open` would execute."""
         calls = self._spawns(monkeypatch)
-        with self._client(plan_root) as c:
+        with self._client(task_root) as c:
             r = c.post("/api/open", json={"path": "superRA/01-first", "target": "editor"})
         assert r.status_code == 404
         assert calls == []
 
-    def test_non_string_path_is_rejected(self, plan_root, monkeypatch):
+    def test_non_string_path_is_rejected(self, task_root, monkeypatch):
         """A malformed body is a 400, not a coerced `"['a']"` that 404s."""
         calls = self._spawns(monkeypatch)
-        with self._client(plan_root) as c:
+        with self._client(task_root) as c:
             for bad in (["a"], 7, {"a": 1}, None, ""):
                 r = c.post("/api/open", json={"path": bad})
                 assert r.status_code == 400, bad
         assert calls == []
 
-    def test_route_takes_a_decoded_path(self, plan_root, monkeypatch):
+    def test_route_takes_a_decoded_path(self, task_root, monkeypatch):
         """The route's `path` is a real filesystem path.  A JSON body passes through
         no decoding layer the way a URL path does, so a percent-encoded value names
         no file — which is why the client decodes markdown-it's encoding first."""
         calls = self._spawns(monkeypatch)
-        spaced = plan_root / "01-first" / "my memo.md"
+        spaced = task_root / "01-first" / "my memo.md"
         spaced.write_text("memo\n", encoding="utf-8")
-        with self._client(plan_root) as c:
+        with self._client(task_root) as c:
             assert c.post(
                 "/api/open", json={"path": "superRA/01-first/my memo.md"}
             ).status_code == 200
@@ -524,18 +524,18 @@ class TestLocalOpen:
     # --- In the page ------------------------------------------------------
 
     @pytest.fixture
-    def memo_plan(self, plan_root):
-        _write_task_md(plan_root / "01-first" / "task.md", "First Task", "approved",
+    def memo_tree(self, task_root):
+        _write_task_md(task_root / "01-first" / "task.md", "First Task", "approved",
                        objective="See [the memo](<my memo.txt>).")
-        (plan_root / "01-first" / "my memo.txt").write_text("Memo.\n")
-        return plan_root
+        (task_root / "01-first" / "my memo.txt").write_text("Memo.\n")
+        return task_root
 
-    def test_open_buttons_hand_over_files_only_on_a_plain_click(self, memo_plan, monkeypatch, require_chromium):
+    def test_open_buttons_hand_over_files_only_on_a_plain_click(self, memo_tree, monkeypatch, require_chromium):
         """A modified or middle click keeps the browser's own meaning, and a file
         name with a space reaches the host decoded."""
         opened = []
         monkeypatch.setattr(_dashboard_files, "_spawn", opened.append)
-        with _live_page(memo_plan, "#/01-first") as page:
+        with _live_page(memo_tree, "#/01-first") as page:
             def click(button):
                 with page.expect_response("**/api/open*") as response:
                     button.click()
@@ -552,14 +552,14 @@ class TestLocalOpen:
                     return taken;
                 })""")
             assert handled == [True] + [False] * 5
-            folder = (memo_plan / "01-first").resolve()
+            folder = (memo_tree / "01-first").resolve()
             assert click(button) == str(folder / "task.md")
             page.locator("#active-node a", has_text="the memo").click()
             memo = page.get_by_role("group", name="File actions", exact=True).get_by_text("Open", exact=True)
             assert click(memo) == str(folder / "my memo.txt")
 
-    def test_page_reports_a_refused_open_and_follows_a_fallback_link(self, plan_root, require_chromium):
-        with _live_page(plan_root, "#/01-first") as page:
+    def test_page_reports_a_refused_open_and_follows_a_fallback_link(self, task_root, require_chromium):
+        with _live_page(task_root, "#/01-first") as page:
             button = page.locator(".active-node-actions .open-btn")
             page.route("**/api/open*", lambda route: route.fulfill(status=403, json={"detail": "Not this machine"}))
             button.click()
@@ -571,9 +571,9 @@ class TestLocalOpen:
             button.click()
             page.wait_for_selector('#active-node [data-path="02-second"]')
 
-    def test_header_and_task_buttons_look_alike(self, plan_root, require_chromium):
+    def test_header_and_task_buttons_look_alike(self, task_root, require_chromium):
         """Both icons are outlines, and hovering any of the buttons gives one colour."""
-        with _live_page(plan_root, "#/01-first") as page:
+        with _live_page(task_root, "#/01-first") as page:
             share = page.locator(".active-node-actions .share-btn", has_text="Share")
             share.wait_for()
             icons = page.evaluate("""[...document.querySelectorAll('.open-btn svg')].map(svg => {

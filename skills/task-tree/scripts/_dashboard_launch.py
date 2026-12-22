@@ -20,28 +20,28 @@ from dashboard_jobs import _log_tail
 
 
 def _dashboard_url(
-    port: int, plan_root: Path, host: str = "127.0.0.1", route: str = ""
+    port: int, task_root: Path, host: str = "127.0.0.1", route: str = ""
 ) -> str:
-    """Return the reachable live URL scoped to *plan_root*'s selector token."""
-    wt_id = quote(_dashboard_state._worktree_id_for_plan_root(plan_root), safe="")
+    """Return the reachable live URL scoped to *task_root*'s selector token."""
+    wt_id = quote(_dashboard_state._worktree_id_for_task_root(task_root), safe="")
     return f"http://{_display_host(host)}:{port}/?wt={wt_id}{route}"
 
 
-def _default_port(plan_root: Path, git_common_dir: str | None = None) -> int:
+def _default_port(task_root: Path, git_common_dir: str | None = None) -> int:
     """The first port to try, 8100-8999, from the repository's identity.
 
     Every worktree of a repository starts at the same port, so `serve_background`
     finds the one server already running there.
     """
-    hash_source = git_common_dir if git_common_dir else str(plan_root.resolve())
+    hash_source = git_common_dir if git_common_dir else str(task_root.resolve())
     return int(hashlib.sha256(hash_source.encode()).hexdigest(), 16) % 900 + 8100
 
 
-def _repo_id(git_common_dir: str | None, plan_root: Path) -> str:
+def _repo_id(git_common_dir: str | None, task_root: Path) -> str:
     """Opaque identity of the repository, from the same source as `_default_port`.
     ``/healthz`` reports it, so a launch never reuses another repository's server.
     """
-    source = git_common_dir if git_common_dir else str(plan_root.resolve())
+    source = git_common_dir if git_common_dir else str(task_root.resolve())
     return hashlib.sha256(source.encode()).hexdigest()[:16]
 
 
@@ -69,17 +69,17 @@ def _candidate_ports(base: int, count: int = 50):
 # worktrees — matching one-server-per-repo.
 
 
-def _runtime_dir(plan_root: Path, git_common_dir: str | None = None) -> Path:
+def _runtime_dir(task_root: Path, git_common_dir: str | None = None) -> Path:
     """Directory for this repository's PID and log files, shared by its worktrees."""
-    return Path(git_common_dir) if git_common_dir else plan_root.resolve()
+    return Path(git_common_dir) if git_common_dir else task_root.resolve()
 
 
-def _pid_file(plan_root: Path, git_common_dir: str | None = None) -> Path:
-    return _runtime_dir(plan_root, git_common_dir) / "superra-dashboard.pid"
+def _pid_file(task_root: Path, git_common_dir: str | None = None) -> Path:
+    return _runtime_dir(task_root, git_common_dir) / "superra-dashboard.pid"
 
 
-def _log_file(plan_root: Path, git_common_dir: str | None = None) -> Path:
-    return _runtime_dir(plan_root, git_common_dir) / "superra-dashboard.log"
+def _log_file(task_root: Path, git_common_dir: str | None = None) -> Path:
+    return _runtime_dir(task_root, git_common_dir) / "superra-dashboard.log"
 
 
 def _read_pid_port(pid_path: Path) -> tuple[int | None, int | None, str | None]:
@@ -247,7 +247,7 @@ def _open_browser_async(url: str) -> None:
 
 
 def serve_background(
-    plan_root: Path,
+    task_root: Path,
     port: int,
     git_common_dir: str | None = None,
     *,
@@ -271,19 +271,19 @@ def serve_background(
     port gets the new server. If a concurrent launch wins that port, this one's
     child is terminated and the winner reused.
     """
-    pid_path = _pid_file(plan_root, git_common_dir)
-    log_path = _log_file(plan_root, git_common_dir)
-    repo_id = _repo_id(git_common_dir, plan_root)
+    pid_path = _pid_file(task_root, git_common_dir)
+    log_path = _log_file(task_root, git_common_dir)
+    repo_id = _repo_id(git_common_dir, task_root)
     probe_host = _probe_host(host)
 
     def _remote_status(pid, url, bound_host, *, new=False):
         if doc_mode or bound_host != "127.0.0.1":
             return 0
         return dashboard_remote.announce(repo_id, pid, url, local=local, keep_alive=idle_timeout == 0,
-                                         enabled=dashboard_remote.allowed(plan_root), new=new, link=link)
+                                         enabled=dashboard_remote.allowed(task_root), new=new, link=link)
 
     def _announce_reuse(reuse_pid: int, reuse_port: int, reuse_host: str) -> int:
-        reuse_url = _dashboard_url(reuse_port, plan_root, reuse_host, route)
+        reuse_url = _dashboard_url(reuse_port, task_root, reuse_host, route)
         if host == "127.0.0.1" and reuse_host != host:
             print("Error: a non-local dashboard is running. Stop it before relaunching.", file=sys.stderr)
             return 1
@@ -308,7 +308,7 @@ def serve_background(
 
     def _spawn(target_port: int) -> int:
         """Spawn a detached server on *target_port*, wait for it, handle races."""
-        url = _dashboard_url(target_port, plan_root, host, route)
+        url = _dashboard_url(target_port, task_root, host, route)
         # ``start_new_session`` puts the child in its own session so it outlives
         # the launching shell; stdio is redirected to the log file (no TTY).
         cmd = [
@@ -317,7 +317,7 @@ def serve_background(
             "serve",
             "--foreground",
             "--root",
-            str(plan_root),
+            str(task_root),
             "--port",
             str(target_port),
             "--host",
@@ -486,11 +486,11 @@ def _terminate(pid: int, timeout: float = 5.0) -> bool:
     return not _pid_alive(pid)
 
 
-def stop_background(plan_root: Path, git_common_dir: str | None = None) -> int:
+def stop_background(task_root: Path, git_common_dir: str | None = None) -> int:
     """Stop this repository's background server and remove its PID file. Returns 0
     also when none is running.
     """
-    pid_path = _pid_file(plan_root, git_common_dir)
+    pid_path = _pid_file(task_root, git_common_dir)
     pid = _read_pid(pid_path)
     if pid is None:
         print("No dashboard server is running.")

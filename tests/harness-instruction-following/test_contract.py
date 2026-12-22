@@ -11,7 +11,7 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parents[1]
 FIXTURE_ROOT = REPO_ROOT / "tests" / "fixtures" / "task-trees" / "bundle-two-tasks"
-PLAN_ROOT = FIXTURE_ROOT / "superRA"
+TASK_ROOT = FIXTURE_ROOT / "superRA"
 SAMPLES = SCRIPT_DIR / "samples"
 
 sys.path.insert(0, str(SCRIPT_DIR))
@@ -85,8 +85,8 @@ def run_task_read(path: str, *, as_json: bool = False) -> str:
     cmd = [
         sys.executable,
         str(REPO_ROOT / "skills" / "task-tree" / "scripts" / "task_read.py"),
-        "--plan-root",
-        str(PLAN_ROOT),
+        "--task-root",
+        str(TASK_ROOT),
         "--path",
         path,
     ]

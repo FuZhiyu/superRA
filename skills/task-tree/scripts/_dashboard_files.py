@@ -303,7 +303,7 @@ async def artifact_manifest(request: Request, task: str = ""):
     if owner is None:
         raise HTTPException(status_code=404, detail=f"Task not found: {task}")
     manifest = await asyncio.to_thread(
-        artifacts.build_manifest, state.plan_root, owner
+        artifacts.build_manifest, state.task_root, owner
     )
     if manifest.get("unavailable_reason"):
         raise HTTPException(status_code=404, detail="Task has no artifact workspace")
@@ -318,7 +318,7 @@ async def _artifact_item(request: Request, task: str, path: str):
         raise HTTPException(status_code=404, detail=f"Task not found: {task}")
     try:
         resolved = await asyncio.to_thread(
-            artifacts.resolve_artifact, state.plan_root, owner, path
+            artifacts.resolve_artifact, state.task_root, owner, path
         )
         item = artifacts.describe_resolved(resolved, path)
     except (
@@ -346,7 +346,7 @@ async def _artifact_preview_bytes(state, owner, path: str, item) -> bytes:
     try:
         return await asyncio.to_thread(
             artifacts.read_artifact_bytes,
-            state.plan_root,
+            state.task_root,
             owner,
             path,
             max_bytes=artifacts.DEFAULT_ARTIFACT_LIMITS.max_preview_bytes,
@@ -389,7 +389,7 @@ async def artifact_content(
     try:
         handle = await asyncio.to_thread(
             artifacts.open_artifact_file,
-            state.plan_root,
+            state.task_root,
             owner,
             path,
         )

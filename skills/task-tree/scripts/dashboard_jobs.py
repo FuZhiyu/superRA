@@ -109,8 +109,8 @@ def _reap_build(proc: subprocess.Popen, paths, job: dict) -> None:
 def _start_build_sync(state, target: str, only: bool, force: bool) -> dict:
     """Spawn one `superra repro build` for the page's worktree; refuse a second."""
     project_root = Path(state.project_root)
-    adopt_root_state(project_root, state.plan_root)
-    paths = runner_paths(project_root, state.plan_root)
+    adopt_root_state(project_root, state.task_root)
+    paths = runner_paths(project_root, state.task_root)
     args = _build_args(target, only, force)
     with _build_start_lock:
         holder = lock_holder(paths)
@@ -120,7 +120,7 @@ def _start_build_sync(state, target: str, only: bool, force: bool) -> dict:
         paths.logs_dir.mkdir(parents=True, exist_ok=True)
         job_id = uuid.uuid4().hex
         argv = [sys.executable, str(Path(__file__).resolve()), job_id, str(paths.state_dir),
-                "--root", str(state.plan_root), "build", *args]
+                "--root", str(state.task_root), "build", *args]
         with (paths.logs_dir / BUILD_LOG_FILENAME).open("wb") as log:
             proc = subprocess.Popen(  # noqa: S603 - argv form, shell=False
                 argv, cwd=project_root, env=_login_env(project_root),
@@ -145,7 +145,7 @@ def _start_build_sync(state, target: str, only: bool, force: bool) -> dict:
 
 def _build_state_sync(state) -> dict:
     """Whether a build is running here, the page's last build, and the executing steps."""
-    paths = runner_paths(Path(state.project_root), state.plan_root)
+    paths = runner_paths(Path(state.project_root), state.task_root)
     holder = lock_holder(paths)
     job = _read_job(paths)
     running = holder is not None
@@ -174,7 +174,7 @@ def _build_state_sync(state) -> dict:
 
 
 def _stop_build_sync(state, expected_id: str | None = None) -> dict:
-    paths = runner_paths(Path(state.project_root), state.plan_root)
+    paths = runner_paths(Path(state.project_root), state.task_root)
     with _build_start_lock:
         job = _read_job(paths)
         if not _job_alive(job, lock_holder(paths)):

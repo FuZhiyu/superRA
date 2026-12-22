@@ -47,7 +47,7 @@ CLOUD_SIZE = 2_400_000
 
 
 def build_state_fixture(base: Path) -> Path:
-    """Write, build, and age the fixture under *base*; returns its plan root.
+    """Write, build, and age the fixture under *base*; returns its task root.
 
     Evicting `Data/vendor.csv` is left to `simulate_online_only`, which must run
     in the process that serves the dashboard.
@@ -67,7 +67,7 @@ def build_state_fixture(base: Path) -> Path:
     (base / CLOUD_FILE).write_bytes(b'v\n' * (CLOUD_SIZE // 2))
     built = [f'{task}#{s["name"]}' for task, (_, steps) in TASKS.items() for s in steps if s['name'] != 'figures']
     try:
-        repro_run.main(['--plan-root', str(root), 'build', '--only', *built])
+        repro_run.main(['--task-root', str(root), 'build', '--only', *built])
     except SystemExit:
         pass  # `robustness` fails by design
     (base / 'Data/survey.csv').write_text('id,y\n1,3\n')  # `clean` turns stale
@@ -118,8 +118,8 @@ def states(tmp_path_factory):
     root = build_state_fixture(base)
     patch = pytest.MonkeyPatch()
     simulate_online_only(base, patch)
-    previous = _dashboard_state.PLAN_ROOT
-    _dashboard_state.PLAN_ROOT = root
+    previous = _dashboard_state.TASK_ROOT
+    _dashboard_state.TASK_ROOT = root
     _dashboard_state.rebuild_tree()
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
@@ -134,7 +134,7 @@ def states(tmp_path_factory):
     yield f'http://127.0.0.1:{port}'
     server.should_exit = True
     thread.join(5)
-    _dashboard_state.PLAN_ROOT = previous
+    _dashboard_state.TASK_ROOT = previous
     patch.undo()
 
 

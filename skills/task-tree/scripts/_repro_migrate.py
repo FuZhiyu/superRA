@@ -78,16 +78,16 @@ def _discard_lock_only(directory: Path) -> None:
             pass
 
 
-def migrate(project_root: Path, plan_root: Path, dry_run: bool = False) -> tuple[list[str], int]:
+def migrate(project_root: Path, task_root: Path, dry_run: bool = False) -> tuple[list[str], int]:
     """Move the lock, the acceptance records, and this machine's state; the lines to print and the exit code."""
     root = Path(project_root)
-    home = layout.repro_home(root, plan_root)
+    home = layout.repro_home(root, task_root)
     old = RunnerPaths(project_root=root, state_dir=root / layout.ROOT_STATE_DIRNAME)
     new = RunnerPaths(project_root=root, state_dir=home / layout.LOCAL_DIRNAME, records_dir=home)
-    root_layout = layout.records_dir(root, plan_root) is None
+    root_layout = layout.records_dir(root, task_root) is None
     had = (old.state_dir.is_dir(), new.state_dir.is_dir())
     if not had[0] and not any(os.path.lexists(root / name) for name in layout.ROOT_RECORDS):
-        staging = layout.staging_dir(root, plan_root)
+        staging = layout.staging_dir(root, task_root)
         if not staging.exists() or dry_run:
             return ["Nothing to migrate: no reproduction records or state at the project root."], 0
         # A run interrupted after its last move left only its marker. No other one may still be finishing.
@@ -101,7 +101,7 @@ def migrate(project_root: Path, plan_root: Path, dry_run: bool = False) -> tuple
     # A writer locks the state folder its layout resolves to; that folder is locked first, made if need be,
     # so a writer starting now waits. The other one is locked when it exists. Neither is made only for its
     # lock in a place a reader would then take for the state.
-    active = old if layout.state_dir(root, plan_root) == old.state_dir else new
+    active = old if layout.state_dir(root, task_root) == old.state_dir else new
     other = new if active is old else old
     with ExitStack() as locks:
         locks.enter_context(mutation_lock(active))  # refuses while a build or an acceptance runs

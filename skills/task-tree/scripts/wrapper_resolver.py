@@ -54,10 +54,10 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from ._task_io import TASK_ROOT_DIRNAME, resolve_plan_root_arg
+    from ._task_io import TASK_ROOT_DIRNAME, resolve_task_root_arg
 else:  # pragma: no cover - direct-script path
     sys.path.insert(0, str(Path(__file__).parent))
-    from _task_io import TASK_ROOT_DIRNAME, resolve_plan_root_arg
+    from _task_io import TASK_ROOT_DIRNAME, resolve_task_root_arg
 
 GITHUB_REPO = "https://github.com/FuZhiyu/superRA.git"
 CANONICAL_SKILL_SUBDIR = "skills/task-tree"
@@ -408,7 +408,7 @@ def write_wrapper(root: str | None) -> Path:
     if root is not None:
         task_root = Path(root)
     else:
-        detected = resolve_plan_root_arg(None)
+        detected = resolve_task_root_arg(None)
         task_root = detected if detected is not None else Path(TASK_ROOT_DIRNAME)
     task_root.mkdir(parents=True, exist_ok=True)
     wrapper_path = task_root / "superra"

@@ -115,7 +115,7 @@ def build_fixture(base: Path) -> Path:
 
     def run(*args):
         try:
-            repro_run.main(['--plan-root', str(root), *args])
+            repro_run.main(['--task-root', str(root), *args])
         except SystemExit as exc:
             assert not exc.code, args
     run('build', '--only', *[f'{t}#{s["name"]}' for t, (_, steps) in TASKS.items() for s in steps if s['name'] not in NEVER_BUILT])
@@ -126,7 +126,7 @@ def build_fixture(base: Path) -> Path:
     run('accept', '03-archive#summary', '--reason', ACCEPT_REASON)  # summary: accepted
     runner_paths(base).cache_file.unlink(missing_ok=True)
     try:  # cache archive.csv's hash, so it stays checkable once online-only
-        repro_run.main(['--plan-root', str(root), 'status', '05-cloud#archive-rows'])
+        repro_run.main(['--task-root', str(root), 'status', '05-cloud#archive-rows'])
     except SystemExit:
         pass
     return root
@@ -159,8 +159,8 @@ def serve(base: Path, root: Path, *, simulate=True):
     patch.setattr(_dashboard_state, 'DOC_MODE', False)
     # Keep real checkout names out of the fictional reader and its screenshots.
     patch.setattr(_dashboard_state, 'discover_worktrees', lambda: [])
-    previous = _dashboard_state.PLAN_ROOT
-    _dashboard_state.PLAN_ROOT = root
+    previous = _dashboard_state.TASK_ROOT
+    _dashboard_state.TASK_ROOT = root
     _dashboard_state.rebuild_tree()
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
@@ -175,7 +175,7 @@ def serve(base: Path, root: Path, *, simulate=True):
     yield {'url': f'http://127.0.0.1:{port}', 'root': root}
     server.should_exit = True
     thread.join(5)
-    _dashboard_state.PLAN_ROOT = previous
+    _dashboard_state.TASK_ROOT = previous
     patch.undo()
 
 
@@ -492,7 +492,7 @@ def comparisons(tmp_path_factory):
 
     def run(*args):
         try:
-            repro_run.main(['--plan-root', str(root), *args])
+            repro_run.main(['--task-root', str(root), *args])
         except SystemExit as exc:
             assert not exc.code, args
 

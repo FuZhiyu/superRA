@@ -139,14 +139,14 @@ def _write_tiny_png(path: Path) -> bytes:
     return png
 
 
-def _serve_plan(tmp_path: Path) -> Path:
-    """Build a minimal task tree under tmp_path/superRA and return its plan root."""
-    plan_root = tmp_path / "superRA"
-    plan_root.mkdir()
-    a = plan_root / "01-a"
+def _serve_tree(tmp_path: Path) -> Path:
+    """Build a minimal task tree under tmp_path/superRA and return its task root."""
+    task_root = tmp_path / "superRA"
+    task_root.mkdir()
+    a = task_root / "01-a"
     a.mkdir()
     _write_task_md(a / "task.md", "A", "not-started", objective="A obj.")
-    return plan_root
+    return task_root
 
 
 def _launch_state():
@@ -162,8 +162,8 @@ def _launch_state():
 
 
 @pytest.fixture
-def plan_with_branches(tmp_path):
-    """Create a plan tree with branch tasks (non-leaf) and leaf tasks."""
+def tree_with_branches(tmp_path):
+    """Create a task tree with branch tasks (non-leaf) and leaf tasks."""
     root = tmp_path / "superRA"
     root.mkdir()
 

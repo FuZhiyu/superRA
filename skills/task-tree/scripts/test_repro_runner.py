@@ -177,7 +177,7 @@ class Project:
 
     def __init__(self, root: Path):
         self.root = root
-        self.plan_root = root / "superRA"
+        self.task_root = root / "superRA"
         self.paths = runner_paths(root)
 
     def write(self, relative: str, text: str) -> Path:
@@ -190,11 +190,11 @@ class Project:
         return (self.root / relative).read_text(encoding="utf-8")
 
     def graph(self):
-        return build_graph(self.plan_root, project_root=self.root)
+        return build_graph(self.task_root, project_root=self.root)
 
     def run(self, *argv: str) -> int:
         try:
-            repro_run.main(["--plan-root", str(self.plan_root), *argv])
+            repro_run.main(["--task-root", str(self.task_root), *argv])
         except SystemExit as exc:
             return int(exc.code or 0)
         return 0
@@ -232,7 +232,7 @@ def test_details_migration_preserves_freshness_and_guards_executable_edits(proje
 
     assert project.run("build", "02-b") == 0
     times = project.run_times()
-    path = project.plan_root / "02-b/task.md"
+    path = project.task_root / "02-b/task.md"
     header = TASK_B.partition("## Reproduction")[0]
     build = '```repro\nname: build-b\nrunner: sh\nscript: Code/b.sh\ndeps: ["${OUT}/a.txt"]\nouts: ["${OUT}/b.txt"]\n```'
     check = '```repro\nname: check-b\nkind: check\ncmd: test -s output/b.txt\ndeps: ["${OUT}/b.txt"]\n```'
@@ -242,8 +242,8 @@ def test_details_migration_preserves_freshness_and_guards_executable_edits(proje
     assert project.run("build", "02-b") == 0 and project.run_times() == times
 
     graph = project.graph()
-    bind_sources(graph, project.plan_root)
-    guard = BuildGuard(graph, project.plan_root, {"build-b", "check-b"})
+    bind_sources(graph, project.task_root)
+    guard = BuildGuard(graph, project.task_root, {"build-b", "check-b"})
     path.write_text(methods.replace("Check it.", "Check that the file has content."))
     check_sources(graph)
     guard.check()
@@ -509,7 +509,7 @@ def test_retired_tier_invocations_name_task_targets(argv, capsys):
 # ---------------------------------------------------------------------------
 
 def test_repro_cli_renders_the_step_dag(project, capsys):
-    cli.main(["repro", "--plan-root", str(project.plan_root), "dag", "--mermaid"])
+    cli.main(["repro", "--task-root", str(project.task_root), "dag", "--mermaid"])
     text = capsys.readouterr().out
     assert text.startswith("graph LR")
     assert 'build-a["build-a"]\n' in text
@@ -580,7 +580,7 @@ def test_first_build_runs_the_chain_and_the_second_skips_it(project):
 
 def test_state_directory_is_created_in_the_task_root_and_ignores_itself(project):
     project.run("build", *CHAIN)
-    assert project.paths.state_dir == project.plan_root / ".repro" / "local"
+    assert project.paths.state_dir == project.task_root / ".repro" / "local"
     assert (project.paths.logs_dir / "build-a.log").is_file()
     assert (project.paths.state_dir / ".gitignore").read_text() == "*\n"
     assert not (project.root / ".gitignore").exists() and not (project.root / STATE_DIRNAME).exists()

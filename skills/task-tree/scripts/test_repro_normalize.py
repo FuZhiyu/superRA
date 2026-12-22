@@ -377,8 +377,8 @@ def test_changing_a_cleaner_restales_a_directory_out(tmp_path):
 def test_an_interrupted_build_stops_a_running_cleaner(fig_project):
     configure(fig_project, '"*.pdf": off', '"stamp.txt": "echo $$ > cleaner.pid; sleep 3; echo cleaned > {path}"')
     scripts = Path(_repro_normalize.__file__).parent
-    process = subprocess.Popen([sys.executable, str(scripts / "repro_run.py"), "--plan-root",
-                                str(fig_project.plan_root), "build", "01-fig"],
+    process = subprocess.Popen([sys.executable, str(scripts / "repro_run.py"), "--task-root",
+                                str(fig_project.task_root), "build", "01-fig"],
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     pid_file = fig_project.root / "cleaner.pid"
     deadline = time.time() + 20

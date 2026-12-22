@@ -87,9 +87,9 @@ class RunnerPaths:
         """Whether the records and state still sit where these paths say; a `migrate` may have moved them."""
         if self.home is None:
             return True
-        plan_root = self.home.parent
-        return (layout.records_dir(self.project_root, plan_root) == self.records_dir
-                and layout.state_dir(self.project_root, plan_root) == self.state_dir)
+        task_root = self.home.parent
+        return (layout.records_dir(self.project_root, task_root) == self.records_dir
+                and layout.state_dir(self.project_root, task_root) == self.state_dir)
 
     def migrating(self) -> None:
         """Raise while a `migrate` is moving the records, or after one was interrupted."""
@@ -132,21 +132,21 @@ class RunnerPaths:
         return self.runs_dir / f"{step}.json"
 
 
-def runner_paths(project_root: Path, plan_root: Path | None = None) -> RunnerPaths:
-    """The project's records and state where `_repro_layout` finds them; *plan_root* defaults to `superRA/`."""
+def runner_paths(project_root: Path, task_root: Path | None = None) -> RunnerPaths:
+    """The project's records and state where `_repro_layout` finds them; *task_root* defaults to `superRA/`."""
     root = Path(project_root)
-    return RunnerPaths(project_root=root, state_dir=layout.state_dir(root, plan_root),
-                       records_dir=layout.records_dir(root, plan_root), home=layout.repro_home(root, plan_root))
+    return RunnerPaths(project_root=root, state_dir=layout.state_dir(root, task_root),
+                       records_dir=layout.records_dir(root, task_root), home=layout.repro_home(root, task_root))
 
 
-def adopt_root_state(project_root: Path, plan_root: Path | None = None) -> None:
+def adopt_root_state(project_root: Path, task_root: Path | None = None) -> None:
     """Move a root-level state directory into the task root once the records live there.
 
     A checkout receives migrated records through git while its own state still
     sits at the project root; a build running from that state keeps it there.
     """
     root = Path(project_root)
-    home = layout.records_dir(root, plan_root)
+    home = layout.records_dir(root, task_root)
     legacy = root / layout.ROOT_STATE_DIRNAME
     if home is None or not legacy.is_dir() or (home / layout.LOCAL_DIRNAME).exists():
         return

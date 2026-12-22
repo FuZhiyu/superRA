@@ -87,7 +87,7 @@ def runner_suffixes(runners: dict[str, str]) -> list[str]:
 # Locating the task trees a tool call may have touched
 # ---------------------------------------------------------------------------
 
-def _plan_root_above(start: Path) -> Path | None:
+def _task_root_above(start: Path) -> Path | None:
     """The `superRA/` beside or above `start`, never crossing a repository top."""
     home = Path.home()
     current = start
@@ -103,7 +103,7 @@ def _plan_root_above(start: Path) -> Path | None:
         current = current.parent
 
 
-def plan_roots(
+def task_roots(
     cwd: Path, tool_paths: Iterable[Path], command: str, dirs: Iterable[Path] = ()
 ) -> list[Path]:
     """Task roots to check: the session cwd's, the tool-supplied paths', those
@@ -129,7 +129,7 @@ def plan_roots(
     seen: set[Path] = set()
     for start in starts:
         try:
-            root = _plan_root_above(start.resolve())
+            root = _task_root_above(start.resolve())
         except OSError:
             continue
         if root is None or root in seen:
@@ -144,11 +144,11 @@ def plan_roots(
 # Baseline
 # ---------------------------------------------------------------------------
 
-def _tree_files(plan_root: Path) -> list[str] | None:
+def _tree_files(task_root: Path) -> list[str] | None:
     """Markdown, scripts, and `config.yaml` under the task root; None when the
     directory is too large to be a task tree."""
-    found = [str(path) for path in config_paths(plan_root) if path.is_file()]
-    for parent, dirnames, filenames in os.walk(plan_root):
+    found = [str(path) for path in config_paths(task_root) if path.is_file()]
+    for parent, dirnames, filenames in os.walk(task_root):
         dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in SKIP_DIRS]
         for name in filenames:
             if os.path.splitext(name)[1].lower() in _TREE_SUFFIXES:
@@ -233,7 +233,7 @@ def _prune(baseline_dir: Path) -> None:
 
 
 def detect(
-    plan_root: Path,
+    task_root: Path,
     session_key: str,
     extra_files: Callable[[], list[str]],
     watch_dirs: Callable[[], list[list]] | None = None,
@@ -257,12 +257,12 @@ def detect(
     Entries are cached with `extra_files`. `created` collects the reported paths
     that did not exist in the previous baseline.
     """
-    plan_root = plan_root.resolve()
-    baseline_dir = _state_dir(plan_root.parent, plan_root) / BASELINE_SUBDIR
+    task_root = task_root.resolve()
+    baseline_dir = _state_dir(task_root.parent, task_root) / BASELINE_SUBDIR
     state_path = baseline_dir / f"{session_key}.json"
     if seed_only and state_path.exists():
         return []
-    tree = _tree_files(plan_root)
+    tree = _tree_files(task_root)
     if tree is None:
         return []
     old = _load(state_path)
@@ -307,7 +307,7 @@ def detect(
         visit(path, new_counts=True)
 
     tree_set = set(tree)
-    tree_prefix = str(plan_root) + os.sep
+    tree_prefix = str(task_root) + os.sep
     user_config = str(user_config_path())
     removed = [p for p in old_files if (p.startswith(tree_prefix) or p == user_config) and p not in tree_set]
     structure_moved = seeding or any(
@@ -318,7 +318,7 @@ def detect(
         if path not in files:
             visit(path, new_counts=False)
 
-    project_root = str(plan_root.parent)
+    project_root = str(task_root.parent)
     old_dirs = {tuple(entry[:1] + entry[2:]) for entry in old["dirs"]} if not seeding else set()
     dirs = (
         sorted(watch_dirs() if watch_dirs else [], key=lambda entry: (entry[1] is not None, entry[0]))

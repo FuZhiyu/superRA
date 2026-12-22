@@ -15,9 +15,9 @@ from _repro import Graph, build_graph
 from _task_io import (
     TASK_ROOT_DIRNAME,
     Task,
-    autodetect_plan_root,
+    autodetect_task_root,
     parse_body_sections,
-    walk_plan,
+    walk_tree,
 )
 
 
@@ -35,6 +35,7 @@ STATUS_ICONS = {
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Query the task tree.")
     parser.add_argument(
+        "--task-root",
         "--plan-root",
         default=None,
         help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
@@ -237,29 +238,29 @@ def tree_to_json(task: Task, graph: Graph | None = None) -> dict:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    plan_root = Path(args.plan_root) if args.plan_root else autodetect_plan_root(Path.cwd())
-    if plan_root is None:
-        print("Error: could not auto-detect task root. Use --plan-root.", file=sys.stderr)
+    task_root = Path(args.task_root) if args.task_root else autodetect_task_root(Path.cwd())
+    if task_root is None:
+        print("Error: could not auto-detect task root. Use --task-root.", file=sys.stderr)
         sys.exit(1)
 
-    if not plan_root.exists():
-        print(f"Error: plan root not found: {plan_root}", file=sys.stderr)
+    if not task_root.exists():
+        print(f"Error: task root not found: {task_root}", file=sys.stderr)
         sys.exit(1)
 
-    root = walk_plan(plan_root)
+    root = walk_tree(task_root)
 
     if args.tree:
         if args.as_json:
             # `resolve_vars=False` skips `${VAR}` resolution (no env/shell evaluation).
-            graph = build_graph(plan_root, root=root, resolve_vars=False)
+            graph = build_graph(task_root, root=root, resolve_vars=False)
             print(json.dumps(tree_to_json(root, graph=graph), indent=2))
         else:
             print_tree(root, status_filter=args.status)
 
     elif args.frontier:
-        graph = build_graph(plan_root, root=root)
+        graph = build_graph(task_root, root=root)
         try:
-            rows = frontier_rows(graph, plan_root)
+            rows = frontier_rows(graph, task_root)
         except (ValueError, RuntimeError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             sys.exit(1)
@@ -282,7 +283,7 @@ def main(argv: list[str] | None = None) -> None:
                   "run `superra task check --category reproduction`.", file=sys.stderr)
         return
     elif args.dag is not None:
-        graph = build_graph(plan_root, root=root)
+        graph = build_graph(task_root, root=root)
         if args.as_json:
             print(json.dumps(graph.dependencies.to_dict(), indent=2))
         else:

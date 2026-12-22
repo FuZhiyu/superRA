@@ -532,7 +532,7 @@ def test_backward_compatible_direct_script_query(
         [
             sys.executable,
             str(SCRIPTS_DIR / "task_query.py"),
-            "--plan-root",
+            "--task-root",
             str(task_root),
             "--tree",
             "--json",

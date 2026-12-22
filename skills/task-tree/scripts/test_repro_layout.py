@@ -17,7 +17,7 @@ from test_repro_runner import CHAIN, Project, project  # noqa: F401
 
 def _to_root_layout(project: Project) -> None:
     """Rewind a built project to the root-level layout it had before the records moved."""
-    home = project.plan_root / ".repro"
+    home = project.task_root / ".repro"
     os.rename(home / "lock.json", project.root / "repro-lock.json")
     if (home / "acceptance").is_dir():
         os.rename(home / "acceptance", project.root / "repro-acceptance")
@@ -36,7 +36,7 @@ def test_a_project_with_root_level_records_keeps_reading_and_writing_them_there(
     assert project.run("build", *CHAIN) == 0
     assert set(project.states(*CHAIN).values()) == {"fresh"}
     assert "build-a" in json.loads(project.read("repro-lock.json"))["steps"]
-    assert not (project.plan_root / ".repro").exists()
+    assert not (project.task_root / ".repro").exists()
     assert f"{STATE_DIRNAME}/" in project.read(".gitignore").split()
 
 
@@ -51,7 +51,7 @@ def test_migrate_moves_records_and_state_and_stales_nothing(project, capsys):
     capsys.readouterr()
     assert project.run("migrate", "--dry-run") == 0
     assert "Would move into superRA/.repro/:" in capsys.readouterr().out
-    assert (project.root / "repro-lock.json").is_file() and not (project.plan_root / ".repro").exists()
+    assert (project.root / "repro-lock.json").is_file() and not (project.task_root / ".repro").exists()
 
     assert project.run("migrate") == 0
     out = capsys.readouterr().out
@@ -63,7 +63,7 @@ def test_migrate_moves_records_and_state_and_stales_nothing(project, capsys):
     for gone in ("repro-lock.json", "repro-acceptance", STATE_DIRNAME):
         assert not (project.root / gone).exists()
     project.paths = runner_paths(project.root)
-    assert project.paths.lock_file == project.plan_root / ".repro" / "lock.json"
+    assert project.paths.lock_file == project.task_root / ".repro" / "lock.json"
     assert (project.paths.acceptance_dir / "build-a.json").is_file()
     assert (project.paths.state_dir / ".gitignore").read_text() == "*\n"
     assert project.states(*CHAIN) == before
@@ -105,9 +105,9 @@ def test_root_level_state_stays_put_while_a_build_holds_its_lock(project):
     os.rename(project.paths.state_dir, legacy)
     with mutation_lock(RunnerPaths(project_root=project.root, state_dir=legacy)):
         adopt_root_state(project.root)
-        assert legacy.is_dir() and not (project.plan_root / ".repro" / "local").exists()
+        assert legacy.is_dir() and not (project.task_root / ".repro" / "local").exists()
     adopt_root_state(project.root)
-    assert not legacy.exists() and (project.plan_root / ".repro" / "local" / "hashes.json").is_file()
+    assert not legacy.exists() and (project.task_root / ".repro" / "local" / "hashes.json").is_file()
 
 
 def test_a_project_whose_task_root_is_dot_plan_keeps_hook_and_runner_state_there(tmp_path):
@@ -121,7 +121,7 @@ def test_a_project_whose_task_root_is_dot_plan_keeps_hook_and_runner_state_there
     assert task_hook._mentioned(proj, "s1", "Code/a.sh")
     assert (state / ".gitignore").read_text() == "*\n"  # git lists nothing the hook wrote
     assert not (proj / "superRA").exists()
-    assert task_hook._repro_plan_root_for_file(proj / "Code" / "a.sh") == proj / ".plan"
+    assert task_hook._repro_task_root_for_file(proj / "Code" / "a.sh") == proj / ".plan"
     from test_repro_acceptance import _dropbox_ignored
     assert _dropbox_ignored(state)  # a marker created the folder: Dropbox must leave it alone too
 
@@ -177,7 +177,7 @@ def test_hooks_and_runner_agree_on_the_task_root_that_holds_tasks(tmp_path):
     (proj / ".plan").mkdir()
     (proj / ".plan" / "task.md").write_text("---\ntitle: Root\nstatus: not-started\n---\n")
     assert _repro_layout.project_task_root(proj) == proj / ".plan"
-    assert task_hook._repro_plan_root_for_file(proj / "Code" / "a.sh") == proj / ".plan"
+    assert task_hook._repro_task_root_for_file(proj / "Code" / "a.sh") == proj / ".plan"
     task_hook._record_mention(proj, "s1", "Code/a.sh")
     assert (proj / ".plan" / ".repro" / "local" / ".gitignore").is_file()
     assert list((proj / "superRA").iterdir()) == []
@@ -187,7 +187,7 @@ def test_root_level_records_use_root_level_state_whatever_else_exists(project):
     """An older superRA sharing the checkout writes its run records and stamps at the root."""
     assert project.run("build", *CHAIN) == 0
     _to_root_layout(project)
-    (project.plan_root / ".repro" / "local" / "stamps").mkdir(parents=True)  # left by a migrated branch
+    (project.task_root / ".repro" / "local" / "stamps").mkdir(parents=True)  # left by a migrated branch
     paths = runner_paths(project.root)
     assert paths.records_dir is None and paths.state_dir == project.root / STATE_DIRNAME
     assert set(project.states(*CHAIN).values()) == {"fresh"}
@@ -255,7 +255,7 @@ def test_migrate_refuses_an_unreadable_legacy_ledger_and_moves_nothing(project, 
     assert project.run("migrate") == 1
     assert "repro-acceptance.json cannot be read" in capsys.readouterr().err
     assert project.read("repro-acceptance.json") == "{not json"
-    assert (project.root / "repro-lock.json").is_file() and not (project.plan_root / ".repro").exists()
+    assert (project.root / "repro-lock.json").is_file() and not (project.task_root / ".repro").exists()
 
 
 def test_a_migration_that_fails_part_way_is_undone(project, monkeypatch, capsys):
@@ -274,7 +274,7 @@ def test_a_migration_that_fails_part_way_is_undone(project, monkeypatch, capsys)
     assert "disk full" in capsys.readouterr().err
     monkeypatch.undo()
     assert (project.root / "repro-lock.json").is_file() and (project.root / "repro-acceptance" / "build-a.json").is_file()
-    assert not (project.plan_root / ".repro").exists() and not (project.plan_root / ".repro.migrating").exists()
+    assert not (project.task_root / ".repro").exists() and not (project.task_root / ".repro.migrating").exists()
     project.paths = runner_paths(project.root)
     assert set(project.states(*CHAIN).values()) == {"fresh"}
 
@@ -297,10 +297,10 @@ def test_records_split_by_a_merge_are_flagged_everywhere_and_migrate_reunites_th
 def test_migrate_quotes_the_paths_in_the_staging_command(tmp_path):
     from _repro_migrate import migrate
     root = tmp_path / "proj"
-    plan = root / "Research Tasks"
-    plan.mkdir(parents=True)
+    tree = root / "Research Tasks"
+    tree.mkdir(parents=True)
     (root / "repro-lock.json").write_text('{"version": 2, "steps": {}}\n')
-    lines, code = migrate(root, plan)
+    lines, code = migrate(root, tree)
     assert code == 0
     assert ("`git rm -r -q --cached --ignore-unmatch -- repro-lock.json "
             "&& git add -- 'Research Tasks/.repro'`") in "\n".join(lines)
@@ -320,10 +320,10 @@ def test_migrate_stops_when_a_legacy_ledger_disagrees_with_a_task_root_record(pr
     _accepted_root_project(project)
     record = json.loads((project.root / "repro-acceptance" / "build-a.json").read_text())
     ledger = {"version": 1, "steps": {"build-a": record}}
-    os.rename(project.root / "repro-lock.json", project.plan_root / ".repro-lock.tmp")
-    os.makedirs(project.plan_root / ".repro" / "acceptance")
-    os.rename(project.plan_root / ".repro-lock.tmp", project.plan_root / ".repro" / "lock.json")
-    os.rename(project.root / "repro-acceptance" / "build-a.json", project.plan_root / ".repro" / "acceptance" / "build-a.json")
+    os.rename(project.root / "repro-lock.json", project.task_root / ".repro-lock.tmp")
+    os.makedirs(project.task_root / ".repro" / "acceptance")
+    os.rename(project.task_root / ".repro-lock.tmp", project.task_root / ".repro" / "lock.json")
+    os.rename(project.root / "repro-acceptance" / "build-a.json", project.task_root / ".repro" / "acceptance" / "build-a.json")
     (project.root / "repro-acceptance").rmdir()
     project.write("repro-acceptance.json", json.dumps(ledger))
     capsys.readouterr()
@@ -331,14 +331,14 @@ def test_migrate_stops_when_a_legacy_ledger_disagrees_with_a_task_root_record(pr
     err = capsys.readouterr().err
     # The ledger holds the pre-reshape form of a record, so it either converts to the same bytes or is refused.
     assert (project.root / "repro-acceptance.json").exists() == (code == 1), err
-    assert (project.plan_root / ".repro" / "acceptance" / "build-a.json").is_file()
+    assert (project.task_root / ".repro" / "acceptance" / "build-a.json").is_file()
 
 
 def test_migrate_refuses_two_state_folders_when_it_moves_root_level_records(project, capsys):
     """After a branch switch the task root can hold another branch's state; the root-level one is the records' own."""
     assert project.run("build", *CHAIN) == 0
     _to_root_layout(project)
-    (project.plan_root / ".repro" / "local").mkdir(parents=True)
+    (project.task_root / ".repro" / "local").mkdir(parents=True)
     capsys.readouterr()
     assert project.run("migrate") == 1
     assert "both .superra-repro/ and superRA/.repro/local/ hold this machine's state" in capsys.readouterr().err
@@ -357,7 +357,7 @@ def test_migrate_waits_for_whoever_writes_records_in_the_layout_in_use(project, 
     assert "another reproduction build or acceptance mutation is running" in capsys.readouterr().err
     assert (project.root / "repro-acceptance" / "build-a.json").is_file()
     assert project.run("migrate") == 0
-    assert (project.plan_root / ".repro" / "acceptance" / "build-a.json").is_file()
+    assert (project.task_root / ".repro" / "acceptance" / "build-a.json").is_file()
 
 
 def test_a_directory_dep_leaves_the_task_roots_repro_folder_out_in_the_root_layout_too(project):
@@ -405,7 +405,7 @@ def test_migrate_takes_the_lock_of_the_layout_in_use_even_on_a_fresh_checkout(pr
         _repro_migrate._migrate = real
     # The task-root lock, which a writer in this layout takes; no root-level folder is made for a lock nobody needs.
     assert seen == [(os.getpid(), None)]
-    assert (project.plan_root / ".repro" / "acceptance" / "build-a.json").is_file()
+    assert (project.task_root / ".repro" / "acceptance" / "build-a.json").is_file()
     assert not (project.root / STATE_DIRNAME).exists()
 
 
@@ -413,7 +413,7 @@ def test_a_migration_with_nothing_to_move_leaves_nothing_behind(project, capsys)
     capsys.readouterr()
     assert project.run("migrate") == 0
     assert "Nothing to migrate" in capsys.readouterr().out
-    assert not (project.plan_root / ".repro").exists() and not (project.root / STATE_DIRNAME).exists()
+    assert not (project.task_root / ".repro").exists() and not (project.root / STATE_DIRNAME).exists()
 
 
 def test_a_lock_on_a_file_no_longer_at_its_path_is_refused(project, monkeypatch):
@@ -466,7 +466,7 @@ def test_status_refuses_during_a_migration_and_a_rerun_finishes_one_that_was_int
     """The staging folder marks a migration from its first change to its last."""
     assert project.run("build", *CHAIN) == 0
     _to_root_layout(project)
-    marker = project.plan_root / ".repro.migrating"
+    marker = project.task_root / ".repro.migrating"
     marker.mkdir()
     capsys.readouterr()
     assert project.run("status", *CHAIN) == 1
@@ -497,9 +497,9 @@ def test_a_status_that_resolved_its_paths_before_a_migration_is_refused(project)
 
 def test_a_directory_dep_leaves_a_migrations_staging_folder_out(project):
     assert project.run("build", *CHAIN) == 0
-    before = HashCache(project.paths.cache_file).path_state(project.plan_root)
+    before = HashCache(project.paths.cache_file).path_state(project.task_root)
     project.write("superRA/.repro.migrating/records/lock.json", "{}\n")
-    assert HashCache(project.paths.cache_file).path_state(project.plan_root) == before
+    assert HashCache(project.paths.cache_file).path_state(project.task_root) == before
 
 
 def test_an_interrupted_conversion_of_a_legacy_lock_is_finished_by_a_rerun(tmp_path):
@@ -507,20 +507,20 @@ def test_an_interrupted_conversion_of_a_legacy_lock_is_finished_by_a_rerun(tmp_p
     from _repro_migrate import migrate
     from _repro_state import lock_text, read_lock_document
     root = tmp_path / "proj"
-    plan = root / "superRA"
-    plan.mkdir(parents=True)
+    tree = root / "superRA"
+    tree.mkdir(parents=True)
     (root / "repro-lock.json").write_text('{"version": 2, "steps": {}}\n')
     published = lock_text(read_lock_document(root / "repro-lock.json"))
-    (plan / ".repro").mkdir()
-    (plan / ".repro" / "lock.json").write_text(published)
+    (tree / ".repro").mkdir()
+    (tree / ".repro" / "lock.json").write_text(published)
     (root / "repro-lock.json").write_text(published)  # what an interrupted run leaves beside it
-    lines, code = migrate(root, plan)
+    lines, code = migrate(root, tree)
     assert code == 0 and not (root / "repro-lock.json").exists()
 
 
 def test_migrate_does_not_report_success_while_its_marker_stays(project, monkeypatch, capsys):
     assert project.run("build", *CHAIN) == 0
-    (project.plan_root / ".repro.migrating").mkdir()  # a move already whole, interrupted before its last step
+    (project.task_root / ".repro.migrating").mkdir()  # a move already whole, interrupted before its last step
     import _repro_migrate
     monkeypatch.setattr(_repro_migrate.shutil, "rmtree", lambda *a, **k: None)
     capsys.readouterr()

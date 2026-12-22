@@ -15,13 +15,13 @@ from _repro import build_graph, reproduction_sources
 from _task_snapshot import CURRENT, format_input, input_footer, input_producers, step_states, task_inputs
 from _task_io import (
     Task,
-    autodetect_plan_root,
+    autodetect_task_root,
     iter_child_task_dirs,
     parse_body_sections,
     parse_frontmatter,
     parse_task,
     resolve_path,
-    walk_plan,
+    walk_tree,
 )
 from task_query import format_focused_tree
 
@@ -30,30 +30,30 @@ from task_query import format_focused_tree
 # Ancestor chain helpers
 # ---------------------------------------------------------------------------
 
-def _collect_ancestors(plan_root: Path, target_path: str) -> list[Task]:
+def _collect_ancestors(task_root: Path, target_path: str) -> list[Task]:
     """Return Tasks from root down to (but not including) target_path."""
     if not target_path:
         return []
     parts = target_path.split("/")
     ancestors: list[Task] = []
-    current_dir = plan_root
+    current_dir = task_root
     for i, _part in enumerate(parts[:-1]):  # all segments except the last
         current_dir = current_dir / parts[i]
         task_md = current_dir / "task.md"
         if task_md.exists():
             try:
-                ancestors.append(parse_task(task_md, plan_root))
+                ancestors.append(parse_task(task_md, task_root))
             except (OSError, UnicodeDecodeError):
                 pass  # The shared snapshot retains the parse diagnostic.
     # Also include root if it exists and target is not root
-    root_md = plan_root / "task.md"
+    root_md = task_root / "task.md"
     if root_md.exists():
         try:
-            root_task = parse_task(root_md, plan_root)
+            root_task = parse_task(root_md, task_root)
             ancestors.insert(0, root_task)
         except (OSError, UnicodeDecodeError):
             pass
-    # deduplicate (root might have been added twice if parts[0] == plan_root)
+    # deduplicate (root might have been added twice if parts[0] == task_root)
     seen: list[str] = []
     unique: list[Task] = []
     for t in ancestors:
@@ -91,17 +91,17 @@ def _ancestor_objective(task: Task) -> str:
 # Sibling dependency helpers
 # ---------------------------------------------------------------------------
 
-def _sibling_map(plan_root: Path, target_task: Task) -> dict[str, Task]:
+def _sibling_map(task_root: Path, target_task: Task) -> dict[str, Task]:
     """Build a map of slug -> Task for all siblings of target_task."""
     if not target_task.path:
         return {}
     parent_path = target_task.path.rsplit("/", 1)[0] if "/" in target_task.path else ""
-    parent_dir = plan_root / parent_path if parent_path else plan_root
+    parent_dir = task_root / parent_path if parent_path else task_root
     siblings: dict[str, Task] = {}
     for subdir in iter_child_task_dirs(parent_dir):
         slug = subdir.name
         if slug != target_task.slug:
-            siblings[slug] = parse_task(subdir / "task.md", plan_root)
+            siblings[slug] = parse_task(subdir / "task.md", task_root)
     return siblings
 
 
@@ -115,7 +115,7 @@ def _dep_tasks(target_task: Task, siblings: dict[str, Task]) -> list[tuple[str, 
 # ---------------------------------------------------------------------------
 
 def _reproduction_view(
-    plan_root: Path, target_task: Task, root: Task | None, graph=None,
+    task_root: Path, target_task: Task, root: Task | None, graph=None,
     states: dict | None = None, unavailable: str | None = None,
 ) -> dict | None:
     """Return the task's owned-step states and derived task edges, or ``None``.
@@ -125,12 +125,12 @@ def _reproduction_view(
     if not reproduction_sources(target_task.body):
         return None
 
-    tree = root if root is not None else walk_plan(plan_root)
-    graph = graph or build_graph(plan_root, project_root=plan_root.resolve().parent, root=tree)
+    tree = root if root is not None else walk_tree(task_root)
+    graph = graph or build_graph(task_root, project_root=task_root.resolve().parent, root=tree)
 
     steps = graph.steps_for(target_task.path)
     if states is None:
-        states, unavailable = step_states(graph, plan_root, {s.name for s in steps})
+        states, unavailable = step_states(graph, task_root, {s.name for s in steps})
 
     step_rows = []
     for step in steps:
@@ -456,14 +456,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description="Read a task with its context (focused tree + ancestor objectives), full content, and sibling dependency status."
     )
     parser.add_argument(
+        "--task-root",
         "--plan-root",
         default=None,
-        help="Path to the plan root directory. Auto-detected from cwd if not given.",
+        help="Path to the task root directory. Auto-detected from cwd if not given.",
     )
     parser.add_argument(
         "--path",
         required=True,
-        help="Task path relative to plan root (e.g., data-preparation/merge)",
+        help="Task path relative to task root (e.g., data-preparation/merge)",
     )
     parser.add_argument(
         "--no-ancestors",
@@ -482,26 +483,26 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
 
-    # Resolve plan root
-    if args.plan_root:
-        plan_root = Path(args.plan_root).resolve()
+    # Resolve task root
+    if args.task_root:
+        task_root = Path(args.task_root).resolve()
     else:
-        detected = autodetect_plan_root(Path.cwd())
+        detected = autodetect_task_root(Path.cwd())
         if detected is None:
             print(
-                "Error: could not auto-detect plan root. Use --plan-root.",
+                "Error: could not auto-detect task root. Use --task-root.",
                 file=sys.stderr,
             )
             sys.exit(1)
-        plan_root = detected
+        task_root = detected
 
-    if not plan_root.exists():
-        print(f"Error: plan root not found: {plan_root}", file=sys.stderr)
+    if not task_root.exists():
+        print(f"Error: task root not found: {task_root}", file=sys.stderr)
         sys.exit(1)
 
     # Resolve target task
     try:
-        task_dir = resolve_path(plan_root, args.path)
+        task_dir = resolve_path(task_root, args.path)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -511,24 +512,24 @@ def main(argv: list[str] | None = None) -> None:
         print(f"Error: task.md not found at {task_md}", file=sys.stderr)
         sys.exit(1)
 
-    target_task = parse_task(task_md, plan_root)
+    target_task = parse_task(task_md, task_root)
 
     # Collect ancestors
     show_ancestors = not args.no_ancestors
-    ancestors = _collect_ancestors(plan_root, target_task.path) if show_ancestors else []
+    ancestors = _collect_ancestors(task_root, target_task.path) if show_ancestors else []
 
     # Build the focused tree (root → target spine, siblings, direct children).
     focused_tree = ""
-    root = walk_plan(plan_root)
-    graph = build_graph(plan_root, root=root)
+    root = walk_tree(task_root)
+    graph = build_graph(task_root, root=root)
     if show_ancestors:
         focused_tree = format_focused_tree(root, target_task.path)
     deps = graph.dependencies
     path = target_task.path
     dep_pairs = [(p, deps.tasks[p]) for p in deps.prerequisites(path)]
     own = {s.name for s in graph.steps_for(path)}
-    states, unavailable = step_states(graph, plan_root, own | input_producers(graph, [path]))
-    repro = _reproduction_view(plan_root, target_task, root, graph=graph, states=states, unavailable=unavailable)
+    states, unavailable = step_states(graph, task_root, own | input_producers(graph, [path]))
+    repro = _reproduction_view(task_root, target_task, root, graph=graph, states=states, unavailable=unavailable)
     readiness = {"ready": deps.ready(path), "blockers": deps.blockers(path),
                  "inputs": task_inputs(graph, path, states, unavailable)}
     if not readiness["ready"] and not readiness["blockers"]:

@@ -45,8 +45,8 @@ class Server:
             sock.bind(('127.0.0.1', 0))
             self.port = sock.getsockname()[1]
         self.url = f'http://127.0.0.1:{self.port}'
-        self.previous = _dashboard_state.PLAN_ROOT
-        _dashboard_state.PLAN_ROOT = root
+        self.previous = _dashboard_state.TASK_ROOT
+        _dashboard_state.TASK_ROOT = root
 
     def start(self):
         for registry in (_dashboard_state._worktree_cache, _dashboard_state._worktree_clients,
@@ -81,7 +81,7 @@ def served(tmp_path, monkeypatch):
     server.start()
     yield server, root
     server.stop()
-    _dashboard_state.PLAN_ROOT = server.previous
+    _dashboard_state.TASK_ROOT = server.previous
 
 
 def open_page(browser, url):

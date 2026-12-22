@@ -79,7 +79,7 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
     repro_lock_changed = False
     repro_graph_changed = False
     _dashboard_repro._invalidate_repro_status(state.wt_id)
-    lock_file = runner_paths(Path(state.project_root), state.plan_root).lock_file
+    lock_file = runner_paths(Path(state.project_root), state.task_root).lock_file
 
     for change, file_path_str in changes:
         fp = Path(file_path_str)
@@ -93,12 +93,12 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
 
         # The project's reproduction config (variables, runners, env deps)
         # shapes every step, so an edit moves the whole graph.
-        if name == CONFIG_FILENAME and fp in _config.config_paths(state.plan_root):
+        if name == CONFIG_FILENAME and fp in _config.config_paths(state.task_root):
             repro_graph_changed = True
             continue
 
         artifact_owner = artifacts.artifact_owner_for_change(
-            state.plan_root, state.task_index, fp
+            state.task_root, state.task_index, fp
         )
         if artifact_owner is not None:
             artifact_changed_paths.add(artifact_owner)
@@ -108,7 +108,7 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
         # written at once inside gets no event of its own.
         if change == 1 and fp.is_dir():  # watchfiles.Change.added
             structural = structural or any(
-                task.parent.relative_to(state.plan_root).as_posix() not in state.task_index
+                task.parent.relative_to(state.task_root).as_posix() not in state.task_index
                 for task in fp.rglob("task.md") if "attachments" not in task.parts)
             continue
 
@@ -117,7 +117,7 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
 
         task_dir = fp.parent
         try:
-            rel = task_dir.relative_to(state.plan_root)
+            rel = task_dir.relative_to(state.task_root)
             task_path = str(rel) if str(rel) != "." else ""
         except ValueError:
             continue
@@ -150,7 +150,7 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
                 await _dashboard_state._broadcast(f"task:{task_path}", fragment, state.wt_id)
 
     if structural:
-        fresh = await asyncio.to_thread(_dashboard_state._build_worktree_state, state.wt_id, state.plan_root)
+        fresh = await asyncio.to_thread(_dashboard_state._build_worktree_state, state.wt_id, state.task_root)
         rebuild_worktree_state(state.wt_id, fresh)
         await _dashboard_state._broadcast("full-reload", "{}", state.wt_id)
 
@@ -169,7 +169,7 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
         if owner is None:
             continue
         manifest = await asyncio.to_thread(
-            artifacts.build_manifest, state.plan_root, owner
+            artifacts.build_manifest, state.task_root, owner
         )
         await _dashboard_state._broadcast(
             f"artifacts:{task_path}",
@@ -186,7 +186,7 @@ def rebuild_worktree_state(wt_id: str, refreshed: WorktreeState | None = None) -
     if existing is None:
         return None
     if refreshed is None:
-        refreshed = _dashboard_state._build_worktree_state(wt_id, existing.plan_root)
+        refreshed = _dashboard_state._build_worktree_state(wt_id, existing.task_root)
     # Refresh in place so any handler/watcher holding the same object sees it.
     existing.root_task = refreshed.root_task
     existing.task_index = refreshed.task_index
@@ -215,7 +215,7 @@ async def _watch_worktree(wt: str, stop_event: asyncio.Event) -> None:
         return
 
     # The committed reproduction lock sits at the project root, outside the
-    # watched plan root, so a build would otherwise be invisible here. Watch the
+    # watched task root, so a build would otherwise be invisible here. Watch the
     # file itself — cheap and non-recursive — but it does not exist until the
     # project's first build, and a watch set is fixed for the life of an
     # ``awatch``. So while the lock is absent, ask ``awatch`` to yield on its
@@ -226,7 +226,7 @@ async def _watch_worktree(wt: str, stop_event: asyncio.Event) -> None:
     # a write that lands before the next one opens, so the reopened watch ticks
     # once and compares the lock with what the last refresh read.
     def _lock_file() -> Path:
-        return runner_paths(Path(state.project_root), state.plan_root).lock_file
+        return runner_paths(Path(state.project_root), state.task_root).lock_file
 
     lock_file = _lock_file()
     default_filter = watchfiles.DefaultFilter()
@@ -249,7 +249,7 @@ async def _watch_worktree(wt: str, stop_event: asyncio.Event) -> None:
     while not stop_event.is_set():
         lock_file = _lock_file()  # `repro migrate` moves it
         watching_lock = lock_file.is_file()
-        watch_paths = [state.plan_root] + ([lock_file] if watching_lock else [])
+        watch_paths = [state.task_root] + ([lock_file] if watching_lock else [])
         rearm = False
         watcher = watchfiles.awatch(
             *watch_paths, stop_event=stop_event, watch_filter=_watch_filter,
@@ -313,7 +313,7 @@ async def _ensure_watcher(wt: str) -> None:
         if existing is not None and not existing.done():
             return
         state = _dashboard_state._worktree_cache.get(wt)
-        fresh = await asyncio.to_thread(_dashboard_state._build_worktree_state, wt, state.plan_root) if state is not None else None
+        fresh = await asyncio.to_thread(_dashboard_state._build_worktree_state, wt, state.task_root) if state is not None else None
         changed = fresh is not None and _tree_snapshot(fresh) != _tree_snapshot(state)
         if changed:
             rebuild_worktree_state(wt, fresh)
@@ -545,7 +545,7 @@ async def sse_events(request: Request):
                         return
                 except asyncio.TimeoutError:
                     message = ": heartbeat\n\n"
-                if remote and not await asyncio.to_thread(_dashboard_state._remote.permits, state.plan_root):
+                if remote and not await asyncio.to_thread(_dashboard_state._remote.permits, state.task_root):
                     return
                 yield message
         finally:

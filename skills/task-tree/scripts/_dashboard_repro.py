@@ -143,12 +143,12 @@ def _repro_tree_signature(state: WorktreeState) -> tuple:
     tasks = [root, *collect_all_tasks(root)] if root is not None else []
     return (
         revision,
-        str(state.plan_root),
+        str(state.task_root),
         # A check step's stamp path is fixed when the graph is built, so a moved state directory rebuilds it.
-        str(_repro_state_dir(Path(state.project_root), state.plan_root)),
+        str(_repro_state_dir(Path(state.project_root), state.task_root)),
         # Root-level records beside task-root ones are a graph finding; a merge can bring one in.
-        tuple(root_leftovers(Path(state.project_root), state.plan_root)),
-        *(_mtime(p) for p in _config.config_paths(state.plan_root)),
+        tuple(root_leftovers(Path(state.project_root), state.task_root)),
+        *(_mtime(p) for p in _config.config_paths(state.task_root)),
         tuple(sorted((t.path, _mtime(t.dir_path / "task.md")) for t in tasks)),
     )
 
@@ -164,7 +164,7 @@ def _repro_graph(state: WorktreeState):
         if cached and cached[1] == signature and time.monotonic() - cached[0] < REPRO_GRAPH_TTL:
             return cached[2]
         graph = build_graph(
-            state.plan_root,
+            state.task_root,
             project_root=Path(state.project_root),
             root=state.root_task,
         )
@@ -283,7 +283,7 @@ def _repro_status_payload(state: WorktreeState, run: _StatusRun | None = None) -
     if run is not None:
         # A concurrent graph refresh can replace the cache while status reads.
         run.graph = graph
-    paths = runner_paths(project_root, state.plan_root)
+    paths = runner_paths(project_root, state.task_root)
     try:
         report = compute_status(graph, paths, upstream=True, live_build=lock_holder(paths))
         report.selected = {e.step.name for e in report.entries}
@@ -423,7 +423,7 @@ def _repro_explain_sync(state: WorktreeState, target: str, diff: bool = False) -
     from _repro_state import HashCache
     project_root = Path(state.project_root)
     graph = _repro_graph(state)
-    paths = runner_paths(project_root, state.plan_root)
+    paths = runner_paths(project_root, state.task_root)
     try:
         kind, value = resolve_target(graph, target, project_root)
     except ReproStateError as exc:
@@ -436,7 +436,7 @@ def _repro_explain_sync(state: WorktreeState, target: str, diff: bool = False) -
     try:
         report = compute_status(graph, paths, targets=[target_ref(graph.step(n)) for n in names],
                                 cache=cache, upstream=True, live_build=lock_holder(paths))
-        result = explain(report, paths, cache, kind, value, full_diff=diff, plan_name=state.plan_root.name)
+        result = explain(report, paths, cache, kind, value, full_diff=diff, task_root_name=state.task_root.name)
     except ReproStateError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     cache.flush()

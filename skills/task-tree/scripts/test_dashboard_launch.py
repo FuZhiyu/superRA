@@ -12,8 +12,8 @@ import pytest
 import _dashboard_launch
 import _dashboard_state
 import plan_dashboard
-from conftest import _serve_plan
-from dashboard_fixtures import plan_root, _free_port
+from conftest import _serve_tree
+from dashboard_fixtures import task_root, _free_port
 
 
 class TestRuntimeFileKeying:
@@ -22,22 +22,22 @@ class TestRuntimeFileKeying:
     def test_runtime_dir_uses_git_common_dir(self, tmp_path):
         common = tmp_path / "common.git"
         common.mkdir()
-        plan_root = tmp_path / "wt" / "superRA"
-        plan_root.mkdir(parents=True)
-        assert _dashboard_launch._runtime_dir(plan_root, str(common)) == common
-        assert _dashboard_launch._pid_file(plan_root, str(common)) == (
+        task_root = tmp_path / "wt" / "superRA"
+        task_root.mkdir(parents=True)
+        assert _dashboard_launch._runtime_dir(task_root, str(common)) == common
+        assert _dashboard_launch._pid_file(task_root, str(common)) == (
             common / "superra-dashboard.pid"
         )
-        assert _dashboard_launch._log_file(plan_root, str(common)) == (
+        assert _dashboard_launch._log_file(task_root, str(common)) == (
             common / "superra-dashboard.log"
         )
 
-    def test_runtime_dir_falls_back_to_plan_root(self, tmp_path):
-        plan_root = tmp_path / "superRA"
-        plan_root.mkdir()
-        assert _dashboard_launch._runtime_dir(plan_root, None) == plan_root.resolve()
-        assert _dashboard_launch._pid_file(plan_root, None) == (
-            plan_root.resolve() / "superra-dashboard.pid"
+    def test_runtime_dir_falls_back_to_task_root(self, tmp_path):
+        task_root = tmp_path / "superRA"
+        task_root.mkdir()
+        assert _dashboard_launch._runtime_dir(task_root, None) == task_root.resolve()
+        assert _dashboard_launch._pid_file(task_root, None) == (
+            task_root.resolve() / "superra-dashboard.pid"
         )
 
     def test_shared_across_worktrees_of_one_repo(self, tmp_path):
@@ -61,16 +61,16 @@ class TestRuntimeFileKeying:
         """
         common = tmp_path / "common.git"
         common.mkdir()
-        plan_root = tmp_path / "wt" / "superRA"
-        plan_root.mkdir(parents=True)
-        port = _dashboard_launch._default_port(plan_root, str(common))
+        task_root = tmp_path / "wt" / "superRA"
+        task_root.mkdir(parents=True)
+        port = _dashboard_launch._default_port(task_root, str(common))
         assert 8100 <= port <= 8999
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind(("127.0.0.1", port))
         listener.listen(1)
         try:
-            assert _dashboard_launch._default_port(plan_root, str(common)) == port, (
+            assert _dashboard_launch._default_port(task_root, str(common)) == port, (
                 "a busy port must still be returned, not incremented"
             )
         finally:
@@ -165,27 +165,27 @@ class TestBackgroundLaunch:
 
     def test_idempotent_second_launch_reuses_server(self, tmp_path, capsys):
         pytest.importorskip("uvicorn")
-        plan_root = _serve_plan(tmp_path)
+        task_root = _serve_tree(tmp_path)
         common = tmp_path / "common.git"
         common.mkdir()
         port = _free_port()
-        pid_path = _dashboard_launch._pid_file(plan_root, str(common))
-        log_path = _dashboard_launch._log_file(plan_root, str(common))
+        pid_path = _dashboard_launch._pid_file(task_root, str(common))
+        log_path = _dashboard_launch._log_file(task_root, str(common))
         try:
             assert _dashboard_launch.serve_background(
-                plan_root, port, str(common), open_browser=False
+                task_root, port, str(common), open_browser=False
             ) == 0
             pid1 = _dashboard_launch._read_pid(pid_path)
             assert pid1 is not None and _dashboard_launch._pid_alive(pid1)
             assert _dashboard_launch._port_serving(port)
-            expected_url = _dashboard_launch._dashboard_url(port, plan_root)
+            expected_url = _dashboard_launch._dashboard_url(port, task_root)
             assert capsys.readouterr().out == (
                 f"Dashboard running at {expected_url} (PID {pid1})\n"
                 f"Logs: {log_path}\n"
             )
             # Second launch must reuse, not spawn a duplicate.
             assert _dashboard_launch.serve_background(
-                plan_root, port, str(common), open_browser=False
+                task_root, port, str(common), open_browser=False
             ) == 0
             pid2 = _dashboard_launch._read_pid(pid_path)
             assert capsys.readouterr().out == (
@@ -194,31 +194,31 @@ class TestBackgroundLaunch:
             assert pid1 == pid2, "second launch spawned a different process"
             assert _dashboard_launch._pid_alive(pid1)
         finally:
-            _dashboard_launch.stop_background(plan_root, str(common))
+            _dashboard_launch.stop_background(task_root, str(common))
 
     def test_new_and_reused_server_open_the_browser_once_per_request(self, tmp_path, monkeypatch):
         pytest.importorskip("uvicorn")
-        plan_root = _serve_plan(tmp_path)
+        task_root = _serve_tree(tmp_path)
         common = tmp_path / "common.git"
         common.mkdir()
         port = _free_port()
-        url = _dashboard_launch._dashboard_url(port, plan_root)
+        url = _dashboard_launch._dashboard_url(port, task_root)
         opened = []
         monkeypatch.setattr(_dashboard_launch.webbrowser, "open", opened.append)
         try:
             for count in (1, 2):
-                assert _dashboard_launch.serve_background(plan_root, port, str(common), open_browser=True) == 0
+                assert _dashboard_launch.serve_background(task_root, port, str(common), open_browser=True) == 0
                 assert opened == [url] * count
         finally:
-            _dashboard_launch.stop_background(plan_root, str(common))
+            _dashboard_launch.stop_background(task_root, str(common))
 
     def test_repo_reuse_opens_invoking_worktree(self, tmp_path, monkeypatch):
         """A repo-shared server launched from A must reopen scoped to B."""
         pytest.importorskip("uvicorn")
         (tmp_path / "worktree-a").mkdir()
         (tmp_path / "worktree-b").mkdir()
-        plan_a = _serve_plan(tmp_path / "worktree-a")
-        plan_b = _serve_plan(tmp_path / "worktree-b")
+        tree_a = _serve_tree(tmp_path / "worktree-a")
+        tree_b = _serve_tree(tmp_path / "worktree-b")
         common = tmp_path / "common.git"
         common.mkdir()
         port = _free_port()
@@ -226,25 +226,25 @@ class TestBackgroundLaunch:
         monkeypatch.setattr(_dashboard_launch.webbrowser, "open", lambda url: opened.append(url))
         try:
             assert _dashboard_launch.serve_background(
-                plan_a, port, str(common), open_browser=False
+                tree_a, port, str(common), open_browser=False
             ) == 0
             assert _dashboard_launch.serve_background(
-                plan_b, port, str(common), open_browser=True, route="#/01-test"
+                tree_b, port, str(common), open_browser=True, route="#/01-test"
             ) == 0
-            expected = _dashboard_launch._dashboard_url(port, plan_b) + "#/01-test"
+            expected = _dashboard_launch._dashboard_url(port, tree_b) + "#/01-test"
             assert opened == [expected]
         finally:
-            _dashboard_launch.stop_background(plan_a, str(common))
+            _dashboard_launch.stop_background(tree_a, str(common))
 
     def test_scoped_url_encodes_collision_safe_selector(self, tmp_path, monkeypatch):
-        plan_root = tmp_path / "shared name" / "superRA"
-        plan_root.mkdir(parents=True)
+        task_root = tmp_path / "shared name" / "superRA"
+        task_root.mkdir(parents=True)
         monkeypatch.setattr(
             _dashboard_state,
             "_discovered_worktree_map",
-            lambda: {"parent one/shared name": plan_root},
+            lambda: {"parent one/shared name": task_root},
         )
-        assert _dashboard_launch._dashboard_url(8123, plan_root) == (
+        assert _dashboard_launch._dashboard_url(8123, task_root) == (
             "http://localhost:8123/?wt=parent%20one%2Fshared%20name"
         )
 
@@ -265,16 +265,16 @@ class TestBackgroundLaunch:
 
     def test_stop_terminates_and_removes_pid(self, tmp_path):
         pytest.importorskip("uvicorn")
-        plan_root = _serve_plan(tmp_path)
+        task_root = _serve_tree(tmp_path)
         common = tmp_path / "common.git"
         common.mkdir()
         port = _free_port()
-        pid_path = _dashboard_launch._pid_file(plan_root, str(common))
+        pid_path = _dashboard_launch._pid_file(task_root, str(common))
         assert _dashboard_launch.serve_background(
-            plan_root, port, str(common), open_browser=False
+            task_root, port, str(common), open_browser=False
         ) == 0
         pid = _dashboard_launch._read_pid(pid_path)
-        rc = _dashboard_launch.stop_background(plan_root, str(common))
+        rc = _dashboard_launch.stop_background(task_root, str(common))
         assert rc == 0
         assert not pid_path.exists(), "PID file should be removed on stop"
         # Process should be gone.
@@ -285,31 +285,31 @@ class TestBackgroundLaunch:
         assert not _dashboard_launch._port_serving(port)
 
     def test_stop_noop_when_nothing_running(self, tmp_path):
-        plan_root = _serve_plan(tmp_path)
+        task_root = _serve_tree(tmp_path)
         common = tmp_path / "common.git"
         common.mkdir()
         # No server, no PID file — clean no-op.
-        assert _dashboard_launch.stop_background(plan_root, str(common)) == 0
+        assert _dashboard_launch.stop_background(task_root, str(common)) == 0
 
     def test_stale_pid_file_does_not_block_launch(self, tmp_path):
         pytest.importorskip("uvicorn")
-        plan_root = _serve_plan(tmp_path)
+        task_root = _serve_tree(tmp_path)
         common = tmp_path / "common.git"
         common.mkdir()
         port = _free_port()
-        pid_path = _dashboard_launch._pid_file(plan_root, str(common))
+        pid_path = _dashboard_launch._pid_file(task_root, str(common))
         # Plant a stale PID file (dead process).
         pid_path.write_text("2000000000", encoding="utf-8")
         try:
             rc = _dashboard_launch.serve_background(
-                plan_root, port, str(common), open_browser=False
+                task_root, port, str(common), open_browser=False
             )
             assert rc == 0, "stale PID file should not block a fresh launch"
             pid = _dashboard_launch._read_pid(pid_path)
             assert pid is not None and pid != 2000000000
             assert _dashboard_launch._pid_alive(pid)
         finally:
-            _dashboard_launch.stop_background(plan_root, str(common))
+            _dashboard_launch.stop_background(task_root, str(common))
 
     def test_bind_failure_surfaces_nonzero(self, tmp_path):
         """A child that cannot bind its port → non-zero exit, no PID file.
@@ -321,7 +321,7 @@ class TestBackgroundLaunch:
         than leaving a dead background process.
         """
         pytest.importorskip("uvicorn")
-        plan_root = _serve_plan(tmp_path)
+        task_root = _serve_tree(tmp_path)
         common = tmp_path / "common.git"
         common.mkdir()
         # Bind but do not listen → port is occupied, connects are refused.
@@ -334,14 +334,14 @@ class TestBackgroundLaunch:
         assert not _dashboard_launch._port_serving(port), "blocker should refuse connects"
         try:
             rc = _dashboard_launch.serve_background(
-                plan_root, port, str(common), open_browser=False, bind_timeout=3.0
+                task_root, port, str(common), open_browser=False, bind_timeout=3.0
             )
             assert rc != 0, "bind failure should produce a non-zero exit code"
             # No PID file left naming a dead background process.
-            assert not _dashboard_launch._pid_file(plan_root, str(common)).exists()
+            assert not _dashboard_launch._pid_file(task_root, str(common)).exists()
         finally:
             blocker.close()
-            _dashboard_launch.stop_background(plan_root, str(common))
+            _dashboard_launch.stop_background(task_root, str(common))
 
     def test_background_server_self_exits_when_idle(self, tmp_path):
         """A backgrounded server with no clients self-exits within the idle window.
@@ -352,14 +352,14 @@ class TestBackgroundLaunch:
         is safe to leak: the detached server self-cleans like any other.
         """
         pytest.importorskip("uvicorn")
-        plan_root = _serve_plan(tmp_path)
+        task_root = _serve_tree(tmp_path)
         common = tmp_path / "common.git"
         common.mkdir()
         port = _free_port()
-        pid_path = _dashboard_launch._pid_file(plan_root, str(common))
+        pid_path = _dashboard_launch._pid_file(task_root, str(common))
         try:
             assert _dashboard_launch.serve_background(
-                plan_root, port, str(common), open_browser=False, idle_timeout=0.5
+                task_root, port, str(common), open_browser=False, idle_timeout=0.5
             ) == 0
             pid = _dashboard_launch._read_pid(pid_path)
             assert pid is not None
@@ -372,7 +372,7 @@ class TestBackgroundLaunch:
             assert not _dashboard_launch._pid_alive(pid), "background server did not self-exit"
             assert not _dashboard_launch._port_serving(port)
         finally:
-            _dashboard_launch.stop_background(plan_root, str(common))
+            _dashboard_launch.stop_background(task_root, str(common))
 
     def test_probe_reuse_when_pid_file_missing(self, tmp_path):
         """A live server with no PID file is reused via /healthz, not duplicated.
@@ -384,21 +384,21 @@ class TestBackgroundLaunch:
         identity, repair the PID file, and spawn no second process.
         """
         pytest.importorskip("uvicorn")
-        plan_root = _serve_plan(tmp_path)
+        task_root = _serve_tree(tmp_path)
         common = tmp_path / "common.git"
         common.mkdir()
         port = _free_port()
-        pid_path = _dashboard_launch._pid_file(plan_root, str(common))
+        pid_path = _dashboard_launch._pid_file(task_root, str(common))
         try:
             assert _dashboard_launch.serve_background(
-                plan_root, port, str(common), open_browser=False
+                task_root, port, str(common), open_browser=False
             ) == 0
             pid1 = _dashboard_launch._read_pid(pid_path)
             assert pid1 is not None and _dashboard_launch._pid_alive(pid1)
             # Simulate the missing/stale PID file while the server stays alive.
             pid_path.unlink()
             rc = _dashboard_launch.serve_background(
-                plan_root, port, str(common), open_browser=False
+                task_root, port, str(common), open_browser=False
             )
             assert rc == 0, "probe reuse should succeed without spawning"
             assert pid_path.exists(), "probe reuse must repair the PID file"
@@ -406,7 +406,7 @@ class TestBackgroundLaunch:
             assert pid2 == pid1, "reuse must recover the running PID, not spawn a duplicate"
             assert _dashboard_launch._pid_alive(pid1)
         finally:
-            _dashboard_launch.stop_background(plan_root, str(common))
+            _dashboard_launch.stop_background(task_root, str(common))
 
     def test_lost_race_terminates_child_and_reuses_winner(self, tmp_path, monkeypatch):
         """A launch that loses the concurrent bind race reuses the winner and
@@ -417,11 +417,11 @@ class TestBackgroundLaunch:
         /healthz — a concurrent launch won.  The redundant child must be
         terminated (not left alive-but-not-listening) and the winner reused.
         """
-        plan_root = _serve_plan(tmp_path)
+        task_root = _serve_tree(tmp_path)
         common = tmp_path / "common.git"
         common.mkdir()
         port = 34567
-        pid_path = _dashboard_launch._pid_file(plan_root, str(common))
+        pid_path = _dashboard_launch._pid_file(task_root, str(common))
 
         class _FakeProc:
             pid = 55555
@@ -429,7 +429,7 @@ class TestBackgroundLaunch:
             def poll(self):
                 return None  # our child is alive (a lingering loser)
 
-        winner_repo = _dashboard_launch._repo_id(str(common), plan_root)
+        winner_repo = _dashboard_launch._repo_id(str(common), task_root)
         monkeypatch.setattr(_dashboard_state, "_discovered_worktree_map", lambda: {})
         monkeypatch.setattr(_dashboard_launch.subprocess, "Popen", lambda cmd, **kw: _FakeProc())
         monkeypatch.setattr(_dashboard_launch, "_running_pid", lambda *a, **k: None)
@@ -445,7 +445,7 @@ class TestBackgroundLaunch:
         )
 
         rc = _dashboard_launch.serve_background(
-            plan_root, port, str(common), open_browser=False
+            task_root, port, str(common), open_browser=False
         )
         assert rc == 0, "the race loser should reuse the winner and succeed"
         assert 55555 in terminated, "the redundant losing child must be terminated"
@@ -453,7 +453,7 @@ class TestBackgroundLaunch:
 
     def test_failed_child_does_not_linger(self, tmp_path, monkeypatch):
         """When no dashboard comes up, a still-alive child is terminated, not left."""
-        plan_root = _serve_plan(tmp_path)
+        task_root = _serve_tree(tmp_path)
         common = tmp_path / "common.git"
         common.mkdir()
 
@@ -474,7 +474,7 @@ class TestBackgroundLaunch:
         )
 
         rc = _dashboard_launch.serve_background(
-            plan_root, 34568, str(common), open_browser=False
+            task_root, 34568, str(common), open_browser=False
         )
         assert rc == 1
         assert 55555 in terminated, "a child that never serves must not be left lingering"
@@ -488,11 +488,11 @@ class TestBackgroundLaunch:
         the repo-aware walk detects our repo already serving the port in the
         other mode and reports a conflict without spawning or reusing.
         """
-        plan_root = _serve_plan(tmp_path)
+        task_root = _serve_tree(tmp_path)
         common = tmp_path / "common.git"
         common.mkdir()
         port = 34569
-        repo = _dashboard_launch._repo_id(str(common), plan_root)
+        repo = _dashboard_launch._repo_id(str(common), task_root)
         # The recorded server uses a non-loopback interface while this invocation
         # leaves --host at its loopback default. The PID fast path must report the
         # conflict against the recorded host rather than miss it in layer 2.
@@ -512,7 +512,7 @@ class TestBackgroundLaunch:
         monkeypatch.setattr(_dashboard_launch.subprocess, "Popen", _fake_popen)
 
         rc = _dashboard_launch.serve_background(
-            plan_root, port, str(common), doc_mode=False, open_browser=False
+            task_root, port, str(common), doc_mode=False, open_browser=False
         )
         assert not spawned, "task-mode launch must not spawn atop a doc-mode server"
         assert rc == 1, "a same-repo cross-mode conflict should be reported"
@@ -526,11 +526,11 @@ class TestBackgroundLaunch:
         killed: probe reuse requires a repo-id match, so our launch advances to
         the next free port and spawns its own server there.
         """
-        plan_root = _serve_plan(tmp_path)
+        task_root = _serve_tree(tmp_path)
         common = tmp_path / "common.git"
         common.mkdir()
         base = 34600
-        our_repo = _dashboard_launch._repo_id(str(common), plan_root)
+        our_repo = _dashboard_launch._repo_id(str(common), task_root)
 
         # A different repo's dashboard holds the start port; the next port is free.
         def _fake_probe(p, *a, **k):
@@ -565,9 +565,9 @@ class TestBackgroundLaunch:
             _dashboard_launch, "_terminate", lambda pid, **k: (terminated.append(pid), True)[1]
         )
 
-        pid_path = _dashboard_launch._pid_file(plan_root, str(common))
+        pid_path = _dashboard_launch._pid_file(task_root, str(common))
         rc = _dashboard_launch.serve_background(
-            plan_root, base, str(common), open_browser=False
+            task_root, base, str(common), open_browser=False
         )
         assert rc == 0
         assert spawned, "our launch must spawn its own server"
@@ -585,19 +585,19 @@ class TestBackgroundLaunch:
         pytest.importorskip("uvicorn")
         (tmp_path / "a").mkdir()
         (tmp_path / "b").mkdir()
-        plan_a = _serve_plan(tmp_path / "a")
-        plan_b = _serve_plan(tmp_path / "b")
+        tree_a = _serve_tree(tmp_path / "a")
+        tree_b = _serve_tree(tmp_path / "b")
         common_a = tmp_path / "a.git"
         common_a.mkdir()
         common_b = tmp_path / "b.git"
         common_b.mkdir()
         port = _free_port()
-        pid_a = _dashboard_launch._pid_file(plan_a, str(common_a))
-        pid_b = _dashboard_launch._pid_file(plan_b, str(common_b))
+        pid_a = _dashboard_launch._pid_file(tree_a, str(common_a))
+        pid_b = _dashboard_launch._pid_file(tree_b, str(common_b))
         try:
             # Repo A takes the shared start port.
             assert _dashboard_launch.serve_background(
-                plan_a, port, str(common_a), open_browser=False
+                tree_a, port, str(common_a), open_browser=False
             ) == 0
             a_pid = _dashboard_launch._read_pid(pid_a)
             assert a_pid is not None and _dashboard_launch._pid_alive(a_pid)
@@ -608,7 +608,7 @@ class TestBackgroundLaunch:
             # Repo B collides on the same start port. It must not reuse A; it
             # walks to an adjacent free port and spawns its own server.
             assert _dashboard_launch.serve_background(
-                plan_b, port, str(common_b), open_browser=False
+                tree_b, port, str(common_b), open_browser=False
             ) == 0
             b_pid, b_port, _b_host = _dashboard_launch._read_pid_port(pid_b)
             assert b_pid is not None and b_pid != a_pid, "B must not adopt A's server"
@@ -621,8 +621,8 @@ class TestBackgroundLaunch:
             b_probe = _dashboard_launch._probe_dashboard(b_port)
             assert b_probe is not None and b_probe[0] == b_pid and b_probe[2] != a_repo
         finally:
-            _dashboard_launch.stop_background(plan_a, str(common_a))
-            _dashboard_launch.stop_background(plan_b, str(common_b))
+            _dashboard_launch.stop_background(tree_a, str(common_a))
+            _dashboard_launch.stop_background(tree_b, str(common_b))
 
     @staticmethod
     def _local_nonloopback_ip() -> str | None:
@@ -656,23 +656,23 @@ class TestBackgroundLaunch:
         if ip is None:
             pytest.skip("no non-loopback interface available on this host")
 
-        plan_root = _serve_plan(tmp_path)
+        task_root = _serve_tree(tmp_path)
         common = tmp_path / "common.git"
         common.mkdir()
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             listener.bind((ip, 0))
             port = listener.getsockname()[1]
-        pid_path = _dashboard_launch._pid_file(plan_root, str(common))
-        log_path = _dashboard_launch._log_file(plan_root, str(common))
+        pid_path = _dashboard_launch._pid_file(task_root, str(common))
+        log_path = _dashboard_launch._log_file(task_root, str(common))
         pid: int | None = None
         try:
             rc = _dashboard_launch.serve_background(
-                plan_root, port, str(common), host=ip, open_browser=False
+                task_root, port, str(common), host=ip, open_browser=False
             )
             assert rc == 0, "launch bound to a non-loopback host must succeed"
             pid = _dashboard_launch._read_pid(pid_path)
             assert pid is not None and _dashboard_launch._pid_alive(pid)
-            expected_url = _dashboard_launch._dashboard_url(port, plan_root, ip)
+            expected_url = _dashboard_launch._dashboard_url(port, task_root, ip)
             assert capsys.readouterr().out == (
                 f"Dashboard running at {expected_url} (PID {pid})\n"
                 f"Logs: {log_path}\n"
@@ -697,7 +697,7 @@ class TestBackgroundLaunch:
 
             monkeypatch.setattr(_dashboard_launch.subprocess, "Popen", _tracking_popen)
             rc2 = _dashboard_launch.serve_background(
-                plan_root, port, str(common), host=ip, open_browser=False
+                task_root, port, str(common), host=ip, open_browser=False
             )
             assert rc2 == 0
             assert capsys.readouterr().out == (
@@ -706,7 +706,7 @@ class TestBackgroundLaunch:
             assert not spawned, "reuse must not spawn a second server"
             assert _dashboard_launch._read_pid(pid_path) == pid, "reuse must keep the same PID"
         finally:
-            _dashboard_launch.stop_background(plan_root, str(common))
+            _dashboard_launch.stop_background(task_root, str(common))
             if pid is not None:
                 assert not _dashboard_launch._pid_alive(pid)
 
@@ -746,7 +746,7 @@ class TestServeBindHost:
         """serve_background must pass its --host through to the detached child so
         the background path's bind matches the foreground path's."""
         pytest.importorskip("uvicorn")
-        plan_root = _serve_plan(tmp_path)
+        task_root = _serve_tree(tmp_path)
         common = tmp_path / "common.git"
         common.mkdir()
         captured = {}
@@ -771,7 +771,7 @@ class TestServeBindHost:
             _dashboard_launch, "_wait_for_dashboard", lambda *a, **k: (999999, False, None)
         )
         _dashboard_launch.serve_background(
-            plan_root, 23456, str(common), host="0.0.0.0", open_browser=False
+            task_root, 23456, str(common), host="0.0.0.0", open_browser=False
         )
         cmd = captured["cmd"]
         assert "--host" in cmd and cmd[cmd.index("--host") + 1] == "0.0.0.0"
@@ -780,7 +780,7 @@ class TestServeBindHost:
         """The launch announces a requested link itself. The detached child writes
         to the log file, so the request must never reach it."""
         pytest.importorskip("uvicorn")
-        plan_root = _serve_plan(tmp_path)
+        task_root = _serve_tree(tmp_path)
         common = tmp_path / "common.git"
         common.mkdir()
         captured = {}
@@ -808,7 +808,7 @@ class TestServeBindHost:
         )
         monkeypatch.setattr(_dashboard_launch.dashboard_remote, "announce", _announce)
         assert _dashboard_launch.serve_background(
-            plan_root, 23456, str(common), open_browser=False, link=True
+            task_root, 23456, str(common), open_browser=False, link=True
         ) == 0
         assert "--link" not in captured["cmd"]
         assert captured["announce"]["link"] is True
@@ -820,10 +820,10 @@ class TestServeBindHost:
         assert ns.host == "127.0.0.1"
 
     def test_foreground_emits_and_opens_scoped_url(self, tmp_path, monkeypatch):
-        plan_root = _serve_plan(tmp_path)
+        task_root = _serve_tree(tmp_path)
         port = 23457
         opened: list[str] = []
-        monkeypatch.setattr(_dashboard_state, "PLAN_ROOT", _dashboard_state.PLAN_ROOT)
+        monkeypatch.setattr(_dashboard_state, "TASK_ROOT", _dashboard_state.TASK_ROOT)
         monkeypatch.setattr(_dashboard_state, "DOC_MODE", _dashboard_state.DOC_MODE)
         monkeypatch.setattr(_dashboard_state, "REPO_ID", _dashboard_state.REPO_ID)
         monkeypatch.setattr(plan_dashboard, "get_git_common_dir", lambda: None)
@@ -831,8 +831,8 @@ class TestServeBindHost:
         monkeypatch.setattr(_dashboard_launch, "_open_browser_async", opened.append)
 
         plan_dashboard.main([
-            "serve", "--foreground", "--root", str(plan_root), "--port", str(port),
+            "serve", "--foreground", "--root", str(task_root), "--port", str(port),
         ])
 
-        expected = _dashboard_launch._dashboard_url(port, plan_root)
+        expected = _dashboard_launch._dashboard_url(port, task_root)
         assert opened == [expected]

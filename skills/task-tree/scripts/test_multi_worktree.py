@@ -24,7 +24,7 @@ each one mutates worktree A and asserts B is UNCHANGED, so collapsing the
 per-worktree state/SSE/watcher back into module singletons fails them.
 
 The ``_write_task_md`` helper and the per-worktree state plumbing
-(``_worktree_cache``, ``_build_worktree_state``, ``_worktree_id_for_plan_root``)
+(``_worktree_cache``, ``_build_worktree_state``, ``_worktree_id_for_task_root``)
 are reused from ``test_dashboard.py`` / ``plan_dashboard`` rather than re-built.
 """
 
@@ -96,7 +96,7 @@ def two_worktrees(tmp_path):
     def _info(root: Path, branch: str) -> WorktreeInfo:
         return WorktreeInfo(
             path=str(root.parent), branch=branch, head="0" * 40,
-            plan_root=str(root), plan_title=None, is_current=False,
+            task_root=str(root), tree_title=None, is_current=False,
             is_locked=False, is_prunable=False, is_agent=False,
             last_activity=1000.0,
         )
@@ -112,10 +112,10 @@ def two_worktrees(tmp_path):
 
     with patch.object(_dashboard_state, "discover_worktrees", return_value=infos):
         # Launch worktree = A; rebuild_tree seeds it and sets _launch_wt_id.
-        _dashboard_state.PLAN_ROOT = root_a
+        _dashboard_state.TASK_ROOT = root_a
         _dashboard_state.rebuild_tree()
         wt_a = _dashboard_state._launch_wt_id
-        wt_b = _dashboard_state._worktree_id_for_plan_root(root_b)
+        wt_b = _dashboard_state._worktree_id_for_task_root(root_b)
         assert wt_a != wt_b
 
         # A loopback Host, as a browser on this machine sends: the comment
@@ -221,7 +221,7 @@ class TestMutationIsolation:
 
         # Edit A's task body on disk, then invalidate only A's cached state.
         state_a = asyncio.run(_dashboard_state.resolve_worktree(_req(f"wt={wt_a}")))
-        task_md = state_a.plan_root / "01-first" / "task.md"
+        task_md = state_a.task_root / "01-first" / "task.md"
         task_md.write_text(task_md.read_text().replace("Step one in A.",
                                                        "Mutated step in A."))
         _dashboard_live.rebuild_worktree_state(wt_a)
@@ -273,7 +273,7 @@ class TestSSEScopingAcrossWorktrees:
         loop = asyncio.new_event_loop()
         try:
             state_a, state_b, qa, qb = self._two_states_and_clients(two_worktrees)
-            edited = state_a.plan_root / "01-first" / "task.md"
+            edited = state_a.task_root / "01-first" / "task.md"
             changes = {(watchfiles.Change.modified, str(edited))}
             loop.run_until_complete(
                 _dashboard_live._rebuild_and_broadcast(state_a, changes)
@@ -293,7 +293,7 @@ class TestSSEScopingAcrossWorktrees:
         loop = asyncio.new_event_loop()
         try:
             state_a, state_b, qa, qb = self._two_states_and_clients(two_worktrees)
-            new_dir = state_a.plan_root / "02-new"
+            new_dir = state_a.task_root / "02-new"
             new_dir.mkdir()
             _write_task_md(new_dir / "task.md", "New A", "not-started",
                            objective="added")
@@ -317,8 +317,8 @@ class TestSSEScopingAcrossWorktrees:
         loop = asyncio.new_event_loop()
         try:
             state_a, state_b, qa, qb = self._two_states_and_clients(two_worktrees)
-            edit_a = state_a.plan_root / "01-first" / "task.md"
-            edit_b = state_b.plan_root / "01-first" / "task.md"
+            edit_a = state_a.task_root / "01-first" / "task.md"
+            edit_b = state_b.task_root / "01-first" / "task.md"
 
             async def _both():
                 await _dashboard_live._rebuild_and_broadcast(
@@ -561,7 +561,7 @@ class TestDiscoveryDrivenResolve:
         def _info(root: Path, branch: str) -> WorktreeInfo:
             return WorktreeInfo(
                 path=str(root.parent), branch=branch, head="0" * 40,
-                plan_root=str(root), plan_title=None, is_current=False,
+                task_root=str(root), tree_title=None, is_current=False,
                 is_locked=False, is_prunable=False, is_agent=False,
                 last_activity=1000.0,
             )
@@ -577,13 +577,13 @@ class TestDiscoveryDrivenResolve:
 
         with patch.object(_dashboard_state, "discover_worktrees", return_value=infos):
             # Launch in X; both ids must be disambiguated suffixes, not "shared".
-            _dashboard_state.PLAN_ROOT = root_x
+            _dashboard_state.TASK_ROOT = root_x
             _dashboard_state.rebuild_tree()
             wt_map = _dashboard_state._discovered_worktree_map()
             ids = set(wt_map)
             assert "shared" not in ids, f"collision not disambiguated: {ids}"
-            id_x = _dashboard_state._worktree_id_for_plan_root(root_x)
-            id_y = _dashboard_state._worktree_id_for_plan_root(root_y)
+            id_x = _dashboard_state._worktree_id_for_task_root(root_x)
+            id_y = _dashboard_state._worktree_id_for_task_root(root_y)
             assert id_x != id_y
             assert id_x.endswith("shared") and id_y.endswith("shared")
 

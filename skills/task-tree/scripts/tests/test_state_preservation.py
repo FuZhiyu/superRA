@@ -33,9 +33,9 @@ from conftest import _launch_state, _write_task_md
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _init_dashboard(plan_root: Path):
-    """Point the dashboard module at a plan root and build the tree."""
-    _dashboard_state.PLAN_ROOT = plan_root
+def _init_dashboard(task_root: Path):
+    """Point the dashboard module at a task root and build the tree."""
+    _dashboard_state.TASK_ROOT = task_root
     _dashboard_render._jinja_env = None
     _dashboard_state.rebuild_tree()
 
@@ -45,13 +45,13 @@ def _init_dashboard(plan_root: Path):
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
-def plan_root(tmp_path):
-    """Create a minimal plan tree: root + 3 leaf tasks."""
+def task_root(tmp_path):
+    """Create a minimal task tree: root + 3 leaf tasks."""
     root = tmp_path / "superRA"
     root.mkdir()
 
     _write_task_md(root / "task.md", "Test Project", "not-started",
-                   objective="A test plan.")
+                   objective="A test tree.")
 
     d1 = root / "01-first"
     d1.mkdir()
@@ -76,10 +76,10 @@ def plan_root(tmp_path):
 
 
 @pytest.fixture
-def dashboard(plan_root):
-    """Initialize dashboard state for plan_root. Yields plan_root for convenience."""
-    _init_dashboard(plan_root)
-    return plan_root
+def dashboard(task_root):
+    """Initialize dashboard state for task_root. Yields task_root for convenience."""
+    _init_dashboard(task_root)
+    return task_root
 
 
 # ---------------------------------------------------------------------------

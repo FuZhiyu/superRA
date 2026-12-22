@@ -23,14 +23,14 @@ from _comments import add_comment
 from _worktree_discovery import WorktreeInfo
 from conftest import _launch_state, _write_task_md
 from dashboard_fixtures import (
-    plan_root,
+    task_root,
     client,
     require_chromium,
     _live_page,
     _NODE,
     _extract_js_defs,
     _render_markdown_image_src,
-    _nested_plan,
+    _nested_tree,
 )
 
 
@@ -49,7 +49,7 @@ def two_worktree_client(tmp_path):
     """A TestClient with two worktree trees ('wt-a', 'wt-b') seeded in the
     worktree cache, the first as the launch (default) worktree.
 
-    Each worktree's plan root lives at ``tmp_path/<wt-id>/superRA`` so the
+    Each worktree's task root lives at ``tmp_path/<wt-id>/superRA`` so the
     directory basename (the worktree id) is distinct and stable.  Yields
     ``(client, wt_a_id, wt_b_id)``.
     """
@@ -61,7 +61,7 @@ def two_worktree_client(tmp_path):
         root = wt_dir / "superRA"
         root.mkdir()
         _write_task_md(root / "task.md", f"Project {title_suffix}", "not-started",
-                       objective=f"Plan {title_suffix}.")
+                       objective=f"Tree {title_suffix}.")
         d1 = root / "01-first"
         d1.mkdir()
         _write_task_md(d1 / "task.md", f"First {title_suffix}", "approved",
@@ -75,12 +75,12 @@ def two_worktree_client(tmp_path):
     _dashboard_state._worktree_cache.clear()
 
     # Launch worktree = wt-a (the default when no ?wt= is given).
-    _dashboard_state.PLAN_ROOT = root_a
+    _dashboard_state.TASK_ROOT = root_a
     _dashboard_state.rebuild_tree()
     wt_a_id = _dashboard_state._launch_wt_id
 
     # Seed wt-b into the cache directly (a second discovered worktree).
-    wt_b_id = _dashboard_state._worktree_id_for_plan_root(root_b)
+    wt_b_id = _dashboard_state._worktree_id_for_task_root(root_b)
     _dashboard_state._worktree_cache[wt_b_id] = _dashboard_state._build_worktree_state(
         wt_b_id, root_b
     )
@@ -131,7 +131,7 @@ def collision_worktree_client(tmp_path, monkeypatch):
     monkeypatch.setattr(
         _dashboard_state, "_discovered_worktree_map", lambda: discovered
     )
-    monkeypatch.setattr(_dashboard_state, "PLAN_ROOT", root_a)
+    monkeypatch.setattr(_dashboard_state, "TASK_ROOT", root_a)
     _dashboard_render._jinja_env = None
     _dashboard_state._worktree_cache.clear()
     _dashboard_state.rebuild_tree()
@@ -167,7 +167,7 @@ class TestPerWorktreeResolution:
         """The canonical selector must survive the image rewrite so /files
         returns bytes from the selected worktree rather than the launch worktree."""
         client, _root_a, root_b = collision_worktree_client
-        wt_b = _dashboard_state._worktree_id_for_plan_root(root_b)
+        wt_b = _dashboard_state._worktree_id_for_task_root(root_b)
         image_url = _render_markdown_image_src(
             "superRA", "01-first", "attachments/figure.png", wt_b
         )
@@ -223,9 +223,9 @@ class TestPerWorktreeResolution:
         client, wt_a, wt_b = two_worktree_client
         a_state = _dashboard_state._worktree_cache[wt_a]
         b_state = _dashboard_state._worktree_cache[wt_b]
-        add_comment(a_state.plan_root / "01-first", "Objective", 0, "p", "ba", author="u")
-        add_comment(b_state.plan_root / "01-first", "Objective", 0, "p", "bb", author="u")
-        add_comment(b_state.plan_root / "01-first", "Objective", 1, "p2", "bb2", author="u")
+        add_comment(a_state.task_root / "01-first", "Objective", 0, "p", "ba", author="u")
+        add_comment(b_state.task_root / "01-first", "Objective", 0, "p", "bb", author="u")
+        add_comment(b_state.task_root / "01-first", "Objective", 1, "p2", "bb2", author="u")
         assert client.get(f"/api/comments/summary?wt={wt_a}").json() == {"01-first": 1}
         assert client.get(f"/api/comments/summary?wt={wt_b}").json() == {"01-first": 2}
 
@@ -253,7 +253,7 @@ class TestPerWorktreeResolution:
         assert first is second  # cache hit, not rebuilt
 
         # Edit the launch worktree's task on disk, then invalidate via the hook.
-        task_md = first.plan_root / "01-first" / "task.md"
+        task_md = first.task_root / "01-first" / "task.md"
         task_md.write_text(task_md.read_text().replace("First A", "Edited A"))
         # Pre-invalidation: cached state still shows the old title.
         assert first.task_index["01-first"].title == "First A"
@@ -267,10 +267,10 @@ class TestPerWorktreeResolution:
 # ---------------------------------------------------------------------------
 
 class TestDataLayer:
-    def test_concurrent_worktree_switch_walks_once(self, plan_root, monkeypatch):
+    def test_concurrent_worktree_switch_walks_once(self, task_root, monkeypatch):
         monkeypatch.setattr(_dashboard_state, "_worktree_cache", {})
         monkeypatch.setattr(_dashboard_state, "_worktree_locks", {})
-        monkeypatch.setattr(_dashboard_state, "_discovered_worktree_map", lambda: {"other": plan_root})
+        monkeypatch.setattr(_dashboard_state, "_discovered_worktree_map", lambda: {"other": task_root})
         request = plan_dashboard.Request({"type": "http", "query_string": b"wt=other"})
 
         async def switch():
@@ -281,20 +281,20 @@ class TestDataLayer:
             assert first is second is third
             assert walk.call_count == 1
 
-    def test_rebuild_tree_populates_index(self, plan_root):
-        _dashboard_state.PLAN_ROOT = plan_root
+    def test_rebuild_tree_populates_index(self, task_root):
+        _dashboard_state.TASK_ROOT = task_root
         _dashboard_state.rebuild_tree()
         assert "" in _launch_state().task_index  # root
         assert "01-first" in _launch_state().task_index
         assert "02-second" in _launch_state().task_index
         assert "03-third" in _launch_state().task_index
 
-    def test_rebuild_task_updates_single(self, plan_root):
-        _dashboard_state.PLAN_ROOT = plan_root
+    def test_rebuild_task_updates_single(self, task_root):
+        _dashboard_state.TASK_ROOT = task_root
         _dashboard_state.rebuild_tree()
 
         # Modify the task on disk
-        task_md = plan_root / "01-first" / "task.md"
+        task_md = task_root / "01-first" / "task.md"
         content = task_md.read_text()
         content = content.replace("First Task", "Updated First Task")
         task_md.write_text(content)
@@ -305,12 +305,12 @@ class TestDataLayer:
         assert _launch_state().task_index["01-first"].title == "Updated First Task"
         assert children_changed is False
 
-    def test_rebuild_task_discovers_existing_children(self, plan_root):
+    def test_rebuild_task_discovers_existing_children(self, task_root):
         # Add a child to 01-first
-        child = plan_root / "01-first" / "sub"
+        child = task_root / "01-first" / "sub"
         child.mkdir()
         _write_task_md(child / "task.md", "Sub Task", "not-started")
-        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.TASK_ROOT = task_root
         _dashboard_state.rebuild_tree()
 
         original = _launch_state().task_index["01-first"]
@@ -323,16 +323,16 @@ class TestDataLayer:
         assert updated.children[0].title == "Sub Task"
         assert children_changed is False
 
-    def test_rebuild_task_discovers_new_children(self, plan_root):
+    def test_rebuild_task_discovers_new_children(self, task_root):
         """A new child created after the initial tree build is discovered."""
-        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.TASK_ROOT = task_root
         _dashboard_state.rebuild_tree()
 
         original = _launch_state().task_index["01-first"]
         assert len(original.children) == 0
 
         # Create a new child directory after the tree was built
-        child = plan_root / "01-first" / "sub"
+        child = task_root / "01-first" / "sub"
         child.mkdir()
         _write_task_md(child / "task.md", "New Child", "not-started")
 
@@ -344,12 +344,12 @@ class TestDataLayer:
         # New child should be in the flat index
         assert "01-first/sub" in _launch_state().task_index
 
-    def test_rebuild_task_removes_deleted_children(self, plan_root):
+    def test_rebuild_task_removes_deleted_children(self, task_root):
         """A child removed from disk is dropped from the tree and index."""
-        child = plan_root / "01-first" / "sub"
+        child = task_root / "01-first" / "sub"
         child.mkdir()
         _write_task_md(child / "task.md", "Doomed Child", "not-started")
-        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.TASK_ROOT = task_root
         _dashboard_state.rebuild_tree()
 
         assert "01-first/sub" in _launch_state().task_index
@@ -365,24 +365,24 @@ class TestDataLayer:
         assert len(updated.children) == 0
         assert "01-first/sub" not in _launch_state().task_index
 
-    def test_rebuild_task_returns_none_for_deleted(self, plan_root):
-        _dashboard_state.PLAN_ROOT = plan_root
+    def test_rebuild_task_returns_none_for_deleted(self, task_root):
+        _dashboard_state.TASK_ROOT = task_root
         _dashboard_state.rebuild_tree()
         # Remove the task.md
-        (plan_root / "01-first" / "task.md").unlink()
+        (task_root / "01-first" / "task.md").unlink()
         result, children_changed = _dashboard_state.rebuild_task("01-first")
         assert result is None
         assert "01-first" not in _launch_state().task_index
 
-    def test_rebuild_task_surfaces_parse_error(self, plan_root):
+    def test_rebuild_task_surfaces_parse_error(self, task_root):
         """A task.md broken during a watcher rebuild logs an error and returns
         the last-good task flagged with `parse_error`, instead of silently
         continuing to serve the last-good parse with no signal."""
-        _dashboard_state.PLAN_ROOT = plan_root
+        _dashboard_state.TASK_ROOT = task_root
         _dashboard_state.rebuild_tree()
         assert _launch_state().task_index["01-first"].parse_error == ""
 
-        task_md = plan_root / "01-first" / "task.md"
+        task_md = task_root / "01-first" / "task.md"
         # Invalid UTF-8 (0xC3 without a valid continuation byte): parse_task's
         # `read_text(encoding="utf-8")` raises UnicodeDecodeError.
         task_md.write_bytes(b"---\ntitle: Broken\xc3\x28---\nBody\n")
@@ -396,8 +396,8 @@ class TestDataLayer:
         assert updated.title == "First Task"
         assert _launch_state().task_index["01-first"].parse_error != ""
 
-    def test_build_index_creates_flat_dict(self, plan_root):
-        _dashboard_state.PLAN_ROOT = plan_root
+    def test_build_index_creates_flat_dict(self, task_root):
+        _dashboard_state.TASK_ROOT = task_root
         _dashboard_state.rebuild_tree()
         root = _launch_state().root_task
         idx: dict[str, _task_io.Task] = {}
@@ -410,22 +410,22 @@ class TestDataLayer:
 
 
 def _worktree(root, branch, title=None):
-    return WorktreeInfo(path=str(root.parent), branch=branch, head="a" * 40, plan_root=str(root),
-                        plan_title=title, is_current=False, is_locked=False, is_prunable=False,
+    return WorktreeInfo(path=str(root.parent), branch=branch, head="a" * 40, task_root=str(root),
+                        tree_title=title, is_current=False, is_locked=False, is_prunable=False,
                         is_agent=False, last_activity=1.0)
 
 
 @pytest.mark.usefixtures("require_chromium")
 class TestWorktreeSelectorLiveRefresh:
-    def test_opening_the_selector_lists_a_new_worktree_and_otherwise_leaves_it_alone(self, plan_root, tmp_path, monkeypatch):
+    def test_opening_the_selector_lists_a_new_worktree_and_otherwise_leaves_it_alone(self, task_root, tmp_path, monkeypatch):
         """Rewriting the options of an open native picker would close it."""
-        found = [_worktree(plan_root, "main")]
+        found = [_worktree(task_root, "main")]
         for name in ("second", "third"):
-            shutil.copytree(plan_root, tmp_path / name / "superRA")
+            shutil.copytree(task_root, tmp_path / name / "superRA")
             found.append(_worktree(tmp_path / name / "superRA", name))
         listed = found[:2]
         monkeypatch.setattr(_dashboard_state, "discover_worktrees", lambda: list(listed))
-        with _live_page(plan_root) as page:
+        with _live_page(task_root) as page:
             select, options = page.locator("#worktree-select"), page.locator("#worktree-select option")
             select.wait_for()
             assert options.all_text_contents() == ["main", "second"]
@@ -449,19 +449,19 @@ class TestWorktreeSelectorLiveRefresh:
 # ---------------------------------------------------------------------------
 
 class TestWorktreeRootFollowing:
-    def test_worktrees_endpoint_exposes_plan_root(self, two_worktree_client):
-        """/api/worktrees carries each plan-bearing worktree's absolute plan_root
+    def test_worktrees_endpoint_exposes_task_root(self, two_worktree_client):
+        """/api/worktrees carries each worktree with a task tree's absolute task_root
         so the client can re-point RESOLVED_ROOT per ?wt= (file links follow the
         active tab).  The endpoint enumerates the real git worktrees; the contract
-        under test is the per-entry plan_root field, not the seeded fixture ids."""
+        under test is the per-entry task_root field, not the seeded fixture ids."""
         client, _wt_a, _wt_b = two_worktree_client
         data = client.get("/api/worktrees").json()
-        with_plan = [e for e in data["worktrees"] if e.get("has_plan")]
-        assert with_plan, "expected at least one plan-bearing worktree"
-        for e in with_plan:
-            assert "plan_root" in e, "each plan-bearing entry carries plan_root"
+        with_tree = [e for e in data["worktrees"] if e.get("has_plan")]
+        assert with_tree, "expected at least one worktree with a task tree"
+        for e in with_tree:
+            assert "plan_root" in e, "each entry with a task tree carries plan_root"
             assert Path(e["plan_root"]).is_absolute()
-            # plan_root is the resolved task root, distinct from the worktree path.
+            # task_root is the resolved task root, distinct from the worktree path.
             assert e["plan_root"] != e["path"]
 
 
@@ -597,13 +597,13 @@ class TestWorktreeFollowing:
         monkeypatch.setattr(_dashboard_files, "_editor_executable", lambda: "/usr/bin/code")
         return argv
 
-    def test_page_follows_a_worktree_switch(self, plan_root, tmp_path, monkeypatch, opened):
+    def test_page_follows_a_worktree_switch(self, task_root, tmp_path, monkeypatch, opened):
         other = tmp_path / "checkout" / "tasks"
-        shutil.copytree(plan_root, other)
+        shutil.copytree(task_root, other)
         _write_task_md(other / "02-second" / "task.md", "Second Elsewhere", "not-started")
         monkeypatch.setattr(_dashboard_state, "discover_worktrees",
-                            lambda: [_worktree(plan_root, "main"), _worktree(other, "side-branch", "Copy")])
-        with _live_page(plan_root) as page:
+                            lambda: [_worktree(task_root, "main"), _worktree(other, "side-branch", "Copy")])
+        with _live_page(task_root) as page:
             button, title = page.locator("#worktree-open-btn"), "title => document.title === title"
             page.wait_for_function(title, arg="Test Project · main")
             assert button.inner_text() == "VS Code"
@@ -618,26 +618,26 @@ class TestWorktreeFollowing:
             assert response.value.ok
         assert opened == [["/usr/bin/code", str(other.parent), str(other / "02-second" / "task.md")]]
 
-    def test_single_worktree_keeps_the_button_without_a_selector(self, plan_root, monkeypatch):
-        monkeypatch.setattr(_dashboard_state, "discover_worktrees", lambda: [_worktree(plan_root, "main")])
-        with _live_page(plan_root) as page:
+    def test_single_worktree_keeps_the_button_without_a_selector(self, task_root, monkeypatch):
+        monkeypatch.setattr(_dashboard_state, "discover_worktrees", lambda: [_worktree(task_root, "main")])
+        with _live_page(task_root) as page:
             page.wait_for_function("document.title === 'Test Project · main'")
             assert page.locator("#worktree-open-btn").is_visible()
             assert page.locator("#worktree-selector").is_hidden()
 
-    def test_browser_on_another_machine_gets_no_open_button(self, plan_root, monkeypatch):
+    def test_browser_on_another_machine_gets_no_open_button(self, task_root, monkeypatch):
         """Its editor cannot reach this machine's files."""
         monkeypatch.setattr(_dashboard_access, "_is_local_viewer", lambda request: False)
-        with _live_page(plan_root, "#/01-first") as page:
+        with _live_page(task_root, "#/01-first") as page:
             page.locator(".active-node-actions .share-btn", has_text="Share").wait_for()
             assert page.locator(".open-btn:visible").count() == 0
 
-    def test_tab_names_an_attachment_and_drops_a_page_that_failed(self, plan_root, monkeypatch):
-        monkeypatch.setattr(_dashboard_state, "discover_worktrees", lambda: [_worktree(plan_root, "main")])
-        notes = plan_root / "01-first" / "attachments"
+    def test_tab_names_an_attachment_and_drops_a_page_that_failed(self, task_root, monkeypatch):
+        monkeypatch.setattr(_dashboard_state, "discover_worktrees", lambda: [_worktree(task_root, "main")])
+        notes = task_root / "01-first" / "attachments"
         notes.mkdir()
         (notes / "note.md").write_text("Note.\n")
-        with _live_page(plan_root, "#/01-first") as page:
+        with _live_page(task_root, "#/01-first") as page:
             def visit(route, title):
                 page.evaluate("route => { location.hash = route; }", route)
                 page.wait_for_function("title => document.title === title", arg=title)
@@ -653,7 +653,7 @@ class TestWorktreeFollowing:
 
     def test_tab_takes_the_title_of_a_row_that_arrives_after_the_page(self, tmp_path, monkeypatch):
         monkeypatch.setattr(_dashboard_state, "discover_worktrees", lambda: [])
-        with _live_page(_nested_plan(tmp_path)) as page:
+        with _live_page(_nested_tree(tmp_path)) as page:
             page.wait_for_selector("#nav-tree .task-row")
             held = []
             page.route("**/nav/**", lambda route: held.append(route))

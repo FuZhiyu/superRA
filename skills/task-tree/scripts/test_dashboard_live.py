@@ -24,8 +24,8 @@ import _dashboard_render
 import _dashboard_repro
 import _dashboard_state
 import plan_dashboard
-from conftest import _write_task_md, _serve_plan
-from dashboard_fixtures import plan_root, client, _free_port
+from conftest import _write_task_md, _serve_tree
+from dashboard_fixtures import task_root, client, _free_port
 
 
 # ---------------------------------------------------------------------------
@@ -112,12 +112,12 @@ class TestWatcherLifecycle:
     These exercise ``_ensure_watcher`` / ``_stop_watcher`` and the ``/events``
     register-then-ensure ordering directly, since TestClient disables lifespan
     and a live HTTP stream would block.  Each test runs on a fresh event loop and
-    seeds a real on-disk plan root so ``watchfiles.awatch`` has a valid dir to
+    seeds a real on-disk task root so ``watchfiles.awatch`` has a valid dir to
     watch; the watcher is cancelled before it ever needs a real fs event.
     """
 
     def _seed(self, tmp_path, wt_id: str):
-        """Create a minimal plan tree and cache a WorktreeState for *wt_id*."""
+        """Create a minimal task tree and cache a WorktreeState for *wt_id*."""
         root = tmp_path / wt_id / "superRA"
         root.mkdir(parents=True)
         _write_task_md(root / "task.md", f"Root {wt_id}", "not-started",
@@ -163,7 +163,7 @@ class TestWatcherLifecycle:
         loop = asyncio.new_event_loop()
         self._reset()
         self._seed(tmp_path, "wt-a")
-        root = _dashboard_state._worktree_cache["wt-a"].plan_root
+        root = _dashboard_state._worktree_cache["wt-a"].task_root
         for name in ("a", "b"):
             (root / name).mkdir()
             _write_task_md(root / name / "task.md", name.upper(), "not-started")
@@ -200,8 +200,8 @@ class TestWatcherLifecycle:
         self._reset()
         self._seed(tmp_path, "wt-a")
         state = _dashboard_state._worktree_cache["wt-a"]
-        (state.plan_root / "added").mkdir()
-        _write_task_md(state.plan_root / "added" / "task.md", "Added", "not-started")
+        (state.task_root / "added").mkdir()
+        _write_task_md(state.task_root / "added" / "task.md", "Added", "not-started")
 
         async def _test():
             queue: asyncio.Queue[str] = asyncio.Queue()
@@ -256,7 +256,7 @@ class TestWatcherLifecycle:
 
             state = _dashboard_state._worktree_cache["wt-a"]
             _write_task_md(
-                state.plan_root / "task.md",
+                state.task_root / "task.md",
                 "Root wt-a",
                 "not-started",
                 objective="edited while disconnected",
@@ -510,7 +510,7 @@ class TestWatcherLifecycle:
 
         async def _test():
             state_a = _dashboard_state._worktree_cache["wt-a"]
-            edited = state_a.plan_root / "01-first" / "task.md"
+            edited = state_a.task_root / "01-first" / "task.md"
             # A pure content edit (no child-set change) -> task:<path> fragment.
             changes = {(watchfiles.Change.modified, str(edited))}
             await _dashboard_live._rebuild_and_broadcast(state_a, changes)
@@ -737,8 +737,8 @@ class TestIdleShutdownLifespan:
         pytest.importorskip("uvicorn")
         import threading
 
-        plan_root = _serve_plan(tmp_path)
-        _dashboard_state.PLAN_ROOT = plan_root
+        task_root = _serve_tree(tmp_path)
+        _dashboard_state.TASK_ROOT = task_root
         port = _free_port()
 
         saved_timeout = _dashboard_live.IDLE_TIMEOUT
@@ -768,8 +768,8 @@ class TestIdleShutdownLifespan:
 
         import httpx
 
-        plan_root = _serve_plan(tmp_path)
-        _dashboard_state.PLAN_ROOT = plan_root
+        task_root = _serve_tree(tmp_path)
+        _dashboard_state.TASK_ROOT = task_root
         port = _free_port()
         url = f"http://localhost:{port}"
 
@@ -815,8 +815,8 @@ class TestIdleShutdownLifespan:
 
         import httpx
 
-        plan_root = _serve_plan(tmp_path)
-        _dashboard_state.PLAN_ROOT = plan_root
+        task_root = _serve_tree(tmp_path)
+        _dashboard_state.TASK_ROOT = task_root
         port = _free_port()
         url = f"http://localhost:{port}"
 
@@ -883,7 +883,7 @@ class TestIdleShutdownLifespan:
         import struct
         import threading
 
-        plan_root = _serve_plan(tmp_path)
+        task_root = _serve_tree(tmp_path)
         runner = tmp_path / "detached_dashboard_runner.py"
         runner.write_text(textwrap.dedent(f'''\
             import asyncio, runpy, sys
@@ -892,7 +892,7 @@ class TestIdleShutdownLifespan:
             sys.path.insert(0, {str(SCRIPTS_DIR)!r})
             import _dashboard_live as live
 
-            plan_root, port, marker = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+            task_root, port, marker = sys.argv[1], sys.argv[2], Path(sys.argv[3])
             original_watch = live._watch_worktree
 
             async def delayed_finish(wt, stop_event):
@@ -912,7 +912,7 @@ class TestIdleShutdownLifespan:
             live.WATCHER_CANCEL_TIMEOUT = 0.1
             live.WATCHER_PROCESS_EXIT_TIMEOUT = 0.1
             script = {str(SCRIPTS_DIR / "plan_dashboard.py")!r}
-            sys.argv = [script, "serve", "--foreground", "--root", plan_root, "--port", port, "--no-open"]
+            sys.argv = [script, "serve", "--foreground", "--root", task_root, "--port", port, "--no-open"]
             runpy.run_path(script, run_name="__main__")
         '''), encoding="utf-8")
 
@@ -937,7 +937,7 @@ class TestIdleShutdownLifespan:
                     [
                         sys.executable,
                         str(runner),
-                        str(plan_root),
+                        str(task_root),
                         str(port),
                         str(marker),
                     ],
@@ -1008,8 +1008,8 @@ class TestEventLoopOffload:
 
         import httpx
 
-        plan_root = _serve_plan(tmp_path)
-        _dashboard_state.PLAN_ROOT = plan_root
+        task_root = _serve_tree(tmp_path)
+        _dashboard_state.TASK_ROOT = task_root
         port = _free_port()
         url = f"http://localhost:{port}"
 

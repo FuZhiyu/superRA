@@ -108,8 +108,8 @@ def validate_review_notes(task: Task) -> list[str]:
     ]
 
 
-def validate_plan(plan_root: Path) -> list[str]:
-    """Walk the entire plan tree and run all validations at each level.
+def validate_tree(task_root: Path) -> list[str]:
+    """Walk the entire task tree and run all validations at each level.
 
     Returns aggregated list of warning strings, each prefixed with the task path.
     """
@@ -121,7 +121,7 @@ def validate_plan(plan_root: Path) -> list[str]:
         tasks_at_level: list[Task] = []
         for subdir in subdirs:
             try:
-                task = parse_task(subdir / "task.md", plan_root)
+                task = parse_task(subdir / "task.md", task_root)
             except Exception as exc:
                 warnings_out.append(f"{subdir.name}: parse error: {exc}")
                 continue
@@ -143,10 +143,10 @@ def validate_plan(plan_root: Path) -> list[str]:
             _validate_level(subdir)
 
     # Validate root task if present
-    root_task_md = plan_root / "task.md"
+    root_task_md = task_root / "task.md"
     if root_task_md.exists():
         try:
-            root_task = parse_task(root_task_md, plan_root)
+            root_task = parse_task(root_task_md, task_root)
             for w in validate_frontmatter(root_task):
                 warnings_out.append(f"(root): {w}")
             for w in validate_revision_notes(root_task):
@@ -156,5 +156,5 @@ def validate_plan(plan_root: Path) -> list[str]:
         except Exception as exc:
             warnings_out.append(f"(root): parse error: {exc}")
 
-    _validate_level(plan_root)
+    _validate_level(task_root)
     return warnings_out

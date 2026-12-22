@@ -306,7 +306,7 @@ var _wtResolvedRoots = {};
 var _wtTabLabels = {};
 
 /* What to call a worktree: its branch, or its directory name when it has none
-   (detached HEAD). The selector decorates this with the plan title and the
+   (detached HEAD). The selector decorates this with the tree's title and the
    agent marker; the tab title uses it bare. */
 function worktreeLabel(wt) {
   return wt.branch || wt.path.split('/').pop();

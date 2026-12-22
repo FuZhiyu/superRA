@@ -72,7 +72,7 @@ _RECONCILED = False
 REPRO_STATE_DIRNAME = ".superra-repro"
 # Paths the detector found newly created in this call (see `_detected_paths`).
 _CREATED: set[str] = set()
-# Reproduction graphs built in this call, by (plan root, variant); `main` turns
+# Reproduction graphs built in this call, by (task root, variant); `main` turns
 # sharing on, and a task file the hook writes clears it.
 _GRAPHS: dict[tuple[Path, str], object] | None = None
 REPRO_MARKER_SUBDIR = "hook-markers"
@@ -122,7 +122,7 @@ def _is_markdown_under_task_root(file_path: Path) -> bool:
 
 
 def _markdown_integrity_feedback(
-    file_path: Path, plan_root: Path | None, session: str, citations: dict[str, tuple[Path, str]]
+    file_path: Path, task_root: Path | None, session: str, citations: dict[str, tuple[Path, str]]
 ) -> list[str]:
     """Run the render-integrity checker on a `.md` under a task root.
 
@@ -146,15 +146,15 @@ def _markdown_integrity_feedback(
             sys.path.insert(0, str(md_scripts))
         import md_integrity
         key = f"file-citation:{file_path}"
-        suggest = plan_root is not None and not _mentioned(plan_root.parent, session, key)
+        suggest = task_root is not None and not _mentioned(task_root.parent, session, key)
         issues = md_integrity.check(text, source=file_path if suggest else None)
     except Exception:
         return []
     feedback = []
     for it in issues:
         message = f"Markdown render-integrity issue in {file_path}:{it.line} [{it.rule}] {it.message}"
-        if it.rule == "file-citation" and plan_root is not None:
-            citations[message] = (plan_root.parent, key)
+        if it.rule == "file-citation" and task_root is not None:
+            citations[message] = (task_root.parent, key)
         else:
             feedback.append(message)
     return feedback
@@ -193,12 +193,12 @@ def _communicate_reminder(file_paths: list[Path]) -> list[str]:
     ]
 
 
-def _repro_plan_root_for_file(file_path: Path) -> Path | None:
+def _repro_task_root_for_file(file_path: Path) -> Path | None:
     """Walk up from an edited file to the nearest task tree beside it.
 
     A producer file (script, helper) usually lives beside the task tree, not
     inside it, so this looks for a `superRA/`/`.plan/` *child* at each
-    ancestor level — unlike `_find_plan_root`, which expects the task tree
+    ancestor level — unlike `_find_task_root`, which expects the task tree
     itself among the file's own ancestors. Never touches process cwd, so a
     file resolves to the same project regardless of where the hook subprocess
     was launched from.
@@ -326,8 +326,8 @@ def _log_slow_call() -> None:
         import _checkout_scope
         import _edit_detect
         anchor = _checkout_scope.session_anchor(data)
-        plan_root = _edit_detect._plan_root_above(anchor.resolve()) if anchor else None
-        state_dir = _repro_state_dir(plan_root.parent) if plan_root else None
+        task_root = _edit_detect._task_root_above(anchor.resolve()) if anchor else None
+        state_dir = _repro_state_dir(task_root.parent) if task_root else None
         if state_dir is None or not state_dir.is_dir():
             return
         log = state_dir / SLOW_CALL_LOG
@@ -353,21 +353,21 @@ def _no_shell(command: str, cwd: Path) -> str:
     return "${shell}"
 
 
-def _shared_graph(plan_root: Path, variant: str, build):
+def _shared_graph(task_root: Path, variant: str, build):
     if _GRAPHS is None:
         return build()
-    key = (plan_root, variant)
+    key = (task_root, variant)
     if key not in _GRAPHS:
         _GRAPHS[key] = build()
     return _GRAPHS[key]
 
 
-def _hook_graph(plan_root: Path):
+def _hook_graph(task_root: Path):
     """The reproduction graph for matching edits: literal and `env:` variables
     resolve; a `shell:` resolver never runs and its paths match nothing."""
     import _repro
-    return _shared_graph(plan_root, "hook", lambda: _repro.build_graph(
-        plan_root, project_root=plan_root.parent, shell_runner=_no_shell
+    return _shared_graph(task_root, "hook", lambda: _repro.build_graph(
+        task_root, project_root=task_root.parent, shell_runner=_no_shell
     ))
 
 
@@ -407,8 +407,8 @@ class _HookInputs:
             base = base.rpartition("/")[0]
 
 
-def _hook_inputs(plan_root: Path, graph) -> _HookInputs:
-    return _shared_graph(plan_root, "inputs", lambda: _HookInputs(graph))
+def _hook_inputs(task_root: Path, graph) -> _HookInputs:
+    return _shared_graph(task_root, "inputs", lambda: _HookInputs(graph))
 
 
 # More reminders than this in one call (a checkout, a merge) collapse to one line.
@@ -467,7 +467,7 @@ def _reproduction_reminder(data: dict, file_paths: list[Path]) -> list[str]:
     the registered scripts (`.jl` for a `julia` runner). A step's out and a task
     file never trigger. The graph used for matching resolves literal and `env:`
     variables and never runs a `shell:` resolver (`_hook_graph`), so no
-    subprocess for *any* edit. Built at most once per distinct plan_root, so a
+    subprocess for *any* edit. Built at most once per distinct task_root, so a
     multi-file apply_patch does not rebuild per file. Fails open: no task tree
     beside the file, no reproduction config anywhere, or any
     graph-construction problem is silence, never a block.
@@ -478,26 +478,26 @@ def _reproduction_reminder(data: dict, file_paths: list[Path]) -> list[str]:
 
     _ensure_scripts_on_path()
 
-    by_plan_root: dict[Path, list[Path]] = {}
+    by_task_root: dict[Path, list[Path]] = {}
     for file_path in candidates:
-        plan_root = _repro_plan_root_for_file(file_path)
-        if plan_root is not None:
-            by_plan_root.setdefault(plan_root, []).append(file_path)
+        task_root = _repro_task_root_for_file(file_path)
+        if task_root is not None:
+            by_task_root.setdefault(task_root, []).append(file_path)
 
     session_key = _repro_session_key(data)
     pending = []
     count = 0
-    for plan_root, paths in by_plan_root.items():
-        project_root = plan_root.parent
+    for task_root, paths in by_task_root.items():
+        project_root = task_root.parent
         try:
             import _edit_detect
             import _repro
             import _repro_signals
-            graph = _hook_graph(plan_root)
+            graph = _hook_graph(task_root)
             if not _repro_signals.has_reproduction(graph):
                 continue  # no reproduction config anywhere: nothing to match
             script_suffixes = set(_edit_detect.runner_suffixes(graph.config.runners))
-            inputs = _hook_inputs(plan_root, graph)
+            inputs = _hook_inputs(task_root, graph)
             base = project_root.resolve()
         except Exception:
             continue
@@ -511,7 +511,7 @@ def _reproduction_reminder(data: dict, file_paths: list[Path]) -> list[str]:
             if graph.outputs.covering(rel):
                 continue
             owners = inputs.owners(rel)
-            companion = rel.startswith(plan_root.name + "/") and _edit_detect.is_script(file_path)
+            companion = rel.startswith(task_root.name + "/") and _edit_detect.is_script(file_path)
             soft = not owners and not companion
             if soft and (file_path.suffix.lower() not in script_suffixes or str(resolved) not in _CREATED):
                 continue
@@ -559,7 +559,7 @@ def _clear_repro_markers(project_root: Path, resolved_paths: set[str]) -> None:
                     pass
 
 
-def _clear_reproduction_markers_for_task(plan_root: Path, task_path: str) -> None:
+def _clear_reproduction_markers_for_task(task_root: Path, task_path: str) -> None:
     """Clear reminder markers for files this task's steps name.
 
     Runs only when the just-edited task declares steps, so an
@@ -569,15 +569,15 @@ def _clear_reproduction_markers_for_task(plan_root: Path, task_path: str) -> Non
     Best-effort: any problem reading the task or building the graph is
     silence, never a block.
     """
-    task_dir = plan_root if task_path == "" else plan_root / task_path
+    task_dir = task_root if task_path == "" else task_root / task_path
     _ensure_scripts_on_path()
     try:
         import _task_io as task_io
         import _repro
-        task = task_io.parse_task(task_dir / "task.md", plan_root)
+        task = task_io.parse_task(task_dir / "task.md", task_root)
         if not _repro.reproduction_sources(task.body):
             return
-        graph = _hook_graph(plan_root)
+        graph = _hook_graph(task_root)
     except Exception:
         return
 
@@ -586,10 +586,10 @@ def _clear_reproduction_markers_for_task(plan_root: Path, task_path: str) -> Non
     }
     if not resolved_paths:
         return
-    _clear_repro_markers(plan_root.parent, resolved_paths)
+    _clear_repro_markers(task_root.parent, resolved_paths)
 
 
-def _implemented_coverage_reminder(plan_root: Path, task_path: str) -> list[str]:
+def _implemented_coverage_reminder(task_root: Path, task_path: str) -> list[str]:
     """Remind once per transition when a leaf reaches `implemented` carrying
     results files the reproduction graph does not cover.
 
@@ -600,17 +600,17 @@ def _implemented_coverage_reminder(plan_root: Path, task_path: str) -> list[str]
     run before any graph build, so an ordinary task.md edit costs a parse.
     Best-effort: any failure is silence.
     """
-    project_root = plan_root.parent
+    project_root = task_root.parent
     marker = _repro_marker_path(
         project_root, IMPLEMENTED_MARKER_KEY, f"implemented:{task_path}"
     )
-    task_md = (plan_root if task_path == "" else plan_root / task_path) / "task.md"
+    task_md = (task_root if task_path == "" else task_root / task_path) / "task.md"
     _ensure_scripts_on_path()
     try:
         import _task_io as task_io
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # parse_task warns on a bad status
-            task = task_io.parse_task(task_md, plan_root)
+            task = task_io.parse_task(task_md, task_root)
         is_leaf = not any(task_io.iter_child_task_dirs(task_md.parent))
         if task.status != "implemented" or not is_leaf:
             if marker.exists():
@@ -620,7 +620,7 @@ def _implemented_coverage_reminder(plan_root: Path, task_path: str) -> list[str]
             return []
         import _repro
         import _repro_signals
-        graph = _hook_graph(plan_root)
+        graph = _hook_graph(task_root)
         if not _repro_signals.has_reproduction(graph):
             return []
         files = _repro_signals.uncovered_results_files(graph, task, project_root)
@@ -691,11 +691,11 @@ _CONFLICT_END_RE = re.compile(r"^>{7}(?: |$)", re.MULTILINE)
 
 
 @lru_cache(maxsize=16)
-def _git_operation_in_progress(plan_root: Path) -> bool:
+def _git_operation_in_progress(task_root: Path) -> bool:
     try:
         result = subprocess.run(
             ["git", "rev-parse", "--absolute-git-dir"],
-            cwd=str(plan_root),
+            cwd=str(task_root),
             capture_output=True,
             text=True,
             timeout=5,
@@ -717,20 +717,20 @@ def _has_conflict_markers(task_md: Path) -> bool:
     return bool(_CONFLICT_START_RE.search(text) and _CONFLICT_END_RE.search(text))
 
 
-def _writes_frozen(plan_root: Path, task_paths: list[str] | None = None) -> bool:
+def _writes_frozen(task_root: Path, task_paths: list[str] | None = None) -> bool:
     """True while the tree's checkout is mid-merge/cherry-pick/revert/rebase, or
     an edited task file carries conflict markers: the hook then validates only."""
-    if _git_operation_in_progress(plan_root.resolve()):
+    if _git_operation_in_progress(task_root.resolve()):
         return True
     return any(
-        _has_conflict_markers((plan_root / path if path else plan_root) / "task.md")
+        _has_conflict_markers((task_root / path if path else task_root) / "task.md")
         for path in task_paths or []
     )
 
 
-def _frozen_note(plan_root: Path) -> str:
+def _frozen_note(task_root: Path) -> str:
     return (
-        f"{plan_root} is mid-merge, cherry-pick, revert, or rebase, or an edited task "
+        f"{task_root} is mid-merge, cherry-pick, revert, or rebase, or an edited task "
         "file has conflict markers: validated only, no task file rewritten. Once "
         "resolved, run `superra task status propagate`."
     )
@@ -746,13 +746,13 @@ def _capped(lines: list[str], more: str) -> list[str]:
 
 
 def _reconcile(
-    plan_root: Path,
+    task_root: Path,
     task_path: str | None,
     scope: list[str] | None = None,
     propagate: bool = True,
     session_key: str | None = None,
 ) -> list[str]:
-    """Validate and propagate parent status for a plan tree.
+    """Validate and propagate parent status for a task tree.
 
     Each step is best-effort in its own try/except so a failure in one never
     aborts the others or the process. When task_path is None (a structural move
@@ -782,21 +782,21 @@ def _reconcile(
                 written = 1  # a rollup that raises may have written part of the chain
                 try:
                     if task_path is None:
-                        written = _propagate_whole_tree(task_io, plan_root, propagation_warnings)
+                        written = _propagate_whole_tree(task_io, task_root, propagation_warnings)
                     else:
                         written = task_io.propagate_parent_status(
-                            plan_root, task_path, feedback=propagation_warnings
+                            task_root, task_path, feedback=propagation_warnings
                         )
                 finally:
                     if written:
                         _hook_wrote()
             feedback.extend(_capped(
-                [f"Status propagation warning in {plan_root}: {w}" for w in propagation_warnings],
-                "{n} more status propagation warning(s) in " + str(plan_root)
+                [f"Status propagation warning in {task_root}: {w}" for w in propagation_warnings],
+                "{n} more status propagation warning(s) in " + str(task_root)
                 + "; run `superra task check --category rollup --all` to see them.",
             ))
         except Exception as exc:
-            feedback.append(f"Status propagation failed for {plan_root} (non-fatal): {exc}")
+            feedback.append(f"Status propagation failed for {task_root} (non-fatal): {exc}")
 
     # Validate — collect warnings for model-visible JSON feedback.
     if _over_budget("validation"):
@@ -804,15 +804,15 @@ def _reconcile(
     try:
         with _phase("validate"), warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            validation_warnings = task_validate.validate_plan(plan_root)
+            validation_warnings = task_validate.validate_tree(task_root)
             from _repro import build_graph
             graph = _shared_graph(
-                plan_root, "literal", lambda: build_graph(plan_root, resolve_vars=False)
+                task_root, "literal", lambda: build_graph(task_root, resolve_vars=False)
             )
             findings = [f for f in graph.findings
                         if f.severity == "error" or f.category == "dependency"]
             if scope is not None:
-                # validate_plan prefixes each warning `<task path>:`, `(root):` for the root.
+                # validate_tree prefixes each warning `<task path>:`, `(root):` for the root.
                 wanted = {path or "(root)" for path in scope}
                 validation_warnings = [w for w in validation_warnings
                                        if w.split(": ", 1)[0] in wanted]
@@ -825,7 +825,7 @@ def _reconcile(
                         return finding.task_path in scope
                     return finding.message in touched and (
                         session_key is None
-                        or not _mentioned(plan_root.parent, session_key, finding.message)
+                        or not _mentioned(task_root.parent, session_key, finding.message)
                     )
 
                 findings = [f for f in findings if reported(f)]
@@ -836,23 +836,23 @@ def _reconcile(
                 + [f.to_text() for f in findings if f.severity != "error"]
             )
         shown = _capped(
-            [f"Validation warning in {plan_root}: {w}" for w in ordered],
-            "{n} more validation warning(s) in " + str(plan_root)
+            [f"Validation warning in {task_root}: {w}" for w in ordered],
+            "{n} more validation warning(s) in " + str(task_root)
             + "; run `superra task check --all` to see them.",
         )
         feedback.extend(shown)
         if scope is not None and session_key is not None:
             for message in cycles:  # only a cycle warning that survived the cap counts as shown
                 if any(line.endswith(f": {message}") for line in shown):
-                    _record_mention(plan_root.parent, session_key, message)
+                    _record_mention(task_root.parent, session_key, message)
     except Exception as exc:
-        feedback.append(f"Validation failed for {plan_root}: {exc}")
+        feedback.append(f"Validation failed for {task_root}: {exc}")
 
     return feedback
 
 
 def _propagate_whole_tree(
-    task_io, plan_root: Path, feedback: list[str] | None = None
+    task_io, task_root: Path, feedback: list[str] | None = None
 ) -> int:
     """Recompute parent status across every branch in the tree from one walk.
 
@@ -862,7 +862,7 @@ def _propagate_whole_tree(
     order the leaves' ancestor chains reach them, each once; counts are summed
     for the stderr note.
     """
-    root = task_io.walk_plan(plan_root)
+    root = task_io.walk_tree(task_root)
     visited: set[str] = set()
     updated = 0
 
@@ -890,13 +890,13 @@ _MUTATING_RE = re.compile(
     r"(?:^|[\s;&|(])(?:git\s+mv|mv|rm|rmdir|cp|mkdir)(?:\s|$)"
 )
 # Path-like tokens that mention a task-root directory.
-_PLAN_TOKEN_RE = re.compile(
+_TASK_ROOT_TOKEN_RE = re.compile(
     r"(?:^|[\s'\"=])((?:[^\s'\"=]*/)?(?:superRA(?=$|/|[\s'\";|&])(?:/[^\s'\";|&]*)?|\.plan[^\s'\";|&]*))"
 )
 
 
 def _command_mentions_task_root(command: str) -> bool:
-    return _PLAN_TOKEN_RE.search(command) is not None
+    return _TASK_ROOT_TOKEN_RE.search(command) is not None
 
 
 # A bare `mv`/`git mv SRC DST` with exactly two task-root path operands — the
@@ -955,11 +955,11 @@ def _detect_same_parent_rename(
     if not any(p in TASK_ROOT_DIRNAMES or p.startswith(f"{LEGACY_TASK_ROOT_DIRNAME}.")
                for p in parts):
         return None
-    plan_root = task_io._find_plan_root(parent)
+    task_root = task_io._find_task_root(parent)
     if (
-        plan_root is None
-        or task_io.is_opaque_task_path(parent, plan_root)
-        or task_io.has_symlink_task_component(parent, plan_root)
+        task_root is None
+        or task_io.is_opaque_task_path(parent, task_root)
+        or task_io.has_symlink_task_component(parent, task_root)
     ):
         return None
     # The renamed directory must itself be a task (have a task.md post-move).
@@ -977,8 +977,8 @@ def _detect_same_parent_rename(
     return parent, src_abs.name, dst_abs.name
 
 
-def _find_plan_root_for_token(task_io, token: str, cwd: Path) -> Path | None:
-    """Resolve a task-root-containing command token to its plan root directory.
+def _find_task_root_for_token(task_io, token: str, cwd: Path) -> Path | None:
+    """Resolve a task-root-containing command token to its task root directory.
 
     The token may be a source that no longer exists (post-move) or a
     destination that does not exist yet, so this does not rely on the path
@@ -988,18 +988,18 @@ def _find_plan_root_for_token(task_io, token: str, cwd: Path) -> Path | None:
     raw = Path(token)
     base = raw if raw.is_absolute() else (cwd / raw)
     parts = base.parts
-    plan_idx = None
+    root_idx = None
     for i, part in enumerate(parts):
         if part == TASK_ROOT_DIRNAME or part == LEGACY_TASK_ROOT_DIRNAME or part.startswith(f"{LEGACY_TASK_ROOT_DIRNAME}."):
-            plan_idx = i
+            root_idx = i
             break
-    if plan_idx is None:
+    if root_idx is None:
         return None
-    plan_root = Path(*parts[: plan_idx + 1])
-    if (plan_root / "task.md").exists() or plan_root.is_dir():
-        return plan_root
+    task_root = Path(*parts[: root_idx + 1])
+    if (task_root / "task.md").exists() or task_root.is_dir():
+        return task_root
     # The task root itself may have been moved/removed; walk up to an existing one.
-    return plan_root if plan_root.exists() else None
+    return task_root if task_root.exists() else None
 
 
 def _bash_structural_feedback(data: dict) -> list[str]:
@@ -1024,7 +1024,7 @@ def _bash_structural_feedback(data: dict) -> list[str]:
 
     # Lossless same-parent rename: auto-cascade sibling depends_on before
     # reconcile, the same class of YAML-metadata maintenance the hook already
-    # does for status rollups. Runs first so validate_plan sees the rewired
+    # does for status rollups. Runs first so validate_tree sees the rewired
     # edges and emits no spurious dangling-dependency warning. Cross-parent
     # moves, deletes, and merges are deliberately left to warn (handled below in
     # the generic reconcile) — those need a human decision, never a silent guess.
@@ -1059,7 +1059,7 @@ def _bash_structural_feedback(data: dict) -> list[str]:
         # Computed post-move (the subtree now lives at parent_dir/new_slug), so
         # moved_root is the destination.
         try:
-            link_root = task_io._find_plan_root(parent_dir)
+            link_root = task_io._find_task_root(parent_dir)
             if link_root is not None:
                 link_rewrites = task_io.compute_move_link_rewrites(
                     link_root,
@@ -1081,43 +1081,43 @@ def _bash_structural_feedback(data: dict) -> list[str]:
             )
         _hook_wrote()
 
-    plan_roots: list[Path] = []
+    task_roots: list[Path] = []
     seen: set[Path] = set()
 
-    for match in _PLAN_TOKEN_RE.finditer(command):
+    for match in _TASK_ROOT_TOKEN_RE.finditer(command):
         token = match.group(1)
-        root = _find_plan_root_for_token(task_io, token, cwd)
+        root = _find_task_root_for_token(task_io, token, cwd)
         if root is None:
             continue
         resolved = root.resolve() if root.exists() else root
         if resolved in seen:
             continue
         seen.add(resolved)
-        plan_roots.append(root)
+        task_roots.append(root)
 
     # Fallback: no resolvable token but the command still touched a task root —
     # try the standard roots under the process working directory.
-    if not plan_roots:
+    if not task_roots:
         for dirname in TASK_ROOT_DIRNAMES:
             candidate = cwd / dirname
             if candidate.is_dir():
-                plan_roots.append(candidate)
+                task_roots.append(candidate)
                 break
 
     feedback: list[str] = list(rewire_feedback)
-    for plan_root in plan_roots:
-        if not (plan_root / "task.md").exists() and not plan_root.is_dir():
+    for task_root in task_roots:
+        if not (task_root / "task.md").exists() and not task_root.is_dir():
             continue
-        frozen = _writes_frozen(plan_root)
+        frozen = _writes_frozen(task_root)
         if frozen:
-            feedback.append(_frozen_note(plan_root))
-        feedback.extend(_reconcile(plan_root, task_path=None, propagate=not frozen))
+            feedback.append(_frozen_note(task_root))
+        feedback.extend(_reconcile(task_root, task_path=None, propagate=not frozen))
 
     return feedback
 
 
 def _task_path_from_file_path(file_path: Path) -> tuple[Path, str] | None:
-    """Return (plan_root, task_path) when file_path names a task.md in a task tree."""
+    """Return (task_root, task_path) when file_path names a task.md in a task tree."""
     if file_path.name != "task.md":
         return None
 
@@ -1128,18 +1128,18 @@ def _task_path_from_file_path(file_path: Path) -> tuple[Path, str] | None:
     _ensure_scripts_on_path()
     import _task_io as task_io
 
-    plan_root = task_io._find_plan_root(file_path.parent)
+    task_root = task_io._find_task_root(file_path.parent)
     if (
-        plan_root is None
-        or task_io.is_opaque_task_path(file_path.parent, plan_root)
-        or task_io.has_symlink_task_component(file_path.parent, plan_root)
+        task_root is None
+        or task_io.is_opaque_task_path(file_path.parent, task_root)
+        or task_io.has_symlink_task_component(file_path.parent, task_root)
     ):
         return None
 
-    task_path = str(file_path.parent.relative_to(plan_root))
+    task_path = str(file_path.parent.relative_to(task_root))
     if task_path == ".":
         task_path = ""
-    return plan_root, task_path
+    return task_root, task_path
 
 
 def _apply_patch_paths(command: str) -> list[str]:
@@ -1175,7 +1175,7 @@ def _tool_paths(data: dict, tool_name: str) -> list[Path]:
     return paths
 
 
-def _repro_watch(plan_root: Path) -> tuple[list[str], list[list]]:
+def _repro_watch(task_root: Path) -> tuple[list[str], list[list]]:
     """What the baseline watches beyond the task root: (files, dirs).
 
     `files` are the literal-path deps and scripts of registered steps, minus step
@@ -1186,12 +1186,12 @@ def _repro_watch(plan_root: Path) -> tuple[list[str], list[list]]:
     """
     import _edit_detect
     from _repro import glob_split
-    project_root = plan_root.parent
-    graph = _hook_graph(plan_root)
+    project_root = task_root.parent
+    graph = _hook_graph(task_root)
     suffixes = _edit_detect.runner_suffixes(graph.config.runners)
     files: list[str] = []
     dirs: dict[tuple, list[str] | None] = {}
-    for group in _hook_inputs(plan_root, graph).by_base.values():
+    for group in _hook_inputs(task_root, graph).by_base.values():
         for resolved, glob in group:
             path = project_root / resolved
             split = glob_split(path) if glob else None
@@ -1204,7 +1204,7 @@ def _repro_watch(plan_root: Path) -> tuple[list[str], list[list]]:
                 files.append(str(path))
                 parent = path.parent
                 if (suffixes and path.suffix.lower() in suffixes
-                        and plan_root != parent and plan_root not in parent.parents):
+                        and task_root != parent and task_root not in parent.parents):
                     dirs.setdefault((str(parent),), suffixes)
     return files, [[key[0], suffix, *key[1:]] for key, suffix in dirs.items()]
 
@@ -1236,7 +1236,7 @@ def _detected_paths(
         # The payload cwd also names a root: an agent that `cd`-ed into a sibling
         # worktree edits it by relative path. A foreign one is dropped.
         payload_cwd = data.get("cwd")
-        for plan_root in _edit_detect.plan_roots(
+        for task_root in _edit_detect.task_roots(
             anchor,
             tool_paths,
             command if isinstance(command, str) else "",
@@ -1245,10 +1245,10 @@ def _detected_paths(
             try:
                 changed.extend(
                     _edit_detect.detect(
-                        plan_root,
+                        task_root,
                         session_key,
-                        lambda root=plan_root: watched(root)[0],
-                        lambda root=plan_root: watched(root)[1],
+                        lambda root=task_root: watched(root)[0],
+                        lambda root=task_root: watched(root)[1],
                         _CREATED,
                         seed_only=seed_only,
                     )
@@ -1283,18 +1283,18 @@ def _process_paths(data: dict, file_paths: list[Path]) -> list[str]:
             ))
             if match is None:
                 continue
-            plan_root, task_path = match
-            task_edits.setdefault(plan_root.resolve(), (plan_root, []))[1].append(task_path)
+            task_root, task_path = match
+            task_edits.setdefault(task_root.resolve(), (task_root, []))[1].append(task_path)
 
-    for plan_root, task_paths in task_edits.values():
-        frozen = _writes_frozen(plan_root, task_paths)
+    for task_root, task_paths in task_edits.values():
+        frozen = _writes_frozen(task_root, task_paths)
         if frozen:
-            feedback.append(_frozen_note(plan_root))
+            feedback.append(_frozen_note(task_root))
         # One edited task reconciles along its ancestor chain; several recompute
         # the whole tree once.
         feedback.extend(
             _reconcile(
-                plan_root,
+                task_root,
                 task_path=task_paths[0] if len(task_paths) == 1 else None,
                 scope=task_paths,
                 propagate=not frozen,
@@ -1303,10 +1303,10 @@ def _process_paths(data: dict, file_paths: list[Path]) -> list[str]:
         )
         for task_path in task_paths:
             with _phase("markers"):
-                _clear_reproduction_markers_for_task(plan_root, task_path)
+                _clear_reproduction_markers_for_task(task_root, task_path)
             if not _over_budget("implemented-coverage reminders"):
                 with _phase("coverage"):
-                    implemented.extend(_implemented_coverage_reminder(plan_root, task_path))
+                    implemented.extend(_implemented_coverage_reminder(task_root, task_path))
 
     feedback.extend(_capped(
         implemented,

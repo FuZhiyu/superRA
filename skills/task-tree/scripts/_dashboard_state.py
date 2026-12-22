@@ -23,10 +23,10 @@ from _task_io import (
     is_opaque_task_path,
     iter_child_task_dirs,
     parse_task,
-    walk_plan,
+    walk_tree,
 )
 from _worktree_discovery import (
-    _parse_plan_title,
+    _parse_tree_title,
     discover_worktrees,
     filter_worktrees,
     sort_worktrees,
@@ -36,14 +36,14 @@ from _worktree_discovery import (
 # ---------------------------------------------------------------------------
 # Module-level state (configured before uvicorn.run)
 # ---------------------------------------------------------------------------
-PLAN_ROOT: Path = Path(TASK_ROOT_DIRNAME)
+TASK_ROOT: Path = Path(TASK_ROOT_DIRNAME)
 
 # Doc-mode: when True, the live page renders as a documentation site (task-workflow
 # chrome suppressed).  Strictly opt-in via `serve --doc-mode`; default off so the
 # served dashboard is unchanged.  Read by the index route at render time.
 DOC_MODE: bool = False
 
-# Repo identity: a stable hash of the repo's git common dir (or plan root when
+# Repo identity: a stable hash of the repo's git common dir (or task root when
 # there is no git), reported by /healthz so the launcher's reuse probe can tell
 # *our* repo's dashboard from a different repo whose port happens to collide on
 # the same hash.  Set from the launcher-supplied ``--repo-id`` (falling back to a
@@ -75,10 +75,10 @@ _worktree_locks: dict[str, asyncio.Lock] = {}
 # Per-worktree state model
 # ---------------------------------------------------------------------------
 # The dashboard serves any discovered worktree on demand.  Each worktree's
-# render state (its task tree, flat index, project root, and plan root) lives in
+# render state (its task tree, flat index, project root, and task root) lives in
 # a WorktreeState; a request resolves to one via its ``?wt=<name>`` query param,
 # defaulting to the launch worktree.  ``_worktree_cache`` is keyed by worktree id
-# (the canonical selector token returned by ``_worktree_id_for_plan_root``).
+# (the canonical selector token returned by ``_worktree_id_for_task_root``).
 
 
 @dataclass
@@ -86,7 +86,7 @@ class WorktreeState:
     """Per-worktree render state, replacing the former module singletons."""
 
     wt_id: str
-    plan_root: Path
+    task_root: Path
     project_root: str
     root_task: Task | None = None
     task_index: dict[str, Task] = field(default_factory=dict)
@@ -108,27 +108,27 @@ _worktree_cache: dict[str, WorktreeState] = {}
 _launch_wt_id: str = ""
 
 
-def _worktree_id_for_plan_root(plan_root: Path) -> str:
-    """The ``?wt=`` token of the worktree holding *plan_root*.
+def _worktree_id_for_task_root(task_root: Path) -> str:
+    """The ``?wt=`` token of the worktree holding *task_root*.
 
     Usually the worktree directory's basename. When two discovered worktrees share
     a basename it is the longer suffix `_discovered_worktree_map` registers.
     """
-    resolved = plan_root.resolve()
+    resolved = task_root.resolve()
     for wt_id, mapped in _discovered_worktree_map().items():
         if mapped.resolve() == resolved:
             return wt_id
     return resolved.parent.name
 
 
-def _build_worktree_state(wt_id: str, plan_root: Path) -> WorktreeState:
-    """Walk *plan_root* and return a fully populated WorktreeState."""
+def _build_worktree_state(wt_id: str, task_root: Path) -> WorktreeState:
+    """Walk *task_root* and return a fully populated WorktreeState."""
     state = WorktreeState(
         wt_id=wt_id,
-        plan_root=plan_root,
-        project_root=str(plan_root.resolve().parent),
+        task_root=task_root,
+        project_root=str(task_root.resolve().parent),
     )
-    state.root_task = walk_plan(plan_root)
+    state.root_task = walk_tree(task_root)
     _build_index(state.root_task, state.task_index)
     return state
 
@@ -146,10 +146,10 @@ def _build_index(task: Task, index: dict[str, Task]) -> None:
 
 
 def rebuild_tree() -> None:
-    """(Re)seed the launch worktree's state from ``PLAN_ROOT``."""
+    """(Re)seed the launch worktree's state from ``TASK_ROOT``."""
     global _launch_wt_id
-    _launch_wt_id = _worktree_id_for_plan_root(PLAN_ROOT)
-    _worktree_cache[_launch_wt_id] = _build_worktree_state(_launch_wt_id, PLAN_ROOT)
+    _launch_wt_id = _worktree_id_for_task_root(TASK_ROOT)
+    _worktree_cache[_launch_wt_id] = _build_worktree_state(_launch_wt_id, TASK_ROOT)
 
 
 def rebuild_state_task(state: WorktreeState, task_path: str) -> tuple[Task | None, bool]:
@@ -159,10 +159,10 @@ def rebuild_state_task(state: WorktreeState, task_path: str) -> tuple[Task | Non
     is gone, and *children_changed* means child directories came or went, so the
     caller must broadcast a full reload instead of one task's fragment.
     """
-    task_dir = state.plan_root / task_path if task_path else state.plan_root
+    task_dir = state.task_root / task_path if task_path else state.task_root
     if (
-        is_opaque_task_path(task_dir, state.plan_root)
-        or has_symlink_task_component(task_dir, state.plan_root)
+        is_opaque_task_path(task_dir, state.task_root)
+        or has_symlink_task_component(task_dir, state.task_root)
     ):
         return None, False
     task_md = task_dir / "task.md"
@@ -171,7 +171,7 @@ def rebuild_state_task(state: WorktreeState, task_path: str) -> tuple[Task | Non
         state.invalidate_tree()
         return None, False
     try:
-        updated = parse_task(task_md, state.plan_root)
+        updated = parse_task(task_md, state.task_root)
     except Exception as exc:
         # Loud failure: log server-side and surface a visible error state on the
         # node instead of silently continuing to serve the last-good parse with
@@ -190,10 +190,10 @@ def rebuild_state_task(state: WorktreeState, task_path: str) -> tuple[Task | Non
     # the immediate directory names, even when it is the project root.
     existing = state.task_index.get(task_path)
     previous = {child.path for child in existing.children} if existing else set()
-    current = {p.relative_to(state.plan_root).as_posix() for p in iter_child_task_dirs(task_dir)}
+    current = {p.relative_to(state.task_root).as_posix() for p in iter_child_task_dirs(task_dir)}
     children_changed = previous != current
     if children_changed:
-        updated.children = _walk_children(task_dir, state.plan_root)
+        updated.children = _walk_children(task_dir, state.task_root)
         for gone_path in previous - current:
             _remove_from_index(state.task_index, gone_path)
         for child in updated.children:
@@ -295,18 +295,18 @@ def _worktree_lock(wt: str) -> asyncio.Lock:
 
 
 def _discovered_worktree_map(worktrees: list | None = None) -> dict[str, Path]:
-    """Map each discovered worktree with a task tree from its id to its plan root.
+    """Map each discovered worktree with a task tree from its id to its task root.
 
     The id is the directory's basename, or for a shared basename the longest unique
     suffix. *worktrees* reuses a discovery the caller already ran.
     """
-    plan_roots: list[Path] = []
+    task_roots: list[Path] = []
     for w in discover_worktrees() if worktrees is None else worktrees:
-        if w.plan_root is not None:
-            plan_roots.append(Path(w.plan_root))
+        if w.task_root is not None:
+            task_roots.append(Path(w.task_root))
 
     by_id: dict[str, list[Path]] = {}
-    for pr in plan_roots:
+    for pr in task_roots:
         by_id.setdefault(pr.resolve().parent.name, []).append(pr)
 
     result: dict[str, Path] = {}
@@ -333,7 +333,7 @@ def _discovered_worktree_map(worktrees: list | None = None) -> dict[str, Path]:
 async def resolve_worktree(request: Request) -> WorktreeState:
     state = await _resolve_worktree(request)
     if request.scope.get("superra.remote"):
-        if not await asyncio.to_thread(_remote.permits, state.plan_root):
+        if not await asyncio.to_thread(_remote.permits, state.task_root):
             raise HTTPException(status_code=403, detail="Remote dashboard disabled")
     return state
 
@@ -356,15 +356,15 @@ async def _resolve_worktree(request: Request) -> WorktreeState:
     if cached is not None:
         return cached
 
-    plan_root = await asyncio.to_thread(lambda: _discovered_worktree_map().get(wt_name))
-    if plan_root is None:
+    task_root = await asyncio.to_thread(lambda: _discovered_worktree_map().get(wt_name))
+    if task_root is None:
         raise HTTPException(status_code=404, detail=f"Unknown worktree: {wt_name}")
 
     # A worktree switch opens several routes at once. The watcher and every
     # response must share the same state, including its graph lock.
     async with _worktree_lock(wt_name):
         if wt_name not in _worktree_cache:
-            _worktree_cache[wt_name] = await asyncio.to_thread(_build_worktree_state, wt_name, plan_root)
+            _worktree_cache[wt_name] = await asyncio.to_thread(_build_worktree_state, wt_name, task_root)
         return _worktree_cache[wt_name]
 
 
@@ -373,15 +373,15 @@ async def _resolve_worktree(request: Request) -> WorktreeState:
 
 def _list_worktrees_sync() -> dict:
     """Discover selectors and their activity in one off-loop pass."""
-    launch_dir = str(PLAN_ROOT.resolve().parent)
+    launch_dir = str(TASK_ROOT.resolve().parent)
     all_wts = discover_worktrees()
     if not all_wts:
         # Not in a git repo — return a single-entry fallback
-        plan_title: str | None = None
-        task_md = PLAN_ROOT / "task.md"
+        tree_title: str | None = None
+        task_md = TASK_ROOT / "task.md"
         if task_md.is_file():
             try:
-                plan_title = _parse_plan_title(task_md)
+                tree_title = _parse_tree_title(task_md)
             except Exception:
                 pass
         return {
@@ -391,7 +391,7 @@ def _list_worktrees_sync() -> dict:
                     "path": launch_dir,
                     "wt_id": _launch_wt_id,
                     "branch": None,
-                    "plan_title": plan_title,
+                    "plan_title": tree_title,
                     "has_plan": True,
                     "is_agent": False,
                     "last_activity": None,
@@ -403,15 +403,15 @@ def _list_worktrees_sync() -> dict:
     ordered = sort_worktrees(filtered)
 
     # Reverse the basename map so each worktree carries its ?wt= selector token.
-    wt_id_by_plan_root: dict[str, str] = {
+    wt_id_by_task_root: dict[str, str] = {
         str(pr.resolve()): wt_id for wt_id, pr in _discovered_worktree_map(all_wts).items()
     }
 
     entries = []
     for w in ordered:
         wt_id = (
-            wt_id_by_plan_root.get(str(Path(w.plan_root).resolve()))
-            if w.plan_root is not None
+            wt_id_by_task_root.get(str(Path(w.task_root).resolve()))
+            if w.task_root is not None
             else None
         )
         entries.append(
@@ -419,9 +419,9 @@ def _list_worktrees_sync() -> dict:
                 "path": w.path,
                 "wt_id": wt_id,
                 "branch": w.branch,
-                "plan_title": w.plan_title,
-                "has_plan": w.plan_root is not None,
-                "plan_root": w.plan_root,
+                "plan_title": w.tree_title,
+                "has_plan": w.task_root is not None,
+                "plan_root": w.task_root,
                 "is_agent": w.is_agent,
                 "last_activity": w.last_activity,
             }

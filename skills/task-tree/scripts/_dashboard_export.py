@@ -21,7 +21,7 @@ import _dashboard_state
 from _dashboard_state import WorktreeState
 import _artifacts as artifacts
 import _data_preview
-from _task_io import Task, prose_lines, collect_all_tasks, walk_plan
+from _task_io import Task, prose_lines, collect_all_tasks, walk_tree
 
 router = APIRouter()
 
@@ -42,7 +42,7 @@ async def export_subtree(request: Request, root: str = ""):
     if root and _dashboard_state._find_task(state, root) is None:
         raise HTTPException(status_code=404, detail=f"Task not found: {root}")
 
-    html = await asyncio.to_thread(render_standalone_html, state.plan_root, root=root or None)
+    html = await asyncio.to_thread(render_standalone_html, state.task_root, root=root or None)
 
     slug = root.rsplit("/", 1)[-1] if root else (state.root_task.slug or "plan")
     # Sanitize before interpolating into the quoted Content-Disposition value:
@@ -172,7 +172,7 @@ def _is_embeddable_src(src: str) -> bool:
 
 def _build_standalone_images(
     scoped_root: Task,
-    plan_root: Path | None = None,
+    task_root: Path | None = None,
 ) -> dict[str, str]:
     """Map each relative image in the exported task bodies to a data URI.
 
@@ -198,14 +198,14 @@ def _build_standalone_images(
                 continue
             parts = Path(clean).parts
             if (
-                plan_root is not None
+                task_root is not None
                 and parts
                 and parts[0] == "attachments"
             ):
                 try:
-                    artifacts.resolve_artifact(plan_root, task, clean)
+                    artifacts.resolve_artifact(task_root, task, clean)
                     with artifacts.open_artifact_file(
-                        plan_root,
+                        task_root,
                         task,
                         clean,
                     ) as handle:
@@ -219,8 +219,8 @@ def _build_standalone_images(
             else:
                 raw_path = task.dir_path / clean
                 img_path = raw_path.resolve()
-                if plan_root is not None:
-                    project_root = plan_root.resolve().parent
+                if task_root is not None:
+                    project_root = task_root.resolve().parent
                     if not img_path.is_relative_to(project_root):
                         continue
                     try:
@@ -245,7 +245,7 @@ def _build_standalone_images(
 
 
 def _standalone_image_artifact_keys(
-    plan_root: Path,
+    task_root: Path,
     scoped_root: Task,
     standalone_images: dict[str, str],
 ) -> dict[tuple[str, str], str]:
@@ -261,7 +261,7 @@ def _standalone_image_artifact_keys(
                 continue
             clean = src.split("?", 1)[0].split("#", 1)[0]
             try:
-                resolved = artifacts.resolve_artifact(plan_root, task, clean)
+                resolved = artifacts.resolve_artifact(task_root, task, clean)
                 relative = resolved.relative_to(task.dir_path.resolve()).as_posix()
             except (
                 OSError,
@@ -407,7 +407,7 @@ def _build_standalone_assets(*, include_tables: bool = False) -> dict[str, str]:
 
 
 def render_standalone_html(
-    plan_root: Path,
+    task_root: Path,
     output_path: Path | None = None,
     root: str | None = None,
     repo_file_base: str = "",
@@ -429,8 +429,8 @@ def render_standalone_html(
     resolves file links from the repository root. *doc_local_links* names files
     published beside the site, whose links stay relative.
     """
-    full_root = walk_plan(plan_root)
-    project_root = str(plan_root.resolve().parent)
+    full_root = walk_tree(task_root)
+    project_root = str(task_root.resolve().parent)
 
     if root:
         full_index: dict[str, Task] = {}
@@ -443,9 +443,9 @@ def render_standalone_html(
         scoped_root = _rebase_subtree(located, root)
     else:
         scoped_root = full_root
-        subtree_dir = plan_root
+        subtree_dir = task_root
 
-    state = WorktreeState(wt_id="", plan_root=plan_root, project_root=project_root, root_task=scoped_root)
+    state = WorktreeState(wt_id="", task_root=task_root, project_root=project_root, root_task=scoped_root)
 
     all_tasks = collect_all_tasks(scoped_root)
     fragments = _build_standalone_fragments(state)
@@ -454,29 +454,29 @@ def render_standalone_html(
     # standalone <img> sources resolve from a file:// open.  Tasks reference
     # figures relative to their dir, and re-based task paths are relative to the
     # subtree root, so the prefix is the subtree dir relative to the output file.
-    standalone_plan_dir = ""
+    standalone_tree_dir = ""
     if output_path is not None:
         output_parent = output_path.resolve().parent
         try:
-            plan_rel = subtree_dir.resolve().relative_to(output_parent)
-            standalone_plan_dir = f"{plan_rel.as_posix()}/" if plan_rel.as_posix() != "." else ""
+            tree_rel = subtree_dir.resolve().relative_to(output_parent)
+            standalone_tree_dir = f"{tree_rel.as_posix()}/" if tree_rel.as_posix() != "." else ""
         except ValueError:
-            standalone_plan_dir = ""
+            standalone_tree_dir = ""
         # The committed default (dashboard.html written INTO the subtree dir)
         # means task dirs sit beside the file, so no prefix is needed.
         if output_parent == subtree_dir.resolve():
-            standalone_plan_dir = ""
+            standalone_tree_dir = ""
 
     # Figures: a { client-key -> data-URI } map the standalone img loop consults
     # before its relative-path fallback, so figures survive a moved/offline file.
-    standalone_images = _build_standalone_images(scoped_root, plan_root)
+    standalone_images = _build_standalone_images(scoped_root, task_root)
     standalone_artifacts = artifacts.build_standalone_artifacts(
-        plan_root,
+        task_root,
         scoped_root,
         repo_file_base=repo_file_base,
-        repo_root_prefix=repo_root_prefix.strip("/") or plan_root.resolve().name,
+        repo_root_prefix=repo_root_prefix.strip("/") or task_root.resolve().name,
         image_artifact_keys=_standalone_image_artifact_keys(
-            plan_root,
+            task_root,
             scoped_root,
             standalone_images,
         ),
@@ -505,7 +505,7 @@ def render_standalone_html(
     # `</script>` cannot prematurely close the <script> block).
     # The resolved root every task-path -> file link resolves against is the dir
     # paths are relative to: the subtree dir for a --root export (paths re-based
-    # to it), else the plan root.  ``subtree_dir`` is exactly that dir.
+    # to it), else the task root.  ``subtree_dir`` is exactly that dir.
     resolved_root = str(subtree_dir.resolve())
     return template.render(
         root_task=scoped_root,
@@ -515,7 +515,7 @@ def render_standalone_html(
         root_prefix=Path(resolved_root).name,
         standalone=True,
         standalone_fragments=fragments,
-        standalone_plan_dir=standalone_plan_dir,
+        standalone_tree_dir=standalone_tree_dir,
         standalone_images=standalone_images,
         standalone_artifacts=standalone_artifacts,
         standalone_pdf=standalone_pdf,
@@ -529,7 +529,7 @@ def render_standalone_html(
 
 
 def generate_dashboard(
-    plan_root: Path,
+    task_root: Path,
     output_path: Path | None = None,
     root: str | None = None,
     repo_file_base: str = "",
@@ -538,14 +538,14 @@ def generate_dashboard(
     doc_local_links: list[str] | None = None,
 ) -> Path:
     """Write the standalone dashboard to *output_path* and return that path, by
-    default ``plan_root / "dashboard.html"``. See `render_standalone_html` for the
+    default ``task_root / "dashboard.html"``. See `render_standalone_html` for the
     other arguments.
     """
     if output_path is None:
-        output_path = plan_root / "dashboard.html"
+        output_path = task_root / "dashboard.html"
 
     html = render_standalone_html(
-        plan_root, output_path, root, repo_file_base=repo_file_base,
+        task_root, output_path, root, repo_file_base=repo_file_base,
         repo_root_prefix=repo_root_prefix,
         doc_mode=doc_mode, doc_local_links=doc_local_links,
     )

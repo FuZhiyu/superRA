@@ -207,7 +207,7 @@ var STANDALONE_FRAGMENTS = {{ standalone_fragments | tojson }};
 {# Relative directory (from the dashboard file) holding the embedded task tree,
    used to resolve task-relative <img> sources to a file:// path that resolves
    offline. Empty string keeps image sources task-relative to the file. #}
-var STANDALONE_PLAN_DIR = {{ standalone_plan_dir | tojson }};
+var STANDALONE_TREE_DIR = {{ standalone_tree_dir | tojson }};
 {# { client-key -> data:URI } for every relative figure referenced in a task
    body, base64-embedded at build time so figures render from a moved/offline
    file. The key matches the string the img[src] loop computes (taskPath + '/'

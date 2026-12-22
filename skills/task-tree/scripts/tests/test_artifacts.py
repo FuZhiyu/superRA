@@ -32,7 +32,7 @@ import task_link
 import task_read
 import task_rename
 import task_update
-from _task_io import walk_plan
+from _task_io import walk_tree
 from conftest import _write_task_md, _write_tiny_png
 
 
@@ -47,7 +47,7 @@ def _tree(tmp_path: Path, root_name: str = "superRA") -> Path:
 
 
 def _task(root: Path, path: str = ""):
-    tree = walk_plan(root)
+    tree = walk_tree(root)
     if not path:
         return tree
     return next(task for task in tree.children if task.path == path)
@@ -56,7 +56,7 @@ def _task(root: Path, path: str = ""):
 def _client_for(root: Path):
     from starlette.testclient import TestClient
 
-    _dashboard_state.PLAN_ROOT = root
+    _dashboard_state.TASK_ROOT = root
     _dashboard_state._worktree_cache.clear()
     _dashboard_render._jinja_env = None
     _dashboard_state.rebuild_tree()
@@ -93,7 +93,7 @@ class TestArtifactDiscovery:
         (root / "attachments" / ".ipynb_checkpoints").mkdir()
         (root / "attachments" / ".ipynb_checkpoints" / "x.ipynb").write_text("{}")
 
-        tree = walk_plan(root)
+        tree = walk_tree(root)
         assert [child.path for child in tree.children] == ["child"]
         manifest = _artifacts.build_manifest(root, tree)
         by_path = {entry["path"]: entry for entry in manifest["files"]}
@@ -288,7 +288,7 @@ Do not rewrite.
             root,
             root / "child",
         ]
-        assert _task_validate.validate_plan(root) == []
+        assert _task_validate.validate_tree(root) == []
         with pytest.raises(ValueError, match="reserved attachments"):
             _task_io.parse_task(asset_md, root)
         assert "attachments" not in task_read._sibling_map(root, _task(root, "child"))
@@ -927,7 +927,7 @@ class TestStandaloneArtifacts:
         original_open_artifact_file = _artifacts.open_artifact_file
         failed_figure_read = False
 
-        def selective_open_artifact_file(plan_root, task, requested_path):
+        def selective_open_artifact_file(task_root, task, requested_path):
             nonlocal failed_figure_read
             if (
                 requested_path == "attachments/unreadable.png"
@@ -936,7 +936,7 @@ class TestStandaloneArtifacts:
                 failed_figure_read = True
                 raise OSError("simulated image read failure")
             return original_open_artifact_file(
-                plan_root,
+                task_root,
                 task,
                 requested_path,
             )
@@ -985,9 +985,9 @@ class TestStandaloneArtifacts:
         original_resolve = _artifacts.resolve_artifact
         swapped = False
 
-        def swap_after_resolve(plan_root, task, requested_path):
+        def swap_after_resolve(task_root, task, requested_path):
             nonlocal swapped
-            resolved = original_resolve(plan_root, task, requested_path)
+            resolved = original_resolve(task_root, task, requested_path)
             if (
                 not swapped
                 and requested_path == "attachments/nested/figure.png"

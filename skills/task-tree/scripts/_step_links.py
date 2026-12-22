@@ -8,8 +8,8 @@ from _task_io import _iter_contained_markdown, _MARKDOWN_LINK_RE, prose_lines
 from _task_validate import Finding
 
 
-def check_step_links(plan_root: Path, graph) -> list[Finding]:
-    root = plan_root.resolve()
+def check_step_links(task_root: Path, graph) -> list[Finding]:
+    root = task_root.resolve()
     owners = {}
     for step in [*graph.steps, *graph.archived_steps]:
         owners.setdefault((root / step.task_path / "task.md").resolve(), set()).add(step.name)
