@@ -20,6 +20,7 @@ uv run --script tests/run_tests.py skills/task-tree/scripts
 ```
 
 - **Performance:** `uv run --locked --script tests/benchmark.py` times the CLI, the task hook and the dashboard on generated projects of 100 to 1,000 tasks. Run it before and after a change to tree walking, the graph or the hook.
+- **CI:** `.github/workflows/tests.yml` runs every pytest file and the hook scripts it lists; add a new offline hook test to that list.
 - **uv-free fallback:** `python3 skills/task-tree/scripts/cli.py …` — the core is stdlib-only.
 - **Dependency locks:** every shipped or development entry script with inline dependencies has a sidecar `<script>.lock` and a fixed `exclude-newer` under `[tool.uv]` in its block; the fixed date stops a user-level `exclude-newer` from rewriting the lock. After changing a dependency block, or to take newer versions (move `exclude-newer` forward and add `--upgrade`), relock and commit the script and its lock together:
   ```bash

@@ -16,5 +16,5 @@
 
 - [ ] One concern. Unrelated changes are in separate pull requests.
 - [ ] I looked for open and closed pull requests on the same problem.
-- [ ] A change under `skills/` passes the three tests in [CLAUDE.md](../CLAUDE.md#teach-the-protocol-dont-prescribe-each-action).
+- [ ] A change under `skills/` passes the three tests in [CLAUDE.md](https://github.com/FuZhiyu/superRA/blob/main/CLAUDE.md#teach-the-protocol-dont-prescribe-each-action).
 - [ ] A person has read the complete diff.
