@@ -25,7 +25,7 @@ Apply the Describe gate before and after each transformation: report the panel s
 
 ## Results
 
-Built the baseline monthly panel end-to-end from public Ken French data. The registered step [build-panel](#step-build-panel) produces it from the committed raw CSVs and is `fresh` in [repro-lock.json](../../../repro-lock.json).
+Built the baseline monthly panel end-to-end from public Ken French data. The registered step [build-panel](#step-build-panel) produces it from the committed raw CSVs and is `fresh` in [lock.json](../../.repro/lock.json).
 
 **Scripts (committed):**
 - [../analysis/01_build_panel.py](../analysis/01_build_panel.py) — parses, merges, constructs excess returns, restricts the sample, and writes the panel. Jupytext percent format.

@@ -90,7 +90,7 @@ The implementer writes its findings straight into the task file, so the panel ta
 
 Built the baseline monthly panel end-to-end from public Ken French data.
 The registered step build-panel produces it from the committed raw CSVs
-and is fresh in repro-lock.json.
+and is fresh in superRA/.repro/lock.json.
 
 - data/ff_panel.parquet: 758 months × 29 columns, indexed by month-end date
   over 1963-07 → 2026-08. Columns: Mkt-RF, SMB, HML, RF plus the 25 portfolio

@@ -25,7 +25,7 @@
   - Task and step references use the same [cards](docs/dashboard-cards.md) everywhere: a task shows its review status and its steps show freshness.
 - **Large task trees cost less.** On a generated 1,000-task project, the check after a `task.md` edit takes about a quarter of the CPU time it did, and `superra task check` about half.
 - **`superra` is the only way to run the task commands.** `superra` commands and their options are unchanged.
-  - `task_read.py`, `task_query.py` and the other `task_*.py` command scripts, `plan_migrate.py` and `wrapper_resolver.py` no longer run on their own. If a project script calls one, call `superra task …` or `superra wrapper …` instead, with `--root` in place of `--plan-root`.
+  - `task_read.py`, `task_query.py` and the other `task_*.py` command scripts, `plan_migrate.py` and `wrapper_resolver.py` no longer run on their own; each stops with an error naming the replacement. If a project script calls one, call `superra task …` or `superra wrapper …` instead, with `--root` in place of `--plan-root`.
   - `plan_dashboard.py` still runs directly, and its `generate` command and `superra repro` still accept `--plan-root`.
   - Python code that imports these modules needs the new names: `walk_tree`, `validate_tree`, `autodetect_task_root` and `resolve_task_root_arg` replace the ones with `plan`.
 
@@ -34,6 +34,7 @@
 - **The dashboard snapshot workflow works outside the superRA repository.** `superra dashboard artifact setup` now installs a GitHub workflow that runs the project's own `superRA/superra`. Run the setup command again to replace an older copy.
 - **`superra dashboard --root X export` exports X.** A `--root` before `export` or `stop` was ignored, and the command used the tree it found itself.
 - **A task's graph no longer loses a press or keyboard focus.** A click or key pressed while the dashboard refreshed its data was dropped, and a redraw took focus off the fold buttons.
+- **An export says when it left an image out.** An image over the export's size limits showed as a broken picture.
 - **An edit to a parent task survives a status update.** The hook could overwrite text saved in a parent `task.md` while it was recomputing that parent's status.
 - **A `task.md` that is not valid UTF-8 no longer crashes the hook.** The other files in the same call are still checked.
 - **On Linux, a new task appears in an open dashboard at once.** The page could miss a `task.md` written right after its folder, until another file changed.

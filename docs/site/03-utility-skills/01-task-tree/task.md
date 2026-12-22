@@ -129,7 +129,8 @@ Ask the agent to "open the dashboard"; it starts a local server and refreshes as
 
 - **Select a task or step** to see its inputs and outputs beside it on the map. The reading pane opens its record. Expand a task to see its children and steps.
 - **Choose a file** to highlight its connections on the map. The reading pane shows its state, a preview, and the steps that write and read it. Select a reader, then **Explore downstream** to follow its results.
-- **Select an arrow** to see the files passed between steps in the reading pane.- **Hover a step that is not fresh** to see why; select it for its inputs, outputs, last run, and any acceptance reason.
+- **Select an arrow** to see the files passed between steps in the reading pane.
+- **Hover a step that is not fresh** to see why; select it for its inputs, outputs, last run, and any acceptance reason.
 
 ### Steer and act from the live page
 
