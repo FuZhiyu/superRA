@@ -286,8 +286,9 @@ _LEFT_OUT_IMAGE = "data:image/svg+xml;base64," + base64.b64encode(
 ).decode("ascii")
 
 
-def _redact_files(images: dict[str, str], packed: dict, redact: Redactor) -> None:
+def _redact_files(root: Task, images: dict[str, str], packed: dict, redact: Redactor) -> None:
     """Rewrite the embedded files in place. One that cannot be rewritten is left out, with the reason."""
+    folders = {task.path: redact.folder(task) for task in [root, *collect_all_tasks(root)]}
     for key, uri in images.items():
         head, _, data = uri.partition(",")
         clean = redact.file(base64.b64decode(data))
@@ -295,7 +296,8 @@ def _redact_files(images: dict[str, str], packed: dict, redact: Redactor) -> Non
     for task_path, files in packed["contents"].items():
         entries = {entry["path"]: entry for entry in packed["manifests"][task_path]["files"]}
         for path, payload in list(files.items()):
-            clean = redact.file(base64.b64decode(payload["data"]))
+            base = (Path(folders[task_path]) / path).parent.as_posix()
+            clean = redact.file(base64.b64decode(payload["data"]), base)
             if clean is None:
                 del files[path]
                 entries[path]["export"] = {"status": "omitted", "reason": "names-a-folder", "bytes": entries[path]["size"]}
@@ -477,7 +479,7 @@ def render_standalone_html(
 
     state = WorktreeState(wt_id="", task_root=task_root, project_root=project_root, root_task=scoped_root)
 
-    redact = Redactor(task_root, _dashboard_repro._repro_graph(state))
+    redact = Redactor(task_root, _dashboard_repro._repro_graph(state), doc_mode)
     fragments = _build_standalone_fragments(state, redact)
     scoped_root = redact.tree(scoped_root)
     all_tasks = collect_all_tasks(scoped_root)
@@ -514,7 +516,7 @@ def render_standalone_html(
             standalone_images,
         ),
     )
-    _redact_files(standalone_images, standalone_artifacts, redact)
+    _redact_files(scoped_root, standalone_images, standalone_artifacts, redact)
     for task_path, manifest in standalone_artifacts["manifests"].items():
         fragments[f"/api/artifacts?task={task_path}"] = manifest
     _add_standalone_tables(scoped_root, standalone_artifacts["contents"], redact)

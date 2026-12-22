@@ -174,7 +174,12 @@ The same rules apply to `reproduction`. Nested mappings merge by key. A project 
 
 Say "export the dashboard to a file I can send". The export holds the tree, task bodies, math, images, and graph, and opens in any browser with no superRA install, server, or repo; it has no Build, Open, or comment controls.
 
-- **The file does not say where the project sits on your computer.** Paths inside the project start at the project folder. A declared input kept elsewhere appears as declared, such as `${DATA}/prices.csv`. Any other path is cut to its file name, as in `…/prices.csv`. This covers task bodies, step logs, error messages, and text and Office attachments. A figure, PDF, or data file that visibly names a folder on your computer is left out with a note, but a path inside a compressed file or drawn in a picture is not detected.
+- **The file does not say where the project sits on your computer.** Paths inside the project start at the project folder. A declared input kept elsewhere appears as declared, such as `${DATA}/prices.csv`. Any other path is cut to its file name, as in `…/prices.csv`. This covers task bodies, step logs, error messages, and text and Office attachments. A figure, PDF, data file, or zip that visibly names a folder on your computer is left out with a note.
+- **Some traces can remain.** Check for them before sharing with someone who should not see your folder names:
+  - a path inside compressed data, such as the text of a PDF, or drawn in a picture;
+  - your user name or a folder name written on its own, as in `ls -l` output or `name@host:`;
+  - a relative path that leaves the project and names a folder, such as `../../My Lab/study/x.csv`;
+  - part of a path from another computer, when its folder names contain spaces or brackets.
 - **Everything else in a task body, a step log, and an attachment is in the export.** On a public project, keep subject IDs, private group names, and query results out of all three.
 - **To publish one per push,** `./superRA/superra dashboard artifact setup` installs a GitHub Actions workflow that uploads each branch's export.
 
