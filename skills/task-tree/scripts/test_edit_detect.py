@@ -563,7 +563,7 @@ class TestSlowCallGuard:
         import task_hook
         monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project))
         monkeypatch.chdir(project)
-        monkeypatch.setattr(task_hook, "_RECONCILED", False)
+        monkeypatch.setattr(task_hook, "_WROTE", False)
         payload = {"session_id": "s1", "cwd": str(project), "hook_event_name": "PostToolUse",
                    "tool_name": "Bash", "tool_input": {"command": command}}
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))

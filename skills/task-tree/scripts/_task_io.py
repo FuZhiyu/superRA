@@ -1336,7 +1336,7 @@ def compute_status(task: Task) -> str:
 
 
 def propagate_parent_status(
-    task_root: Path, task_path: str, feedback: list[str] | None = None
+    task_root: Path, task_path: str, feedback: list[str] | None = None, root: Task | None = None
 ) -> int:
     """Walk from task_path up to the root, recomputing parent statuses.
 
@@ -1346,9 +1346,10 @@ def propagate_parent_status(
     ``[BLOCKING]``: the current status is held and a warning is appended to
     ``feedback`` when a list is passed.
 
-    Each task.md is parsed at most once: the topmost existing ancestor's subtree
-    is walked once (plus any ancestor a directory without ``task.md`` cuts off
-    from it) and every ancestor rolls up from that in-memory tree.
+    The topmost existing ancestor's subtree is walked once (plus any ancestor a
+    directory without ``task.md`` cuts off from it) and every ancestor rolls up
+    from that in-memory tree, whose statuses follow the writes. *root* supplies
+    an already walked tree.
 
     Returns the number of ancestor tasks updated.
     """
@@ -1357,6 +1358,9 @@ def propagate_parent_status(
     ancestors = ["/".join(parts[:i]) for i in range(len(parts) - 1, -1, -1)]
 
     walked: dict[str, Task] = {}
+    if root is not None:
+        walked[""] = root
+        walked.update((t.path, t) for t in collect_all_tasks(root))
     for ancestor_path in reversed(ancestors):
         ancestor_dir = task_root / ancestor_path if ancestor_path else task_root
         task_md = ancestor_dir / "task.md"
@@ -1393,7 +1397,11 @@ def roll_up_status(task: Task, feedback: list[str] | None = None) -> bool:
     rolled_status = compute_status(task)
     if task.status == rolled_status:
         return False
-    if approval_blocked(rolled_status, task.review_notes):
+    # Another agent may have edited the file since the tree was read.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        current = parse_task(task_md)
+    if approval_blocked(rolled_status, current.review_notes):
         if feedback is not None:
             prefix = task.path or "(root)"
             feedback.append(
@@ -1401,8 +1409,9 @@ def roll_up_status(task: Task, feedback: list[str] | None = None) -> bool:
                 "carry [BLOCKING]; clear or re-review"
             )
         return False
+    current.status = rolled_status
+    write_task(current)
     task.status = rolled_status
-    write_task(task)
     return True
 
 

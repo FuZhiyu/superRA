@@ -288,7 +288,7 @@ Do not rewrite.
             root,
             root / "child",
         ]
-        assert _task_validate.validate_tree(root) == []
+        assert _task_validate.validate_tree(walk_tree(root)) == []
         with pytest.raises(ValueError, match="reserved attachments"):
             _task_io.parse_task(asset_md, root)
         assert "attachments" not in task_read._sibling_map(root, _task(root, "child"))

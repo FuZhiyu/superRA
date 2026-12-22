@@ -1895,7 +1895,7 @@ class TestValidateFrontmatter:
 
 class TestValidateTree:
     def test_valid_tree_no_warnings(self, task_root):
-        warnings = _task_validate.validate_tree(task_root)
+        warnings = _task_validate.validate_tree(_task_io.walk_tree(task_root))
         assert warnings == []
 
 # --- Topological sort tests ---
@@ -3326,7 +3326,7 @@ class TestResultsCoverageCheck:
 def test_revision_note_warning_follows_task_status(task_root, status, warns):
     _write_task_md(task_root / "01-first/task.md", "First", status,
                    objective="Work.\n\n## Revision Notes\n\nRework X.")
-    findings = _task_validate.validate_tree(task_root)
+    findings = _task_validate.validate_tree(_task_io.walk_tree(task_root))
     if warns:
         assert len(findings) == 1
         assert findings[0].startswith(f"01-first: {status} task still carries a ## Revision Notes")
@@ -3343,7 +3343,7 @@ def test_revision_note_warning_follows_task_status(task_root, status, warns):
 ])
 def test_only_real_nonempty_revision_notes_warn(task_root, body, warns):
     _write_task_md(task_root / "01-first/task.md", "First", "approved", objective="Work.\n\n" + body)
-    findings = _task_validate.validate_tree(task_root)
+    findings = _task_validate.validate_tree(_task_io.walk_tree(task_root))
     assert bool(findings) == warns
     assert all("## Revision Notes" in warning for warning in findings)
 
@@ -4004,7 +4004,8 @@ class TestPropagateParentStatus:
         assert updated == 0
 
     def test_rollup_parses_each_task_once(self, tmp_path, monkeypatch):
-        """Whole-tree and single-chain rollup parse every task.md at most once."""
+        """Whole-tree and single-chain rollup parse every task.md once, and a
+        parent again only when it is about to be rewritten."""
         root_dir = tmp_path / "superRA"
         root_dir.mkdir()
         _write_task_md(root_dir / "task.md", "Root", "not-started")
@@ -4030,14 +4031,32 @@ class TestPropagateParentStatus:
 
         monkeypatch.setattr(_task_io, "parse_task", counting_parse)
 
-        updated = task_hook._propagate_whole_tree(_task_io, root_dir)
+        updated = task_hook._propagate_whole_tree(_task_io, _task_io.walk_tree(root_dir))
         assert updated == 1 + 4 + 12
-        assert len(parsed) == len(set(parsed)) == 1 + 4 + 12 + 60
+        assert len(set(parsed)) == 1 + 4 + 12 + 60
+        assert len(parsed) == len(set(parsed)) + updated
 
         parsed.clear()
         _write_task_md(root_dir / "b0" / "m0" / "l0" / "task.md", "l0", "revise")
         assert _task_io.propagate_parent_status(root_dir, "b0/m0/l0") == 3
-        assert len(parsed) == len(set(parsed))
+        assert len(parsed) == len(set(parsed)) + 3
+
+    @pytest.mark.parametrize("whole_tree", [False, True])
+    def test_rollup_keeps_an_edit_made_since_the_tree_was_read(self, tree_with_branches, whole_tree):
+        """The hook reads the tree once, so another agent's edit to a parent can land before the rollup writes it."""
+        root = _task_io.walk_tree(tree_with_branches)
+        parent = next(t for t in root.children if t.children)
+        leaf = parent.children[0]
+        leaf.status = "revise"
+        parent_md = parent.dir_path / "task.md"
+        parent_md.write_text(parent_md.read_text(encoding="utf-8") + "\nWritten meanwhile.\n", encoding="utf-8")
+        if whole_tree:
+            task_hook._propagate_whole_tree(_task_io, root)
+        else:
+            _task_io.propagate_parent_status(tree_with_branches, leaf.path, root=root)
+        text = parent_md.read_text(encoding="utf-8")
+        assert text.endswith("\nWritten meanwhile.\n")
+        assert parent.status == _task_io.parse_task(parent_md).status == _task_io.compute_status(parent)
 
 
 class TestHookParsesOnce:
@@ -4069,9 +4088,11 @@ class TestHookParsesOnce:
         return task_root
 
     def _edit(self, tmp_path, monkeypatch, capsys, status: str):
-        """Seed a baseline, set leaf b0/l0 to `status`, run the Edit hook; return
+        """Seed a baseline, set leaf b0/l0 to `status`, run the Edit hook, recording
+        its tree walks and edit scans; return
         (titles parsed in order, statuses parsed per title, build_graph variants)."""
         import io
+        import _edit_detect
         import _repro
 
         task_root = self._tree(tmp_path)
@@ -4094,6 +4115,13 @@ class TestHookParsesOnce:
 
         parsed: list[tuple[str, str]] = []
         builds: list[str] = []
+        self.walks: list[Path] = []
+        self.scans: list[Path] = []
+        walk_tree, detect = _task_io.walk_tree, _edit_detect.detect
+        for module in (_task_io, _repro):
+            monkeypatch.setattr(module, "walk_tree", lambda path: self.walks.append(path) or walk_tree(path))
+        monkeypatch.setattr(_edit_detect, "detect",
+                            lambda path, *a, **k: self.scans.append(path) or detect(path, *a, **k))
         parse_frontmatter, build_graph = _task_io.parse_frontmatter, _repro.build_graph
 
         def counting_parse(text):
@@ -4108,7 +4136,7 @@ class TestHookParsesOnce:
         _task_io._clear_parse_memo()
         monkeypatch.setattr(_task_io, "parse_frontmatter", counting_parse)
         monkeypatch.setattr(_repro, "build_graph", counting_build)
-        monkeypatch.setattr(task_hook, "_RECONCILED", False)
+        monkeypatch.setattr(task_hook, "_WROTE", False)
         run({
             "hook_event_name": "PostToolUse", "tool_name": "Edit",
             "tool_input": {"file_path": str(leaf_md)}, **session,
@@ -4121,18 +4149,31 @@ class TestHookParsesOnce:
         titles = [title for title, _ in parsed]
         assert len(titles) == len(set(titles)) == 1 + 2 + 6
         assert sorted(builds) == ["hook", "literal"]
+        assert len(self.walks) == len(self.scans) == 1
 
-    def test_rollup_write_is_reread(self, tmp_path, monkeypatch, capsys):
-        """A branch the rollup rewrites is parsed again, and only it; the hook
-        graph rebuilds once on the post-rollup tree."""
+    def test_a_task_file_that_is_not_utf8_does_not_stop_the_hook(self, tmp_path, monkeypatch, capsys):
+        import io
+
+        task_md = self._tree(tmp_path) / "b0" / "l0" / "task.md"
+        task_md.write_bytes(b"\xff\xfe not utf-8")
+        monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({
+            "hook_event_name": "PostToolUse", "tool_name": "Edit", "session_id": "bytes",
+            "cwd": str(tmp_path), "tool_input": {"file_path": str(task_md)},
+        })))
+        with pytest.raises(SystemExit) as exit_info:
+            task_hook.main()
+        assert not exit_info.value.code
+        assert "can't decode byte 0xff" in capsys.readouterr().out
+
+    def test_rollup_write_updates_the_shared_tree(self, tmp_path, monkeypatch, capsys):
+        """A rollup's writes reach later phases without another walk; the hook
+        graph rebuilds once, and a second scan absorbs the writes."""
         parsed, builds = self._edit(tmp_path, monkeypatch, capsys, "revise")
         titles = [title for title, _ in parsed]
-        assert {t: titles.count(t) for t in set(titles) if titles.count(t) > 1} == {
-            "Root": 2, "b0": 2,
-        }
-        assert [status for title, status in parsed if title == "b0"] == [
-            "in-progress", "revise",
-        ]
+        assert len(titles) == len(set(titles)) == 1 + 2 + 6
+        assert _task_io.parse_task(tmp_path / "superRA" / "b0" / "task.md").status == "revise"
+        assert (len(self.walks), len(self.scans)) == (1, 2)
         assert sorted(builds) == ["hook", "hook", "literal"]
         assert builds.index("literal") > builds.index("hook")
 

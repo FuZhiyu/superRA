@@ -79,10 +79,11 @@ The manifests `hooks/hooks.json` (Claude Code) and `hooks/hooks-codex.json` sele
 1. **Detect.** `_edit_detect.detect` compares the watched files with the session's baseline, so an edit through any tool counts. It never infers a change from the command text.
 2. **Structural Bash.** A command that names a task root and moves, copies, removes or makes a path reconciles the whole tree. A same-parent rename first gets the `depends_on` and Markdown-link rewrites of `task move`; tracked source files stay unrewritten. A cross-parent move or a delete only warns.
 3. **Process each changed file** (`_process_paths`) — Markdown reminder and render check, rollup and validation, then the reproduction reminders.
-4. **Detect again** after any reconcile, discarding the result, so the hook's own writes never read as an edit.
+4. **Detect again** when the hook wrote a task file, discarding the result, so its own writes never read as an edit.
 
 Invariants across those phases:
 
+- **One tree read** — every phase takes the tree from `_tree`, and a graph build takes a `_tree_copy`, because it reorders children. The rollup updates the shared tree as it writes; after any other write to a task file, call `_hook_wrote()`.
 - **Watched set** — Markdown, scripts and `config.yaml` under the task root, plus the declared inputs of registered steps, minus step outs. The list is recomputed only when a `task.md` or `config.yaml` changes.
 - **Detection stops at the session's own repository,** any worktree included. A file the tool call names, or a structural Bash command, is reconciled wherever it is.
 - **Conflicted trees are read-only.** During an unfinished merge, rebase, cherry-pick or revert, or with conflict markers in the edited file, the hook validates without writing.

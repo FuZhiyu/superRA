@@ -4,15 +4,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
 from _task_io import (
     Task,
     _has_nonempty_section,
-    iter_child_task_dirs,
     parse_body_sections,
     parse_frontmatter,
-    parse_task,
 )
 from _task_status import VALID_STATUSES, approval_blocked, invalid_status_message
 
@@ -108,53 +105,32 @@ def validate_review_notes(task: Task) -> list[str]:
     ]
 
 
-def validate_tree(task_root: Path) -> list[str]:
-    """Walk the entire task tree and run all validations at each level.
+def validate_tree(root: Task) -> list[str]:
+    """Run every validation over the walked tree *root*.
 
-    Returns aggregated list of warning strings, each prefixed with the task path.
+    Returns the warnings, each prefixed with its task path: a task's children
+    by name, then each child's own children.
     """
     warnings_out: list[str] = []
 
-    def _validate_level(directory: Path) -> None:
-        subdirs = iter_child_task_dirs(directory)
+    def _validate(task: Task, prefix: str) -> None:
+        for check in (validate_frontmatter, validate_revision_notes, validate_review_notes):
+            warnings_out.extend(f"{prefix}: {w}" for w in check(task))
 
-        tasks_at_level: list[Task] = []
-        for subdir in subdirs:
-            try:
-                task = parse_task(subdir / "task.md", task_root)
-            except Exception as exc:
-                warnings_out.append(f"{subdir.name}: parse error: {exc}")
-                continue
-            tasks_at_level.append(task)
+    def _validate_children(parent: Task) -> None:
+        children = sorted(parent.children, key=lambda t: t.dir_path.name)
+        for child in children:
+            if child.parse_error:
+                warnings_out.append(f"{child.dir_path.name}: parse error: {child.parse_error}")
+        for child in children:
+            if not child.parse_error:
+                _validate(child, child.path or child.slug)
+        for child in children:
+            _validate_children(child)
 
-        for task in tasks_at_level:
-            prefix = task.path if task.path else task.slug
-
-            for w in validate_frontmatter(task):
-                warnings_out.append(f"{prefix}: {w}")
-
-            for w in validate_revision_notes(task):
-                warnings_out.append(f"{prefix}: {w}")
-
-            for w in validate_review_notes(task):
-                warnings_out.append(f"{prefix}: {w}")
-
-        for subdir in subdirs:
-            _validate_level(subdir)
-
-    # Validate root task if present
-    root_task_md = task_root / "task.md"
-    if root_task_md.exists():
-        try:
-            root_task = parse_task(root_task_md, task_root)
-            for w in validate_frontmatter(root_task):
-                warnings_out.append(f"(root): {w}")
-            for w in validate_revision_notes(root_task):
-                warnings_out.append(f"(root): {w}")
-            for w in validate_review_notes(root_task):
-                warnings_out.append(f"(root): {w}")
-        except Exception as exc:
-            warnings_out.append(f"(root): parse error: {exc}")
-
-    _validate_level(task_root)
+    if root.parse_error:
+        warnings_out.append(f"(root): parse error: {root.parse_error}")
+    elif (root.dir_path / "task.md").exists():
+        _validate(root, "(root)")
+    _validate_children(root)
     return warnings_out

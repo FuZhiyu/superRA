@@ -54,6 +54,7 @@ import sys
 import time
 import warnings
 from contextlib import contextmanager
+from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -63,14 +64,14 @@ LEGACY_TASK_ROOT_DIRNAME = ".plan"
 TASK_ROOT_DIRNAMES = (TASK_ROOT_DIRNAME, LEGACY_TASK_ROOT_DIRNAME)
 CODEX_EMPTY_JSON_ENV = "SUPERRA_TASK_HOOK_EMPTY_JSON"
 _CODEX_EMPTY_JSON_MODE = False
-# Set once a reconcile ran in this process: it may have rewritten task files.
-_RECONCILED = False
+# Set once the hook has rewritten a task file in this process.
+_WROTE = False
 
 # Paths the detector found newly created in this call (see `_detected_paths`).
 _CREATED: set[str] = set()
-# Reproduction graphs built in this call, by (task root, variant); `main` turns
-# sharing on, and a task file the hook writes clears it.
-_GRAPHS: dict[tuple[Path, str], object] | None = None
+# The task tree and the graphs built from it in this call, by (task root, kind);
+# `main` turns sharing on, and `_hook_wrote` drops what a write outdates.
+_SHARED: dict[tuple[Path, str], object] | None = None
 REPRO_MARKER_SUBDIR = "hook-markers"
 # The `implemented` reminder tracks a status transition rather than a session,
 # so its markers live under one fixed key instead of a per-session one.
@@ -134,7 +135,7 @@ def _markdown_integrity_feedback(
         return []
     try:
         text = file_path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return []
     try:
         md_scripts = _scripts_dir().parent.parent / "communicate" / "scripts"
@@ -349,28 +350,45 @@ def _no_shell(command: str, cwd: Path) -> str:
     return "${shell}"
 
 
-def _shared_graph(task_root: Path, variant: str, build):
-    if _GRAPHS is None:
+def _shared(task_root: Path, kind: str, build):
+    if _SHARED is None:
         return build()
-    key = (task_root, variant)
-    if key not in _GRAPHS:
-        _GRAPHS[key] = build()
-    return _GRAPHS[key]
+    key = (task_root, kind)
+    if key not in _SHARED:
+        _SHARED[key] = build()
+    return _SHARED[key]
+
+
+def _tree(task_root: Path):
+    """The task tree, read from disk once per call. A rollup keeps its statuses current."""
+    import _task_io
+    return _shared(task_root, "tree", lambda: _task_io.walk_tree(task_root))
+
+
+def _tree_copy(task_root: Path):
+    """A copy for one graph build, which reorders the children it is given."""
+    def copy(task):
+        return replace(task, children=[copy(child) for child in task.children])
+    return copy(_tree(task_root))
 
 
 def _hook_graph(task_root: Path):
     """The reproduction graph for matching edits: literal and `env:` variables
     resolve; a `shell:` resolver never runs and its paths match nothing."""
     import _repro
-    return _shared_graph(task_root, "hook", lambda: _repro.build_graph(
-        task_root, project_root=task_root.parent, shell_runner=_no_shell
+    return _shared(task_root, "hook", lambda: _repro.build_graph(
+        task_root, project_root=task_root.parent, root=_tree_copy(task_root), shell_runner=_no_shell
     ))
 
 
-def _hook_wrote() -> None:
-    """The hook rewrote task files: later phases rebuild their graphs."""
-    if _GRAPHS is not None:
-        _GRAPHS.clear()
+def _hook_wrote(*, tree_current: bool = False) -> None:
+    """The hook rewrote task files: later phases rebuild their graphs, and
+    reread the tree unless the write updated it too."""
+    global _WROTE
+    _WROTE = True
+    for key in list(_SHARED or ()):
+        if not (tree_current and key[1] == "tree"):
+            del _SHARED[key]
 
 
 class _HookInputs:
@@ -404,7 +422,7 @@ class _HookInputs:
 
 
 def _hook_inputs(task_root: Path, graph) -> _HookInputs:
-    return _shared_graph(task_root, "inputs", lambda: _HookInputs(graph))
+    return _shared(task_root, "inputs", lambda: _HookInputs(graph))
 
 
 # More reminders than this in one call (a checkout, a merge) collapse to one line.
@@ -762,7 +780,6 @@ def _reconcile(
     The dashboard is not regenerated here; it is produced only on explicit
     `superra dashboard export`.
     """
-    global _RECONCILED
     _ensure_scripts_on_path()
     import _task_io as task_io
     import _task_validate as task_validate
@@ -771,22 +788,24 @@ def _reconcile(
     # Propagate parent status first so validation below describes the state
     # this run produced, not the pre-rollup tree. Best-effort, never fail.
     if propagate:
-        _RECONCILED = True
         try:
             with _phase("rollup"), warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 propagation_warnings: list[str] = []
-                written = 1  # a rollup that raises may have written part of the chain
+                finished = False  # a rollup that raises may have written part of the chain
+                written = 1
                 try:
+                    root = _tree(task_root)
                     if task_path is None:
-                        written = _propagate_whole_tree(task_io, task_root, propagation_warnings)
+                        written = _propagate_whole_tree(task_io, root, propagation_warnings)
                     else:
                         written = task_io.propagate_parent_status(
-                            task_root, task_path, feedback=propagation_warnings
+                            task_root, task_path, feedback=propagation_warnings, root=root
                         )
+                    finished = True
                 finally:
                     if written:
-                        _hook_wrote()
+                        _hook_wrote(tree_current=finished)
             feedback.extend(_capped(
                 [f"Status propagation warning in {task_root}: {w}" for w in propagation_warnings],
                 "{n} more status propagation warning(s) in " + str(task_root)
@@ -801,11 +820,11 @@ def _reconcile(
     try:
         with _phase("validate"), warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            validation_warnings = task_validate.validate_tree(task_root)
+            validation_warnings = task_validate.validate_tree(_tree(task_root))
             from _repro import build_graph
-            graph = _shared_graph(
-                task_root, "literal", lambda: build_graph(task_root, resolve_vars=False)
-            )
+            graph = _shared(task_root, "literal", lambda: build_graph(
+                task_root, root=_tree_copy(task_root), resolve_vars=False
+            ))
             findings = [f for f in graph.findings
                         if f.severity == "error" or f.category == "dependency"]
             if scope is not None:
@@ -848,10 +867,8 @@ def _reconcile(
     return feedback
 
 
-def _propagate_whole_tree(
-    task_io, task_root: Path, feedback: list[str] | None = None
-) -> int:
-    """Recompute parent status across every branch in the tree from one walk.
+def _propagate_whole_tree(task_io, root, feedback: list[str] | None = None) -> int:
+    """Recompute parent status across every branch of the walked tree *root*.
 
     propagate_parent_status only rolls up the ancestors of one task_path, so a
     structural move or several edited task files (which can change several
@@ -859,7 +876,6 @@ def _propagate_whole_tree(
     order the leaves' ancestor chains reach them, each once; counts are summed
     for the stderr note.
     """
-    root = task_io.walk_tree(task_root)
     visited: set[str] = set()
     updated = 0
 
@@ -1335,8 +1351,8 @@ def _unique_paths(paths: list[Path]) -> list[Path]:
 
 
 def main() -> None:
-    global _CODEX_EMPTY_JSON_MODE, _GRAPHS, _CALL
-    _GRAPHS = {}
+    global _CODEX_EMPTY_JSON_MODE, _SHARED, _CALL
+    _SHARED = {}
     _CALL = {"start": time.perf_counter(), "ms": {}, "stack": [], "skipped": set(),
              "changed": 0, "data": {}}
 
@@ -1388,9 +1404,9 @@ def main() -> None:
             with _phase("bash"):
                 feedback.extend(_bash_structural_feedback(data))
         feedback.extend(_process_paths(data, changed))
-        if _RECONCILED:
-            # Reconcile rewrites ancestor statuses; absorb the hook's own writes
-            # so the next call does not report them as an edit.
+        if _WROTE:
+            # Absorb the hook's own writes, so the next call does not report
+            # them as an edit.
             with _phase("redetect"):
                 _detected_paths(data, tool_name, tool_paths)
 
