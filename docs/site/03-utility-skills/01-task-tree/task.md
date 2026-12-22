@@ -179,7 +179,7 @@ Say "export the dashboard to a file I can send". The export holds the tree, task
   - a path inside compressed data, such as the text of a PDF, or drawn in a picture;
   - your user name or a folder name written on its own, as in `ls -l` output or `name@host:`;
   - a relative path that leaves the project and names a folder, such as `../../My Lab/study/x.csv`;
-  - part of a path from another computer, when its folder names contain spaces or brackets.
+  - part of a path that breaks across lines, or whose folder names contain spaces or brackets when the folder is no longer, or never was, on this computer.
 - **Everything else in a task body, a step log, and an attachment is in the export.** On a public project, keep subject IDs, private group names, and query results out of all three.
 - **To publish one per push,** `./superRA/superra dashboard artifact setup` installs a GitHub Actions workflow that uploads each branch's export.
 

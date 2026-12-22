@@ -5,8 +5,10 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
 import re
 import subprocess
+import tarfile
 import unicodedata
 import zipfile
 from html import escape
@@ -277,6 +279,8 @@ class TestExportNamesNoFolder:
             quote(path), quote(path, safe=""), quote(quote(path, safe="")), quote_plus(path),
             path.replace("/", r"\/"), path.replace("&", r"\u" "0026"),  # JSON
             path.lower(),
+            path.replace(" ", "&nbsp;"), path.replace("/", r"\x2f"),
+            path[1:],  # zip and tar
         ]
 
     @pytest.fixture
@@ -315,6 +319,8 @@ class TestExportNamesNoFolder:
         (files / "escaped.txt").write_text("".join(f"at {s}\nin {s}/code/run.py\n" for s in escaped))
         with zipfile.ZipFile(files / "bundle.zip", "w") as bundle:
             bundle.writestr(f"{project}/out/fit.txt", "1")
+        with tarfile.open(files / "bundle.tar", "w") as bundle:
+            bundle.add(project / "code/run.py", f"{str(project)[1:]}/code/run.py")
         with zipfile.ZipFile(files / "comment.zip", "w") as bundle:
             bundle.writestr("fit.txt", "1")
             bundle.comment = str(project).encode()
@@ -373,7 +379,7 @@ class TestExportNamesNoFolder:
         assert book.read("xl/sheet1.xml") == b"<v>42</v>"
         left_out = {f["path"]: f["export"].get("reason") for f in packed["manifests"]["01-estimate"]["files"]}
         assert {path for path, reason in left_out.items() if reason} == {
-            f"attachments/{name}" for name in ("paper.pdf", "bundle.zip", "comment.zip")}
+            f"attachments/{name}" for name in ("paper.pdf", "bundle.zip", "bundle.tar", "comment.zip")}
         assert "attachments/paper.pdf" not in contents and "attachments/noise.bin" in contents
         notes = base64.b64decode(contents["attachments/notes.md"]["data"]).decode()
         assert notes == "See [log](../../../out/run.log).\n"
@@ -405,6 +411,41 @@ class TestExportNamesNoFolder:
         assert redact(f"cd {project}.worktrees && ls") == "cd ….worktrees && ls"
         assert redact(f"cd {project}.worktrees/fix && ls") == "cd …/fix && ls"
 
+    @pytest.fixture
+    def redactor_at_home(self, private_tree, monkeypatch):
+        """For a project that is not in a temporary folder, where /var also matches inside private/var."""
+        monkeypatch.setenv("HOME", "/Users/someone")
+        root = Path(f"/Users/someone/{self.LAB}/{self.STUDY}/superRA")
+        return _dashboard_export.Redactor(root, self._graph(private_tree))
+
+    def test_a_path_without_its_first_slash_is_found(self, redactor_at_home):
+        """zip and tar drop the slash from the names they store and print."""
+        lab = f"Users/someone/{self.LAB}"
+        for text, shown in {
+            f"  adding: {lab}/{self.STUDY}/code/run.py (deflated 5%)": "  adding: code/run.py (deflated 5%)",
+            f"a {lab}/{self.STUDY}": "a ./",
+            f"x {lab}/other/run.py": "x …/run.py",
+            "x Users/someone/notes.txt": "x …/notes.txt",
+            "Users and home/data stay": "Users and home/data stay",
+        }.items():
+            assert redactor_at_home.text(text) == shown
+        tar, bundle = io.BytesIO(), io.BytesIO()
+        with tarfile.open(fileobj=tar, mode="w") as packed:
+            packed.addfile(tarfile.TarInfo(f"{lab}/run.py"))
+        with zipfile.ZipFile(bundle, "w") as packed:
+            packed.writestr("run.py", "1")
+            packed.comment = f"from {lab}".encode()
+        assert redactor_at_home.file(tar.getvalue()) is None
+        assert redactor_at_home.file(bundle.getvalue()) is None
+
+    def test_a_missing_folder_is_looked_up_once(self, redactor_at_home, monkeypatch):
+        """macOS takes long to answer for each path below /home."""
+        asked, isdir = [], os.path.isdir
+        monkeypatch.setattr(os.path, "isdir", lambda path: asked.append(str(path)) or isdir(path))
+        log = "".join(f"read /home/nobody-here/proj/out{i}/file{i}.csv from a/b\n" for i in range(200))
+        assert redactor_at_home.text(log) == "".join(f"read …/file{i}.csv from a/b\n" for i in range(200))
+        assert len(asked) == len(set(asked)) <= 3
+
     def test_only_the_path_is_removed(self, private_tree):
         """What follows a path in a line of a notebook, a log or a command stays."""
         redact = _dashboard_export.Redactor(private_tree, self._graph(private_tree)).text
@@ -420,15 +461,24 @@ class TestExportNamesNoFolder:
             "?p=%2Fhome%2Fsomeone%2Fa.csv&q=x/y": "?p=…/a.csv&q=x/y",
             "?p=/home/someone/a.csv&q=x/y": "?p=…/a.csv&q=x/y",
             "/home/someone/a.html?q=x/y": "…/a.html?q=x/y",
+            "/home/someone/a.csv&&b/c": "…/a.csv&&b/c",
         }.items():
             assert redact(text) == shown
 
-    def test_web_addresses_and_system_paths_stay(self, private_tree):
+    def test_web_addresses_and_system_paths_stay(self, private_tree, redactor_at_home):
+        address = "https://api.github.com/users/someone/repos"
+        assert redactor_at_home.text(address) == address
         graph = self._graph(private_tree)
         graph.config.variables["SHARED"] = "/usr/local/share/prices"
         redact = _dashboard_export.Redactor(private_tree, graph).text
         for text in ('<a href="/home/index.html">', '<img src="/media/fig.png">', "/usr/local/bin/python3"):
             assert redact(text) == text
+        (private_tree / "03-raw").mkdir()
+        _write_task_md(private_tree / "03-raw/task.md", "Raw", "in-progress", reproduction=(
+            "steps:\n  - name: raw\n    cmd: echo\n    deps: [/data/raw/prices.csv]\n    outs: [raw.txt]"))
+        declared = _dashboard_export.Redactor(private_tree, self._graph(private_tree)).text
+        assert declared("code/data/raw/prices.csv and data/raw/prices.csv") == "code/data/raw/prices.csv and data/raw/prices.csv"
+        assert declared("in /data/raw/prices.csv") == "in …/prices.csv"
         short = _dashboard_export.Redactor(Path("/workspaces/superRA/superRA"), graph).text
         assert short("https://github.com/workspaces/superRA/x") == "https://github.com/workspaces/superRA/x"
         assert short("in /workspaces/superRA/x") == "in x"
