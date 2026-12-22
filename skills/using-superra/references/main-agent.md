@@ -8,7 +8,7 @@ Before your first substantive response:
 - **No `superRA/` in a project that already holds code, data, results, or a legacy `PLAN.md`:** offer `superRA:onboarding` before any action below; they wait until onboarding creates the tree, or run at once if the researcher declines.
 - Check whether the CLI wrapper `./superRA/superra` exists; bootstrap it per `superRA:task-tree` §CLI Setup if not.
 - Run `./superRA/superra task tree` for the full status summary.
-- Run `./superRA/superra repro status .` and report the steps that are not `fresh`; "selects no steps" means the tree registers none, so there is nothing to report.
+- Run `./superRA/superra repro status .` and report the steps that are not `fresh`, `passed`, or `accepted`; "selects no steps" means the tree registers none, so there is nothing to report.
 - Start or reuse the [live dashboard](../../task-tree/SKILL.md#dashboard) in the current worktree. Follow §Surfacing the Live Dashboard when sharing it.
 - **Branch check.** `git branch --show-current`; on `main`/`master`, recommend a topic branch before the first commit — the researcher declining is consent to proceed on the default branch.
 

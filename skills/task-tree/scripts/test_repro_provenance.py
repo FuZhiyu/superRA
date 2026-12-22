@@ -225,7 +225,7 @@ def test_explain_names_each_cause_across_two_clones(clones, capsys):
     assert "superra repro revoke '05-robust#robust'" in robust.reason
     b.write("output/robust.txt", "third bytes\n")
     out = explain(b, capsys, "05-robust#robust")
-    assert "unknown-output" in out and "recorded reviewed " in out
+    assert "unknown-output" in out and "recorded accepted " in out
 
     # An uncommitted edit to a tracked dependency.
     b.write("Code/style.py", STYLE + "# local\n")

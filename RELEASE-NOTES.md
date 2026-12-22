@@ -19,10 +19,18 @@
   - **Subtasks** follows Results.
   - Selecting a file loads its preview without a click on **Preview**. Hover, keyboard focus or a half-second touch hold gives a quick look.
   - Mixed file lists group files by type. A changed file names the affected file and saved run when known.
-  - The header and sidebar drop approval counts. The Status key opens on hover or focus.
+  - The Status key opens on hover or focus.
   - On phones, Graph opens with the map filling the screen.
   - Build progress and results show in Tree and Graph alike. A lost status check retries without starting a second build.
   - Task and step references use the same [cards](docs/dashboard-cards.md) everywhere: a task shows its review status and its steps show freshness.
+- **The dashboard and `superra repro status` use one word per state.** The [Status key](docs/dashboard-cards.md#keep-the-same-identity-across-forms) lists them.
+  - **stale** means the step itself changed. **affected** means only an earlier step did, and the step names it. Both read `stale` before.
+  - A check gives a verdict: **passed**, **failed**, **stale**, **affected** or **accepted**. An accepted result no longer reads `fresh`.
+  - `superra repro status --json` keeps its values, and saved filter links keep working.
+  - Tasks, steps and checks differ in shape and label on the map, in lists and in the text. Names wrap instead of being cut off.
+  - Each task and the page header count what is out of date, as in `3/3 tasks approved · 1 stale, 4 affected`.
+  - A file page lists every check that reads the file, with its verdict.
+  - **What this needs** and **What this affects** replace **Filter to dependencies** and **Explore downstream**.
 - **Large task trees cost less.** On a generated 1,000-task project, the check after a `task.md` edit takes about a quarter of the CPU time it did, and `superra task check` about half.
 - **`superra` is the only way to run the task commands.** `superra` commands and their options are unchanged.
   - `task_read.py`, `task_query.py` and the other `task_*.py` command scripts, `plan_migrate.py` and `wrapper_resolver.py` no longer run on their own; each stops with an error naming the replacement. If a project script calls one, call `superra task …` or `superra wrapper …` instead, with `--root` in place of `--plan-root`.

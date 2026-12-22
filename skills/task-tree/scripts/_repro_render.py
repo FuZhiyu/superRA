@@ -93,7 +93,7 @@ def display_reason(entry: StepStatus) -> str:
     if state == "accepted":
         given = " ".join((entry.acceptance.get("reason") or "").split())
         return "not run on the current files" + (f"; reason given: {given[:77] + '…' if len(given) > 78 else given}" if given else "")
-    return "" if state == "never run" else entry.reason
+    return "" if state == "never run" else entry.reason.replace("reviewed baseline", "accepted")
 
 
 def format_size(size: int | None) -> str:

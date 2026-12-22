@@ -11,6 +11,13 @@ function reproButton(label, action, value, accessibleLabel, cls) {
    follows, every command in one button style (.reader-btn); each reader section
    heads with .reader-section-title and an optional .reader-count. */
 function readerButton(label, action, value, accessibleLabel) { return reproButton(label, action, value, accessibleLabel, 'reader-btn'); }
+/* The same two buttons on a task, a step and a file. Each filters Tree and Graph
+   to that side of the dependencies. *shown* is the side a filter already shows. */
+function readerDependencyButtons(action, value, shown) {
+  return ['up', 'down'].map(function(direction) {
+    return shown === direction || shown === 'both' ? '' : readerButton(LINEAGE_DIRECTIONS[direction], action, value).replace(' data-rp-action', ' data-direction="' + direction + '" data-rp-action');
+  }).join('');
+}
 function readerHeadHTML(kind, title, slug, state, o) {
   o = o || {};
   var tag = o.card ? 'p' : 'h2';
@@ -30,12 +37,12 @@ function reproFileStateLabel(f, s) {
   if (s.tag === 'file or record missing') return s.tag;
   var statuses = reproStatusIndex(_reproData);
   var source = statuses[f.producers.find(name => statuses[name]?.status === 'missing')];
-  if (source?.origin) return 'upstream result missing';
+  if (source?.origin) return 'an earlier result is missing';
   if (source?.kind === 'check') return 'no saved confirmation';
   return source && !source.changes?.length ? 'no saved run' : 'source incomplete';
 }
 function readerFileState(f) {
-  var s = reproFileState(f.logical), words = [f.producers.length ? reproFileStateLabel(f, s) : 'external input'];
+  var s = reproFileState(f.logical), words = [f.producers.length ? reproFileStateLabel(f, s) : reproSourceWord(f)];
   if (s.tag && s.tag !== words[0]) words.push(s.tag);
   if (s.cloud) words.push(f.sidecar ? 'file or record online-only' : 'online-only');
   return '<span class="reader-state rp-' + s.state + '">' + reproFileTypeTag(f.type, s.state, 'ref-mark', s.cloud) + ' ' + escapeHtml(words.join(' · ')) + (s.cloud ? ' ' + REPRO_CLOUD_HTML : '') + '</span>';
@@ -294,7 +301,7 @@ function reproDependencyEvidence(edge, folders){
   });
   var count=[];
   if(paths.size)count.push(paths.size+(paths.size===1?' file':' files'));
-  if(declarations.length)count.push(declarations.length===1?'Declared prerequisite':declarations.length+' declarations');
+  if(declarations.length)count.push(declarations.length===1?'Link between tasks, no file':declarations.length+' links between tasks');
   var body='';
   routes.forEach(function(route){
     body+='<div class="rp-dep-route" data-writer="'+escapeAttr(route.from)+'" data-reader="'+escapeAttr(route.to)+'"><p>'+reproStepLink(route.from)+' → '+reproStepLink(route.to)+'</p>'+reproFileList(Array.from(route.files),p=>p,function(path){
@@ -310,7 +317,7 @@ function reproDependencyEvidence(edge, folders){
 function reproEdgeFilesHTML(evidence){
   var files=reproFiles(),seen={},list=[],logical='';
   evidence.forEach(function(r){
-    if(r.kind==='logical'){logical+='<li>'+escapeHtml('Logical prerequisite · '+r.declaration)+'</li>';return;}
+    if(r.kind==='logical'){logical+='<li>'+escapeHtml('Link between tasks, no file · '+r.declaration)+'</li>';return;}
     var f=files[r.via];if(!f)return;
     var carried=f.matches.filter(function(p){return files[p].producers.indexOf(r.from)>=0;});
     (carried.length?carried:[r.via]).forEach(function(p){if(!seen[p]){seen[p]=true;list.push(files[p]);}});
@@ -358,7 +365,7 @@ function reproDrawConnections(owner){
   if(moved){host.open=false;host.dataset.owner=activePath;}
   host.hidden=!edges.length && !(task && (task.ins.length || task.outs.length));
   var count = edges.length + (edges.length === 1 ? ' task' : ' tasks');
-  host.querySelector('summary').innerHTML='Connections'+(edges.length?' <span class="reader-count">'+count+'</span>':'');
+  host.querySelector('summary').innerHTML='Dependencies'+(edges.length?' <span class="reader-count">'+count+'</span>':'');
   var files=reproFiles(),html=host.hidden?'':['in','out'].map(function(side){
     var group=edges.filter(function(e){return (e.to===activePath)===(side==='in');}),list=task?(side==='in'?task.ins:task.outs):[];
     if(!group.length&&!list.length)return '';
@@ -373,7 +380,7 @@ function reproDrawConnections(owner){
     });
     var rest = list.filter(function(path) { return !connected.has(path); });
     var folders = reproFileFolders(list.concat(Array.from(connected)));
-    var label=side==='in'?'Upstream':'Downstream',other=side==='in'?'Inputs':'Outputs';
+    var label=LINEAGE_DIRECTIONS[side==='in'?'up':'down'],other=side==='in'?'Inputs':'Outputs';
     return '<section class="rp-dep-group" data-side="'+side+'"><h3>'+label+'</h3>'
       +group.map(function(e){var end=side==='in'?e.from:e.to;return '<div class="rp-dep-task">'+reproTaskLink(end)+reproDependencyEvidence(e,folders)+'</div>';}).join('')
       +(rest.length?'<details class="rp-dep-evidence rp-dep-rest" data-reader-section="rest-'+side+'"'+(group.length?'':' open')+'><summary>'+(group.length?'Other '+other.toLowerCase():other)+' · '+rest.length+'</summary>'+reproPortsHTML({name:owner.name,ins:rest,outs:rest},side,null,folders)+'</details>':'')
@@ -627,14 +634,14 @@ function renderReproFile(host) {
   host.dataset.step='';host.dataset.file=f.logical;
   reproReaderBack(readerButton('← Back','file-close',null,'Back from file inspection'));
   var origin=reproFileOriginSteps(f,_fileOverview).length&&(_fileOverview.originStep||reproTaskTitle(_fileOverview.originTask));
-  var role=_fileOverview&&_fileOverview.originSide==='out'?'Output of':'Input to';
+  var role=_fileOverview&&_fileOverview.originSide==='out'?'Output of':'Used by';
   var reader=_fileOverview&&_fileOverview.routeReader;
   var open=reproFileLinkAttrs(f.resolved,step?step.task:activePath,true);
   var route=(origin?role+' '+(_fileOverview.originStep?reproStepLink(origin):reproTaskLink(_fileOverview.originTask)):'')
-    +(reader&&reader!==origin?(origin?' · ':'')+'Used in '+reproStepLink(reader):'');
+    +(reader&&reader!==origin?(origin?' · ':'')+'Used by '+reproStepLink(reader):'');
   host.innerHTML='<article class="repro-detail repro-file-detail">'
     +readerHeadHTML('File',reproLeaf(f.logical)||f.logical,f.logical,readerFileState(f),{file:f,cls:'repro-detail-head',titleCls:'repro-detail-title',slugCls:'repro-detail-name',after:route?'<p class="rp-file-context">'+route+'</p>':''})
-    +'<div class="reader-actions repro-detail-actions">'+(anchor?'':readerButton('Filter to dependencies','file-filter',f.logical))+(open?'<a class="hc-btn reader-btn"'+open+'>Open file</a>':'')+'</div>'
+    +'<div class="reader-actions repro-detail-actions">'+readerDependencyButtons('file-filter',f.logical,anchor&&anchor.direction)+(open?'<a class="hc-btn reader-btn"'+open+'>Open file</a>':'')+'</div>'
     +readerPreviewHTML(f, pdf)
     +reproFileFreshnessHTML(f,groups,detailsOpen)
     +(f.members.length?'<section class="repro-detail-section"><h3 class="reader-section-title">Declared files inside <span class="reader-count">'+f.members.length+'</span></h3>'+reproFileList(f.members, p=>p, p=>'<div class="repro-related">'+reproFileLink(p)+'</div>')+'</section>':'')+'</article>';
@@ -829,11 +836,11 @@ function reproFileReaderGroups(f, statuses) {
    unless another reader used a different version. */
 var REPRO_FILE_EVIDENCE = {
   changed: 'used a different version',
-  accepted: 'used a different version and kept the result after review without rerunning',
+  accepted: 'used a different version; the result was accepted without a run',
   reviewed: 'result accepted without a new run',
-  reviewMatch: 'matches the saved run but differs from the reviewed version',
-  reviewDiff: 'differs from the reviewed version',
-  reviewSame: 'differs from the saved run but matches the reviewed version',
+  reviewMatch: 'matches the saved run but differs from the accepted version',
+  reviewDiff: 'differs from the accepted version',
+  reviewSame: 'differs from the saved run but matches the accepted version',
   different: 'differs from the recorded comparison',
   verification: 'has a different verification record',
   verificationMissing: 'file or verification record missing',
@@ -868,7 +875,7 @@ function reproFileFreshnessHTML(f,groups,detailsOpen) {
   var row = groups.unknown.row;
   var note = row && !row.online_only && !reproAbsentExternal(f.logical) ? 'This computer can’t verify this file.' : '';
   if (groups.changed.length>1 && groups.changed.length===f.readers.length) note='This file differs from the version used by each step.';
-  return '<section class="repro-detail-section repro-freshness"><h3 class="reader-section-title">Freshness</h3>'+(note?'<p class="repro-hint">'+note+'</p>':'')
+  return '<section class="repro-detail-section repro-freshness"><h3 class="reader-section-title">Steps and checks</h3>'+(note?'<p class="repro-hint">'+note+'</p>':'')
     +'<div class="repro-file-connections"></div>'+(window.STANDALONE?'':reproDisclosure('file-evidence','Technical details','<div class="rp-fresh-evidence">Loading…</div>',detailsOpen,true))+'</section>';
 }
 /* Escaped *text* with each declared step name in it as a step link: explain's
@@ -919,7 +926,7 @@ function reproRowInfo(entry,role) {
     var path=role==='output'?item.path:item, f=reproFiles()[path.logical];
     var node=f?.record||path.logical;
     return {path:path, change:changes[node], online:online[node],
-      note:item.sidecar?'Freshness checked via '+item.sidecar.logical:''};
+      note:item.sidecar?'State checked through '+item.sidecar.logical:''};
   };
 }
 function renderReproDetail(name) {
@@ -942,7 +949,7 @@ function renderReproDetail(name) {
   inputs.forEach(function(info){
     var d=info.path;
     var origins=(step.dependency_origins&&step.dependency_origins[d.logical]||[]).map(function(o){return typeof o==='string'?o:({declared:'Declared input',script:'Script',include:'Included source',environment:'Environment'}[o.kind]||o.kind)+(o.via?' via '+o.via:'');});
-    if(external[d.logical])origins.push(info.online?'External input':external[d.logical].exists?'External input · available':'External input · missing');
+    if(external[d.logical])origins.push(reproSourceName(d.logical)+(info.online?'':external[d.logical].exists?' · available':' · missing'));
     info.note=origins.join(' · ');
   });
   var outs=(step.outs||[]).map(reproRowInfo(entry,'output'));
@@ -966,7 +973,7 @@ function renderReproDetail(name) {
   if(entry&&entry.reason&&entry.reason!=='up to date')evidence+='<h4>Run status</h4><pre class="repro-log">'+escapeHtml(entry.reason)+'</pre>';
   if(ch.state==='affected'&&ch.own==='fresh')own='<p class="repro-own-line">Nothing here has changed.</p>';
   if(entry&&entry.boundary_inputs&&entry.boundary_inputs.length)evidence+='<h4>Saved inputs</h4>'+savedInputsHTML(entry.boundary_inputs,step.task);
-  if(entry&&entry.acceptance)evidence+='<h4>Reviewed reuse</h4><p>'+escapeHtml(entry.acceptance.reason||'Reviewed unchanged output')+'</p>';
+  if(entry&&entry.acceptance)evidence+='<h4>Accepted</h4><p>'+escapeHtml(entry.acceptance.reason||'Kept without a run')+'</p>';
   if(entry&&entry.last_run)evidence+='<p>Last run: '+escapeHtml(new Date(entry.last_run*1000).toLocaleString())+(entry.duration!=null?' · '+reproDuration(entry.duration):'')+'</p>';
   else if(entry&&entry.duration!=null)evidence+='<p>Duration: '+reproDuration(entry.duration)+'</p>';
   if(entry&&entry.log_tail)evidence+='<h4>Run log</h4><pre class="repro-log">'+escapeHtml(entry.log_tail)+'</pre>';
@@ -976,8 +983,8 @@ function renderReproDetail(name) {
   reproReaderBack(focused?readerButton('← Back to file','back-to-file'):readerButton('← Back to task','task',step.task));
   host.innerHTML='<article class="repro-detail">'
     +readerHeadHTML(step.kind==='check'?'Check':'Step',reproStepTitle(name),name,readerStepState(ch),{task:step.task,cls:'repro-detail-head',titleCls:'repro-detail-title',slugCls:'repro-detail-name',
-      after:stepDescription(step)+(focused?'<p class="rp-file-context">'+(focusFile.producers.includes(name)?'Writes':'Reads')+' '+reproFileLink(focused,'back-to-file','',focused)+'</p>':'')+'<div class="repro-status-line">'+reproCausesHTML(entry)+'</div>'+own})
-    +'<div class="reader-actions repro-detail-actions">'+readerButton('View declaration','declaration')+(focused?readerButton('Explore downstream','file-downstream',name):readerButton('Filter to dependencies','lineage-step',name))
+      after:stepDescription(step)+(focused?'<p class="rp-file-context">'+(focusFile.producers.includes(name)?'Output:':'Input:')+' '+reproFileLink(focused,'back-to-file','',focused)+'</p>':'')+'<div class="repro-status-line">'+reproCausesHTML(entry)+'</div>'+own})
+    +'<div class="reader-actions repro-detail-actions">'+readerButton('View declaration','declaration')+readerDependencyButtons(focused?'file-downstream':'lineage-step',name)
     +readerButton('Copy command','copy-command')+reproChipHTML(reproStepTarget(step),'▶ Build','reader-btn rp-build-chip-reader',name,'',ch.check)+'<span class="repro-copy-status" role="status"></span></div>'
     +'<section class="repro-detail-section"><h3 class="reader-section-title">Command</h3><p class="repro-hint">Run from the project directory.</p><pre class="repro-command"><code class="hljs language-bash">'+code+'</code></pre>'
     +(declared!==command?reproDisclosure('declared','Declared command','<pre class="repro-command"><code>'+escapeHtml(declared)+'</code></pre>',opened.has('declared'),true):'')+'</section>'

@@ -377,10 +377,10 @@ function proseRecordRef(a, kind, key) {
   a.classList.add('ref', 'ref-' + kind);
   if (kind === 'step') {
     a.dataset.refStep = key;
-    a.innerHTML = '<span class="ref-mark"></span>&nbsp;' + reproRefKind('step');
+    a.innerHTML = reproRefLead('<span class="ref-mark"></span>', 'step');
   } else {
     a.dataset.refTask = key;
-    a.innerHTML = reproTaskMark() + '&nbsp;' + reproRefKind('task');
+    a.innerHTML = reproRefLead(reproTaskMark(), 'task');
   }
   a.appendChild(label);
   updateProseRecord(a);
@@ -433,7 +433,7 @@ function setProseFileState(a) {
   }
   a.dataset.state = state.state;
   a.classList.add('ref', 'ref-file');
-  a.insertAdjacentHTML('afterbegin', reproFileTypeTag(f.type, state.state, 'ref-mark', state.cloud) + '&nbsp;');
+  a.insertAdjacentHTML('afterbegin', reproRefLead(reproFileTypeTag(f.type, state.state, 'ref-mark', state.cloud)));
   a.appendChild(content);
   a.insertAdjacentHTML('beforeend', reproFileTags(state));
 }

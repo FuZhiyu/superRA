@@ -75,7 +75,7 @@ SENTENCES = {
 }
 ROW_EVIDENCE = {
     'Data/survey.csv': {'clean': None},
-    'Data/codebook.csv': {'summary': 'used a different version and kept the result after review without rerunning'},
+    'Data/codebook.csv': {'summary': 'used a different version; the result was accepted without a run'},
     'Data/notes.csv': {'tables': 'could not compare this input because an output is missing', 'appendix': 'has no saved comparison'},
     'Data/vendor.csv': {'vendor-join': 'could not verify this file here'},
     'Data/archive.csv': {'archive-rows': None},
@@ -525,9 +525,9 @@ def test_reader_comparisons_keep_their_files_and_baselines(browser, comparisons,
     assert sorted(links(card)) == [
         ['file-open', 'b.csv'], ['file-open', 'output/item.csv']]
     assert causes(page.locator('#step-reviewed .step-card-body')) == [
-        'a.csv matches the saved run but differs from the reviewed version.']
+        'a.csv matches the saved run but differs from the accepted version.']
     assert causes(page.locator('#step-interactive .step-card-body')) == [
-        'a.csv differs from the reviewed version.']
+        'a.csv differs from the accepted version.']
     assert causes(page.locator('#step-missing-record .step-card-body')) == [
         'missing-record.csv or its verification file is missing here.']
     assert causes(page.locator('#step-different-record .step-card-body')) == [
@@ -541,13 +541,13 @@ def test_reader_comparisons_keep_their_files_and_baselines(browser, comparisons,
     expect(detail.locator('[data-value="output/item.csv"] .rp-change-tag')).to_be_visible()
     page.evaluate("inspectFile('a.csv', true)")
     at_file(page, 'a.csv')
-    for name, words in [('reviewed', 'matches the saved run but differs from the reviewed version'),
-                        ('interactive', 'differs from the reviewed version')]:
+    for name, words in [('reviewed', 'matches the saved run but differs from the accepted version'),
+                        ('interactive', 'differs from the accepted version')]:
         row = detail.locator('.fn-row', has=page.locator(f'.fn-step[data-value="{name}"]'))
         expect(row.locator('.fn-evidence')).to_have_text(words)
     page.evaluate("inspectFile('b.csv', true)")
     at_file(page, 'b.csv')
-    for name, words in [('reviewed', 'differs from the saved run but matches the reviewed version'),
+    for name, words in [('reviewed', 'differs from the saved run but matches the accepted version'),
                         ('reader', 'used a different version')]:
         row = detail.locator('.fn-row', has=page.locator(f'.fn-step[data-value="{name}"]'))
         expect(row.locator('.fn-evidence')).to_have_text(words)

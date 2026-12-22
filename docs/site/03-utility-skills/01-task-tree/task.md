@@ -120,7 +120,7 @@ Ask the agent to "open the dashboard"; it starts a local server and refreshes as
 - **The reading pane renders the task file** — math, tables, embedded figures — and its attachments.
 - **Details** shows step cards beside the methods they implement. Expand **YAML declaration** to inspect the source.
 - **Reproduction** maps the task’s part of the project graph. **Show in graph** and **Show step card** move between a step and its place in the method.
-- **Link a declared file** with ordinary Markdown such as `[monthly estimates](../../out/estimates.csv)` relative to the task file. Hover over the chip for a quick look, or click it to inspect the file's producers and readers. A cloud marks an online-only file, which a preview never downloads.
+- **Link a declared file** with ordinary Markdown such as `[monthly estimates](../../out/estimates.csv)` relative to the task file. Hover over the chip for a quick look, or click it to see the steps around the file. A cloud marks an online-only file, which a preview never downloads.
 - **Search and filters** narrow both views by text, task status, step state, subtree, or dependencies. Right-click a row to filter from it. The address bar tracks the selection and filters, so a copied link restores them.
 
 ### Graph view: see what produces what
@@ -128,7 +128,8 @@ Ask the agent to "open the dashboard"; it starts a local server and refreshes as
 ![The live Graph view after an edit to 02_analysis.py: build-panel reads fresh, estimate-test-plot reads stale with a hover card naming the changed file, and check-grs-headline reads stale through it. Task and step cards carry Build buttons; the analysis task's figures fill the reading pane.](../../01-quickstart/attachments/showcase-graph.webp)
 
 - **Select a task or step** to see its inputs and outputs beside it on the map. The reading pane opens its record. Expand a task to see its children and steps.
-- **Choose a file** to highlight its connections on the map. The reading pane shows its state, a preview, and the steps that write and read it. Select a reader, then **Explore downstream** to follow its results.
+- **Choose a file** to highlight the steps around it on the map. The reading pane shows its state, a preview, the step it is an output of, the checks that read it with their verdicts, and the steps it is used by.
+- **What this needs** and **What this affects** appear on every task, step and file. Each filters Tree and Graph to that side. On a stale step, **What this affects** shows the steps marked `affected`.
 - **Select an arrow** to see the files passed between steps in the reading pane.
 - **Hover a step that is not fresh** to see why; select it for its inputs, outputs, last run, and any acceptance reason.
 
@@ -187,7 +188,7 @@ Say "export the dashboard to a file I can send". The export holds the tree, task
 
 Each **step** runs a command to build an output or check a result. superRA records what each step read and wrote at its last successful run. The Graph view connects steps wherever one reads a file another writes.
 
-- **A step is `fresh` while its files and command match its last run.** Any change — your edit, a coauthor's pull, a hand rerun — makes it `stale`, and everything downstream with it. Other states mark a step never built (`missing`), a failed last run (`failed`), or a file this machine cannot check, such as an online-only Dropbox file (`unverified`).
+- **A step is `fresh` while its files and command match its last run.** Any change — your edit, a coauthor's pull, a hand rerun — makes it `stale`, and the steps that use its outputs `affected`. Other states mark a step never built (`missing`), a failed last run (`failed`), or a file this machine cannot check, such as an online-only Dropbox file (`unverified`).
 - **The state is separate from workflow status,** so an `approved` task can hold a stale step.
 - **Nothing reruns until you or the agent asks.** The agent rebuilds cheap steps, asks before costly ones, and can accept a result without rerunning when the diff cannot move it, such as a comment-only edit.
 

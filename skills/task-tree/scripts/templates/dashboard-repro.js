@@ -158,7 +158,7 @@ function reproAbsentExternal(node) {
    Composed from a status entry's structured fields (`origin`, `changes`,
    `files`, `acceptance`). The step reader, the step cards, the explain card,
    and the file page's Freshness section all render through reproCausesHTML. */
-var REPRO_CAUSE_CAP = 4, REPRO_CHANGE_TAGS = { changed: 'changed', missing: 'missing', added: 'new input', unbaselined: 'needs baseline' };
+var REPRO_CAUSE_CAP = 4, REPRO_CHANGE_TAGS = { changed: 'changed', missing: 'missing', added: 'new input', unbaselined: 'no saved version' };
 /* ── One inline reference for steps, files and tasks ──
    The shape of the record's card, in the line: a mark, the kind, then the name.
    A step or check leads with its state mark, a task with a folder, and a file
@@ -167,6 +167,8 @@ var REPRO_CAUSE_CAP = 4, REPRO_CHANGE_TAGS = { changed: 'changed', missing: 'mis
    and the state from the title. Record lists use the same markers
    (reproStepMark, reproFileTypeTag, reproTaskMark). */
 var REPRO_KIND_WORDS = { task: 'Task', step: 'Step', check: 'Check' };
+/* The mark, the kind and the first word never part: Chrome breaks between an icon and a no-break space. */
+function reproRefLead(mark, kind) { return '<span class="ref-lead">' + mark + '&nbsp;' + (kind ? reproRefKind(kind) : '') + '</span>'; }
 function reproRefKind(kind) { return '<span class="ref-kind">' + REPRO_KIND_WORDS[kind] + ':</span>&nbsp;'; }
 /* What a reference's title says: its kind and task, its state in words, then
    any name or ID that *shown*, the visible text, leaves out. */
@@ -184,13 +186,22 @@ function reproTaskNote(path, shown) {
   return reproNote([path ? 'Task ' + path.split('/').pop() : 'Project root', reproTaskStatus(path),
     names ? reproRollup(names, reproStatusIndex(_reproData)).text : '', workspaceTaskTitle(path)], shown);
 }
+/* A file no step writes is external only when it comes from outside the
+   project's own code: a script, a config or a text file is a source file. */
+function reproSourceWord(f) {
+  return ['data', 'figure', 'folder'].includes(f.type) || /^(\/|\.\.\/)/.test(f.resolved || f.logical) ? 'external input' : 'source file';
+}
+function reproSourceName(path) {
+  var f = (reproFiles() || {})[path], word = f ? reproSourceWord(f) : 'external input';
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
 function reproFileNote(f, s) {
   var writer = f.producers.length && workspaceStepIndex().byName[f.producers[0]];
-  return reproNote(['File' + (writer ? reproInTask(writer.task) : ''), s.state === 'none' ? 'input' : reproFileStateLabel(f, s), s.tag, s.cloud ? 'online-only' : '', f.logical]);
+  return reproNote(['File' + (writer ? reproInTask(writer.task) : ''), s.state === 'none' ? reproSourceWord(f) : reproFileStateLabel(f, s), s.tag, s.cloud ? 'online-only' : '', f.logical]);
 }
 function reproRef(kind, action, value, mark, name, o) {
   o = o || {};
-  var face = 'ref ref-' + kind, nameHTML = mark + '&nbsp;' + (kind === 'file' ? '' : reproRefKind(o.check ? 'check' : kind)) + '<span class="ref-name">' + escapeHtml(name) + '</span>' + (o.tail || '');
+  var face = 'ref ref-' + kind, nameHTML = reproRefLead(mark, kind === 'file' ? '' : o.check ? 'check' : kind) + '<span class="ref-name">' + escapeHtml(name) + '</span>' + (o.tail || '');
   var cls = face + (o.check ? ' is-check' : '') + (o.cls ? ' ' + o.cls : '');
   /* Not a <button>, which cannot break across lines. activateRef gives it the keys. */
   return '<span role="button" tabindex="0" class="' + cls + '" data-rp-action="' + action + '" data-value="' + escapeAttr(value || '') + '"'
@@ -221,7 +232,7 @@ function reproStepLink(name, action, value, o) {
    `unverified` when no status entry can read it here, else `fresh`. An input no
    step writes stays neutral ('none') unless a status entry names it changed or
    it is missing. *tag* is the change tag, *cloud* an online-only file row. */
-var _reproFileStateMemo = null, REPRO_REWRITES = ['failed', 'missing', 'never-run', 'stale', 'affected', 'running'], REPRO_TAG_RANK = ['missing', 'file or record missing', 'verification differs', 'review differs', 'changed', 'new input', 'needs baseline'];
+var _reproFileStateMemo = null, REPRO_REWRITES = ['failed', 'missing', 'never-run', 'stale', 'affected', 'running'], REPRO_TAG_RANK = ['missing', 'file or record missing', 'verification differs', 'accepted version differs', 'changed', 'new input', 'no saved version'];
 function reproFileState(path) {
   if (!_reproFileStateMemo || _reproFileStateMemo.data !== _reproData) {
     var tags = {}, cloud = {}, unread = {};
@@ -246,7 +257,7 @@ function reproFileState(path) {
 /* A file's icon says its type, so its state rests on color. A small state mark
    says it again, unless a tag already does; a current file needs none. */
 function reproFileCue(s, tagged) {
-  return tagged || s.state === 'none' || s.state === 'fresh' ? '' : '&nbsp;' + reproStateMark(s.state, false, 'ref-state');
+  return tagged || s.state === 'none' || s.state === 'fresh' ? '' : '<span class="ref-lead">&nbsp;' + reproStateMark(s.state, false, 'ref-state') + '</span>';
 }
 function reproFileTags(s, noTag) {
   return reproFileCue(s, !!s.tag) + (s.tag && !noTag ? ' <span class="ref-tag" data-tag="' + escapeAttr(s.tag) + '">' + escapeHtml(s.tag) + '</span>' : '')
@@ -287,7 +298,7 @@ function reproChangeParts(change, entry, upstream) {
   if (change.kind === 'spec') {
     var what=change.change==='cleaners' ? 'The output cleaning rules differ' :
       change.change==='resolved' ? 'The command differs' : 'The step definition differs';
-    return [what + (review ? ' from the reviewed version.' : ' from the saved run.')];
+    return [what + (review ? ' from the accepted version.' : ' from the saved run.')];
   }
   var node=reproChangeNode(change), files=reproFiles(), sidecar=files?.[node]?.sidecar;
   var out=change.kind==='output', role=out?'output':'dependency';
@@ -300,9 +311,9 @@ function reproChangeParts(change, entry, upstream) {
   if (change.change==='added') return [file, ' isn’t listed among the saved inputs.'];
   if (change.change==='unbaselined') return ['There’s no saved version of ', file, ' to compare.'];
   if (change.change!=='changed') return [file,' could not be compared with the saved record.'];
-  if (sidecar) return [file,review ? ' differs from its reviewed record.' : ' has a different verification record.'];
+  if (sidecar) return [file,review ? ' differs from its accepted record.' : ' has a different verification record.'];
   if (review) return [file, row?.outcome==='matches'
-    ? ' matches the saved run but differs from the reviewed version.' : ' differs from the reviewed version.'];
+    ? ' matches the saved run but differs from the accepted version.' : ' differs from the accepted version.'];
   if (row?.outcome!=='changed') return [file,' differs from the recorded comparison.'];
   if (upstream) return [file, out ? ' differs from the output that step recorded.' : ' differs from the version that step used.'];
   return [file, out ? ' differs from the output this step recorded.' : ' differs from the version used for this step.'];
@@ -371,7 +382,7 @@ function reproChangedFiles(entry, role) {
   (entry?.changes||[]).forEach(function(c) {
     if (c.kind==='spec' || (role && role!==(c.kind==='output'?'output':'dependency'))) return;
     var reviewed=entry.review_changed && c.kind!=='boundary' && c.change==='changed';
-    mark(reproChangeNode(c),reviewed ? 'review differs' : REPRO_CHANGE_TAGS[c.change]||c.change);
+    mark(reproChangeNode(c),reviewed ? 'accepted version differs' : REPRO_CHANGE_TAGS[c.change]||c.change);
   });
   (entry?.files||[]).forEach(function(r) {
     if ((!role || role===r.role) && r.outcome==='absent' && !marks[r.node]) mark(r.node,'missing');

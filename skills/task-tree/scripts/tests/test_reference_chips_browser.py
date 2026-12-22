@@ -167,7 +167,7 @@ def test_each_kind_shows_its_marker_and_state(browser, site):
     ]
     assert [f[6].removesuffix(' · ' + f[0]) for f in files] == [
         'File in 05-cloud · fresh', 'File in 01-clean · stale', 'File in 03-archive · missing', 'File in 03-archive · missing',
-        'File · stale · changed', 'File · input', 'File · missing', 'File · input · online-only']
+        'File · stale · changed', 'File · external input', 'File · missing', 'File · external input · online-only']
     assert all(f[7] == 'Show ' + f[0] for f in files)
     open_details(page)
     task = page.locator('#task-preview .rp-dep-task .ref-task').first
@@ -239,6 +239,23 @@ def test_a_long_name_wraps_and_keeps_its_punctuation(browser, site, prose):
     assert got['lines'] >= 3 and not got['cut'], got
     assert got['shown'] == ('Step: ' if prose == 'step' else 'Task: ') + LONG
     assert got['inside'] and got['joined'] and got['commaInside'], json.dumps(got)
+    page.close()
+
+
+def test_a_mark_never_parts_from_its_name(browser, site):
+    page = open_page(browser, site['url'], '02-model')
+    page.wait_for_selector('#active-node .repro-steps')
+    parted = page.evaluate("""() => {
+      const host = document.createElement('div'), parted = []; document.getElementById('active-node').prepend(host);
+      const chips = [reproTaskLink('01-clean', 'clean'), reproStepLink('clean'), reproFileLink('out/clean.csv'), reproFileLink('out/archive-rows.txt')];
+      const first = n => { const r = document.createRange(); r.setStart(n.firstChild, 0); r.setEnd(n.firstChild, 1); return r.getBoundingClientRect(); };
+      for (let w = 120; w <= 420; w += 7) for (const chip of chips) {
+        host.style.width = w + 'px'; host.innerHTML = 'Affected by some step: ' + chip + ', then more.';
+        const m = host.querySelector('.ref-mark').getBoundingClientRect(), c = first(host.querySelector('.ref-name'));
+        if (Math.abs((m.top + m.bottom) / 2 - (c.top + c.bottom) / 2) > 8) parted.push([w, host.innerText]);
+      }
+      host.remove(); return parted; }""")
+    assert parted == []
     page.close()
 
 

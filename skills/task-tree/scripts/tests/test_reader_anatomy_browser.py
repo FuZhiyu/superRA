@@ -206,7 +206,7 @@ def test_file_page_states_each_fact_once(browser, site):
         page.evaluate("document.querySelectorAll('#repro-detail details').forEach(d => d.open = true)")
         order = page.evaluate("""() => [...document.querySelector('#repro-detail article').children].map(e =>
           e.matches('header') ? 'header' : e.matches('.reader-actions') ? 'actions' : (e.querySelector('.reader-section-title') || {}).textContent)""")
-        assert order[:4] == ['header', 'actions', 'Preview', 'Freshness'], order
+        assert order[:4] == ['header', 'actions', 'Preview', 'Steps and checks'], order
         steps = page.locator('#repro-detail .fn-step').evaluate_all('els => els.map(e => e.dataset.value)')
         assert sorted(steps) == sorted(writers + readers) and len(steps) == len(set(steps)), steps
         assert page.locator('#repro-detail .fn-in .fn-step').evaluate_all('els => els.map(e => e.dataset.value)') == writers

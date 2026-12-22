@@ -84,7 +84,7 @@ const make=()=>({nodes:ids.map(id=>({id,type:'task',parent:null,children:[]})),e
 const m=make(),l=reproHierarchyLayout(m),bands=l.bands.filter(b=>!b.parent);assertDistinct(l);
 assert.deepEqual(bands.map(b=>b.ids),[['a','b','c'],['d','e'],['solo-1','solo-2','solo-3','solo-4']]);
 assert.deepEqual(bands.map(b=>b.isolated),[false,false,true]);
-assert.equal(bands[2].label,'No connections in this view');
+assert.equal(bands[2].label,'No dependencies in this view');
 for(let i=1;i<bands.length;i++)assert(bands[i].y>=bands[i-1].y+bands[i-1].height+32);
 for(const e of l.edges){const band=bands.find(b=>b.ids.includes(e.from));assert(band.ids.includes(e.to));assert(e.points.every(p=>p[1]>=band.y&&p[1]<band.y+band.height));}
 assert.deepEqual(Object.keys(l.pos).sort(),ids.sort());assert.deepEqual(l.edges.map(e=>[e.from,e.to]),pairs);
@@ -144,7 +144,7 @@ FILTER_DEFS = ['reproWithin', 'reproTasks', 'reproLineageKey', 'reproLineage', '
     'lineageAnchorLabel', 'workspaceStepLabel', 'workspaceTaskTitle', 'workspaceScopeAdd', 'workspaceTaskIndex', 'workspaceTasks', 'workspaceStepMatches',
     'workspaceTaskMatches', 'workspaceVisibility', 'workspaceFacetCounts', 'workspaceResultCount', 'workspaceGraph',
     'REPRO_FILE_TYPES', 'REPRO_TYPE_OF', 'reproLeaf', 'reproFileType', '_reproFilesMemo', 'reproFiles', 'reproEdgeCarries',
-    'LINEAGE_DIRECTIONS', 'lineageAnchorLead', 'reproFileTypeTag']
+    'LINEAGE_DIRECTIONS', 'lineageAnchorText', 'reproFileTypeTag']
 
 # Statuses and step states over the LINEAGE graph. `fit` and `report` are
 # affected by `tidy`; nothing in them changed.
@@ -236,7 +236,7 @@ assert.deepEqual(sorted(workspaceLineage().steps),['raw','tidy'],'upstream walks
 use({lineage:[{file:'tidy.csv',direction:'both'}]});
 assert.deepEqual(sorted(workspaceLineage().steps),['fit','raw','report','tidy']);
 assert.deepEqual(workspaceGraph(graph).step_edges.map(e=>e.via).sort(),['fit.csv','raw.csv','tidy.csv'],'every wire between kept steps stays');
-assert.equal(lineageAnchorLead({file:'tidy.csv',direction:'down'}),'Downstream of');
+assert.equal(lineageAnchorText({file:'tidy.csv',direction:'down'}),'What tidy.csv affects');
 use({lineage:[{file:'raw.csv'}]});
 assert.deepEqual(_workspaceFilters.lineage,[{file:'raw.csv',direction:'both'}],'an anchor with no direction loads as Both');
 assert.deepEqual(matched({lineage:[{file:'gone.csv'}]}).length,9);
@@ -341,7 +341,7 @@ var document={activeElement:null,getElementById:id=>id==='workspace-filter-bar'?
 var escapeHtml=x=>x,escapeAttr=x=>x;
 _workspaceFilters=normalizeWorkspaceFilters({lineage:[{step:'raw',direction:'down'}]});
 renderWorkspaceFilterBar();
-assert(!host.hidden&&host.innerHTML.includes('graph unavailable')&&host.innerHTML.includes('Downstream of'));
+assert(!host.hidden&&host.innerHTML.includes('graph unavailable')&&/What .* affects/.test(host.innerHTML));
 assert(host.innerHTML.includes('<b>9</b> of 9 tasks')&&!host.innerHTML.includes('steps'));
 """, extra_defs=['LINEAGE_DIRECTIONS', 'LINEAGE_ARROWS', 'workspaceSummarize', 'workspaceGlyphHTML', 'workspaceStepGlyphHTML', 'workspaceStateHTML',
                  'workspaceChipHTML', 'reproStepMark', 'renderWorkspaceFilterBar'])

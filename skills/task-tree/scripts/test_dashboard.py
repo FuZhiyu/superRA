@@ -1607,8 +1607,8 @@ class TestDocMode:
             page.evaluate("location.hash = '#/01-merge-guide'")
             page.wait_for_selector('#active-node [data-path="01-merge-guide"] p')
             assert page.locator("#active-node .badge").is_visible() is not doc_mode
-            assert (page.locator(".open-btn:visible, .lineage-btn:visible").count() == 0) is doc_mode
-            assert not page.locator(".share-btn:not(.lineage-btn)").count(), "sharing needs a server"
+            assert (page.locator(".open-btn:visible, .active-node-actions [data-rp-action=lineage-task]:visible").count() == 0) is doc_mode
+            assert not page.locator(".share-btn").count(), "sharing needs a server"
 
     def test_doc_mode_default_off_in_render(self, tmp_path):
         """generate_dashboard defaults doc_mode off (explicit-opt-in invariant)."""

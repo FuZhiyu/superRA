@@ -482,7 +482,7 @@ async function loadActiveNode(path) {
          downloaded file has no server to re-export from. */
       + (window.STANDALONE ? '' :
          '<button class="share-btn reader-btn" type="button" title="Download this subtree as a standalone HTML file">Share</button>')
-      + ((path && !window.DOC_MODE) ? '<button class="share-btn lineage-btn reader-btn" type="button" title="Show only this task and what depends on it; the filter chip changes direction">Filter to dependencies</button>' : '')
+      + ((path && !window.DOC_MODE) ? readerDependencyButtons('lineage-task', path) : '')
       + '</div>'
       /* Wrap the body in a real .task-node so the comment/section helpers,
          which all resolve via `.task-node[data-path]`, find their context. */
@@ -518,10 +518,8 @@ async function loadActiveNode(path) {
 
     /* Wire the Share button via a closure over `path` — an inline onclick can't
        carry the path safely (a quoted path breaks the double-quoted attribute). */
-    var shareBtn = region.querySelector('.share-btn:not(.lineage-btn)');
+    var shareBtn = region.querySelector('.share-btn');
     if (shareBtn) shareBtn.onclick = function() { shareSubtree(path); };
-    var lineageBtn = region.querySelector('.lineage-btn');
-    if (lineageBtn) lineageBtn.onclick = function() { addLineageAnchor({ task: path }); };
 
     /* a11y: on a user-initiated navigation, move focus to the new heading so
        keyboard/SR users land on the freshly-loaded content. Consume the flag so

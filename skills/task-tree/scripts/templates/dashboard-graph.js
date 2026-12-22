@@ -240,7 +240,7 @@ function reproHierarchyLayout(model) {
       band.tracks = [];
       band.channels = {left: {}, right: {}};
       band.showLabel = !vertical && (bands.length > 1 || band.isolated);
-      band.label = band.isolated ? 'No connections in this view'
+      band.label = band.isolated ? 'No dependencies in this view'
         : connected > 1 ? 'Dependency group ' + (i + 1) : 'Connected dependencies';
     });
     return bands;
@@ -472,7 +472,7 @@ function reproHierarchyLayout(model) {
 }
 function reproEdgeLabel(lay,e){
   function name(id){var n=lay.model.nodes.find(function(n){return n.id===id;});return n&&n.type==='task'?(n.title||reproTaskTitle(n.task)):workspaceStepLabel(id);}
-  return name(e.from)+' → '+name(e.to)+(reproLogicalOnly(e)?' · depends_on':'')+(e.cycle?' · '+e.cycleKind:'');
+  return name(e.from)+' → '+name(e.to)+(reproLogicalOnly(e)?' · task link, no file':'')+(e.cycle?' · '+e.cycleKind:'');
 }
 function reproLogicalOnly(e){return e.evidence.every(function(r){return r.kind==='logical';});}
 function reproHighlightEdge(container,wire){
@@ -555,7 +555,7 @@ function reproFileFolders(paths) {
 }
 function reproPortHTML(f,side,nested,info,folders){
   var open=!nested&&!!(_reproPortsOpen.folders||{})[f.logical],value=escapeAttr(f.logical);
-  var meta=side==='in'?(f.producers.length>1?f.producers.length+' steps':f.producers.length?workspaceStepLabel(f.producers[0]):'external'):(f.readers.length?'→ '+f.readers.length:'final');
+  var meta=side==='in'?(f.producers.length>1?f.producers.length+' steps':f.producers.length?workspaceStepLabel(f.producers[0]):f.type==='code'?'script':reproSourceWord(f).split(' ')[0]):(f.readers.length?'→ '+f.readers.length:'final');
   if(info){
     /* The reader names the connected step as a link, the rest behind the file's Open. */
     var list=side==='in'?f.producers:f.readers,step=list.length&&workspaceStepIndex().byName[list[0]];
@@ -573,7 +573,7 @@ function reproPortHTML(f,side,nested,info,folders){
     +(open?'<div class="rp-port-members">'+reproFileList(f.members, p=>p, p=>reproPortHTML(reproFiles()[p],side,true,info&&{},members))+'</div>':'');
 }
 function reproFileSummary(f){
-  return f.logical+' · '+(f.producers.length>1?'written by '+f.producers.length+' steps':f.producers.length?'written by '+workspaceStepLabel(f.producers[0]):'external input')+' · '+(f.readers.length?'read by '+f.readers.length+' step'+(f.readers.length===1?'':'s'):'no step reads it');
+  return f.logical+' · '+(f.producers.length>1?'output of '+f.producers.length+' steps':f.producers.length?'output of '+workspaceStepLabel(f.producers[0]):reproSourceWord(f))+' · '+(f.readers.length?'used by '+f.readers.length+' step'+(f.readers.length===1?'':'s'):'no step uses it');
 }
 /* The files the selection reads and writes. A step has its declared inputs
    and outputs. A task has its subtree's: an input is a file no step inside
@@ -638,7 +638,7 @@ function reproPortsHTML(owner, side, box, folders) {
   if (more||open&&list.length>REPRO_PORT_CAP) {
     rows+='<button type="button" class="rp-port-more" data-rp-action="'+(box?'port-reader':'ports-more')+'" data-value="'+side+'"'+(box?'':' aria-expanded="'+open+'"')+'>'+(box?moreLabel:open?'Show fewer':'+'+more+' more')+'</button>';
   }
-  if (box) rows=reproPortGroup(side,'rp-ports-head',(side==='in'?'Reads ':'Writes ')+list.length,rows);
+  if (box) rows=reproPortGroup(side,'rp-ports-head',(side==='in'?'Inputs ':'Outputs ')+list.length,rows);
   return '<div'+position+' class="rp-ports rp-ports-'+side+(box?' rp-map-ports':'')+(open||unfolded?' is-open':'')+'" role="group" aria-label="'+escapeAttr((side==='in'?'Inputs of ':'Outputs of ')+owner.name)+'">'+rows+'</div>';
 }
 function reproPortsSync(){
@@ -725,7 +725,7 @@ function reproHighlightFile(container,previewPath){
 /* The Files menu: one checkbox per file type the visible wires carry. */
 function reproTypeMenuHTML(graph){
   var counts={};(graph.step_edges||[]).forEach(function(e){reproEdgeTypes(e).forEach(function(t){counts[t]=(counts[t]||0)+1;});});
-  return '<p>Connections by file type</p>'+REPRO_FILE_TYPES.filter(function(t){return counts[t.key]||_reproHiddenTypes.indexOf(t.key)>=0;}).map(function(t){
+  return '<p>Dependencies by file type</p>'+REPRO_FILE_TYPES.filter(function(t){return counts[t.key]||_reproHiddenTypes.indexOf(t.key)>=0;}).map(function(t){
     return '<label class="rp-type-row"><input type="checkbox" id="rp-type-'+t.key+'" data-rp-type="'+t.key+'"'+(_reproHiddenTypes.indexOf(t.key)<0?' checked':'')+'>'+reproFileTypeTag(t.key)+'<span>'+t.label+'</span><b>'+(counts[t.key]||0)+'</b></label>';
   }).join('');
 }
@@ -871,7 +871,7 @@ function drawReproView(container,data) {
   container.innerHTML=reproHeadHTML()
     +'<p class="repro-sentence">'+reproSentenceHTML(_reproDrawn)+'</p>'
     +'<div class="repro-summary"><span id="repro-step-count">'+scope.count+'</span><details class="rp-menu rp-legend-menu" data-rp-menu="legend"><summary>Status key</summary><div class="rp-menu-body">'+scope.legend+'</div></details>'
-    +((filteredGraph.step_edges||[]).length?'<details class="rp-menu rp-files-menu" data-rp-menu="files"><summary title="Filter connections by file type">Files'+(_reproHiddenTypes.length?' · '+_reproHiddenTypes.length+' hidden':'')+'</summary><div class="rp-menu-body">'+reproTypeMenuHTML(filteredGraph)+'</div></details>':'')
+    +((filteredGraph.step_edges||[]).length?'<details class="rp-menu rp-files-menu" data-rp-menu="files"><summary title="Filter dependencies by file type">Files'+(_reproHiddenTypes.length?' · '+_reproHiddenTypes.length+' hidden':'')+'</summary><div class="rp-menu-body">'+reproTypeMenuHTML(filteredGraph)+'</div></details>':'')
     +(findings.length?'<details class="rp-menu rp-diagnostics" data-rp-menu="diagnostics"><summary>'+escapeHtml(diagnosticLabel)+(errors?' · graph blocked':'')+'</summary><div class="rp-menu-body">'+reproFindingsHTML(findings)+'</div></details>':'')
     +(data.status.unavailable?'<span class="repro-hint">State unavailable</span>':'')+(data.status.refreshing?'<span class="repro-hint rp-refreshing" role="status">Checking changed files…</span>':'')+'</div>'
     +'<p id="repro-notice" role="status"></p>'
@@ -1236,7 +1236,7 @@ function onReproClick(event) {
       selectReproStep(value);reproRevealPortRows();
       var selected=document.getElementById(reproNodeId(value));if(selected)selected.focus({preventScroll:true});
     }
-    else if(action==='lineage-step')addLineageAnchor({step:value});
+    else if(action==='lineage-step')addLineageAnchor({step:value},control.dataset.direction);
     else if(action==='file-open'){
       var row=control.closest('[data-port-side]'),ownerRow=control.closest('#repro-detail[data-step],.rp-map-ports,#task-files');
       inspectFile(value,!!control.closest('#task-preview'),ownerRow&&row?row.dataset.portSide:'',control.closest('.rp-dep-route'));
@@ -1247,7 +1247,8 @@ function onReproClick(event) {
       if(!_reproFile)reproRevealOwner(_reproSelected?activePath:(parentPath(activePath)||''));
       applyWorkspaceFilters(true);reproBringSelectionIntoView();
     }
-    else if(action==='file-filter')addLineageAnchor({file:value});
+    else if(action==='file-filter')addLineageAnchor({file:value},control.dataset.direction);
+    else if(action==='lineage-task')addLineageAnchor({task:value},control.dataset.direction);
     else if((action==='back-to-file'||action==='file-close')&&history.state&&history.state.readerBack===action)history.back();
     else if(action==='back-to-file'&&_fileOverview){
       _reproFile=_fileOverview.focus;_reproInspectorClosed=false;reproReaderChoice(true);
@@ -1263,7 +1264,7 @@ function onReproClick(event) {
     else if(action==='file-step')reproFollowFileStep(value);
     else if(action==='file-downstream'){
       leaveFileNeighborhood(true);
-      reproRevealOwner(activePath);_reproViewNext='open';addLineageAnchor({step:value},'down');
+      reproRevealOwner(activePath);_reproViewNext='open';addLineageAnchor({step:value},control.dataset.direction);
     }
     else if(action==='file-close'){
       var returnReader=_fileOverview&&_fileOverview.reader;
@@ -1365,7 +1366,7 @@ function reproSelectionNotice(container,model){
     if(_reproFile){
       var file=reproFiles()[_reproFile];
       blocked=!!file&&!file.producers.concat(file.readers).some(function(name){return model.reps[name];});
-      message='Filters hide this file’s connections.';
+      message='Filters hide the steps around this file.';
     }else if(_reproSelected){
       blocked=!model.reps[_reproSelected];message='Filters hide this step on the graph.';
     }else if(activePath){

@@ -142,11 +142,13 @@ Status JSON records `targets`, `upstream` (false under `--only`), `steps` (the s
 
 | State | Meaning |
 |---|---|
-| `fresh` | Inputs and outputs match the successful build or the current reviewed baseline. Bytes matching the successful build stay fresh when an acceptance no longer validates; the reason names it and the `revoke` that clears it. A check whose lock entry matches its current inputs but has no local stamp is fresh with the reason `passed at these inputs in lock <rev> on <platform>; not run here`, unless it last failed here. |
+| `fresh` | Inputs and outputs match the successful build or the accepted result. Bytes matching the successful build stay fresh when an acceptance no longer validates; the reason names it and the `revoke` that clears it. A check whose lock entry matches its current inputs but has no local stamp is fresh with the reason `passed at these inputs in lock <rev> on <platform>; not run here`, unless it last failed here. |
 | `stale` | A dep, an out, or the step definition changed; or a producer is `stale`, `missing`, or `failed`, and the reason names the furthest-upstream such step, JSON `origin`. |
 | `missing` | Never built, or an out is gone. |
 | `failed` | The last or interrupted run did not succeed and the step still has work to do; the reason names its log. Restoring inputs can clear an ordinary failure. |
 | `unverified` | A file cannot be checked here: online-only and not in this machine's hash cache, unreadable, or absent with no step producing it. `build` never runs the step; its outputs are used as they are. |
+
+`status` and `explain` print the dashboard's words for these states, and JSON keeps the states: a `fresh` check prints `passed`, a step `fresh` by acceptance `accepted`, a step `stale` only because of a producer `affected` with that producer's name, and a step never built `never run`.
 
 A step takes the first state its own evidence supports, in the order `failed`, `missing`, `stale`, `unverified`, `fresh`; `local_status` keeps it when a producer lifts it to `stale`. No check downloads a file: an online-only file (`SF_DATALESS`, or a legacy Dropbox placeholder) is never opened, and one whose size differs from the lock's reads changed. Each step's JSON `files` lists every dep and out with its `outcome` (`matches`, `changed`, `absent`, `unknown`, or null for a never-built step's file on disk), `online_only`, and `size`. Its `unavailable` lists each input not on this machine with `why` and the `producers` that write it, empty when no step does.
 
@@ -158,7 +160,7 @@ A step takes the first state its own evidence supports, in the order `failed`, `
 
 ### Reviewed acceptance
 
-`accept <step-or-task...> --reason '…'` records the current inputs, specification, and outputs as the reviewed baseline in one call. It supports first registration, harmless changes, and changed outputs from direct runs. A task expands to its owned and descendant steps.
+`accept <step-or-task...> --reason '…'` records the current inputs, specification, and outputs as accepted in one call. It supports first registration, harmless changes, and changed outputs from direct runs. A task expands to its owned and descendant steps.
 
 ```bash
 superra repro accept 02-merge --reason 'Ran interactively and reviewed the current results'

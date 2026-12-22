@@ -25,15 +25,17 @@ A **step** runs one command. A build can write output files. A check tests its i
 
 | State | Meaning |
 |---|---|
-| `fresh` | Inputs, definition (the command and any declared parameters), and outputs match the last successful run, or a reviewed acceptance |
-| `stale` | An input, an output, the definition, or an upstream step changed |
-| `missing` | Never built, or an output is gone |
+| `fresh` | Inputs, definition (the command and any declared parameters), and outputs match the last successful run. A check in this state reads `passed`. |
+| `accepted` | You or the agent kept the current result with a reason, without a run |
+| `stale` | This step changed: an input, an output, or the definition |
+| `affected` | Nothing in this step changed, but an earlier step is out of date. The line names that step. |
+| `missing` | An output is gone. A step never built reads `never run`. |
 | `failed` | The last run exited non-zero; the status line names the log |
 | `unverified` | This machine cannot check one of its files without downloading or obtaining it; a build never runs it |
 
 - **Content decides, timestamps never do.** A Dropbox re-sync or a `touch` leaves a step fresh; restoring a file's original bytes restores freshness.
 - **Any byte change makes the step stale, even an edited comment.** Whether it needs a rerun is your call or the agent's (see *Accepting a result* below).
-- **Staleness flows downstream** until the producer is rebuilt. A rerun that writes byte-identical output stops the cascade.
+- **A stale step affects every step that uses its outputs** until it is rebuilt. When the rerun writes byte-identical output, those steps are fresh again without running.
 - **An external input is a file no step produces,** such as a vendor download or a frozen data release. Replacing it makes every step that reads it stale.
 - **Your coauthors see the same states.** The content hashes live in `superRA/.repro/lock.json`, committed with the work. Outputs kept out of git read `missing` in a fresh clone until built.
 
@@ -54,10 +56,10 @@ Edit `01_build_panel.py` to start the sample in 1970 instead of July 1963:
 | Step | State after the edit | `build showcase-analysis` |
 |---|---|---|
 | `build-panel` | `stale`: its script changed | reruns |
-| `estimate-test-plot` | `stale`: upstream step changed | reruns on the new panel |
-| `check-grs-headline` | `stale`: upstream step changed | reruns on the new GRS results |
+| `estimate-test-plot` | `affected` by `build-panel` | reruns on the new panel |
+| `check-grs-headline` | `affected` by `build-panel` | reruns on the new GRS results |
 
-Had the edit only fixed a comment, the same three steps would read `stale`. Two ways end it:
+Had the edit only fixed a comment, the three steps would read the same. Two ways end it:
 
 - **Accept** the panel step, with the comment-only diff as the reason: all three return to `fresh`.
 - **Rebuild** the panel: the new file is byte-identical, so the analysis and the check are skipped.
@@ -73,10 +75,10 @@ Had the edit only fixed a comment, the same three steps would read `stale`. Two 
 
 ## Accepting a result instead of rerunning it
 
-`accept` marks steps `fresh` at their current files without running them. It requires a reason and writes one committed record per step under `superRA/.repro/acceptance/`.
+`accept` keeps steps current at their present files without running them. It requires a reason and writes one committed record per step under `superRA/.repro/acceptance/`.
 
 - **Use it** for an expensive result already produced from the same committed code, such as in an interactive session, or for a change you have read and know cannot move the result.
-- **It never claims a run.** `status` shows "reviewed baseline" and keeps the last actual run on record.
+- **It never claims a run.** `status` reads `accepted` with your reason and keeps the last actual run on record.
 - **It lapses** as soon as an input, an output, or the definition changes again.
 
 The agent accepts on its own only when the diff proves the change cannot move a result (a comment, whitespace, a logging line). Otherwise it rebuilds cheap steps, asks you before costly ones, and leaves a script private to one task's `attachments/` stale and tells you. The rule is in [rerun-or-accept.md](skills/reproducibility/references/rerun-or-accept.md).

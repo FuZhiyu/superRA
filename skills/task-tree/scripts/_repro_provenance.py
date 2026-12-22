@@ -731,7 +731,7 @@ def _label(s) -> str:
     if kind == 'receipt':
         return f"built here {_stamp(s['at'])}"
     if kind == 'acceptance':
-        return 'reviewed acceptance'
+        return 'accepted result'
     return f"conflicted copy {s['path']}"
 
 
@@ -959,7 +959,7 @@ def format_explain(result, report, *, full_diff=False) -> str:
             lines += [f"    {s['name']}  [{word(s)}]  {s['reason']}" for s in other]
         notes = [s for s in result['steps'] if s['status'] == 'fresh'
                  and s['reason'] not in ('up to date', 'reviewed baseline')]
-        lines += [f"  note: {s['name']} {word(s)} — {s['reason']}" for s in notes]
+        lines += [f"  note: {s['name']} {word(s)} — {s['reason'].replace('reviewed baseline', 'accepted')}" for s in notes]
     if result['errors']:
         lines.append('  graph errors on these steps; `build` refuses them:')
         lines += [f"    [{f['severity'].upper()}] {f['task_path'] or '(root)'}: {f['message']}" for f in result['errors']]

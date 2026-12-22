@@ -2,6 +2,22 @@
 
 A task describes the research question. A step describes work that produces or checks a result. A file connects the two. **Keep the identity and destination of each record stable as its presentation changes.** Tree and Graph share the same reader.
 
+## Use one name for each thing
+
+| Name | Means |
+| --- | --- |
+| **Task** | A research question with its method and results |
+| **Step** | One command that produces files |
+| **Check** | A step that tests files and gives a verdict |
+| **Inputs**, **Outputs** | The files a step or task reads and writes |
+| **Used by** | The steps that read a file |
+| **What this needs** | Everything that leads to a task, step or file |
+| **What this affects** | Everything that follows from it. On a stale step, the steps marked affected. |
+| **Build** | Run the steps that are out of date |
+| **Run check** | Run a check |
+| **Accept** | Keep a result with a reason, without running it. The step then reads **accepted**. |
+| **External input** | A data file, figure or folder that no step writes. A script or text file the project owns is a **source file**. |
+
 ## Choose one of five forms
 
 Use these presets everywhere a record appears. Change shared styles when a preset needs to evolve. Keep navigation, search and filters as controls with the same record labels and markers.
@@ -11,7 +27,7 @@ Use these presets everywhere a record appears. Change shared styles when a prese
 | Reading a sentence, a cause or a short cross-reference | Inline chip | Marker, kind, then the link text or record title, with any change or cloud | Open the record |
 | Scanning Subtasks, the steps around a file or a file list | Compact card | Task, step and check rows with kind, title and state, or filename and folder | Open the record. Folding a group has its own target. |
 | Reading a declaration in Details or Step declarations | Step card | Standard step row, purpose, evidence and file chips grouped by type | Open the step, reveal its command or select a file |
-| Following a path on the graph | Task, step or check card, or a file row | Kind with the task's folder or the step's script, title or ID, and state. File rows carry the leaf and connection summary. | Select and highlight the record |
+| Following a path on the graph | Task, step or check card, or a file row | Kind with the task's folder or the step's script, title or ID, and state. File rows carry the file name and the step it comes from or goes to. | Select and highlight the record |
 | Inspecting a selection | Full reader | Kind, title, ID or path, state, actions, then evidence or preview | Inspect, trace or run an explicit command |
 
 A hover preview supplements the corresponding control. A tap reaches the full reader directly. Keep Build and other commands separate from navigation.
@@ -65,7 +81,7 @@ Mark state the same way in every form. Keep selection and keyboard focus distinc
 
 - **Step cards** follow declaration order. A description states the purpose. The separate cause explains the current state. **Command** reveals the logical command. The step reader carries the ID, full resolved command and parameters. Omit empty output groups.
 - **File groups** keep Inputs and Outputs separate. Label the types only when the list mixes them. Within each type, keep declaration order and distinguish identical names by folder. Step cards and the step reader’s Outputs show the first three of each type. Keep focused, changed, missing and unavailable files visible beyond that limit. Expanding a group reveals the other rows in place. Give the longer list more room on wide cards and stack the columns on narrow cards.
-- **Causes** list this step's own changes apart from those of an upstream step. Show the first four and fold the rest.
+- **Causes** list this step's own changes apart from those of an earlier step. Show the first four and fold the rest.
 - **Compact cards** use the shared `.record-card` surface, 1 px border and 8 px radius. Use the same `.record-row` for a single record and a group. The owning task leads in the larger semibold type. Steps follow in body type. Align both status badges, moving them below their titles on narrow screens. Wrap titles and expose full file paths to assistive technology.
 - **File actions** use the shared `.reader-btn` preset for both links and buttons. Build the group with `artifactActionRow` and `addArtifactAction`. Keep the buttons together beside the filename, moving the group below it when space runs out.
 - **Touch and keyboard** use native buttons, links and disclosures. Keep standalone touch targets at least 40 px tall and inline chips within the line height. Never put a button inside another button.
@@ -74,7 +90,7 @@ Mark state the same way in every form. Keep selection and keyboard focus distinc
 
 **Reproduction** sits after Objective and counts all steps in the task’s subtree. With two to six steps, the graph opens by default. The reader remembers the disclosure for each task and worktree. The graph loads when the open section comes into view.
 
-- **Subtasks** in the task reader follow Results, or the end of the body when there are no Results. A child title opens the full task. The graph itself includes children only when they or their descendants have steps. Each folded node summarizes freshness for that subtree. Select its chevron to expand it.
+- **Subtasks** in the task reader follow Results, or the end of the body when there are no Results. A child title opens the full task. The graph itself includes children only when they or their descendants have steps. Each folded node counts the states in that subtree. Select its chevron to expand it.
 - **Show in graph** on a step card focuses its node. Select a node for its files and **Show step card** to return to the method. Select an edge to inspect the files it carries. With no selection, Inputs lists files the subtree reads from outside, including scripts. Outputs lists files consumed outside the subtree or left as final products.
 - **Enlarge** keeps the same steps, folds and selection. Escape returns to the reader. A narrow pane lays out the same dependencies from top to bottom.
 - **Drag** to pan, pinch or Ctrl-scroll to zoom. Ordinary scrolling moves the page. On the focused canvas use arrow keys to pan, plus and minus to zoom, and zero to fit. Tab reaches steps and edges. Enter selects them.
@@ -90,17 +106,17 @@ On a phone, open the map at full height. Selecting a task, step or file opens it
 
 The map opens on the selected step or task at 80%, or fitted when all of it fits at 80% or more. **Fit** and **Project overview** fit it on request. Overview also clears the filters and folds the groups.
 
-A selection lights its direct connections and fades the rest without moving the map. A folded task stays lit when it holds a lit step.
+A selection lights the tasks and steps directly linked to it and fades the rest without moving the map. A folded task stays lit when it holds a lit step.
 
 A sentence above the map counts what it shows: `3 tasks hold the research questions and results. 3 steps run the scripts that produce them. 2 checks test them.` Each card grows to fit its name, state and counts.
 
-Show the selection name and, for a subset, the number of highlighted steps out of those in view. Hover over **Status key** or focus it with the keyboard to see the counts by state. Escape dismisses it. On touch screens, tap the key. **Files** filters connections by the file types they carry. It leaves the file lists and steps available.
+Show the selection name and, for a subset, the number of highlighted steps out of those in view. Hover over **Status key** or focus it with the keyboard to see the counts by state. Escape dismisses it. On touch screens, tap the key. **Files** filters the arrows by the file types they carry. It leaves the file lists and steps available.
 
-In **Connections**, count files once on the disclosure for each list. On the map, show up to five files per side. Use the reader’s type headings on mixed lists. Let each heading and each **Reads** or **Writes** card fold independently. Start open on a new selection and keep the folds through refreshes. Reserve space for the open cards so folding leaves the map in place. Flag additional exceptions on **View all**.
+In **Dependencies**, **What this needs** comes before **What this affects**. Count files once on the disclosure for each list. On the map, show up to five files per side. Use the reader’s type headings on mixed lists. Let each heading and each **Inputs** or **Outputs** card fold independently. Start open on a new selection and keep the folds through refreshes. Reserve space for the open cards so folding leaves the map in place. Flag additional exceptions on **View all**.
 
 Show **Offline copy** once in the shared header of an export.
 
-Keep the links from a file to its source and uses in **Freshness**. **Checks that read this file** lists every one with its verdict, whatever the filters hide. A check that reads a file may test only part of it. Group the steps under the task that owns them. With more than six readers or writers, lead with the exceptions, fold the rest by task and offer a search. **Task** carries its review or workflow status. **Step** carries its own freshness. A graph summary counts the steps in a task’s subtree. Approval stays independent of those counts. Describe differences relative to each saved run. Keep exact hashes and run records under **Technical details** or **Run & evidence**.
+**Steps and checks** on a file page gives the step it is an **Output of**, then the checks, then the steps it is **Used by**. **Checks that read this file** lists every one with its verdict, whatever the filters hide. A check that reads a file may test only part of it. Group the steps under the task that owns them. With more than six steps on a side, lead with the exceptions, fold the rest by task and offer a search. **Task** carries its review or workflow status. **Step** carries its own state. A graph summary counts the steps in a task’s subtree. Approval stays independent of those counts. Describe differences relative to each saved run. Keep exact hashes and run records under **Technical details** or **Run & evidence**.
 
 ![An approved task with a stale step. The script changed after the saved run.](assets/dashboard-source-card.png)
 
@@ -113,7 +129,7 @@ Both layouts share one filter bar, shown while a filter is active. It holds a ch
 | Task status | Tasks with, or without, the chosen workflow states |
 | Step state | The word on the step's or check's card. **Needs a rebuild** picks what is stale, missing, failed or never run, and then what those affect. Tree keeps the tasks that own a match. |
 | Subtree | Tasks inside any **In** root and outside every **Not in** root |
-| Dependencies | Everything upstream, downstream or both ways of the chosen tasks, steps and files. A task or step starts downstream and a file starts both ways. |
+| Dependencies | What the chosen tasks, steps and files need, what they affect, or both. The chip switches between **Needs**, **Affects** and **Both**. |
 
 - **Counts predict the click.** Count each value under the other active facets. Keep a value with no matches in the list, dimmed.
 - **The picker** lists facets and quick filters when empty, and matching states, tasks, steps and files once the reader types.
@@ -124,7 +140,7 @@ Both layouts share one filter bar, shown while a filter is active. It holds a ch
 
 Use the same six icons from `REPRO_FILE_TYPES` in cards, prose, filters, attachments and the graph. A table grid identifies data, a landscape identifies figures, lines identify text and angle brackets identify code. Reserve the branching tree for directories, because the folder marks a task, and the folded page for other files. Check that the icons remain distinct in monochrome at inline size.
 
-File chips use the same freshness colors for the icon and a light background tint. Green means fresh, amber means stale, red means failed and purple means unverified. A file whose step is only affected keeps the amber icon on a plain background. The small state mark carries the same facts without color. Use **missing** for a file known to be absent. Use **no saved run** when the file exists but its source step has no saved result. An external input with no recorded change stays neutral. Spell out the state on hover or focus. Align the label with the surrounding text baseline within 1 px.
+File chips use the same freshness colors for the icon and a light background tint. Green means fresh, amber means stale, red means failed and purple means unverified. A file whose step is only affected keeps the amber icon on a plain background. The small state mark carries the same facts without color. Use **missing** for a file known to be absent. Use **no saved run** when the file exists but its source step has no saved result. A file no step writes stays neutral until it changes. Spell out the state on hover or focus. Align the label with the surrounding text baseline within 1 px.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-file-icons-dark.png">

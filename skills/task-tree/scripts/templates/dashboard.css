@@ -916,7 +916,6 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
   overflow-wrap: anywhere;
 }
 .active-node-head .badge { align-self: center; }
-.lineage-btn { white-space: nowrap; }
 /* Share/Export control — sits at the trailing edge beside the VS Code button.
    The VS Code button (rendered just before it) carries the margin-left:auto that
    claims the free space; both then group together, spaced by the header gap. */
@@ -1394,6 +1393,7 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .ref.ref-file, .rendered-md a.ref.ref-file { background:var(--state-wash,var(--bg-alt));font-family:var(--font-mono);font-size:.86em;word-spacing:-.25em; }
 :is(.ref,.rendered-md a.ref).ref-file:is([data-state=none],[data-state=affected]) { background:var(--bg-alt); }
 .rendered-md a.ref-file .ref-name code { padding:0;background:none;font:inherit; }
+.ref-lead { white-space:nowrap; }
 .ref-kind { color:var(--text-mid); }
 .ref:hover, .rendered-md a.ref:hover { color:var(--accent);box-shadow:0 1px 3px rgba(0,0,0,.16);text-decoration:none; }
 .ref:not(.ref-step):hover, .rendered-md a.ref:not(.ref-step):hover { border-color:var(--accent); }
@@ -2219,7 +2219,6 @@ html[data-doc-mode] .task-row-more { display:none !important; }
 .row-menu button { display:flex;align-items:center;gap:9px;width:100%;padding:6px 10px;border:0;border-radius:5px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer; }
 .row-menu:not(.is-sheet) button:hover,.row-menu button:focus-visible,.row-menu.is-sheet button:active { background:var(--bg-hover);outline:none; }
 .row-menu-ic { width:16px;color:var(--accent);font:600 13px var(--font-mono);text-align:center; }
-.row-menu-kb { margin-left:auto;color:var(--text-mute);font:10px var(--font-mono); }
 .row-menu hr { margin:4px 2px;border:0;border-top:1px solid var(--border-lt); }
 /* A menu opened by touch is a bottom sheet with thumb-sized rows. */
 .row-menu-backdrop { position:fixed;inset:0;z-index:1199;background:rgba(0,0,0,.32);opacity:0;transition:opacity .18s; }

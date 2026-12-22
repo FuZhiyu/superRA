@@ -13,6 +13,7 @@ Every retained result reruns from committed code through a graph of declared ste
   - **Producer** — a step whose `outs` include another step's `deps`.
   - **External input** — a dep no step produces: a licensed data extract, a frozen upstream artifact, a hand-curated file. The researcher agrees which inputs are external.
 - **A step is `fresh` when its deps, definition (command and `params`), and outs still match the hashes recorded at its last successful run** in the committed `superRA/.repro/lock.json`. A step accepted with `superra repro accept` is also `fresh`, without rerunning.
+  - **Words `status` prints for the same states** (`--json` keeps the state): `passed` — a `fresh` check; `accepted` — `fresh` by acceptance; `affected` — `stale` only because of a producer; `never run` — `missing` and never built.
   - Any byte change makes a step stale, even an edited comment that cannot move the result. The stale rule, not the hash, decides whether it needs a rerun.
 - **A step is `unverified` when this machine cannot check one of its files without downloading or obtaining it:** online-only and not yet hashed here, unreadable, or an absent external input. `build` never runs it and uses its outputs as they are.
 
@@ -34,7 +35,7 @@ Every command acts on the steps its targets select:
 | Command | Does |
 |---|---|
 | `superra task check` | Validates step declarations and checks for cycles. |
-| `superra repro status <targets>` | Each selected step's state (`fresh`, `stale`, `missing`, `failed`, `unverified`), the producers behind them that are not `fresh`, and `outside readers`: how many steps in other tasks read its outs. |
+| `superra repro status <targets>` | Each selected step's state, the producers behind them that are not `fresh`, and `outside readers`: how many steps in other tasks read its outs. |
 | `superra repro build <targets>` | Runs the `stale`, `missing`, and `failed` steps among the targets and their producers. `--dry-run` lists what would run and how long each step last took. |
 | `superra repro explain <target>` | For each changed hash, what changed and the command to run next. |
 | `superra repro impact <path...>` | Which steps a change to these paths would make stale, and how long each last took. |
@@ -44,7 +45,7 @@ Other flags: `superra repro <command> --help`.
 
 ## Recording a Result
 
-`[BLOCKING]` **Record a result in `## Results` only after `superra repro status <targets>` shows every selected step `fresh`.** A step behind a `stale`, `missing`, or `failed` producer reads `stale`. A selected step reading `unverified` fails this gate, though `status` exits 0.
+`[BLOCKING]` **Record a result in `## Results` only after `superra repro status <targets>` shows every selected step `fresh`, `passed`, or `accepted`.** A step behind a `stale`, `missing`, or `failed` producer reads `affected`, or `stale` when it also changed itself. A selected step reading `unverified` fails this gate, though `status` exits 0.
 
 1. **Produce the result through the graph:** `superra repro build <targets>`.
    - **Outputs regenerated outside `build`, such as by an interactive run:** clean them with `superra repro normalize <targets or paths>` before recording or committing them, then [accept](references/rerun-or-accept.md#accept) any step still not `fresh`.

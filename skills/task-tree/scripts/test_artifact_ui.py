@@ -2308,7 +2308,7 @@ class TestFileTracingBrowser:
             assert page.locator(".rp-wire.is-file-lit").count() == 2
             assert page.locator(".is-file-end").count() == 3
             assert page.inner_text("#repro-connection-label") == ""
-            assert "read by 2 steps" in row.get_attribute("aria-label")
+            assert "used by 2 steps" in row.get_attribute("aria-label")
             assert row.get_attribute('title') == 'out/a.parquet'
             assert page.locator('#repro-detail [data-outputs] .rp-port:visible').count() == 7
             browser.close()
@@ -2457,11 +2457,11 @@ class TestFileTracingBrowser:
             page.locator('#repro-detail .rp-port[data-value="out/a.parquet"]').click()
             page.wait_for_selector('.repro-file-detail')
             assert page.locator('.wf-chip.is-lineage').count() == 0
-            page.get_by_role('button',name='Filter to dependencies').click()
-            assert '"file":"out/a.parquet","direction":"both"' in unquote(page.url)
-            assert page.evaluate('[...workspaceLineage().steps].sort()') == ['make-data', 'report', 'use-a', 'use-b']
+            page.get_by_role('button',name='What this affects').click()
+            assert '"file":"out/a.parquet","direction":"down"' in unquote(page.url)
+            assert page.evaluate('[...workspaceLineage().steps].sort()') == ['report', 'use-a', 'use-b']
             page.locator('.fn-step[data-value="use-a"]').click()
-            page.get_by_role('button', name='Explore downstream').click()
+            page.get_by_role('button', name='What this affects').click()
             assert page.evaluate('[...workspaceLineage().steps].sort()') == ['report', 'use-a']
             assert page.locator('.file-relationships').count() == 0
             page.go_back()
@@ -2571,7 +2571,7 @@ class TestFileTracingBrowser:
             assert evidence.locator(".rp-port").count() == 26
             for path in ("raw/prices.csv", "adjusted/prices.csv"):
                 assert evidence.locator(f'.rp-port[data-value="{path}"] .rp-port-name').inner_text() == path
-            assert "Logical prerequisite" in evidence.inner_text()
+            assert "Link between tasks, no file" in evidence.inner_text()
             assert wire.get_attribute("aria-pressed") == "true"
             assert page.locator(".repro-stage #repro-edge-detail").count() == 0
             canvas = page.locator(".repro-canvas")
@@ -2599,13 +2599,13 @@ class TestFileTracingBrowser:
             assert page.evaluate('_reproViewport.zoom') == zoom
             dep = reader.locator('#dag-task-relations')
             dep.locator('> summary').press('Enter')
-            assert dep.get_by_role('heading', name='Upstream').is_visible()
+            assert dep.get_by_role('heading', name='What this needs').is_visible()
             assert dep.get_by_role('button', name='Task: Write', exact=True).is_visible()
             route = dep.locator('.rp-dep-evidence:not(.rp-dep-rest)')
             toolbar_height = reader.locator('.reader-topline').bounding_box()['height']
             route.locator('> summary').press('Enter')
             assert '26 files' in route.locator('> summary').inner_text()
-            assert 'Declared prerequisite' in route.locator('> summary').inner_text()
+            assert 'Link between tasks, no file' in route.locator('> summary').inner_text()
             assert route.locator('.rp-dep-file').count() == 26
             assert route.locator('.rp-dep-file[data-value="raw/prices.csv"] small').inner_text() == 'raw/'
             assert route.locator('.rp-dep-file[data-value="adjusted/prices.csv"] small').inner_text() == 'adjusted/'
@@ -2615,10 +2615,10 @@ class TestFileTracingBrowser:
             assert page.locator('#crumbs .crumb.active').inner_text() == 'Read'
             route.get_by_role('button', name='Inspect raw/prices.csv').press('Enter')
             assert page.locator('.repro-detail-name').inner_text() == 'raw/prices.csv'
-            assert page.locator('.rp-file-context').evaluate(REF_TEXT) == 'Output of write · Used in read'
+            assert page.locator('.rp-file-context').evaluate(REF_TEXT) == 'Output of write · Used by read'
             assert page.locator('.fn-step[aria-pressed=true]').count() == 2
             page.locator('.fn-step[data-value="read"]').press('Enter')
-            assert page.locator('.rp-file-context').evaluate(REF_TEXT) == 'Reads prices.csv'
+            assert page.locator('.rp-file-context').evaluate(REF_TEXT) == 'Input: prices.csv'
             assert page.locator('.is-context-file > .rp-port').first.get_attribute('data-value') == 'raw/prices.csv'
             page.get_by_role('button', name='← Back to file').click()
             page.locator('[data-rp-action=file-close]').click()
@@ -2662,7 +2662,7 @@ class TestFileTracingBrowser:
             connections.locator("> summary").click()
             expect(connections.locator(".rp-ports-in .rp-port-name")).to_have_text(["a/returns.csv", "b/returns.csv"])
             expect(connections.locator(".rp-ports-out .rp-port")).to_have_count(7)
-            expect(connections.locator('[data-side="in"] > h3')).to_have_text("Upstream")
+            expect(connections.locator('[data-side="in"] > h3')).to_have_text("What this needs")
             expect(connections.locator('[data-side="in"] summary')).to_have_text("Inputs · 2")
             page.locator("#btn-reproduction").click()
             expect(page.get_by_text("Offline copy", exact=True)).to_be_visible()
@@ -2693,8 +2693,8 @@ class TestFileTracingBrowser:
             assert page.locator(".repro-canvas .rp-map-ports").count() == 2
             shown = '#task-files [data-side="{}"] [data-rp-action="file-open"]'
             page.wait_for_selector(shown.format("out"))
-            assert page.inner_text("#dag-task-relations > summary").strip() == "Connections"
-            assert page.locator("#task-files h3").all_inner_texts() == ["Upstream", "Downstream"]
+            assert page.inner_text("#dag-task-relations > summary").strip() == 'Dependencies'
+            assert page.locator("#task-files h3").all_inner_texts() == ["What this needs", "What this affects"]
             assert page.locator("#task-files details > summary").all_inner_texts() == ["Inputs · 8", "Outputs · 9"]
             inputs = page.locator(".rp-map-ports.rp-ports-in")
             assert inputs.locator(".file-type-label").all_inner_texts() == ["Data", "Code"]
@@ -2754,7 +2754,7 @@ class TestFileTracingBrowser:
             assert page.locator("#repro-detail .repro-file-rows").first.locator(".rp-port-row").evaluate_all(rows) == ["out/b_summary.csv final"]
             page.click('#repro-detail [data-detail-section="inputs"] > summary')
             assert page.locator('#repro-detail [data-detail-section="inputs"] .rp-port-row').evaluate_all(rows) == [
-                "out/a.parquet make-data", "out/b.csv make-data", "code/use_b.sh external",
+                "out/a.parquet make-data", "out/b.csv make-data", "code/use_b.sh script",
             ]
 
             page.goto(_graph_url(export, "make-data"))
@@ -2996,12 +2996,12 @@ class TestFileTracingBrowser:
                     page.locator('#dag-task-relations > summary').click()
                     page.locator('#task-files [data-side="in"] .rp-dep-rest > summary').click()
                 page.locator(location + ' ' + port).click()
-                assert page.locator('.rp-file-context').evaluate(REF_TEXT) == "Input to Consumer 0"
+                assert page.locator('.rp-file-context').evaluate(REF_TEXT) == "Used by Consumer 0"
                 assert sorted(page.locator('.repro-node.is-file-primary').evaluate_all(
                     'els=>els.map(e=>e.dataset.step)')) == ['read-0-1', 'read-0-3']
                 assert page.locator('.fn-out .fn-step[aria-pressed=true] code').all_text_contents() == ['read-0-1', 'read-0-3']
                 page.reload()
-                assert page.locator('.rp-file-context').evaluate(REF_TEXT) == "Input to Consumer 0"
+                assert page.locator('.rp-file-context').evaluate(REF_TEXT) == "Used by Consumer 0"
                 page.locator('.fn-step[data-value="read-2-3"]').click()
                 assert page.locator('.repro-node.is-file-primary').get_attribute('data-step') == 'read-2-3'
                 page.go_back()
@@ -3051,7 +3051,7 @@ class TestFileTracingBrowser:
             page.goto(f"{export.as_uri()}#/01-build?repro={quote(json.dumps(state))}")
             page.wait_for_selector('.file-relationships')
             page.locator('.fn-step[data-value="use-a"]').click()
-            page.get_by_role('button', name='Explore downstream').click()
+            page.get_by_role('button', name='What this affects').click()
             assert page.evaluate('_workspaceFilters.lineage') == [base, older, {"step": "use-a", "direction": "down"}]
             page.go_back()
             page.wait_for_selector('#repro-detail[data-step="use-a"]')
@@ -3115,7 +3115,7 @@ class TestFileTracingBrowser:
                 assert page.locator('.wf-chip.is-lineage').count() == 0
                 assert page.locator('.wf-chip').count() == 1
                 headings = page.locator('.repro-file-detail :is(h2, h3, h4)').all_inner_texts()
-                assert headings[:5] == ['table.tex', 'Preview', 'Freshness', 'Output of', 'Used by']
+                assert headings[:5] == ['table.tex', 'Preview', 'Steps and checks', 'Output of', 'Used by']
                 page.locator('.repro-canvas').click(position={'x': 2, 'y': 2})
                 assert page.locator('.rp-wire.is-file-lit').count() == 1
                 page.reload()

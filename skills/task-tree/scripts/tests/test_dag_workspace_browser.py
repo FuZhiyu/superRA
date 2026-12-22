@@ -111,7 +111,7 @@ def test_task_title_and_step_inspect_and_disclosure_expands(browser, workspace, 
     assert page.locator('#repro-node-step-0-0').count() == 0
     assert page.locator('.rp-task.is-selected').get_attribute('data-task') == 'analysis-0'
     assert page.locator('.rp-map-ports.rp-ports-out .rp-port').count() > 0
-    assert page.locator('#dag-task-relations > summary').inner_text() == 'Connections'
+    assert page.locator('#dag-task-relations > summary').inner_text() == 'Dependencies'
     assert not page.locator('#task-files [data-side="in"]').count()
     assert page.locator('#task-files [data-side="out"] summary').text_content() == 'Outputs · 4'
     assert page.locator('#task-preview').is_visible()
@@ -180,7 +180,7 @@ def test_reader_back_returns_to_the_previous_selection(browser, workspace):
     page.locator('.rp-task-title[data-value="analysis-1"]').click()
     page.locator('.rp-task-title[data-value="analysis-2"]').click()
     assert page.evaluate('activePath') == 'analysis-2'
-    assert page.locator('#dag-task-relations h3').first.text_content().startswith('Upstream')
+    assert page.locator('#dag-task-relations h3').first.text_content().startswith('What this needs')
     back.click()
     page.wait_for_function("activePath === 'analysis-1'")
     assert page.locator('.rp-task.is-selected').get_attribute('data-task') == 'analysis-1'
@@ -609,9 +609,9 @@ def test_selection_traces_dependencies_and_the_filter_keeps_them(browser, worksp
     page.locator('.rp-legend-menu summary').hover()
     assert page.locator('.rp-legend-menu .repro-legend-item[data-state=missing] .repro-count').inner_text() == '5'
 
-    page.locator('#active-node .lineage-btn').click()
+    page.locator('#active-node [data-rp-action=lineage-task][data-direction=down]').click()
     page.wait_for_function("!document.querySelector('.rp-task[data-task=\"analysis-0\"]')")
-    assert chips(page) == ['Downstream of Analysis 1 with a readable research question'], 'a new anchor starts downstream'
+    assert chips(page) == ['What Analysis 1 with a readable research question affects'], 'a new anchor starts downstream'
     assert page.locator('#filter-trigger').inner_text() == 'Filter · 1'
     page.reload()
     page.wait_for_selector('#repro-node-step-1-3')
@@ -620,9 +620,9 @@ def test_selection_traces_dependencies_and_the_filter_keeps_them(browser, worksp
     page.wait_for_function("document.querySelector('#nav-tree .task-node[data-path=analysis-2]\')")
     assert matched(page) == ['analysis-1', 'analysis-2', 'analysis-3']
     page.locator('[data-wf-dir=both]').click()
-    assert chips(page) == ['Dependencies of Analysis 1 with a readable research question']
+    assert chips(page) == ['What Analysis 1 with a readable research question needs and affects']
     page.locator('[data-wf-dir=up]').click()
-    assert chips(page) == ['Upstream of Analysis 1 with a readable research question']
+    assert chips(page) == ['What Analysis 1 with a readable research question needs']
     assert matched(page) == ['analysis-1']
     page.locator('.wf-clear').click()
     assert page.locator('#workspace-filter-bar').is_hidden()
@@ -753,22 +753,22 @@ def test_filter_bar_facets_filter_tree_and_graph(browser, workspace):
     page.locator('#wf-pop [data-wf-item]:has-text("Dependencies of a task or step")').click()
     page.locator('[data-wf-depdir=up]').click()
     page.locator('[data-wf-pick="step|step-1-3"]').click()
-    assert chips(page) == ['Upstream of step-1-3'] and matched(page) == ['analysis-1']
+    assert chips(page) == ['What step-1-3 needs'] and matched(page) == ['analysis-1']
     page.locator('[data-wf-dir=down]').click()
-    assert chips(page) == ['Downstream of step-1-3'] and matched(page) == ['analysis-1', 'analysis-3']
+    assert chips(page) == ['What step-1-3 affects'] and matched(page) == ['analysis-1', 'analysis-3']
     assert 'filter-context' in page.locator('#nav-tree .task-node[data-path=""]').get_attribute('class'), 'the root is context'
     page.locator('[data-wf-dir=up]').click()
-    assert chips(page) == ['Upstream of step-1-3'] and matched(page) == ['analysis-1']
+    assert chips(page) == ['What step-1-3 needs'] and matched(page) == ['analysis-1']
     page.locator('[data-wf-dir=down]').click()
     page.keyboard.press('Escape')
     open_add(page)
     page.keyboard.type('Analysis 2')
     page.keyboard.press('Shift+Enter')
-    assert chips(page) == ['Downstream of step-1-3', 'Downstream of Analysis 2 with a readable research question']
+    assert chips(page) == ['What step-1-3 affects', 'What Analysis 2 with a readable research question affects']
 
     page.reload()
     page.wait_for_function('!!_reproData')
-    assert chips(page) == ['Downstream of step-1-3', 'Downstream of Analysis 2 with a readable research question']
+    assert chips(page) == ['What step-1-3 affects', 'What Analysis 2 with a readable research question affects']
     page.locator('.wf-clear').click()
     assert page.evaluate('location.hash').find('filters') == -1
     page.close()
@@ -779,7 +779,7 @@ def test_legacy_filter_hashes_load(browser, workspace):
     legacy = {'layout': 'tree', 'filters': {'statuses': ['revise'], 'tasks': None, 'lineage': {'anchors': [{'task': 'analysis-1'}], 'direction': 'up'}}}
     page.goto(workspace['url'] + '#/analysis-0?repro=' + quote(json.dumps(legacy)))
     page.wait_for_function('!!_reproData')
-    assert chips(page) == ['Status is revise', 'Upstream of Analysis 1 with a readable research question']
+    assert chips(page) == ['Status is revise', 'What Analysis 1 with a readable research question needs']
     everything_but_analysis_0 = ['', 'analysis-1', 'analysis-2', 'analysis-3']
     page.goto(workspace['url'] + '#/analysis-1?repro=' + quote(json.dumps({'layout': 'tree', 'filters': {'tasks': everything_but_analysis_0}})))
     page.wait_for_function('document.querySelectorAll(".wf-chip").length === 1')
@@ -796,7 +796,7 @@ def test_tree_row_menu_by_mouse_and_keyboard(browser, workspace):
     row.click(button='right')
     menu = page.locator('#row-menu[role=menu]')
     assert menu.locator('[role=menuitem]').all_text_contents() == ['⊂Show only this subtree', '⊄Hide this subtree',
-        '⇡Show what it depends onupstream', '⇣Show what depends on itdownstream', '⇅Show both directions', '↗View task']
+        '⇡What this needs', '⇣What this affects', '⇅What this needs and affects', '↗View task']
     assert page.evaluate('document.activeElement.dataset.rowAction') == 'in'
     page.keyboard.press('ArrowDown')
     assert page.evaluate('document.activeElement.dataset.rowAction') == 'out'
@@ -836,7 +836,7 @@ def test_tree_row_menu_by_mouse_and_keyboard(browser, workspace):
     for _ in range(2):
         page.keyboard.press('ArrowDown')
     page.keyboard.press('Enter')
-    assert chips(page) == ['Upstream of Analysis 1 with a readable research question']
+    assert chips(page) == ['What Analysis 1 with a readable research question needs']
     page.locator('.wf-clear').click()
 
     page.locator('#nav-tree .task-node[data-path=""] > .task-row').click(button='right')

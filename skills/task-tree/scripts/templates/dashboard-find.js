@@ -13,7 +13,7 @@ var WORKSPACE_QUICK_FILTERS=[
   {label:'Needs a rebuild',desc:'steps stale, missing, failed or never run, and those they affect',apply:function(f){f.steps=['affected','failed','missing','never-run','stale'];}},
   {label:'Hide shelved',desc:'status is not postponed or archived',apply:function(f){f.status={neg:true,values:['archived','postponed']};}}
 ];
-var LINEAGE_DIRECTIONS={both:'Dependencies of',up:'Upstream of',down:'Downstream of'};
+var LINEAGE_DIRECTIONS={both:'What this needs and affects',up:'What this needs',down:'What this affects'};
 var LINEAGE_ARROWS={up:'⇡',down:'⇣',both:'⇅'};
 function emptyWorkspaceFilters() { return {status:{neg:false,values:[]},steps:[],scope:{in:[],out:[]},lineage:[]}; }
 var _workspaceFilters=emptyWorkspaceFilters();
@@ -139,7 +139,8 @@ function workspaceStepIndex() {
 }
 function workspaceStepLabel(name) { return workspaceStepIndex()?.byName[name]?.title || name; }
 function lineageAnchorLabel(anchor) { return anchor.file?reproLeaf(anchor.file):anchor.step?workspaceStepLabel(anchor.step):workspaceTaskTitle(anchor.task); }
-function lineageAnchorLead(anchor) { return LINEAGE_DIRECTIONS[anchor.direction]; }
+/* The filter chip's label: "What Build the panel needs". */
+function lineageAnchorText(anchor) { return LINEAGE_DIRECTIONS[anchor.direction].replace('this', lineageAnchorLabel(anchor)); }
 function workspaceTaskTitle(path) {
   // A live sidebar edit can arrive before the graph or search index refreshes.
   if (pathTitles[path] && navRowStatus(path)) return pathTitles[path];
@@ -288,8 +289,8 @@ function renderWorkspaceFilterBar(visibility) {
     chips+=workspaceChipHTML('scope-'+list[0],'<span class="wf-k">'+list[1]+'</span><span class="wf-v">'+escapeHtml(titles)+'</span>',list[1]+' '+titles);
   });
   f.lineage.forEach(function(a,i){
-    var label=lineageAnchorLead(a)+' '+lineageAnchorLabel(a),glyph=a.file?reproFileTypeTag(reproFileType(a.file)):a.step?workspaceStepGlyphHTML(a.step):reproTaskMark()+' ';
-    var directions=[['up','Upstream'],['both','Both'],['down','Downstream']].map(function(option){
+    var label=lineageAnchorText(a),glyph=a.file?reproFileTypeTag(reproFileType(a.file)):a.step?workspaceStepGlyphHTML(a.step):reproTaskMark()+' ';
+    var directions=[['up','Needs'],['both','Both'],['down','Affects']].map(function(option){
       return '<button type="button" data-wf-dir="'+option[0]+'" data-wf-key="dir:'+i+':'+option[0]+'" aria-pressed="'+(a.direction===option[0])+'">'+option[1]+'</button>';
     }).join('');
     chips+='<span class="wf-chip is-lineage" role="group" aria-label="'+escapeAttr(label)+'" data-lineage-index="'+i+'"><span class="wf-chip-label wf-v'+(a.step||a.file?' is-step':'')+'" title="'+escapeAttr(a.file||a.step||workspaceTaskTitle(a.task))+'">'+glyph+escapeHtml(lineageAnchorLabel(a))+'</span>'
@@ -453,7 +454,7 @@ function workspaceDepsView(q) {
     if(t.path)out+='<button type="button" class="wf-row wf-pick" style="--wf-depth:'+depth+'" data-wf-pick="task|'+escapeAttr(t.path)+'" data-wf-key="pick:task|'+escapeAttr(t.path)+'"><span class="wf-label">'+(anchors.has('task:'+t.path)?'✓ ':'')+reproTaskMark()+' '+escapeHtml(workspaceTaskTitle(t.path))+'<small>'+escapeHtml(t.path)+'</small></span></button>';
     steps.forEach(function(n){out+='<button type="button" class="wf-row wf-pick is-step" style="--wf-depth:'+(depth+(t.path?1:0))+'" data-wf-pick="step|'+escapeAttr(n)+'" data-wf-key="pick:step|'+escapeAttr(n)+'">'+workspaceStepGlyphHTML(n)+'<span class="wf-label">'+(anchors.has('step:'+n)?'✓ ':'')+escapeHtml(workspaceStepLabel(n))+(index.byName[n].title?'<small>'+escapeHtml(n)+'</small>':'')+'</span></button>';});
   });
-  return {label:'Dependencies of a task or step',head:'<strong>Dependencies of…</strong>'+workspaceSegHTML('data-wf-depdir',[['up','⇡ Up'],['down','⇣ Down'],['both','⇅ Both']],_wfDepDirection),
+  return {label:'Dependencies of a task or step',head:'<strong>Dependencies of…</strong>'+workspaceSegHTML('data-wf-depdir',[['up','⇡ Needs'],['down','⇣ Affects'],['both','⇅ Both']],_wfDepDirection),
     body:out||'<p class="wf-empty">'+(index||q?'Nothing matches.':'Loading steps…')+'</p>',foot:'Pick a task (its whole subtree) or a single step.'};
 }
 /* Declared files, code last, that match *q* on their path; best match first when typed. */
@@ -468,7 +469,7 @@ function workspaceFileRowHTML(f, anchors) {
   return reproFileTypeTag(f.type, '', '', reproFileState(f.logical).cloud)+'<span class="wf-grow wf-label">'+(anchors&&anchors.has('file:'+f.logical)?'✓ ':'')+escapeHtml(leaf)+'<small>'+escapeHtml(dir||'project root')+'</small></span><span class="wf-cnt" title="Steps that read it">'+f.readers.length+'</span>';
 }
 function workspaceFilesView(q) {
-  var head='<strong>Dependencies of…</strong>'+workspaceSegHTML('data-wf-depdir',[['up','⇡ Up'],['down','⇣ Down'],['both','⇅ Both']],_wfDepDirection);
+  var head='<strong>Dependencies of…</strong>'+workspaceSegHTML('data-wf-depdir',[['up','⇡ Needs'],['down','⇣ Affects'],['both','⇅ Both']],_wfDepDirection);
   if(!_reproData)return {label:'Dependencies of a file',head:head,body:'<p class="wf-empty">Loading files…</p>'};
   var anchors=new Set(_workspaceFilters.lineage.map(workspaceAnchorKey)),files=workspaceFileMatches(q),shown=files.slice(0,WORKSPACE_FILE_ROWS);
   return {label:'Dependencies of a file',head:head,
@@ -555,11 +556,11 @@ function openRowMenu(path, owner, at) {
   closeRowMenu(false);
   var sheet=!!at.sheet,title=workspaceTaskTitle(path),el=document.createElement('div'),backdrop=null;
   var items=[['in','⊂','Show only this subtree'],['out','⊄','Hide this subtree']];
-  if(path)items.push(null,['up','⇡','Show what it depends on','upstream'],['down','⇣','Show what depends on it','downstream'],['both','⇅','Show both directions']);
+  if(path)items.push(null,['up','⇡',LINEAGE_DIRECTIONS.up],['down','⇣',LINEAGE_DIRECTIONS.down],['both','⇅',LINEAGE_DIRECTIONS.both]);
   items.push(null,['open','↗','View task']);
   el.className='row-menu'+(sheet?' is-sheet':'');el.id='row-menu';el.setAttribute('role','menu');el.setAttribute('aria-label','Filter options for '+title);
   el.innerHTML=(sheet?'<div class="row-menu-grab" aria-hidden="true"></div>':'')+'<div class="row-menu-title" aria-hidden="true">'+escapeHtml(title)+'</div>'+(sheet?'<div class="row-menu-path" aria-hidden="true">'+escapeHtml(path||'Project root')+'</div>':'')
-    +items.map(function(it){return it?'<button type="button" role="menuitem" tabindex="-1" data-row-action="'+it[0]+'"><span class="row-menu-ic" aria-hidden="true">'+it[1]+'</span>'+it[2]+(it[3]&&!sheet?'<span class="row-menu-kb">'+it[3]+'</span>':'')+'</button>':'<hr role="separator">';}).join('')
+    +items.map(function(it){return it?'<button type="button" role="menuitem" tabindex="-1" data-row-action="'+it[0]+'"><span class="row-menu-ic" aria-hidden="true">'+it[1]+'</span>'+it[2]+'</button>':'<hr role="separator">';}).join('')
     +(sheet?'<button type="button" role="menuitem" tabindex="-1" class="row-menu-cancel" data-row-action="cancel">Cancel</button>':'');
   if(sheet){backdrop=document.createElement('div');backdrop.className='row-menu-backdrop';backdrop.addEventListener('click',function(){if(!_rowPressDone)closeRowMenu(true);});document.body.appendChild(backdrop);}
   document.body.appendChild(el);
@@ -657,7 +658,7 @@ function workspaceSearchRecords() {
   /* Index external inputs as well as outputs; file selection opens its direct neighborhood. */
   Object.keys(files).forEach(function(k){
     var f=files[k],step=f.producers[0]||f.readers[0];
-    records.push({kind:'File',step:step,file:k,path:owner[step],title:k,slug:k,text:(f.producers.length?f.producers.join(' '):'external input')+' '+f.readers.join(' ')+' '+reproTaskTitle(owner[step])});
+    records.push({kind:'File',step:step,file:k,path:owner[step],title:k,slug:k,text:(f.producers.length?f.producers.join(' '):reproSourceWord(f))+' '+f.readers.join(' ')+' '+reproTaskTitle(owner[step])});
   });
   return records;
 }
