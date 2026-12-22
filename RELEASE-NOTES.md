@@ -5,7 +5,7 @@
 ### Added
 
 - **Read the method and its executable steps together.** In `## Details`, place [one `repro` fence per build or check](skills/task-tree/references/task-file-contract.md#reproduction-section). The dashboard maps the task’s steps in place, even when expanded. Existing `## Reproduction` sections still work and can coexist with fences. Move each step once, preserving its name and definition to keep links and freshness intact. **Upgrade all coauthors before using fences.** Older clients silently omit these steps from the graph, including builds and checks.
-- **Reproduction cards** show each step’s command, state, inputs and outputs. Select a file card or a Markdown link to a declared file to inspect its connections. The [card design spec](docs/dashboard-cards.md) covers each display.
+- **Reproduction cards** show each step’s command, state, inputs and outputs. Select a file card or a Markdown link to a declared file to see the steps around it. The [card design spec](docs/dashboard-cards.md) covers each display.
 - **Steps accept optional `title` and `description` fields.** Keep `name` as the stable ID. Upgrade all coauthors before adding the fields because older parsers reject unknown keys.
 
 - **A normal dashboard launch automatically tries Tailscale Serve.** The local URL stays available. With verified HTTPS, the host owner's Tailscale account can [pair a browser](docs/site/03-utility-skills/01-task-tree/task.md#open-the-dashboard-from-another-device) using a private, single-use link valid for five minutes. A launch from a terminal prints the link, and an agent requests it with `dashboard --link`. That browser can read files, comment and run builds across enabled worktrees for seven days. Use `dashboard --local` to keep the server local or `dashboard revoke all` to cancel access.
@@ -22,7 +22,7 @@
   - The Status key opens on hover or focus.
   - On phones, Graph opens with the map filling the screen.
   - Build progress and results show in Tree and Graph alike. A lost status check retries without starting a second build.
-  - Task and step references use the same [cards](docs/dashboard-cards.md) everywhere: a task shows its review status and its steps show freshness.
+  - Task and step references use the same [cards](docs/dashboard-cards.md) everywhere: a task shows its review status and its steps show their state.
 - **The dashboard and `superra repro status` use one word per state.** The [Status key](docs/dashboard-cards.md#keep-the-same-identity-across-forms) lists them.
   - **stale** means the step itself changed. **affected** means only an earlier step did, and the step names it. Both read `stale` before.
   - A check gives a verdict: **passed**, **failed**, **stale**, **affected** or **accepted**. An accepted result no longer reads `fresh`.
