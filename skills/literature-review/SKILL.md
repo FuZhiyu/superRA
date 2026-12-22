@@ -6,13 +6,13 @@ user-invocable: true
 
 # Literature Review
 
-Zotero holds the papers and what each one says. One review file holds the question, the rules, the search log, and the synthesis.
+Zotero holds the papers and what each one says. One superRA task, the review task, holds everything else.
 
 **Load `zotero-paper-reader`** for every Zotero command. Zotero unavailable: see [§Without Zotero](#without-zotero).
 
 ## The Record
 
-**Review file** — the superRA task that owns the review; outside superRA, a Markdown file with the same sections.
+**Review task**
 
 - `## Objective`: the question, the inclusion rule, the reading questions, and the Zotero library and collection.
 - `## Results`: the synthesis, the comparison table, and the search log.
@@ -28,7 +28,7 @@ Zotero holds the papers and what each one says. One review file holds the questi
 
 - **Relevance belongs to the review, not the paper:** never mark a paper irrelevant with a tag.
 - **`read-agent` does not answer a new review's reading questions.** A paper without a note for this review still needs reading.
-- **Researcher preferences win over these defaults:** the review file, a parent task, or project instructions may rename a tag, change the note, or add a screening step.
+- **Researcher preferences win over these defaults:** the review task, a parent task, or project instructions may rename a tag, change the note, or add a screening step.
 
 ## Scope
 
@@ -67,7 +67,7 @@ Read the full text of each kept paper, write its note, then tag it `read-agent`.
 - **Record the version read;** published and working-paper estimates can differ.
 - **No full text:** answer from the abstract, write "abstract only" in the note, leave `read-agent` off, and list the paper for the researcher to obtain.
 
-**Many papers:** give parallel agents separate papers. Each writes its own papers' notes and tags; only the main agent edits the review file.
+**Many papers:** give parallel agents separate papers. Each writes its own papers' notes and tags; only the main agent edits the review task.
 
 ## Synthesize
 
@@ -89,4 +89,4 @@ Write `## Results` from the notes:
 
 ## Without Zotero
 
-Keep one Markdown note per paper, with the same content, in a folder beside the review file. Record `status: to-screen | kept | dropped` and `read-agent: true` in its frontmatter, and collect the papers' BibTeX, downloaded from the publisher or working-paper series, in one `.bib` file.
+Keep one Markdown note per paper, with the same content, under the review task's `attachments/`. Record `status: to-screen | kept | dropped` and `read-agent: true` in its frontmatter, and collect the papers' BibTeX, downloaded from the publisher or working-paper series, in one `.bib` file.

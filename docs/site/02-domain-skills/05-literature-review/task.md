@@ -28,4 +28,4 @@ Each review gets a Zotero collection with three subcollections: `To screen`, `Ke
 
 Write them in the review's task, or in a parent task or your project instructions to cover several reviews: "tag papers I have read `done`", "add a one-line summary to every note", "only published papers".
 
-Set up Zotero access first: [zotero-paper-reader](#/03-utility-skills/08-zotero-paper-reader). Without Zotero, the notes go to Markdown files beside the review. Full protocol: [literature-review](skills/literature-review/SKILL.md).
+Set up Zotero access first: [zotero-paper-reader](#/03-utility-skills/08-zotero-paper-reader). Without Zotero, the notes go to Markdown files in the review task's `attachments/` folder. Full protocol: [literature-review](skills/literature-review/SKILL.md).
