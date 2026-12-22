@@ -1990,7 +1990,7 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 .rp-menu-body > .hc-btn:hover { background:var(--bg-hover); }
 .rp-menu-body p { margin:8px;font:var(--fs-meta)/1.5 var(--font-text);overflow-wrap:anywhere; }
 .rp-menu-body hr { border:0;border-top:1px solid var(--border-lt);margin:6px 0; }
-#repro-step-count { display:flex;align-items:baseline;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+#repro-step-count { display:flex;align-items:baseline;flex:1;height:1lh;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .repro-summary .rp-menu > summary { border:0;background:transparent;padding:4px 0;font:inherit; }
 .repro-summary .rp-menu { position:static; }
 .repro-summary .rp-menu-body { max-width:100%; }
