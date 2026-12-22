@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Single source of truth for the task-tree CLI source-resolution chain.
 
 Both committed artifacts that need to find and run the task-tree scripts
@@ -47,7 +46,6 @@ read or the glob.
 
 from __future__ import annotations
 
-import argparse
 import os
 import stat
 import sys
@@ -417,42 +415,7 @@ def write_wrapper(root: str | None) -> Path:
     return wrapper_path
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(
-        prog="superra wrapper",
-        description="Generate the resolver-carrying task-tree CLI wrapper.",
-    )
-    sub = parser.add_subparsers(dest="wrapper_command", required=True)
-
-    init = sub.add_parser("init", help="Write an executable resolver wrapper into the task root")
-    init.add_argument(
-        "--root",
-        default=None,
-        help=f"Task root to write the wrapper into (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
-
-    render_hook = sub.add_parser(
-        "render-hook", help="Print the generated hooks/task-hook shim to stdout"
-    )
-    render_hook.add_argument(
-        "--output", default="", help="Write the shim to PATH (and chmod +x) instead of stdout"
-    )
-
-    args = parser.parse_args(argv)
-
-    if args.wrapper_command == "init":
-        path = write_wrapper(args.root)
-        print(f"Wrote {path}")
-    elif args.wrapper_command == "render-hook":
-        content = render_hook_shim()
-        if args.output:
-            out = Path(args.output)
-            out.write_text(content, encoding="utf-8")
-            _make_executable(out)
-            print(f"Wrote {out}")
-        else:
-            sys.stdout.write(content)
-
-
-if __name__ == "__main__":
-    main()
+def write_hook_shim(path: Path) -> Path:
+    path.write_text(render_hook_shim(), encoding="utf-8")
+    _make_executable(path)
+    return path

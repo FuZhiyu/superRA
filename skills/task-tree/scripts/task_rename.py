@@ -1,9 +1,7 @@
-#!/usr/bin/env python3
 """Move or rename a task directory while preserving task-tree invariants."""
 
 from __future__ import annotations
 
-import argparse
 import os
 import subprocess
 import sys
@@ -14,7 +12,6 @@ from _repro_state import is_online_only
 from _task_snapshot import preflight, print_edit_notes
 from _task_dependencies import task_index
 from _task_io import (
-    TASK_ROOT_DIRNAME,
     TASK_ROOT_DIRNAMES,
     _contained_regular_relative,
     _read_contained_bytes,
@@ -25,7 +22,6 @@ from _task_io import (
     parse_task,
     propagate_parent_status,
     resolve_path,
-    resolve_task_root_arg,
     task_path_pattern,
     task_path_rewriter,
     write_task,
@@ -44,19 +40,6 @@ SOURCE_NAMES = frozenset({
     ".gitattributes", ".gitignore", "Dockerfile", "GNUmakefile", "Justfile",
     "Makefile", "Snakefile", "justfile", "makefile",
 })
-
-
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Move or rename a task and update safe references.")
-    parser.add_argument(
-        "--task-root",
-        "--plan-root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
-    parser.add_argument("--from", required=True, dest="from_path", help="Current task path")
-    parser.add_argument("--to", required=True, dest="to_path", help="New task path")
-    return parser.parse_args(argv)
 
 
 def _die(message: str) -> None:
@@ -421,16 +404,3 @@ def rename_task(task_root: Path, from_path: str, to_path: str) -> None:
             f"{_capped(touched, 'superra repro status .')}"
         )
     print_edit_notes(graph)
-
-
-def main(argv: list[str] | None = None) -> None:
-    args = parse_args(argv)
-    task_root = resolve_task_root_arg(args.task_root)
-    if task_root is None:
-        print("Error: could not auto-detect task root. Use --task-root.", file=sys.stderr)
-        sys.exit(1)
-    rename_task(task_root, args.from_path, args.to_path)
-
-
-if __name__ == "__main__":
-    main()

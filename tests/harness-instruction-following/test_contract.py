@@ -84,11 +84,12 @@ def hook_matchers_for(manifest: dict, event: str) -> set[str]:
 def run_task_read(path: str, *, as_json: bool = False) -> str:
     cmd = [
         sys.executable,
-        str(REPO_ROOT / "skills" / "task-tree" / "scripts" / "task_read.py"),
-        "--task-root",
-        str(TASK_ROOT),
-        "--path",
+        str(REPO_ROOT / "skills" / "task-tree" / "scripts" / "cli.py"),
+        "task",
+        "read",
         path,
+        "--root",
+        str(TASK_ROOT),
     ]
     if as_json:
         cmd.append("--json")

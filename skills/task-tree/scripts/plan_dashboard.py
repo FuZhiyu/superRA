@@ -6,26 +6,19 @@
 # [tool.uv]
 # exclude-newer = "2026-10-10T00:00:00Z"
 # ///
-"""Live-updating task dashboard server with backward-compatible static generation.
+"""Task dashboard: the live server and the standalone export.
 
-Usage:
-    uv run plan_dashboard.py serve [--root superRA/] [--port 8080] [--no-open] [--foreground]
-    uv run plan_dashboard.py stop [--root superRA/]
-    uv run plan_dashboard.py generate --task-root PATH [--output PATH]
+    uv run --script plan_dashboard.py dashboard [export | stop | …] [options]
 
-This is the low-level interface. The user-facing `dashboard` argument delegates
-here via cli.py; `generate` is the deprecated alias of `dashboard export`.
-
-This script holds the page, task and comment routes and the command line; the
-_dashboard_*.py modules beside it hold the rest.
+cli.py defines the options. This script holds the page, task and comment routes
+and the functions behind each command; the _dashboard_*.py modules beside it
+hold the rest.
 """
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import os
-import re
 import subprocess
 import sys
 from contextlib import asynccontextmanager
@@ -68,13 +61,6 @@ except ImportError:
 # Immutable process ownership: executing this entry script owns the auxiliary
 # dashboard process; importing it into pytest or another ASGI host does not.
 _dashboard_live._standalone_process_owner = __name__ == "__main__"
-
-
-def _dashboard_route(value: str) -> str:
-    """Only a dashboard fragment may follow the launcher's worktree URL."""
-    if not re.fullmatch(r"#/(?!/)[^\s#\\\x00-\x1f\x7f]*", value):
-        raise argparse.ArgumentTypeError("Expected a dashboard fragment such as '#/01-sample'.")
-    return value
 
 
 # ---------------------------------------------------------------------------
@@ -416,269 +402,141 @@ def serve(port: int, host: str = "127.0.0.1") -> None:
         _dashboard_live._server = None
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Task dashboard: live server or static HTML generation.",
-    )
-    subparsers = parser.add_subparsers(dest="command")
+def launch(
+    root: Path,
+    *,
+    port: int | None = None,
+    host: str = "127.0.0.1",
+    local: bool = False,
+    keep_alive: bool = False,
+    no_open: bool = False,
+    route: str = "",
+    link: bool = False,
+    foreground: bool = False,
+    doc_mode: bool = False,
+    idle_timeout: float | None = None,
+    repo_id: str | None = None,
+) -> None:
+    """Start the live dashboard for *root*: in this terminal, or by default in the background.
 
-    # --- serve ---
-    serve_p = subparsers.add_parser("serve", help="Start the live dashboard server")
-    serve_p.add_argument(
-        "--root",
-        default=f"{TASK_ROOT_DIRNAME}/",
-        help=f"Path to the task root directory (default: {TASK_ROOT_DIRNAME}/ in cwd)",
-    )
-    serve_p.add_argument(
-        "--port",
-        type=int,
-        default=None,
-        help="Server port (default: deterministic port derived from task root)",
-    )
-    serve_p.add_argument(
-        "--host",
-        default="127.0.0.1",
-        help=(
-            "Interface to bind (default: 127.0.0.1, loopback only). "
-            "The server is unauthenticated, serves project files, and runs the "
-            "tree's builds; pass "
-            "--host 0.0.0.0 only to deliberately expose it on a trusted LAN."
-        ),
-    )
-    serve_p.add_argument(
-        "--no-open",
-        action="store_true",
-        help="Skip auto-opening the browser",
-    )
-    serve_p.add_argument("--route", type=_dashboard_route, default=None,
-                         help="Open a dashboard fragment such as '#/01-sample' after pairing")
-    serve_p.add_argument("--link", action="store_true",
-                         help="Print the one-use pairing link even when output is not a terminal; "
-                              "use only where the output stays private")
-    serve_p.add_argument(
-        "--foreground",
-        action="store_true",
-        help="Run blocking in this terminal with logs on stdout (default: background)",
-    )
-    serve_p.add_argument(
-        "--doc-mode",
-        action="store_true",
-        help="Render as a documentation site (suppress task-workflow chrome)",
-    )
-    serve_p.add_argument(
-        "--idle-timeout",
-        type=float,
-        default=None,
-        # Override the idle self-exit window (seconds).  Internal/testing knob:
-        # the supervisor passes a sub-second value to a spawned child so a
-        # background self-exit can be observed deterministically.
-        help=argparse.SUPPRESS,
-    )
-    serve_p.add_argument(
-        "--repo-id",
-        default=None,
-        # Repo identity reported by /healthz.  Internal: the background
-        # supervisor passes the identity it derived so the child reports the
-        # same token the launcher's reuse probe matches against (a child
-        # re-deriving from cwd could diverge).  Omitted for a manual foreground
-        # launch, which then derives its own.
-        help=argparse.SUPPRESS,
-    )
+    The background launcher passes *idle_timeout* and *repo_id* to the server it spawns.
+    """
+    if keep_alive:
+        idle_timeout = 0
+    if local and host != "127.0.0.1":
+        sys.exit("--local requires the default loopback host")
+    root = root.resolve()
+    _dashboard_state.TASK_ROOT = root
+    _dashboard_state.DOC_MODE = doc_mode
 
-    serve_p.add_argument("--local", action="store_true", help="Disable Tailscale Serve for this run")
-    serve_p.add_argument("--keep-alive", action="store_true", help="Disable idle shutdown")
-    for action in ("pair", "browsers", "revoke"):
-        control = subparsers.add_parser(action)
-        control.add_argument("--root", default=f"{TASK_ROOT_DIRNAME}/")
-        if action == "pair":
-            control.add_argument("--port", type=int)
-        if action == "revoke":
-            control.add_argument("browser_id")
-        if action == "browsers":
-            control.add_argument("--all", action="store_true")
+    if not root.exists():
+        print(f"Error: task root not found: {root}", file=sys.stderr)
+        sys.exit(1)
 
-    # --- stop ---
-    stop_p = subparsers.add_parser(
-        "stop", help="Stop the background dashboard server for this repo"
-    )
-    stop_p.add_argument(
-        "--root",
-        default=f"{TASK_ROOT_DIRNAME}/",
-        help=f"Path to the task root directory (default: {TASK_ROOT_DIRNAME}/ in cwd)",
-    )
+    git_common_dir = get_git_common_dir()
+    # Report the launcher-supplied identity when present so /healthz matches
+    # the token the supervisor probes against; else derive it here.
+    _dashboard_state.REPO_ID = repo_id or _dashboard_launch._repo_id(git_common_dir, root)
+    derived_port = port is None
+    if derived_port:
+        port = _dashboard_launch._default_port(root, git_common_dir)
 
-    # --- generate (backward compat) ---
-    gen_p = subparsers.add_parser("generate", help="Generate a static HTML dashboard")
-    gen_p.add_argument(
-        "--task-root",
-        "--plan-root",
-        required=True,
-        help="Path to the task root directory",
-    )
-    gen_p.add_argument(
-        "--output",
-        default="",
-        help="Output HTML path (default: <task-root>/dashboard.html)",
-    )
-    gen_p.add_argument(
-        "--root",
-        dest="subtree_root",
-        default="",
-        help="Task path to scope the export to (default: whole tree)",
-    )
-    gen_p.add_argument(
-        "--repo-file-base",
-        default="",
-        help="Repository browser base for file links, e.g. https://github.com/owner/repo/blob/sha",
-    )
-    gen_p.add_argument(
-        "--repo-file-prefix",
-        dest="repo_root_prefix",
-        default="",
-        help="Resolved root's path relative to the repo root for --repo-file-base "
-             "links, e.g. docs/showcase-demo. Default: the root basename.",
-    )
-    gen_p.add_argument(
-        "--doc-mode",
-        action="store_true",
-        help="Render as a documentation site (suppress task-workflow chrome)",
-    )
-    gen_p.add_argument(
-        "--doc-local-link",
-        dest="doc_local_links",
-        action="append",
-        default=[],
-        metavar="BASENAME",
-        help="Doc-mode only: a sibling artifact (e.g. demo-tree.html) the build "
-             "emits beside the site; body links to it stay relative instead of "
-             "being rebased to --repo-file-base. Repeatable.",
-    )
+    if not foreground:
+        # Default: detach a background server, wait for bind, return.
+        sys.exit(_dashboard_launch.serve_background(
+            root,
+            port,
+            git_common_dir,
+            host=host,
+            open_browser=not no_open,
+            idle_timeout=idle_timeout,
+            doc_mode=doc_mode,
+            local=local,
+            route=route,
+            link=link,
+        ))
 
-    args = parser.parse_args(argv)
-    if getattr(args, "link", False) and args.foreground:
-        # A foreground server shares its output with its logs.
-        parser.error("--link is for the default background launch, not --foreground")
-    return args
+    # Blocking console mode: logs on stdout, Ctrl+C or idle self-exit.
+    url = _dashboard_launch._dashboard_url(port, root, host, route)
+    if idle_timeout is not None:
+        _dashboard_live.IDLE_TIMEOUT = idle_timeout
+    if (not doc_mode and host == "127.0.0.1" and os.name == "posix"
+            and os.environ.get("SUPERRA_DASHBOARD_LOCAL") != "1"):
+        try:
+            _dashboard_state._remote = dashboard_remote.Remote(
+                app, root, _dashboard_state.REPO_ID, local, _dashboard_live.IDLE_TIMEOUT == 0, url, git_common_dir)
+        except (ValueError, OSError, subprocess.SubprocessError):
+            print("Local only: check dashboard state permissions", file=sys.stderr)
+    source = f" (port derived from {git_common_dir or root})" if derived_port else ""
+    print(f"Starting dashboard at {url}{source}")
+    print(f"Watching: {root}")
+    if not no_open:
+        _dashboard_launch._open_browser_async(url)
+    serve(port, host=host)
+
+
+def manage_browsers(root: Path, action: str, *, port: int | None = None,
+                    browser_id: str | None = None, all_browsers: bool = False) -> None:
+    """`pair`, `browsers` or `revoke` on the dashboard running for *root*."""
+    root, common = root.resolve(), get_git_common_dir()
+    repo_id = _dashboard_launch._repo_id(common, root)
+    pid = 0
+    if action == "pair":
+        pid, known_port, _ = _dashboard_launch._read_pid_port(_dashboard_launch._pid_file(root, common))
+        if port is not None:
+            pid, known_port = None, port
+        port = known_port or _dashboard_launch._default_port(root, common)
+        probe = _dashboard_launch._probe_dashboard(port)
+        if not probe or probe[1] or probe[2] != repo_id or (pid and pid != probe[0]):
+            sys.exit("No matching local dashboard. Run superra dashboard first.")
+        pid = probe[0]
+    try:
+        dashboard_remote.manage(repo_id, pid, action, browser_id, all_browsers)
+    except (ValueError, OSError, KeyError) as exc:
+        sys.exit("No matching Tailscale dashboard." if isinstance(exc, OSError) else str(exc))
+
+
+def stop(root: Path) -> None:
+    """Stop the background dashboard of this repo."""
+    sys.exit(_dashboard_launch.stop_background(root.resolve(), get_git_common_dir()))
+
+
+def export(root: Path, output: str = "", subtree: str = "", **options) -> None:
+    """Write the standalone page; *options* go to `generate_dashboard`."""
+    if not root.exists():
+        print(f"Error: task root not found: {root}", file=sys.stderr)
+        sys.exit(1)
+    try:
+        _dashboard_export.generate_dashboard(root, Path(output) if output else None, root=subtree or None, **options)
+    except KeyError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
+# `generate` calls the tree --task-root and the exported part of it --root.
+_GENERATE_OPTIONS = {"--task-root": "--root", "--plan-root": "--root", "--root": "--subtree"}
 
 
 def main(argv: list[str] | None = None) -> None:
-    raw = sys.argv[1:] if argv is None else argv
-    if raw and raw[0] == "dashboard":
-        # The task-tree wrapper routes the user-facing `dashboard …` surface
-        # here (so the web stack stays off cli.py's hot path) but the surface
-        # translation (export→generate, default→serve, artifact, root
-        # auto-detect) is single-sourced in cli.py. Delegate to it; cli's
-        # dashboard handler re-enters this module in-process with the
-        # serve/stop/generate argv it speaks.
-        import cli
+    """Hand the arguments to cli.py, which defines the options and calls back here.
 
-        cli.main(raw)
-        return
+    The wrapper passes `dashboard …`. The other verbs are this script's own:
+    `serve` starts the server, as the background launcher does, and `generate`
+    is the older name of `dashboard export`.
+    """
+    import cli
 
-    args = parse_args(argv)
-
-    if args.command == "serve":
-        if args.keep_alive:
-            args.idle_timeout = 0
-        if args.local and args.host != "127.0.0.1":
-            sys.exit("--local requires the default loopback host")
-        _dashboard_state.TASK_ROOT = Path(args.root).resolve()
-        _dashboard_state.DOC_MODE = args.doc_mode
-
-        if not _dashboard_state.TASK_ROOT.exists():
-            print(f"Error: task root not found: {_dashboard_state.TASK_ROOT}", file=sys.stderr)
-            sys.exit(1)
-
-        git_common_dir = get_git_common_dir()
-        # Report the launcher-supplied identity when present so /healthz matches
-        # the token the supervisor probes against; else derive it here.
-        _dashboard_state.REPO_ID = args.repo_id or _dashboard_launch._repo_id(git_common_dir, _dashboard_state.TASK_ROOT)
-        port = args.port if args.port is not None else _dashboard_launch._default_port(_dashboard_state.TASK_ROOT, git_common_dir)
-        url = _dashboard_launch._dashboard_url(port, _dashboard_state.TASK_ROOT, args.host, args.route or "")
-
-        if args.foreground:
-            # Blocking console mode: logs on stdout, Ctrl+C or idle self-exit.
-            if args.idle_timeout is not None:
-                _dashboard_live.IDLE_TIMEOUT = args.idle_timeout
-            if (not _dashboard_state.DOC_MODE and args.host == "127.0.0.1" and os.name == "posix"
-                    and os.environ.get("SUPERRA_DASHBOARD_LOCAL") != "1"):
-                try:
-                    _dashboard_state._remote = dashboard_remote.Remote(app, _dashboard_state.TASK_ROOT, _dashboard_state.REPO_ID, args.local, _dashboard_live.IDLE_TIMEOUT == 0, url, git_common_dir)
-                except (ValueError, OSError, subprocess.SubprocessError):
-                    print("Local only: check dashboard state permissions", file=sys.stderr)
-            if args.port is None:
-                source = git_common_dir if git_common_dir else str(_dashboard_state.TASK_ROOT)
-                print(f"Starting dashboard at {url} (port derived from {source})")
-            else:
-                print(f"Starting dashboard at {url}")
-            print(f"Watching: {_dashboard_state.TASK_ROOT}")
-            if not args.no_open:
-                _dashboard_launch._open_browser_async(url)
-            serve(port, host=args.host)
-        else:
-            # Default: detach a background server, wait for bind, return.
-            rc = _dashboard_launch.serve_background(
-                _dashboard_state.TASK_ROOT,
-                port,
-                git_common_dir,
-                host=args.host,
-                open_browser=not args.no_open,
-                idle_timeout=args.idle_timeout,
-                doc_mode=args.doc_mode,
-                local=args.local,
-                route=args.route or "",
-                link=args.link,
-            )
-            sys.exit(rc)
-
-    elif args.command in ("pair", "browsers", "revoke"):
-        root, common = Path(args.root).resolve(), get_git_common_dir()
-        repo_id = _dashboard_launch._repo_id(common, root)
-        pid = 0
-        if args.command == "pair":
-            pid, port, _ = _dashboard_launch._read_pid_port(_dashboard_launch._pid_file(root, common))
-            if args.port is not None:
-                pid, port = None, args.port
-            port = port or _dashboard_launch._default_port(root, common)
-            probe = _dashboard_launch._probe_dashboard(port)
-            if not probe or probe[1] or probe[2] != repo_id or (pid and pid != probe[0]):
-                sys.exit("No matching local dashboard. Run superra dashboard first.")
-            pid = probe[0]
-        try:
-            dashboard_remote.manage(repo_id, pid, args.command, getattr(args, "browser_id", None),
-                                    getattr(args, "all", False))
-        except (ValueError, OSError, KeyError) as exc:
-            sys.exit("No matching Tailscale dashboard." if isinstance(exc, OSError) else str(exc))
-
-    elif args.command == "stop":
-        task_root = Path(args.root).resolve()
-        git_common_dir = get_git_common_dir()
-        rc = _dashboard_launch.stop_background(task_root, git_common_dir)
-        sys.exit(rc)
-
-    elif args.command == "generate":
-        task_root = Path(args.task_root)
-        if not task_root.exists():
-            print(f"Error: task root not found: {task_root}", file=sys.stderr)
-            sys.exit(1)
-        output = Path(args.output) if args.output else None
-        subtree_root = args.subtree_root or None
-        try:
-            _dashboard_export.generate_dashboard(
-                task_root, output, root=subtree_root,
-                repo_file_base=args.repo_file_base,
-                repo_root_prefix=args.repo_root_prefix,
-                doc_mode=args.doc_mode,
-                doc_local_links=args.doc_local_links,
-            )
-        except KeyError as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            sys.exit(1)
-
-    else:
-        # No subcommand given — print help
-        parse_args(["--help"])
+    raw = list(sys.argv[1:] if argv is None else argv) or ["--help"]
+    verb = raw[0]
+    if verb == "generate":
+        options = (arg.partition("=") for arg in raw[1:])
+        raw = ["export", *(_GENERATE_OPTIONS.get(name, name) + eq + value for name, eq, value in options)]
+    elif verb in ("dashboard", "serve"):
+        raw = raw[1:]
+    cli.main(["dashboard", *raw], server_child=verb == "serve")
 
 
 if __name__ == "__main__":
+    # cli.py imports this module by name: hand it the running one, not a second app.
+    sys.modules["plan_dashboard"] = sys.modules["__main__"]
     main()

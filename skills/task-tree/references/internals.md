@@ -247,7 +247,7 @@ superra dashboard --foreground                                          # block 
 superra dashboard stop                                                  # stop the background server
 ```
 
-The wrapper's `dashboard` subcommand routes straight to `plan_dashboard.py` via `uv run --script`; against a local checkout use the loose `plan_dashboard.py dashboard …` form for live-source edits. `cli.py` translates the user-facing `dashboard` surface including pairing and browser management to the server entry point.
+The wrapper's `dashboard` subcommand routes straight to `plan_dashboard.py` via `uv run --script`; against a local checkout use the loose `plan_dashboard.py dashboard …` form for live-source edits. `plan_dashboard.py` passes its arguments to the parser in `cli.py`, which calls back into its functions.
 
 **Lifecycle.** `superra dashboard` starts or reuses one detached server per repository. Its PID, log and port key live under the git common directory. `--foreground` runs it in the terminal. `superra dashboard stop` stops the background server. The server exits after five continuous minutes without a live `/events` connection. Heartbeats detect dropped clients.
 
@@ -498,23 +498,23 @@ A successful step's receipt is captured only after its declared outs are verifie
 | `_dashboard_export.py` | Offline export |
 | `_dashboard_launch.py` | Finding, starting and stopping the background server |
 
-**Entry scripts (invoked via `cli.py` or directly):**
+**Entry scripts:** `cli.py`, `plan_dashboard.py`, `repro_run.py`, `task_hook.py`, `dashboard_jobs.py` and the preview workers run on their own. The rest are modules that `cli.py` calls. `cli.py` defines every command's options, except those of `superra repro`.
 
 | Script | Purpose |
 |---|---|
-| `cli.py` | Console entry point — routes `superra task *` and `superra dashboard *` sub-commands, and hands `superra repro *` to `repro_run.py` |
+| `cli.py` | Console entry point — defines the options of every command, calls the module that does the work, and hands `superra repro *` to `repro_run.py` |
 | `task_read.py` | Context-aware task reading with ancestor chain, dependency status, unresolved comments, and a registered task's reproduction step states and derived task edges |
 | `task_comment.py` | Read and resolve task comments: `list`, `list-tree`, `resolve` |
 | `task_create.py` | Create a new task directory with template `task.md` |
 | `task_update.py` | Update frontmatter fields on an existing task |
 | `task_add_result.py` | Append a finding to a task's `## Results` section |
-| `task_query.py` | Query the tree: `--tree`, `--frontier`, `--dag`, `--json` |
+| `task_query.py` | Print the tree, the frontier and the dependency graph, as text or JSON |
 | `task_link.py` | Add or remove sibling dependencies |
 | `task_rename.py` | Move or rename a task directory; rewrites relative links and root-relative task paths, tracked sources included, and cascades/drops sibling `depends_on` (mechanics in `references/commands.md §Move / rename a task`) |
 | `task_check.py` | Read-only diagnostic — validates status, dependencies, cycles, and (category `reproduction`) the build-graph contract; use `task status fix` to repair branch status fields |
 | `repro_run.py` | `superra repro` — the build loop and the status/explain/impact/accept/revoke/dag commands |
 | `plan_migrate.py` | Migrate from legacy PLAN.md/RESULTS.md or upgrade v1 -> v2 |
-| `plan_dashboard.py` | Dashboard entry script — page, task and comment routes, and the command line (`generate` is deprecated; use `dashboard export`). The `_dashboard_*.py` modules hold the rest |
+| `plan_dashboard.py` | Dashboard entry script — page, task and comment routes, and the functions behind each dashboard command (`generate` is the older name of `dashboard export`). The `_dashboard_*.py` modules hold the rest |
 | `data_preview_arrow.py`, `data_preview_stata.py` | Locked preview workers `_data_preview.py` runs for Parquet, Arrow, and Feather, and for Stata |
 | `dashboard_artifact_workflow.py` | Render and install the GitHub Actions artifact-sharing workflow |
 | `task_hook.py` | PostToolUse hook — Communicate reminder, reconcile, render-integrity check, same-parent rename auto-cascade, reproduction-producer reminder |

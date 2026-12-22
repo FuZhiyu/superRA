@@ -159,8 +159,7 @@ def _read_json(task_root: Path, path: str) -> dict:
     import json
     buf = io.StringIO()
     with redirect_stdout(buf):
-        task_read.main(["--task-root", str(task_root), "--path", path,
-                        "--json"])
+        task_read.read_task(task_root, path, as_json=True)
     return json.loads(buf.getvalue())
 
 
@@ -281,10 +280,10 @@ class TestNoPyyamlReliability:
 # Enriched CLI (task 03) — task_comment list
 # ---------------------------------------------------------------------------
 
-def _comment_cli(task_root: Path, *args: str) -> str:
+def _list_json(task_root: Path, path: str) -> str:
     buf = io.StringIO()
     with redirect_stdout(buf):
-        task_comment.main(["--task-root", str(task_root), *args])
+        task_comment.list_comments(task_root, path, as_json=True)
     return buf.getvalue()
 
 
@@ -293,7 +292,7 @@ class TestTaskCommentList:
         import json
         add_comment(task_root / "01-task", "Objective", 1,
                     "Second paragraph", "CLI fix me", author="reviewer")
-        out = _comment_cli(task_root, "list", "01-task", "--json")
+        out = _list_json(task_root, "01-task")
         data = json.loads(out)
         assert len(data) == 1
         assert data[0]["block"] == (
@@ -306,7 +305,7 @@ class TestTaskCommentList:
         add_comment(task_root / "01-task", "Objective", 0,
                     "preview-that-matches-nothing", "stale",
                     author="reviewer")
-        out = _comment_cli(task_root, "list", "01-task", "--json")
+        out = _list_json(task_root, "01-task")
         data = json.loads(out)
         assert data[0]["block"] is None
         assert data[0]["orphaned"] is True

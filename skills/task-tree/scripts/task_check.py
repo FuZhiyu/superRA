@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Read-only diagnostic tool for task tree integrity.
 
 Checks:
@@ -22,7 +21,6 @@ Exit code 0 if clean, 1 if issues found.
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
 import sys
@@ -33,12 +31,10 @@ from _repro import build_graph, check_external_globs
 from _repro_signals import check_results_coverage
 from _step_links import check_step_links
 from _task_io import (
-    TASK_ROOT_DIRNAME,
     VALID_STATUSES,
     Task,
     compute_status,
     parse_frontmatter,
-    resolve_task_root_arg,
     walk_tree,
 )
 from _task_validate import (
@@ -199,32 +195,6 @@ def _check_sync_impact_recursive(task: Task, findings: list[Finding]) -> None:
 # CLI
 # ---------------------------------------------------------------------------
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Diagnostic tool for task tree integrity (read-only)."
-    )
-    parser.add_argument(
-        "--task-root",
-        "--plan-root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
-    parser.add_argument(
-        "--json", action="store_true", dest="as_json",
-        help="Output findings as JSON",
-    )
-    parser.add_argument(
-        "--category",
-        choices=["status", "dependency", "rollup", "sync-impact", "reproduction", "links"],
-        help="Only run a specific check category",
-    )
-    parser.add_argument(
-        "--all", action="store_true", dest="show_all",
-        help=f"List every finding (default text output lists {OUTPUT_CAP} per category and severity)",
-    )
-    return parser.parse_args(argv)
-
-
 def run_checks(
     task_root: Path,
     category: str | None = None,
@@ -299,26 +269,11 @@ def format_json(findings: list[Finding]) -> str:
     )
 
 
-def main(argv: list[str] | None = None) -> None:
-    args = parse_args(argv)
-    task_root = resolve_task_root_arg(args.task_root)
-    if task_root is None:
-        print("Error: could not auto-detect task root. Use --task-root.", file=sys.stderr)
-        sys.exit(1)
-
-    if not task_root.exists():
-        print(f"Error: task root not found: {task_root}", file=sys.stderr)
-        sys.exit(1)
-
-    findings = run_checks(task_root, category=args.category)
-
-    if args.as_json:
+def report(task_root: Path, *, category: str | None = None, as_json: bool = False, show_all: bool = False) -> None:
+    """Print the findings; exit 1 if there are any."""
+    findings = run_checks(task_root, category=category)
+    if as_json:
         print(format_json(findings))
     else:
-        print(format_text(findings, limit=None if args.show_all else OUTPUT_CAP))
-
+        print(format_text(findings, limit=None if show_all else OUTPUT_CAP))
     sys.exit(1 if findings else 0)
-
-
-if __name__ == "__main__":
-    main()

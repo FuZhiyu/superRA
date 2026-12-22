@@ -1,9 +1,7 @@
-#!/usr/bin/env python3
 """Create a new task directory with a task.md file."""
 
 from __future__ import annotations
 
-import argparse
 import sys
 from pathlib import Path
 
@@ -11,7 +9,6 @@ sys.path.insert(0, str(Path(__file__).parent))
 from _task_snapshot import preflight, print_edit_notes
 from _task_io import (
     Task,
-    TASK_ROOT_DIRNAME,
     iter_child_task_dirs,
     propagate_parent_status,
     resolve_path,
@@ -34,22 +31,6 @@ depends_on: {depends_on}
 ## Results
 
 """
-
-
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Create a new task.")
-    parser.add_argument(
-        "--task-root",
-        "--plan-root",
-        default=TASK_ROOT_DIRNAME,
-        help=f"Path to the task root directory (default: {TASK_ROOT_DIRNAME})",
-    )
-    parser.add_argument("--path", required=True, help="Task path relative to task root (e.g., 01-data-prep/01-load)")
-    parser.add_argument("--title", required=True, help="Task title")
-    parser.add_argument("--objective", default="", help="Task objective (one-line description)")
-    parser.add_argument("--details", "--guidance", default="", help="Optional Details section")
-    parser.add_argument("--depends-on", nargs="*", default=[], help="Sibling dependency names")
-    return parser.parse_args(argv)
 
 
 def create_task(
@@ -122,19 +103,3 @@ def create_task(
     print_edit_notes(graph)
 
     return task_dir
-
-
-def main(argv: list[str] | None = None) -> None:
-    args = parse_args(argv)
-    create_task(
-        task_root=Path(args.task_root),
-        task_path=args.path,
-        title=args.title,
-        objective=args.objective,
-        details=args.details,
-        depends_on=args.depends_on,
-    )
-
-
-if __name__ == "__main__":
-    main()

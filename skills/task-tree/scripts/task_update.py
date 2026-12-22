@@ -1,9 +1,7 @@
-#!/usr/bin/env python3
 """Update frontmatter fields of an existing task."""
 
 from __future__ import annotations
 
-import argparse
 import sys
 from pathlib import Path
 
@@ -11,15 +9,12 @@ sys.path.insert(0, str(Path(__file__).parent))
 from _task_snapshot import preflight, print_edit_notes
 from _task_dependencies import within
 from _task_io import (
-    TASK_ROOT_DIRNAME,
-    VALID_STATUSES,
     collect_all_tasks,
     compute_status,
     iter_child_task_dirs,
     parse_task,
     propagate_parent_status,
     resolve_path,
-    resolve_task_root_arg,
     strip_root_prefix,
     walk_tree,
     write_task,
@@ -27,29 +22,6 @@ from _task_io import (
 
 # Statuses with clear recursive semantics, allowed with --cascade.
 _CASCADE_ALLOWED = ("approved", "not-started", "archived", "postponed")
-
-
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Update task frontmatter fields.")
-    parser.add_argument(
-        "--task-root",
-        "--plan-root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
-    parser.add_argument("--path", help="Task path relative to task root")
-    parser.add_argument("--status", choices=VALID_STATUSES, help="Set task status")
-    parser.add_argument("--cascade", action="store_true",
-                        help="When setting status on a branch task, cascade to all descendant leaves. "
-                             "Only valid for: approved, not-started, archived, postponed.")
-    parser.add_argument("--title", help="Set task title")
-    parser.add_argument("--fix", action="store_true",
-                        help="Scan the tree and fix status consistency mismatches "
-                             "(corrects parent status fields to match rolled-up children)")
-    parser.add_argument("--propagate-all", action="store_true",
-                        help="Walk the entire tree and propagate all parent statuses "
-                             "from their children")
-    return parser.parse_args(argv)
 
 
 def _collect_descendant_leaves(task_dir: Path, task_root: Path) -> list[Path]:
@@ -259,45 +231,3 @@ def propagate_all(task_root: Path) -> int:
             total_updated += 1
 
     return total_updated
-
-
-def main(argv: list[str] | None = None) -> None:
-    args = parse_args(argv)
-    task_root = resolve_task_root_arg(args.task_root)
-    if task_root is None:
-        print("Error: could not auto-detect task root. Use --task-root.", file=sys.stderr)
-        sys.exit(1)
-
-    if args.fix:
-        print(f"Scanning {task_root} for status consistency issues...")
-        fixed = fix_status_consistency(task_root)
-        if fixed:
-            print(f"Fixed {fixed} task(s).")
-        else:
-            print("No inconsistencies found.")
-        return
-
-    if getattr(args, "propagate_all", False):
-        print(f"Propagating parent statuses in {task_root}...")
-        updated = propagate_all(task_root)
-        if updated:
-            print(f"Updated {updated} parent task(s).")
-        else:
-            print("All parent statuses already consistent.")
-        return
-
-    if not args.path:
-        print("Error: --path is required (unless using --fix or --propagate-all)", file=sys.stderr)
-        sys.exit(1)
-
-    update_task(
-        task_root=task_root,
-        task_path=args.path,
-        status=args.status,
-        cascade=args.cascade,
-        title=args.title,
-    )
-
-
-if __name__ == "__main__":
-    main()

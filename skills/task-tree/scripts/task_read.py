@@ -1,9 +1,7 @@
-#!/usr/bin/env python3
 """Context-aware task reading: shows a focused tree + ancestor objectives, full task content, and sibling dependency status."""
 
 from __future__ import annotations
 
-import argparse
 import json
 import shlex
 import sys
@@ -15,7 +13,6 @@ from _repro import build_graph, reproduction_sources
 from _task_snapshot import CURRENT, format_input, input_footer, input_producers, step_states, task_inputs
 from _task_io import (
     Task,
-    autodetect_task_root,
     iter_child_task_dirs,
     parse_body_sections,
     parse_frontmatter,
@@ -451,58 +448,11 @@ def render_json(
 # CLI
 # ---------------------------------------------------------------------------
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Read a task with its context (focused tree + ancestor objectives), full content, and sibling dependency status."
-    )
-    parser.add_argument(
-        "--task-root",
-        "--plan-root",
-        default=None,
-        help="Path to the task root directory. Auto-detected from cwd if not given.",
-    )
-    parser.add_argument(
-        "--path",
-        required=True,
-        help="Task path relative to task root (e.g., data-preparation/merge)",
-    )
-    parser.add_argument(
-        "--no-ancestors",
-        action="store_true",
-        help="Skip the Context block (focused tree + ancestor spine); show only the current task.",
-    )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        dest="as_json",
-        help="Output as structured JSON with ancestors, task, and dependencies keys.",
-    )
-    return parser.parse_args(argv)
-
-
-def main(argv: list[str] | None = None) -> None:
-    args = parse_args(argv)
-
-    # Resolve task root
-    if args.task_root:
-        task_root = Path(args.task_root).resolve()
-    else:
-        detected = autodetect_task_root(Path.cwd())
-        if detected is None:
-            print(
-                "Error: could not auto-detect task root. Use --task-root.",
-                file=sys.stderr,
-            )
-            sys.exit(1)
-        task_root = detected
-
-    if not task_root.exists():
-        print(f"Error: task root not found: {task_root}", file=sys.stderr)
-        sys.exit(1)
-
+def read_task(task_root: Path, path: str, *, show_ancestors: bool = True, as_json: bool = False) -> None:
+    """Print one task with its context, or the same as JSON."""
     # Resolve target task
     try:
-        task_dir = resolve_path(task_root, args.path)
+        task_dir = resolve_path(task_root, path)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -515,7 +465,6 @@ def main(argv: list[str] | None = None) -> None:
     target_task = parse_task(task_md, task_root)
 
     # Collect ancestors
-    show_ancestors = not args.no_ancestors
     ancestors = _collect_ancestors(task_root, target_task.path) if show_ancestors else []
 
     # Build the focused tree (root → target spine, siblings, direct children).
@@ -539,7 +488,7 @@ def main(argv: list[str] | None = None) -> None:
         readiness["unavailable"] = unavailable
 
     # Render
-    if args.as_json:
+    if as_json:
         payload = json.loads(render_json(ancestors, target_task, dep_pairs, show_ancestors=show_ancestors, focused_tree=focused_tree, repro=repro))
         payload["dependency_graph"] = graph.dependencies.to_dict()
         payload["findings"] = [f.to_dict() for f in graph.findings]
@@ -550,7 +499,3 @@ def main(argv: list[str] | None = None) -> None:
                            focused_tree=focused_tree, repro=repro, readiness=readiness))
         for finding in graph.findings:
             print(finding.to_text())
-
-
-if __name__ == "__main__":
-    main()

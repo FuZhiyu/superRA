@@ -11,6 +11,7 @@ import pytest
 
 import _dashboard_launch
 import _dashboard_state
+import cli
 import plan_dashboard
 from conftest import _serve_tree
 from dashboard_fixtures import task_root, _free_port
@@ -250,17 +251,16 @@ class TestBackgroundLaunch:
 
     def test_serve_route_is_only_a_dashboard_fragment(self):
         route = "#/01-study?file=figures%2Fprice%20plot.pdf&anchor=panel"
-        assert plan_dashboard.parse_args(["serve", "--route", route]).route == route
+        parser = cli.build_parser()
+        assert parser.parse_args(["dashboard", "--route", route]).route == route
         for bad in ["https://example.org/", "#//example.org", "text", "#/a\nother", "#/a#extra"]:
             with pytest.raises(SystemExit) as exc:
-                plan_dashboard.parse_args(["serve", "--route", bad])
+                parser.parse_args(["dashboard", "--route", bad])
             assert exc.value.code == 2
 
     def test_serve_link_is_refused_for_a_foreground_server(self):
-        assert plan_dashboard.parse_args(["serve", "--link"]).link is True
-        assert plan_dashboard.parse_args(["serve"]).link is False
         with pytest.raises(SystemExit) as exc:
-            plan_dashboard.parse_args(["serve", "--link", "--foreground"])
+            cli.main(["dashboard", "--link", "--foreground"])
         assert exc.value.code == 2
 
     def test_stop_terminates_and_removes_pid(self, tmp_path):
@@ -816,7 +816,7 @@ class TestServeBindHost:
     def test_serve_cli_default_host_is_loopback(self):
         """The CLI surface defaults --host to loopback (string assertion on the
         argparse default, mirroring the help text)."""
-        ns = plan_dashboard.parse_args(["serve"])
+        ns = cli.build_parser().parse_args(["dashboard"])
         assert ns.host == "127.0.0.1"
 
     def test_foreground_emits_and_opens_scoped_url(self, tmp_path, monkeypatch):

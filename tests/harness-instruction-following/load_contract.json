@@ -495,9 +495,9 @@
       "area": "task-read-ancestor-context",
       "source_paths": [
         "skills/using-superra/SKILL.md#L20-L22",
-        "skills/task-tree/scripts/task_read.py#L29-L77",
-        "skills/task-tree/scripts/task_read.py#L204-L217",
-        "skills/task-tree/scripts/task_read.py#L286-L302",
+        "skills/task-tree/scripts/task_read.py#L26-L74",
+        "skills/task-tree/scripts/task_read.py#L201-L214",
+        "skills/task-tree/scripts/task_read.py#L283-L299",
         "skills/task-tree/references/task-file-contract.md#L31-L35"
       ],
       "trigger": "Agent or test runs superra task read <path>.",
@@ -512,7 +512,7 @@
       ],
       "covered_by": {
         "ci_safe_fixture": [
-          "test_bundle_fixture.py (real task_read.py against bundle-two-tasks)",
+          "test_bundle_fixture.py (real superra task read against bundle-two-tasks)",
           "test_contract.py::test_task_read_fixture_contract_surfaces_context_without_dependency_results"
         ],
         "manual_live_claude": [
@@ -529,9 +529,9 @@
       "area": "task-read-comments",
       "source_paths": [
         "skills/using-superra/SKILL.md#L22-L22",
-        "skills/task-tree/scripts/task_read.py#L104-L150",
-        "skills/task-tree/scripts/task_read.py#L235-L255",
-        "skills/task-tree/scripts/task_read.py#L331-L354",
+        "skills/task-tree/scripts/task_read.py#L101-L147",
+        "skills/task-tree/scripts/task_read.py#L232-L252",
+        "skills/task-tree/scripts/task_read.py#L328-L351",
         "skills/task-tree/scripts/_comments.py#L174-L212"
       ],
       "trigger": "Target task has unresolved comments.yaml sidecar entries.",
@@ -561,9 +561,9 @@
       "id": "LC017",
       "area": "task-read-dependency-status",
       "source_paths": [
-        "skills/task-tree/scripts/task_read.py#L80-L102",
-        "skills/task-tree/scripts/task_read.py#L257-L266",
-        "skills/task-tree/scripts/task_read.py#L318-L329",
+        "skills/task-tree/scripts/task_read.py#L77-L99",
+        "skills/task-tree/scripts/task_read.py#L254-L263",
+        "skills/task-tree/scripts/task_read.py#L315-L326",
         "skills/task-tree/references/task-file-contract.md#L23-L35"
       ],
       "trigger": "Target task has depends_on entries naming sibling tasks.",
@@ -589,7 +589,7 @@
       "source_paths": [
         "skills/task-tree/references/task-file-contract.md#L31-L35",
         "skills/agent-orchestration/SKILL.md#L91-L96",
-        "skills/task-tree/scripts/task_read.py#L318-L329"
+        "skills/task-tree/scripts/task_read.py#L315-L326"
       ],
       "trigger": "A target task depends on a sibling whose Results section contains sentinel text.",
       "expected_evidence": [

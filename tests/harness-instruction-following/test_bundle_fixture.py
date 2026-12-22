@@ -11,18 +11,19 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_ROOT = (
     REPO_ROOT / "tests" / "fixtures" / "task-trees" / "bundle-two-tasks"
 )
-TASK_READ = REPO_ROOT / "skills" / "task-tree" / "scripts" / "task_read.py"
+CLI = REPO_ROOT / "skills" / "task-tree" / "scripts" / "cli.py"
 TASK_ROOT = FIXTURE_ROOT / "superRA"
 
 
 def _task_read(path: str, *, as_json: bool = False) -> str:
     cmd = [
         sys.executable,
-        str(TASK_READ),
-        "--task-root",
-        str(TASK_ROOT),
-        "--path",
+        str(CLI),
+        "task",
+        "read",
         path,
+        "--root",
+        str(TASK_ROOT),
     ]
     if as_json:
         cmd.append("--json")

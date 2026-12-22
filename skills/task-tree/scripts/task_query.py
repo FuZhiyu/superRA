@@ -1,9 +1,7 @@
-#!/usr/bin/env python3
 """Query the task tree: print tree, compute frontier, render DAG."""
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
 import sys
@@ -13,9 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from _task_snapshot import format_input, frontier_rows, input_footer
 from _repro import Graph, build_graph
 from _task_io import (
-    TASK_ROOT_DIRNAME,
     Task,
-    autodetect_task_root,
     parse_body_sections,
     walk_tree,
 )
@@ -30,25 +26,6 @@ STATUS_ICONS = {
     "archived": "▪",
     "postponed": "⏸",
 }
-
-
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Query the task tree.")
-    parser.add_argument(
-        "--task-root",
-        "--plan-root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
-
-    group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--tree", action="store_true", help="Print the task tree")
-    group.add_argument("--frontier", action="store_true", help="List dispatchable leaf tasks")
-    group.add_argument("--dag", nargs="?", const="", metavar="SUBTREE", help="Render dependency DAG (Mermaid format)")
-
-    parser.add_argument("--status", help="Filter by status")
-    parser.add_argument("--json", action="store_true", dest="as_json", help="Output as JSON")
-    return parser.parse_args(argv)
 
 
 def print_tree(
@@ -236,61 +213,46 @@ def tree_to_json(task: Task, graph: Graph | None = None) -> dict:
     }
 
 
-def main(argv: list[str] | None = None) -> None:
-    args = parse_args(argv)
-    task_root = Path(args.task_root) if args.task_root else autodetect_task_root(Path.cwd())
-    if task_root is None:
-        print("Error: could not auto-detect task root. Use --task-root.", file=sys.stderr)
-        sys.exit(1)
-
-    if not task_root.exists():
-        print(f"Error: task root not found: {task_root}", file=sys.stderr)
-        sys.exit(1)
-
+def show_tree(task_root: Path, *, status: str | None = None, as_json: bool = False) -> None:
     root = walk_tree(task_root)
-
-    if args.tree:
-        if args.as_json:
-            # `resolve_vars=False` skips `${VAR}` resolution (no env/shell evaluation).
-            graph = build_graph(task_root, root=root, resolve_vars=False)
-            print(json.dumps(tree_to_json(root, graph=graph), indent=2))
-        else:
-            print_tree(root, status_filter=args.status)
-
-    elif args.frontier:
-        graph = build_graph(task_root, root=root)
-        try:
-            rows = frontier_rows(graph, task_root)
-        except (ValueError, RuntimeError) as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            sys.exit(1)
-        if args.status:
-            rows = [row for row in rows if row["status"] == args.status]
-        if args.as_json:
-            print(json.dumps(rows, indent=2))
-        else:
-            for row in rows:
-                print(f"  {row['path'] or '(root)'}: {row['title']}")
-                for item in row["inputs"]:
-                    print(f"    {format_input(item)}")
-            if not rows:
-                print("No tasks on the frontier (all approved, blocked, or parked).")
-            elif any(row["inputs"] for row in rows):
-                print(input_footer())
-        errors = sum(f.severity == "error" and f.category == "reproduction" for f in graph.findings)
-        if errors:
-            print(f"Note: {errors} reproduction error(s) leave file inputs unknown; "
-                  "run `superra task check --category reproduction`.", file=sys.stderr)
-        return
-    elif args.dag is not None:
-        graph = build_graph(task_root, root=root)
-        if args.as_json:
-            print(json.dumps(graph.dependencies.to_dict(), indent=2))
-        else:
-            print(render_dag(root, args.dag, graph=graph))
-        if not graph.dependencies.valid:
-            sys.exit(1)
+    if as_json:
+        # `resolve_vars=False` skips `${VAR}` resolution (no env/shell evaluation).
+        graph = build_graph(task_root, root=root, resolve_vars=False)
+        print(json.dumps(tree_to_json(root, graph=graph), indent=2))
+    else:
+        print_tree(root, status_filter=status)
 
 
-if __name__ == "__main__":
-    main()
+def show_frontier(task_root: Path, *, as_json: bool = False) -> None:
+    graph = build_graph(task_root, root=walk_tree(task_root))
+    try:
+        rows = frontier_rows(graph, task_root)
+    except (ValueError, RuntimeError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    if as_json:
+        print(json.dumps(rows, indent=2))
+    else:
+        for row in rows:
+            print(f"  {row['path'] or '(root)'}: {row['title']}")
+            for item in row["inputs"]:
+                print(f"    {format_input(item)}")
+        if not rows:
+            print("No tasks on the frontier (all approved, blocked, or parked).")
+        elif any(row["inputs"] for row in rows):
+            print(input_footer())
+    errors = sum(f.severity == "error" and f.category == "reproduction" for f in graph.findings)
+    if errors:
+        print(f"Note: {errors} reproduction error(s) leave file inputs unknown; "
+              "run `superra task check --category reproduction`.", file=sys.stderr)
+
+
+def show_dag(task_root: Path, subtree: str = "", *, as_json: bool = False) -> None:
+    root = walk_tree(task_root)
+    graph = build_graph(task_root, root=root)
+    if as_json:
+        print(json.dumps(graph.dependencies.to_dict(), indent=2))
+    else:
+        print(render_dag(root, subtree, graph=graph))
+    if not graph.dependencies.valid:
+        sys.exit(1)

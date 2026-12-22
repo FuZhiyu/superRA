@@ -89,33 +89,18 @@ class TestDashboard:
         html = out.read_text("utf-8")
         assert 'var REPO_FILE_BASE = "https://github.com/owner/repo/blob/abc123";' in html
 
-    def test_cli_dashboard_export_forwards_repo_file_base(self, task_root, monkeypatch):
+    def test_cli_dashboard_export_passes_its_link_options(self, task_root, monkeypatch):
         calls = []
-
-        def fake_module_main(module_name, argv=None, *, pass_argv=True):
-            calls.append((module_name, argv, pass_argv))
-
-        monkeypatch.setattr(cli, "_module_main", fake_module_main)
+        monkeypatch.setattr(_dashboard_export, "generate_dashboard", lambda *a, **kw: calls.append((a, kw)))
         cli.main([
-            "dashboard",
-            "export",
-            "--root",
-            str(task_root),
-            "--repo-file-base",
-            "https://github.com/owner/repo/blob/abc123",
+            "dashboard", "export", "--root", str(task_root),
+            "--repo-file-base", "https://github.com/owner/repo/blob/abc123",
+            "--repo-file-prefix", "docs/showcase-demo",
         ])
-
-        assert calls == [(
-            "plan_dashboard",
-            [
-                "generate",
-                "--task-root",
-                str(task_root),
-                "--repo-file-base",
-                "https://github.com/owner/repo/blob/abc123",
-            ],
-            True,
-        )]
+        [((root, output), options)] = calls
+        assert (root, output, options["root"]) == (task_root, None, None)
+        assert options["repo_file_base"] == "https://github.com/owner/repo/blob/abc123"
+        assert options["repo_root_prefix"] == "docs/showcase-demo"
 
     def test_generate_repo_file_prefix_for_nested_root(self, task_root):
         """--repo-file-prefix sets the repo-root-relative prefix for repo links,
@@ -136,21 +121,6 @@ class TestDashboard:
         out = task_root / "dashboard.html"
         _dashboard_export.generate_dashboard(task_root, out)
         assert 'var REPO_ROOT_PREFIX = "" || ROOT_PREFIX;' in out.read_text("utf-8")
-
-    def test_cli_dashboard_export_forwards_repo_file_prefix(self, task_root, monkeypatch):
-        calls = []
-        monkeypatch.setattr(
-            cli, "_module_main",
-            lambda mod, argv, **kw: calls.append(argv),
-        )
-        cli.main([
-            "dashboard", "export", "--root", str(task_root),
-            "--repo-file-base", "https://github.com/owner/repo/blob/abc123",
-            "--repo-file-prefix", "docs/showcase-demo",
-        ])
-        argv = calls[0]
-        assert "--repo-file-prefix" in argv
-        assert argv[argv.index("--repo-file-prefix") + 1] == "docs/showcase-demo"
 
     def test_build_standalone_fragments_match_server_routes(self, task_root):
         """Pre-rendered fragments are byte-identical to the live route output."""

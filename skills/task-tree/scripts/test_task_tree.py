@@ -318,9 +318,6 @@ class TestCliPrefixTolerantMutations:
         assert not (tmp_path / "superRA").exists()
 
     def test_invalid_status_error_stays_on_public_surface(self, task_root, capsys):
-        # The public command must not leak the legacy mutator's internal flags
-        # (--task-root / --path / --cascade) in its usage/error output. Direct
-        # function calls (not argv round-tripping) keep the surface single.
         before = (task_root / "02-second" / "task.md").read_bytes()
         with pytest.raises(SystemExit) as excinfo:
             cli.main([
@@ -688,12 +685,9 @@ class TestTaskCreate:
         assert "## Details" not in content
 
     def test_details_and_guidance_flags_write_the_same_section(self):
-        assert task_create.parse_args(
-            ["--path", "x", "--title", "T", "--details", "Route A."]
-        ).details == "Route A."
-        assert task_create.parse_args(
-            ["--path", "x", "--title", "T", "--guidance", "Route A."]
-        ).details == "Route A."
+        for flag in ("--details", "--guidance"):
+            args = cli.build_parser().parse_args(["task", "create", "x", "--title", "T", flag, "Route A."])
+            assert args.details == "Route A."
 
     def test_create_with_deps(self, task_root):
         task_create.create_task(
@@ -1330,26 +1324,17 @@ class TestTaskAddResult:
 
 class TestReviewedCliTaskRootDefaults:
     def test_reviewed_clis_autodetect_superra_from_repo_dir(self, task_root, monkeypatch):
-        """Reviewed CLIs run from a repo dir without an explicit --task-root."""
+        """Commands run from a repo dir without an explicit --root."""
         monkeypatch.chdir(task_root.parent)
 
-        task_update.main(["--propagate-all"])
-        task_update.main(["--path", "02-second", "--status", "in-progress"])
-        task_add_result.main([
-            "--path", "02-second",
-            "--finding", "CLI autodetected the task root",
-        ])
-        task_link.main([
-            "--path", "03-third",
-            "--depends-on", "01-first",
-        ])
-        task_rename.main([
-            "--from", "01-first",
-            "--to", "01-first-renamed",
-        ])
+        cli.main(["task", "status", "propagate"])
+        cli.main(["task", "update", "02-second", "--status", "in-progress"])
+        cli.main(["task", "result", "add", "02-second", "--finding", "CLI autodetected the task root"])
+        cli.main(["task", "dep", "add", "03-third", "01-first"])
+        cli.main(["task", "move", "01-first", "01-first-renamed"])
 
         with pytest.raises(SystemExit) as excinfo:
-            task_check.main([])
+            cli.main(["task", "check"])
         assert excinfo.value.code == 0
 
         second = _task_io.parse_task(task_root / "02-second" / "task.md")
@@ -1359,9 +1344,8 @@ class TestReviewedCliTaskRootDefaults:
         assert "01-first-renamed" in second.depends_on
         assert "01-first-renamed" in third.depends_on
 
-    @pytest.mark.parametrize("option", ["--task-root", "--plan-root"])
-    def test_explicit_task_root_override_is_preserved(self, tmp_path, monkeypatch, option):
-        """An explicit legacy path overrides a visible superRA/ task root, in the current and the older spelling."""
+    def test_explicit_task_root_override_is_preserved(self, tmp_path, monkeypatch):
+        """An explicit legacy path overrides a visible superRA/ task root."""
         superra_root = tmp_path / "superRA"
         superra_root.mkdir()
         _write_task_md(superra_root / "task.md", "SuperRA", "not-started")
@@ -1377,9 +1361,9 @@ class TestReviewedCliTaskRootDefaults:
         _write_task_md(legacy_task / "task.md", "Legacy Target", "not-started")
 
         monkeypatch.chdir(tmp_path)
-        task_add_result.main([
-            option, str(legacy_root),
-            "--path", "01-target",
+        cli.main([
+            "task", "result", "add", "01-target",
+            "--root", str(legacy_root),
             "--finding", "explicit legacy override",
         ])
 
@@ -1399,7 +1383,7 @@ class TestReviewedCliTaskRootDefaults:
 
         monkeypatch.chdir(tmp_path)
         with pytest.raises(SystemExit) as excinfo:
-            task_check.main([])
+            cli.main(["task", "check"])
         assert excinfo.value.code == 0
 
 class TestCollectAllTasks:
@@ -2070,7 +2054,7 @@ class TestTaskRead:
 
     def test_autodetect_task_root(self, task_root):
         """Auto-detect task root from a subdirectory inside the tree."""
-        detected = task_read.autodetect_task_root(task_root / "01-first")
+        detected = _task_io.autodetect_task_root(task_root / "01-first")
         assert detected == task_root
 
     def test_autodetect_task_root_from_repo_subdirectory(self, task_root):
@@ -2078,12 +2062,12 @@ class TestTaskRead:
         repo_dir = task_root.parent
         nested = repo_dir / "skills" / "task-tree"
         nested.mkdir(parents=True)
-        detected = task_read.autodetect_task_root(nested)
+        detected = _task_io.autodetect_task_root(nested)
         assert detected == task_root
 
     def test_autodetect_returns_none_outside_task_tree(self, tmp_path):
         """Returns None when called from a directory with no task.md ancestry."""
-        detected = task_read.autodetect_task_root(tmp_path)
+        detected = _task_io.autodetect_task_root(tmp_path)
         assert detected is None
 
     def test_no_ancestors_in_json(self, task_root):
@@ -4244,7 +4228,7 @@ class TestPropagateAll:
         child.mkdir()
         _write_task_md(child / "task.md", "Child", "approved")
 
-        task_update.main(["--task-root", str(root_dir), "--propagate-all"])
+        cli.main(["task", "status", "propagate", "--root", str(root_dir)])
         assert _task_io.parse_task(root_dir / "task.md").status == "approved"
 
 
@@ -4375,26 +4359,26 @@ class TestForestDetection:
         rootless forest from the repo root and from inside the root -- the read
         commands (tree/frontier/dag/list) all route through this."""
         repo = forest_root.parent
-        assert task_query.autodetect_task_root(repo) == forest_root
-        from_inside = task_query.autodetect_task_root(forest_root / "01-alpha")
+        assert _task_io.autodetect_task_root(repo) == forest_root
+        from_inside = _task_io.autodetect_task_root(forest_root / "01-alpha")
         assert from_inside.resolve() == forest_root.resolve()
 
-    def test_task_query_main_tree_runs_on_forest(self, forest_root, monkeypatch, capsys):
+    def test_task_tree_runs_on_forest(self, forest_root, monkeypatch, capsys):
         """`task tree --json` drives the full CLI read path on a forest without
-        --task-root: it must not error and must report root-relative top-level
+        --root: it must not error and must report root-relative top-level
         paths (this is the path finding 1's stale copy broke)."""
         monkeypatch.chdir(forest_root.parent)
-        task_query.main(["--tree", "--json"])
+        cli.main(["task", "tree", "--json"])
         out = capsys.readouterr().out
         data = json.loads(out)
         top_paths = sorted(c["path"] for c in data["children"])
         assert top_paths == ["01-alpha", "02-beta"]
 
-    def test_task_query_main_frontier_runs_on_forest_from_inside(self, forest_root, monkeypatch, capsys):
+    def test_task_frontier_runs_on_forest_from_inside(self, forest_root, monkeypatch, capsys):
         """`task frontier --json` auto-detects the forest even when invoked from
-        inside a top-level tree dir, with no --task-root."""
+        inside a top-level tree dir, with no --root."""
         monkeypatch.chdir(forest_root / "01-alpha")
-        task_query.main(["--frontier", "--json"])
+        cli.main(["task", "frontier", "--json"])
         out = capsys.readouterr().out
         frontier = json.loads(out)
         paths = {t["path"] for t in frontier}

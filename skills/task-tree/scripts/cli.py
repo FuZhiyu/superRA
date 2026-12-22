@@ -12,18 +12,19 @@ Run via `uv run --script cli.py …` (or `python3 cli.py …`). The core is
 stdlib-only; pyyaml is declared for the lazy comment-sidecar parsing in
 `_comments.py`. The `dashboard` subcommand is NOT routed here at the wrapper
 level — the wrapper sends `dashboard` straight to `plan_dashboard.py` so the
-web stack never lands on this task hot path. The in-process `dashboard` handler
-below stays the single home for the user-facing-surface translation;
-`plan_dashboard.py` delegates back to it when the wrapper routes `dashboard`
-there, so the translation has one home. `repro` forwards its arguments verbatim
-to `repro_run.py`, which owns that flag surface and re-execs itself under uv
-only to read a legacy `pytask.lock` on Python 3.10.
+web stack never lands on this task hot path; that script calls back into the
+parser here. `build_parser` defines every command's options once and each
+handler calls the module that does the work. `repro` forwards its arguments
+verbatim to `repro_run.py`, which owns that flag surface and re-execs itself
+under uv only to read a legacy `pytask.lock` on Python 3.10.
 """
 
 from __future__ import annotations
 
 import argparse
 import importlib
+import re
+import shlex
 import sys
 from pathlib import Path
 from typing import Callable
@@ -70,20 +71,6 @@ def _load(module_name: str):
     return importlib.import_module(module_name)
 
 
-def _module_main(module_name: str, argv: list[str] | None = None, *, pass_argv: bool = True) -> None:
-    module = _load(module_name)
-    if pass_argv:
-        module.main(argv)
-    else:
-        module.main()
-
-
-def _root_args(root: str | None) -> list[str]:
-    if root is None:
-        return []
-    return ["--task-root", root]
-
-
 def _resolved_root_value(root: str | None) -> str:
     if root is not None:
         return root
@@ -110,9 +97,8 @@ def _wrapper_only_root() -> Path | None:
 def _task_root(root: str | None) -> Path:
     """Resolved task root as a Path for direct mutator-function calls.
 
-    Mirrors the direct scripts: on autodetect failure with no explicit root,
-    exit 1 with the same ``could not auto-detect task root`` message instead of
-    guessing ``superRA`` and surfacing a downstream ``directory does not exist``.
+    On autodetect failure with no explicit root, exit 1 instead of guessing
+    ``superRA`` and surfacing a downstream ``directory does not exist``.
     """
     if root is not None:
         return Path(root)
@@ -129,6 +115,23 @@ def _task_root(root: str | None) -> Path:
     return Path(detected)
 
 
+def _detected_root(root: str | None) -> Path:
+    """The given or auto-detected task root, for commands that need tasks to be there already."""
+    detected = resolve_task_root_arg(root)
+    if detected is None:
+        print("Error: could not auto-detect task root. Use --root.", file=sys.stderr)
+        sys.exit(1)
+    return detected
+
+
+def _existing_root(root: str | None) -> Path:
+    task_root = _detected_root(root)
+    if not task_root.exists():
+        print(f"Error: task root not found: {task_root}", file=sys.stderr)
+        sys.exit(1)
+    return task_root
+
+
 def _check_sibling_slug(sibling_slug: str) -> None:
     if (
         not sibling_slug
@@ -141,72 +144,57 @@ def _check_sibling_slug(sibling_slug: str) -> None:
         sys.exit(1)
 
 
-def _append_optional(argv: list[str], flag: str, value: str | None) -> None:
-    if value:
-        argv.extend([flag, value])
-
-
-def _append_many(argv: list[str], flag: str, values: list[str] | None) -> None:
-    if values:
-        argv.append(flag)
-        argv.extend(values)
-
-
-def _append_repeated(argv: list[str], flag: str, values: list[str] | None) -> None:
-    for value in values or []:
-        argv.extend([flag, value])
+def _dashboard_route(value: str) -> str:
+    """Only a dashboard fragment may follow the launcher's worktree URL."""
+    if value and not re.fullmatch(r"#/(?!/)[^\s#\\\x00-\x1f\x7f]*", value):
+        raise argparse.ArgumentTypeError("Expected a dashboard fragment such as '#/01-sample'.")
+    return value
 
 
 def _run_dashboard(args: argparse.Namespace) -> None:
-    root = _resolved_root_value(args.root)
-    if args.dashboard_command == "export":
-        argv = ["generate", "--task-root", root]
-        _append_optional(argv, "--output", args.output)
-        _append_optional(argv, "--root", args.subtree)
-        _append_optional(argv, "--repo-file-base", args.repo_file_base)
-        _append_optional(argv, "--repo-file-prefix", args.repo_root_prefix)
-        # Accept --doc-mode either before the `export` subcommand (parent flag) or
-        # after it (the export-scoped flag) — both land the same generate flag.
-        if args.doc_mode or args.export_doc_mode:
-            argv.append("--doc-mode")
-        _append_repeated(argv, "--doc-local-link", args.doc_local_links)
-    elif args.dashboard_command == "artifact":
+    command = args.dashboard_command
+    if command == "artifact":
         _run_dashboard_artifact(args)
         return
-    elif args.dashboard_command in ("pair", "browsers", "revoke"):
-        argv = [args.dashboard_command, "--root", root]
-        if args.dashboard_command == "pair" and args.port is not None:
-            argv.extend(["--port", str(args.port)])
-        elif args.dashboard_command == "revoke":
-            argv.append(args.browser_id)
-        elif getattr(args, "all", False):
-            argv.append("--all")
-    elif args.dashboard_command == "stop":
-        argv = ["stop", "--root", root]
-    else:
-        argv = ["serve", "--root", root]
-        if args.port is not None:
-            argv.extend(["--port", str(args.port)])
-        # Default loopback; only forward a non-default --host (deliberate LAN
-        # opt-in) so the unauthenticated server stays off-host by default.
-        if getattr(args, "host", "127.0.0.1") != "127.0.0.1":
-            argv.extend(["--host", args.host])
-        if args.local:
-            argv.append("--local")
-        if args.keep_alive:
-            argv.append("--keep-alive")
-        if args.no_open:
-            argv.append("--no-open")
-        if args.route:
-            argv.extend(["--route", args.route])
-        if args.link:
-            argv.append("--link")
-        if args.foreground:
-            argv.append("--foreground")
-        if args.doc_mode:
-            argv.append("--doc-mode")
+    if command is None and args.link and args.foreground:
+        # A foreground server shares its output with its logs.
+        args.usage_error("--link is for the default background launch, not --foreground")
+    root = Path(_resolved_root_value(args.root))
     try:
-        _module_main("plan_dashboard", argv)
+        dashboard = _load("plan_dashboard")
+        if command == "export":
+            dashboard.export(
+                root, args.output, args.subtree,
+                repo_file_base=args.repo_file_base,
+                repo_root_prefix=args.repo_root_prefix,
+                # --doc-mode is accepted before the `export` subcommand and after it.
+                doc_mode=args.doc_mode or args.export_doc_mode,
+                doc_local_links=args.doc_local_links,
+            )
+        elif command == "stop":
+            dashboard.stop(root)
+        elif command is None:
+            dashboard.launch(
+                root,
+                port=args.port,
+                host=args.host,
+                local=args.local,
+                keep_alive=args.keep_alive,
+                no_open=args.no_open,
+                route=args.route or "",
+                link=args.link,
+                foreground=args.foreground,
+                doc_mode=args.doc_mode,
+                idle_timeout=getattr(args, "idle_timeout", None),
+                repo_id=getattr(args, "repo_id", None),
+            )
+        else:
+            dashboard.manage_browsers(
+                root, command,
+                port=args.port,
+                browser_id=getattr(args, "browser_id", None),
+                all_browsers=getattr(args, "all", False),
+            )
     except ImportError as exc:
         # cli.py's PEP 723 block deliberately omits the dashboard web stack so
         # the task hot path stays light; the wrapper routes `dashboard` straight
@@ -218,7 +206,7 @@ def _run_dashboard(args: argparse.Namespace) -> None:
             f"cli.py does not declare.\n"
             f"Run it through the `superra` wrapper, or invoke the dashboard "
             f"entry script directly:\n"
-            f"  uv run --script {script} {' '.join(argv)}",
+            f"  uv run --script {script} {shlex.join(args.argv)}",
             file=sys.stderr,
         )
         sys.exit(1)
@@ -251,46 +239,31 @@ def _run_dashboard_artifact(args: argparse.Namespace) -> None:
 
 
 def _run_read(args: argparse.Namespace) -> None:
-    argv = _root_args(args.root) + ["--path", args.path]
-    if args.no_ancestors:
-        argv.append("--no-ancestors")
-    if args.as_json:
-        argv.append("--json")
-    _module_main("task_read", argv)
+    _load("task_read").read_task(
+        _existing_root(args.root or None).resolve(), args.path,
+        show_ancestors=not args.no_ancestors, as_json=args.as_json,
+    )
 
 
 def _run_tree(args: argparse.Namespace) -> None:
-    argv = _root_args(args.root) + ["--tree"]
-    _append_optional(argv, "--status", args.status)
-    if args.as_json:
-        argv.append("--json")
-    _module_main("task_query", argv)
+    root = _existing_root(args.root or None)
+    _load("task_query").show_tree(root, status=args.status, as_json=args.as_json)
 
 
 def _run_frontier(args: argparse.Namespace) -> None:
-    argv = _root_args(args.root) + ["--frontier"]
-    if args.as_json:
-        argv.append("--json")
-    _module_main("task_query", argv)
+    _load("task_query").show_frontier(_existing_root(args.root or None), as_json=args.as_json)
 
 
 def _run_dag(args: argparse.Namespace) -> None:
-    argv = _root_args(args.root) + ["--dag"]
-    if args.subtree:
-        argv.append(args.subtree)
-    if args.as_json:
-        argv.append("--json")
-    _module_main("task_query", argv)
+    root = _existing_root(args.root or None)
+    _load("task_query").show_dag(root, args.subtree, as_json=args.as_json)
 
 
 def _run_check(args: argparse.Namespace) -> None:
-    argv = _root_args(args.root)
-    if args.as_json:
-        argv.append("--json")
-    if args.show_all:
-        argv.append("--all")
-    _append_optional(argv, "--category", args.category)
-    _module_main("task_check", argv)
+    root = _existing_root(args.root)
+    _load("task_check").report(
+        root, category=args.category, as_json=args.as_json, show_all=args.show_all,
+    )
 
 
 def _run_create(args: argparse.Namespace) -> None:
@@ -326,13 +299,17 @@ def _run_status_cascade(args: argparse.Namespace) -> None:
 
 
 def _run_status_propagate(args: argparse.Namespace) -> None:
-    argv = _root_args(args.root) + ["--propagate-all"]
-    _module_main("task_update", argv)
+    task_root = _detected_root(args.root)
+    print(f"Propagating parent statuses in {task_root}...")
+    updated = _load("task_update").propagate_all(task_root)
+    print(f"Updated {updated} parent task(s)." if updated else "All parent statuses already consistent.")
 
 
 def _run_status_fix(args: argparse.Namespace) -> None:
-    argv = _root_args(args.root) + ["--fix"]
-    _module_main("task_update", argv)
+    task_root = _detected_root(args.root)
+    print(f"Scanning {task_root} for status consistency issues...")
+    fixed = _load("task_update").fix_status_consistency(task_root)
+    print(f"Fixed {fixed} task(s)." if fixed else "No inconsistencies found.")
 
 
 def _run_result_add(args: argparse.Namespace) -> None:
@@ -383,64 +360,75 @@ def _run_rename(args: argparse.Namespace) -> None:
 
 
 def _run_comment(args: argparse.Namespace) -> None:
-    command = "list-tree" if args.comment_command == "tree" else args.comment_command
-    argv = ["--task-root", _resolved_root_value(args.root), command]
-    if args.comment_command in {"list", "resolve"}:
-        argv.append(args.path)
-    if args.comment_command == "resolve":
-        argv.append(str(args.comment_id))
-    if getattr(args, "show_all", False):
-        argv.append("--all")
-    if getattr(args, "as_json", False):
-        argv.append("--json")
-    _module_main("task_comment", argv)
+    comments = _load("task_comment")
+    task_root = Path(_resolved_root_value(args.root))
+    if args.comment_command == "list":
+        comments.list_comments(task_root, args.path, show_all=args.show_all, as_json=args.as_json)
+    elif args.comment_command == "resolve":
+        comments.toggle_resolved(task_root, args.path, args.comment_id)
+    else:
+        comments.list_unresolved(task_root, as_json=args.as_json)
 
 
 def _run_migrate(args: argparse.Namespace) -> None:
+    migrate = _load("plan_migrate")
     if args.migrate_command == "from-plan":
-        argv = ["--plan-md", args.plan_md]
-        _append_optional(argv, "--results-md", args.results_md)
-        _append_optional(argv, "--output", args.output)
-    elif args.migrate_command == "upgrade-status":
-        argv = ["--upgrade-status", "--task-root", _resolved_root_value(args.root)]
-        if args.dry_run:
-            argv.append("--dry-run")
+        try:
+            migrate.migrate(
+                Path(args.plan_md),
+                Path(args.results_md) if args.results_md else None,
+                Path(args.output or TASK_ROOT_DIRNAME),
+            )
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            sys.exit(1)
+        return
+    root = _resolved_root_value(args.root)
+    if not root:  # an empty path would upgrade the current directory
+        print("Error: --root needs a path", file=sys.stderr)
+        sys.exit(1)
+    if args.migrate_command == "upgrade-status":
+        migrate.upgrade_status(Path(root), dry_run=args.dry_run)
     else:
-        argv = ["--upgrade", "--task-root", _resolved_root_value(args.root)]
-    _module_main("plan_migrate", argv)
+        migrate.upgrade_v1_to_v2(Path(root))
 
 
 def _run_hook(args: argparse.Namespace) -> None:
-    _module_main("task_hook", pass_argv=False)
+    _load("task_hook").main()
 
 
 def _run_wrapper(args: argparse.Namespace) -> None:
+    resolver = _load("wrapper_resolver")
     if args.wrapper_command == "init":
-        _module_main("wrapper_resolver", ["init"] + _root_args_wrapper(args.root))
-    elif args.wrapper_command == "render-hook":
-        argv = ["render-hook"]
-        _append_optional(argv, "--output", args.output)
-        _module_main("wrapper_resolver", argv)
-
-
-def _root_args_wrapper(root: str | None) -> list[str]:
-    return ["--root", root] if root is not None else []
+        print(f"Wrote {resolver.write_wrapper(args.root)}")
+    elif args.output:
+        print(f"Wrote {resolver.write_hook_shim(Path(args.output))}")
+    else:
+        sys.stdout.write(resolver.render_hook_shim())
 
 
 def _set_runner(parser: argparse.ArgumentParser, runner: Callable[[argparse.Namespace], None]) -> None:
     parser.set_defaults(runner=runner)
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="superra", description="superRA task-tree CLI")
-    sub = parser.add_subparsers(dest="command", required=True)
-
-    dashboard = sub.add_parser("dashboard", help="Start or export the task dashboard")
-    dashboard.add_argument(
+def _add_root(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
         "--root",
         default=None,
         help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
     )
+
+
+def build_parser(*, server_child: bool = False) -> argparse.ArgumentParser:
+    """The one definition of every command's options, except `repro` (see repro_run.py).
+
+    *server_child* adds what the dashboard launcher tells the server it spawns.
+    """
+    parser = argparse.ArgumentParser(prog="superra", description="superRA task-tree CLI")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    dashboard = sub.add_parser("dashboard", help="Start or export the task dashboard")
+    _add_root(dashboard)
     dashboard.add_argument("--port", type=int, default=None, help="Server port")
     dashboard.add_argument(
         "--host",
@@ -455,7 +443,7 @@ def build_parser() -> argparse.ArgumentParser:
     dashboard.add_argument("--local", action="store_true", help="Use only the local dashboard, without Tailscale Serve")
     dashboard.add_argument("--keep-alive", action="store_true", help="Disable the five-minute idle shutdown")
     dashboard.add_argument("--no-open", action="store_true", help="Skip auto-opening the browser")
-    dashboard.add_argument("--route", help="Open a dashboard fragment such as '#/01-sample' after pairing")
+    dashboard.add_argument("--route", type=_dashboard_route, help="Open a dashboard fragment such as '#/01-sample' after pairing")
     dashboard.add_argument("--link", action="store_true",
                            help="Print the one-use pairing link even when output is not a terminal; "
                                 "use only where the output stays private")
@@ -469,6 +457,10 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Render as a documentation site (suppress task-workflow chrome)",
     )
+    if server_child:
+        dashboard.add_argument("--idle-timeout", type=float, help=argparse.SUPPRESS)
+        # The launcher's own identity token, so /healthz reports what its reuse probe expects.
+        dashboard.add_argument("--repo-id", help=argparse.SUPPRESS)
     dash_sub = dashboard.add_subparsers(dest="dashboard_command")
     for action, help_text in (("pair", "Issue a one-time browser token in this terminal"),
                               ("browsers", "List paired browsers"), ("revoke", "Revoke a browser ID or all")):
@@ -481,11 +473,7 @@ def build_parser() -> argparse.ArgumentParser:
         elif action == "browsers":
             subcommand.add_argument("--all", action="store_true")
     export = dash_sub.add_parser("export", help="Export a static dashboard HTML file")
-    export.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(export)
     export.add_argument("--output", default="", help="Output HTML path")
     export.add_argument("--subtree", default="", help="Task path to scope the export")
     export.add_argument(
@@ -570,62 +558,39 @@ def build_parser() -> argparse.ArgumentParser:
         help="Reference name used only for printing an artifact-name preview",
     )
     stop = dash_sub.add_parser("stop", help="Stop the background dashboard server for this repo")
-    stop.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(stop)
     _set_runner(dashboard, _run_dashboard)
+    dashboard.set_defaults(usage_error=dashboard.error)
 
     task = sub.add_parser("task", help="Read, query, and mutate task trees")
     task_sub = task.add_subparsers(dest="task_command", required=True)
 
     read = task_sub.add_parser("read", help="Read one task with inherited context")
     read.add_argument("path", help="Task path relative to the task root")
-    read.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(read)
     read.add_argument("--no-ancestors", action="store_true", help="Skip ancestor context")
     read.add_argument("--json", action="store_true", dest="as_json", help="Output JSON")
     _set_runner(read, _run_read)
 
     tree = task_sub.add_parser("tree", help="Print the task tree")
-    tree.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(tree)
     tree.add_argument("--status", help="Filter by effective status")
     tree.add_argument("--json", action="store_true", dest="as_json", help="Output JSON")
     _set_runner(tree, _run_tree)
 
     frontier = task_sub.add_parser("frontier", help="List dispatchable leaf tasks")
-    frontier.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(frontier)
     frontier.add_argument("--json", action="store_true", dest="as_json", help="Output JSON")
     _set_runner(frontier, _run_frontier)
 
     dag = task_sub.add_parser("dag", help="Render a Mermaid dependency DAG")
     dag.add_argument("subtree", nargs="?", default="", help="Optional subtree path")
     dag.add_argument("--json", action="store_true", dest="as_json")
-    dag.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(dag)
     _set_runner(dag, _run_dag)
 
     check = task_sub.add_parser("check", help="Run read-only task tree diagnostics")
-    check.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(check)
     check.add_argument("--json", action="store_true", dest="as_json", help="Output JSON")
     check.add_argument("--category", choices=["status", "dependency", "rollup", "sync-impact", "reproduction", "links"], help="Check one category")
     check.add_argument("--all", action="store_true", dest="show_all", help="List every finding instead of a capped list per category")
@@ -633,11 +598,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     create = task_sub.add_parser("create", help="Create a task directory")
     create.add_argument("path", help="Task path relative to the task root")
-    create.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(create)
     create.add_argument("--title", required=True, help="Task title")
     create.add_argument("--objective", default="", help="Task objective")
     create.add_argument("--details", "--guidance", default="", help="Optional Details text")
@@ -646,11 +607,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     update = task_sub.add_parser("update", help="Update task frontmatter fields")
     update.add_argument("path", help="Task path relative to the task root")
-    update.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(update)
     update.add_argument("--status", choices=VALID_STATUSES, help="Set task status")
     update.add_argument("--title", help="Set task title")
     _set_runner(update, _run_update)
@@ -659,37 +616,21 @@ def build_parser() -> argparse.ArgumentParser:
     status_sub = status.add_subparsers(dest="status_command", required=True)
     cascade = status_sub.add_parser("cascade", help="Cascade an allowed status through a branch")
     cascade.add_argument("path", help="Branch task path")
-    cascade.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(cascade)
     cascade.add_argument("--status", required=True, choices=VALID_STATUSES, help="Status to cascade")
     _set_runner(cascade, _run_status_cascade)
     propagate = status_sub.add_parser("propagate", help="Propagate parent statuses from children")
-    propagate.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(propagate)
     _set_runner(propagate, _run_status_propagate)
     fix = status_sub.add_parser("fix", help="Fix branch status fields to match child rollups")
-    fix.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(fix)
     _set_runner(fix, _run_status_fix)
 
     result = task_sub.add_parser("result", help="Update task results")
     result_sub = result.add_subparsers(dest="result_command", required=True)
     result_add = result_sub.add_parser("add", help="Append a finding, figure, or note")
     result_add.add_argument("path", help="Task path")
-    result_add.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(result_add)
     result_add.add_argument("--finding", help="Key finding to append")
     result_add.add_argument("--figure", help="Figure path")
     result_add.add_argument("--figure-caption", default="", help="Figure caption")
@@ -701,69 +642,41 @@ def build_parser() -> argparse.ArgumentParser:
     dep_add = dep_sub.add_parser("add", help="Add a sibling dependency")
     dep_add.add_argument("path", help="Task path")
     dep_add.add_argument("sibling_slug", help="Sibling dependency slug")
-    dep_add.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(dep_add)
     _set_runner(dep_add, _run_dep)
     dep_remove = dep_sub.add_parser("remove", help="Remove a sibling dependency")
     dep_remove.add_argument("path", help="Task path")
     dep_remove.add_argument("sibling_slug", help="Sibling dependency slug")
-    dep_remove.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(dep_remove)
     _set_runner(dep_remove, _run_dep)
 
     move = task_sub.add_parser("move", help="Move or rename a task directory")
     move.add_argument("from_path", help="Current task path")
     move.add_argument("to_path", help="New task path")
-    move.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(move)
     _set_runner(move, _run_move)
 
     rename = task_sub.add_parser("rename", help="Compatibility alias for task move")
     rename.add_argument("from_path", help="Current task path")
     rename.add_argument("to_path", help="New task path")
-    rename.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(rename)
     _set_runner(rename, _run_rename)
 
     comment = task_sub.add_parser("comment", help="Read and resolve task comments")
     comment_sub = comment.add_subparsers(dest="comment_command", required=True)
     comment_list = comment_sub.add_parser("list", help="List comments for a task")
     comment_list.add_argument("path", help="Task path")
-    comment_list.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(comment_list)
     comment_list.add_argument("--all", action="store_true", dest="show_all", help="Show resolved comments")
     comment_list.add_argument("--json", action="store_true", dest="as_json", help="Output JSON")
     _set_runner(comment_list, _run_comment)
     comment_resolve = comment_sub.add_parser("resolve", help="Toggle resolved status")
     comment_resolve.add_argument("path", help="Task path")
     comment_resolve.add_argument("comment_id", type=int, help="Comment ID")
-    comment_resolve.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(comment_resolve)
     _set_runner(comment_resolve, _run_comment)
     comment_tree = comment_sub.add_parser("tree", help="Show unresolved comment counts")
-    comment_tree.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(comment_tree)
     comment_tree.add_argument("--json", action="store_true", dest="as_json", help="Output JSON")
     _set_runner(comment_tree, _run_comment)
 
@@ -775,18 +688,10 @@ def build_parser() -> argparse.ArgumentParser:
     from_plan.add_argument("--output", default="", help="Output task root")
     _set_runner(from_plan, _run_migrate)
     upgrade = migrate_sub.add_parser("upgrade", help="Upgrade an existing task tree")
-    upgrade.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(upgrade)
     _set_runner(upgrade, _run_migrate)
     upgrade_status = migrate_sub.add_parser("upgrade-status", help="Upgrade legacy status fields")
-    upgrade_status.add_argument(
-        "--root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
+    _add_root(upgrade_status)
     upgrade_status.add_argument("--dry-run", action="store_true", help="Show status upgrades without writing")
     _set_runner(upgrade_status, _run_migrate)
 
@@ -825,13 +730,14 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None, *, server_child: bool = False) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] == "repro":
-        _module_main("repro_run", argv[1:])
+        _load("repro_run").main(argv[1:])
         return
-    parser = build_parser()
+    parser = build_parser(server_child=server_child)
     args = parser.parse_args(argv)
+    args.argv = argv
     runner = getattr(args, "runner", None)
     if runner is None:
         parser.print_help()

@@ -1645,30 +1645,12 @@ class TestDocMode:
         )
         assert 'data-doc-mode="true"' in out.read_text("utf-8")
 
-    def test_cli_dashboard_export_doc_mode_forwards(self, tmp_path, monkeypatch):
-        """`cli dashboard export --doc-mode` forwards --doc-mode to generate."""
+    @pytest.mark.parametrize("argv", [["export", "--doc-mode"], ["--doc-mode", "export"]])
+    def test_cli_dashboard_export_doc_mode(self, tmp_path, argv):
+        """--doc-mode works before and after the `export` subcommand."""
         tree = _docs_tree(tmp_path)
-        out = tree / "cli-exp.html"
-        captured = {}
-
-        def fake_main(argv):
-            captured["argv"] = argv
-
-        monkeypatch.setattr(cli, "_module_main", lambda mod, argv: fake_main(argv))
-        cli.main([
-            "dashboard", "--root", str(tree), "export",
-            "--output", str(out), "--doc-mode",
-        ])
-        assert "--doc-mode" in captured["argv"]
-
-    def test_cli_dashboard_export_doc_mode_before_subcommand(self, tmp_path, monkeypatch):
-        """--doc-mode also works placed before the `export` subcommand."""
-        tree = _docs_tree(tmp_path)
-        captured = {}
-        monkeypatch.setattr(cli, "_module_main",
-                            lambda mod, argv: captured.__setitem__("argv", argv))
-        cli.main(["dashboard", "--root", str(tree), "--doc-mode", "export"])
-        assert "--doc-mode" in captured["argv"]
+        cli.main(["dashboard", *argv, "--root", str(tree), "--output", str(tmp_path / "docs.html")])
+        assert 'data-doc-mode="true"' in (tmp_path / "docs.html").read_text("utf-8")
 
     def test_doc_local_links_embedded(self, tmp_path):
         """--doc-local-link basenames land in the embedded DOC_LOCAL_LINKS so the
@@ -1690,33 +1672,21 @@ class TestDocMode:
         _dashboard_export.generate_dashboard(tree, out, doc_mode=True)
         assert "var DOC_LOCAL_LINKS = [];" in out.read_text("utf-8")
 
-    def test_cli_generate_doc_local_link_repeatable(self, tmp_path):
-        """`generate --doc-local-link` is repeatable and reaches the export."""
+    @pytest.mark.parametrize("command", [
+        ["generate", "--task-root"], ["dashboard", "export", "--root"],
+    ])
+    def test_cli_doc_local_link_repeatable(self, tmp_path, command):
+        """--doc-local-link is repeatable and reaches the export."""
         tree = _docs_tree(tmp_path)
         out = tree / "cli-doc.html"
         plan_dashboard.main([
-            "generate", "--task-root", str(tree), "--output", str(out),
+            *command, str(tree), "--output", str(out),
             "--doc-mode",
             "--doc-local-link", "demo-tree.html",
             "--doc-local-link", "superra-dev-tree.html",
         ])
         assert ('var DOC_LOCAL_LINKS = ["demo-tree.html", "superra-dev-tree.html"];'
                 in out.read_text("utf-8"))
-
-    def test_cli_dashboard_export_doc_local_link_forwards(self, tmp_path, monkeypatch):
-        """`cli dashboard export --doc-local-link` forwards each to generate."""
-        tree = _docs_tree(tmp_path)
-        captured = {}
-        monkeypatch.setattr(cli, "_module_main",
-                            lambda mod, argv: captured.__setitem__("argv", argv))
-        cli.main([
-            "dashboard", "--root", str(tree), "export", "--doc-mode",
-            "--doc-local-link", "demo-tree.html",
-            "--doc-local-link", "superra-dev-tree.html",
-        ])
-        argv = captured["argv"]
-        assert argv.count("--doc-local-link") == 2
-        assert "demo-tree.html" in argv and "superra-dev-tree.html" in argv
 
     @pytest.mark.skipif(_NODE is None, reason="node not available")
     def test_doc_mode_link_rewrite_behavioral(self):

@@ -1,9 +1,7 @@
-#!/usr/bin/env python3
 """Add or remove sibling dependency edges on a task."""
 
 from __future__ import annotations
 
-import argparse
 import sys
 from pathlib import Path
 
@@ -13,11 +11,9 @@ from _task_dependencies import within
 from _task_snapshot import preflight, print_edit_notes
 from _task_io import (
     ATTACHMENTS_DIRNAME,
-    TASK_ROOT_DIRNAME,
     iter_child_task_dirs,
     parse_task,
     resolve_path,
-    resolve_task_root_arg,
     strip_root_prefix,
     write_task,
 )
@@ -36,20 +32,6 @@ def _is_sibling_slug(slug: str) -> bool:
 def _files_from(graph, consumer: str, producer: str) -> str:
     return ", ".join(sorted({e["via"] for e in graph.dependencies.inputs(consumer)
                              if within(e["from"], producer)}))
-
-
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Manage task dependencies.")
-    parser.add_argument(
-        "--task-root",
-        "--plan-root",
-        default=None,
-        help=f"Path to the task root directory (default: auto-detect, preferring {TASK_ROOT_DIRNAME})",
-    )
-    parser.add_argument("--path", required=True, help="Task path (the task to modify)")
-    parser.add_argument("--depends-on", required=True, help="Sibling dependency name to add or remove")
-    parser.add_argument("--remove", action="store_true", help="Remove the dependency instead of adding it")
-    return parser.parse_args(argv)
 
 
 def link_task(
@@ -122,21 +104,3 @@ def link_task(
         write_task(task)
         print(f"Added dependency {depends_on} to {task_path}")
         print_edit_notes(graph)
-
-
-def main(argv: list[str] | None = None) -> None:
-    args = parse_args(argv)
-    task_root = resolve_task_root_arg(args.task_root)
-    if task_root is None:
-        print("Error: could not auto-detect task root. Use --task-root.", file=sys.stderr)
-        sys.exit(1)
-    link_task(
-        task_root=task_root,
-        task_path=args.path,
-        depends_on=args.depends_on,
-        remove=args.remove,
-    )
-
-
-if __name__ == "__main__":
-    main()
