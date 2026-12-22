@@ -66,10 +66,6 @@ _CODEX_EMPTY_JSON_MODE = False
 # Set once a reconcile ran in this process: it may have rewritten task files.
 _RECONCILED = False
 
-# Reproduction reminder: a gitignored state dir, sibling of the task root, that
-# holds one empty marker file per (session, resolved producer path) already
-# reminded. `02-runner`'s own state directory is expected to reuse this name.
-REPRO_STATE_DIRNAME = ".superra-repro"
 # Paths the detector found newly created in this call (see `_detected_paths`).
 _CREATED: set[str] = set()
 # Reproduction graphs built in this call, by (task root, variant); `main` turns

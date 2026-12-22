@@ -31,6 +31,7 @@
 
 ### Fixed
 
+- **The dashboard snapshot workflow works outside the superRA repository.** `superra dashboard artifact setup` now installs a GitHub workflow that runs the project's own `superRA/superra`. Run the setup command again to replace an older copy.
 - **`superra dashboard --root X export` exports X.** A `--root` before `export` or `stop` was ignored, and the command used the tree it found itself.
 - **A task's graph no longer loses a press or keyboard focus.** A click or key pressed while the dashboard refreshed its data was dropped, and a redraw took focus off the fold buttons.
 - **On Linux, a new task appears in an open dashboard at once.** The page could miss a `task.md` written right after its folder, until another file changed.

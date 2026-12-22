@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 
 import pytest
 
@@ -277,6 +278,16 @@ class TestDashboardArtifactWorkflow:
         assert workflow.index("actions/github-script@v7") < workflow.index(
             "actions/upload-artifact@v4"
         )
+
+    def test_workflow_exports_through_the_projects_own_wrapper(self, tmp_path):
+        """A project has no superRA source, only the wrapper that finds it."""
+        workflow = dashboard_artifact_workflow.render_workflow()
+        step = workflow.split("- name: Export dashboard")[1].split("run: |\n")[1].split("\n\n")[0]
+        (tmp_path / "superRA").mkdir()
+        (tmp_path / "superRA/superra").write_text('printf "%s\\n" "$@" > called\n')
+        subprocess.run(["bash", "-ec", step.replace("${{ ", "").replace(" }}", "")], cwd=tmp_path, check=True)
+        called = (tmp_path / "called").read_text().split("\n")
+        assert called[:4] == ["dashboard", "export", "--root", "superRA"]
 
     def test_install_workflow_creates_default_managed_file(self, tmp_path):
         result = dashboard_artifact_workflow.install_workflow(
