@@ -461,13 +461,12 @@ async function loadActiveNode(path) {
       });
     }
     /* With the local-open route the button hands task.md to whatever application
-       this machine uses for markdown; a standalone export keeps the vscode://
-       deep link.  A live page on another machine has nothing to open it with,
-       and the card already shows it, so it gets no button. */
+       this machine uses for markdown.  An export without a repository, or a live
+       page on another machine, has nothing to open it with, and the card already
+       shows it, so it gets no button. */
     var openNative = window.LOCAL_OPEN && !REPO_FILE_BASE;
-    var fileButtonTitle = REPO_FILE_BASE ? 'Open task.md on GitHub'
-      : (openNative ? 'Open task.md in the default application' : 'Open task.md in VS Code');
-    var fileButtonLabel = REPO_FILE_BASE ? 'GitHub' : (openNative ? 'Open' : 'VS Code');
+    var fileButtonTitle = REPO_FILE_BASE ? 'Open task.md on GitHub' : 'Open task.md in the default application';
+    var fileButtonLabel = REPO_FILE_BASE ? 'GitHub' : 'Open task.md';
     var fileButtonIcon = openNative ? OPEN_ICON : EDITOR_ICON;
 
     /* Doc mode hides workflow chrome: no kind label, slug, or badge. */
@@ -476,8 +475,8 @@ async function loadActiveNode(path) {
         (status && !window.DOC_MODE) ? '<span class="badge badge-' + status + '">' + status + '</span>' : '', { cls: 'active-node-head', titleCls: 'active-node-title' })
       + '<div class="reader-actions active-node-actions">'
       /* Open this task's task.md in the configured file target. */
-      + ((openNative || REPO_FILE_BASE || window.STANDALONE) ? '<a class="open-btn reader-btn" target="_blank" title="' + fileButtonTitle + '">'
-      + fileButtonIcon + '<span>' + fileButtonLabel + (openNative?' task.md':'') + '</span></a>' : '')
+      + ((openNative || REPO_FILE_BASE) ? '<a class="open-btn reader-btn" target="_blank" title="' + fileButtonTitle + '">'
+      + fileButtonIcon + '<span>' + fileButtonLabel + '</span></a>' : '')
       /* Share/Export: download this node's subtree as a standalone HTML file.
          Server-backed (/export), so it is omitted in standalone mode — a
          downloaded file has no server to re-export from. */

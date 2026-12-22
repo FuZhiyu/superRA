@@ -1873,6 +1873,8 @@ html[data-doc-mode] .ref-status { background:var(--text-mute); }
 }
 .rendered-md a:visited { color: var(--accent); }
 .rendered-md a:visited:hover { color: var(--accent-hover); }
+/* An export keeps the words of a link to a file it does not hold. */
+.rendered-md a:not([href]) { color: inherit; text-decoration: none; }
 
 /* ── Comment gutter and threads ── */
 .commentable-block { position: relative; }

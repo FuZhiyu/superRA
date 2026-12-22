@@ -597,11 +597,14 @@ function reproOnlineSummary(files) {
     + (sizes.length ? ' (' + formatArtifactBytes(total) + (sizes.length < online.length ? ' known' : '') + ')' : '')
     + '.</p>';
 }
-/* Where a declared file's link leads: the repository, the local editor, or the dashboard's file page. */
+/* Where a declared file's link leads: the repository, the local application, or the
+   dashboard's file page. Empty when an export has none of these for the file; one
+   outside the project starts with `/`, `…` or a `${VAR}` there. */
 function reproFileLinkAttrs(resolved, task, explicitOpen) {
   var native = explicitOpen && window.LOCAL_OPEN;
+  if (window.STANDALONE && (!REPO_FILE_BASE || /^(?:[\/…]|\$\{)/.test(resolved))) return '';
   return REPO_FILE_BASE?' href="'+escapeAttr(repoFileHref(resolved))+'" target="_blank"'
-    :(native||window.STANDALONE)?' href="'+escapeAttr(vscodeFileUri(resolved.startsWith('/')?resolved:PROJECT_ROOT+'/'+resolved))+'" target="_blank"'+(native?' data-open-path="'+escapeAttr(resolved)+'"':'')
+    :native?' href="'+escapeAttr(vscodeFileUri(resolved.startsWith('/')?resolved:PROJECT_ROOT+'/'+resolved))+'" target="_blank" data-open-path="'+escapeAttr(resolved)+'"'
     :projectFileLinkAttrs(task||'',resolved);
 }
 /* The details pane on one file: its path, a preview, the steps that write and read it. */
@@ -622,11 +625,12 @@ function renderReproFile(host) {
   var origin=reproFileOriginSteps(f,_fileOverview).length&&(_fileOverview.originStep||reproTaskTitle(_fileOverview.originTask));
   var role=_fileOverview&&_fileOverview.originSide==='out'?'Output of':'Input to';
   var reader=_fileOverview&&_fileOverview.routeReader;
+  var open=reproFileLinkAttrs(f.resolved,step?step.task:activePath,true);
   var route=(origin?role+' '+(_fileOverview.originStep?reproStepLink(origin):reproTaskLink(_fileOverview.originTask)):'')
     +(reader&&reader!==origin?(origin?' · ':'')+'Used in '+reproStepLink(reader):'');
   host.innerHTML='<article class="repro-detail repro-file-detail">'
     +readerHeadHTML('File',reproLeaf(f.logical)||f.logical,f.logical,readerFileState(f),{file:f,cls:'repro-detail-head',titleCls:'repro-detail-title',slugCls:'repro-detail-name',after:route?'<p class="rp-file-context">'+route+'</p>':''})
-    +'<div class="reader-actions repro-detail-actions">'+(anchor?'':readerButton('Filter to dependencies','file-filter',f.logical))+'<a class="hc-btn reader-btn"'+reproFileLinkAttrs(f.resolved,step?step.task:activePath,true)+'>Open file</a></div>'
+    +'<div class="reader-actions repro-detail-actions">'+(anchor?'':readerButton('Filter to dependencies','file-filter',f.logical))+(open?'<a class="hc-btn reader-btn"'+open+'>Open file</a>':'')+'</div>'
     +readerPreviewHTML(f, pdf)
     +reproFileFreshnessHTML(f,groups,detailsOpen)
     +(f.members.length?'<section class="repro-detail-section"><h3 class="reader-section-title">Declared files inside <span class="reader-count">'+f.members.length+'</span></h3>'+reproFileList(f.members, p=>p, p=>'<div class="repro-related">'+reproFileLink(p)+'</div>')+'</section>':'')+'</article>';
@@ -892,7 +896,8 @@ function savedInputsHTML(files, task) {
     var logical=file.logical, resolved=file.resolved||logical;
     var slash=logical.lastIndexOf('/'), leaf=logical.slice(slash+1), dir=logical.slice(0,slash+1);
     var attrs=reproFileLinkAttrs(resolved,task);
-    var link='<a'+attrs+(!window.STANDALONE?' data-peek="'+escapeAttr(resolved)+'"':'')+'>'+escapeHtml(leaf||logical)+'</a>';
+    var name=escapeHtml(leaf||logical);
+    var link=attrs?'<a'+attrs+(!window.STANDALONE?' data-peek="'+escapeAttr(resolved)+'"':'')+'>'+name+'</a>':name;
     return '<li><div class="repro-file-name">'+link+'</div>'+(dir?'<div class="repro-file-dir">'+escapeHtml(dir)+'</div>':'')
       +'<div class="repro-file-note">'+escapeHtml(file.provenance+' · '+file.producer)+'</div></li>';
   }).join('')+'</ul>';

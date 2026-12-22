@@ -23,7 +23,7 @@ Load when changing the dashboard's server, page, offline export or remote access
 | `_dashboard_live.py` | Event stream, file watchers, idle shutdown |
 | `_dashboard_repro.py`, `dashboard_jobs.py` | Graph, status and build routes; the build process |
 | `_dashboard_files.py`, `_artifacts.py`, `_data_preview.py` | Project files; task attachments; table samples |
-| `_dashboard_export.py`, `dashboard_artifact_workflow.py` | Offline export; the GitHub workflow that publishes one |
+| `_dashboard_export.py`, `_dashboard_redact.py`, `dashboard_artifact_workflow.py` | Offline export; the paths it rewrites; the GitHub workflow that publishes one |
 | `dashboard_remote.py`, `dashboard_tailscale.py`, `dashboard_auth.py`, `pairing/` | Serve listener; route guard; grants; browser side of pairing |
 
 **Read `_dashboard_state` values through the module,** never as imported names: a copy misses later changes.
@@ -151,5 +151,6 @@ A worktree's watcher runs while it has a client. A client registers before the w
 
 - **One template.** `base.html` runs in standalone mode with the sidebar, tasks, attachment manifests, graph and status embedded. `standaloneFetch` in `dashboard-live.js` answers `fetch` from that map, keyed by the URL before `wtUrl`. A route the page adds needs an embedded answer, a stub there, or a hidden control.
 - **It reads only embedded bytes.** Attachments and table samples have separate budgets; figures in task bodies have none. PDF.js and the LaTeX renderer ship only when an attachment needs them.
+- **It names no folder on the sender's computer.** Pass new embedded content through `Redactor`: `tree` before rendering, `data` for payloads, `file` for bytes. Build the graph from the unredacted tree, or every rewritten step reads as changed. In the page, `PROJECT_ROOT` is empty and `RESOLVED_ROOT` starts at the project.
 - **Exports are explicit.** Only `superra dashboard export` and the page's Share button make one; no hook or task command does.
 - **The GitHub workflow** (`superra dashboard artifact setup`) replaces its branch's previous artifact. Keep the slug rule in `dashboard_artifact_workflow.py` and in the workflow template equal.

@@ -760,6 +760,7 @@ function formatArtifactBytes(value) {
 
 function artifactUnavailableReason(entry) {
   if (entry.previewable) return '';
+  if ((entry.export || {}).reason === 'names-a-folder') return standaloneOmittedReason(entry);
   if (!entry.download_only) return 'Preview unavailable — file exceeds the preview limit.';
   return 'Download only — active or unsupported content is never rendered.';
 }
@@ -791,7 +792,8 @@ function addArtifactAction(row, label, target) {
 
 function addArtifactOpen(row, taskPath, entry) {
   var href = entry.url || artifactOpenHref(taskPath, entry.path);
-  if (!href || href === '#') return;
+  // A browser refuses to open embedded bytes in a tab of their own; Download serves them.
+  if (!href || href === '#' || href.startsWith('data:')) return;
   var label = entry.kind === 'html' && !window.STANDALONE ? 'Open in new tab' : 'Open';
   var open = addArtifactAction(row, label, href);
   open.target = '_blank';
@@ -1188,9 +1190,10 @@ async function openHtmlFrame(taskPath, entry, title) {
 }
 
 function standaloneOmittedReason(entry) {
-  return (entry.export || {}).reason === 'total-byte-limit'
-    ? 'Not embedded — this export reached its total size limit.'
-    : 'This file was not embedded in the export.';
+  return {
+    'total-byte-limit': 'Not embedded — this export reached its total size limit.',
+    'names-a-folder': 'Left out — this file names a folder on the computer that made this copy.',
+  }[(entry.export || {}).reason] || 'This file was not embedded in the export.';
 }
 
 function artifactStateNote(text) {

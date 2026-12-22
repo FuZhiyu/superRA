@@ -1145,18 +1145,30 @@ def test_project_markdown_resolves_against_its_own_folder(browser, workspace):
     page.close()
 
 
-def test_standalone_export_keeps_editor_links(browser, tmp_path):
+def test_standalone_export_links_only_files_it_can_show(browser, tmp_path):
+    """A file the graph declares opens its record; the words of any other link stay as text."""
     root = tmp_path / 'superRA'
     (root / 'a').mkdir(parents=True)
     (root / 'task.md').write_text('---\ntitle: Export\nstatus: in-progress\n---\n\n## Objective\n\nx\n')
-    (root / 'a' / 'task.md').write_text('---\ntitle: A\nstatus: in-progress\n---\n\n## Objective\n\n[table](../../figs/t.csv)\n')
+    (root / 'a' / 'task.md').write_text('---\ntitle: A\nstatus: in-progress\n---\n\n## Objective\n\n[table](../../figs/t.csv) [notes](../../notes.txt#L3)\n\n'
+                                       '## Reproduction\n\n```yaml\nsteps:\n  - name: table\n    cmd: echo table\n    outs: [figs/t.csv]\n```\n')
     out = _dashboard_export.generate_dashboard(root)
     page = browser.new_page()
     page.goto(out.as_uri() + '#/a')
-    link = page.locator('#active-node a:has-text("table")')
+    notes = page.locator('#active-node a:has-text("notes")')
+    notes.wait_for()
+    assert notes.get_attribute('href') is None
+    link = page.locator('#active-node a[data-ref-file="figs/t.csv"]')
     link.wait_for()
-    assert link.get_attribute('href').startswith('vscode://file/')
     assert link.get_attribute('data-file-page') is None and link.get_attribute('data-peek') is None
+    record = link.get_attribute('href')
+    link.press('Enter')
+    expect(page.locator('.repro-file-detail .repro-detail-name')).to_have_text('figs/t.csv')
+    page.close()
+    # The address also opens the record in a tab of its own.
+    page = browser.new_page()
+    page.goto(out.as_uri() + record)
+    expect(page.locator('.repro-file-detail .repro-detail-name')).to_have_text('figs/t.csv')
     page.close()
 
 

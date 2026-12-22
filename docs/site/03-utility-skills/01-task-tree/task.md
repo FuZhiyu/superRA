@@ -168,13 +168,14 @@ dashboard:
 
 **Project values override user values.** Setting `dashboard.tailscale` to `auto` in a project enables automatic serving there even with `off` in the user file. An omitted value inherits the user setting. Without either setting the default is `auto`. An explicit `--local` takes precedence over both files.
 
-The same rules apply to `reproduction`. Nested mappings merge by key. A project list replaces the user list, and a project variable replaces its inherited source (environment or shell). The first matching output cleaner wins, with project patterns checked first. Keep secrets out of both files. Commands and resolved paths can appear in results and exports.
+The same rules apply to `reproduction`. Nested mappings merge by key. A project list replaces the user list, and a project variable replaces its inherited source (environment or shell). The first matching output cleaner wins, with project patterns checked first. Keep secrets out of both files. Commands appear in results and exports.
 
 ### Share a snapshot as one HTML file
 
 Say "export the dashboard to a file I can send". The export holds the tree, task bodies, math, images, and graph, and opens in any browser with no superRA install, server, or repo; it has no Build, Open, or comment controls.
 
-- **Everything in a task body is in the export.** On a public project, keep subject IDs, private group names, query results, and internal paths out of task bodies.
+- **The file does not say where the project sits on your computer.** Paths inside the project start at the project folder. A declared input kept elsewhere appears as declared, such as `${DATA}/prices.csv`. Any other path is cut to its file name, as in `…/prices.csv`. This covers task bodies, step logs, error messages, and text and Office attachments. A figure, PDF, or data file that visibly names a folder on your computer is left out with a note, but a path inside a compressed file or drawn in a picture is not detected.
+- **Everything else in a task body, a step log, and an attachment is in the export.** On a public project, keep subject IDs, private group names, and query results out of all three.
 - **To publish one per push,** `./superRA/superra dashboard artifact setup` installs a GitHub Actions workflow that uploads each branch's export.
 
 ## The reproduction graph shows which results are still current

@@ -239,7 +239,9 @@ window.REPRO_ACTIONS = {{ 'true' if repro_actions else 'false' }};
    via --root / auto-detect), and its basename. Every task-path -> file href is
    built from these instead of a hardcoded `superRA/` under PROJECT_ROOT, so
    links resolve for an arbitrary --root and a rootless forest. RESOLVED_ROOT
-   follows the active worktree in fetchWorktrees, like PROJECT_ROOT. #}
+   follows the active worktree in fetchWorktrees, like PROJECT_ROOT. An export
+   names no folder of its sender: PROJECT_ROOT is "" and RESOLVED_ROOT starts at
+   the project, as in `/superRA`. #}
 var PROJECT_ROOT = {{ project_root | tojson }};
 var RESOLVED_ROOT = {{ resolved_root | default('') | tojson }};
 var ROOT_PREFIX = {{ root_prefix | default('') | tojson }};

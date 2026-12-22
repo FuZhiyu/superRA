@@ -145,7 +145,7 @@ function resolveInternalTaskPath(href, taskPath, contentBaseDir) {
 /**
  * Render markdown text via markdown-it, then post-process:
  * - In-tree task references -> internal hash navigation (#/<task-path>)
- * - Other relative file paths -> vscode://file/{resolved_root}/{task-rel path}
+ * - Other relative file paths -> the repository or the reading pane; plain text in an export with neither
  * - Image src -> /files/{src}
  * - Wrap each block-level element in a .commentable-block container
  *   with data-section and data-block attributes (when sectionName given)
@@ -170,7 +170,7 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
   /* Base directory for resolving relative paths within a task, derived from the
      resolved task root (any --root, not just `superRA`). Two bases:
      - taskDirRel: the task's dir relative to the resolved root (`taskPath/`),
-       prepended to RESOLVED_ROOT (absolute) for the local vscode://file link.
+       prepended to the root's name for the reading pane.
      - repoPathPrefix: the same path prefixed with the root's repo-relative name
        (ROOT_PREFIX), passed to repoFileHref for the GitHub branch. */
   var artifactPath = contentBase && contentBase.artifactPath;
@@ -181,19 +181,16 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
   var rootRel = ROOT_PREFIX ? ROOT_PREFIX + '/' : '';
   var repoPathPrefix = rootRel + contentDirRel;
   /* The GitHub-branch prefix uses the repo-root-relative root path (so a tree
-     below the repo root keeps its `docs/...` prefix); /files/ and vscode keep
-     ROOT_PREFIX / RESOLVED_ROOT. */
+     below the repo root keeps its `docs/...` prefix); /files/ keeps ROOT_PREFIX. */
   var repoRootRel = REPO_ROOT_PREFIX ? REPO_ROOT_PREFIX + '/' : '';
   var repoLinkPrefix = repoRootRel + contentDirRel;
   /* A project file in the reading pane resolves against its own folder under
      the project root, and none of its links name a task. */
   var projectDir = contentBase && contentBase.projectDir;
-  var fileRoot = RESOLVED_ROOT;
   if (projectDir != null) {
     contentDirRel = projectDir ? projectDir + '/' : '';
     rootRel = repoRootRel = '';
     repoPathPrefix = repoLinkPrefix = contentDirRel;
-    fileRoot = PROJECT_ROOT;
   }
 
   /* Preserve task and step navigation. Other relative links use the reader
@@ -278,16 +275,12 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
           linkReaderFile(a, taskPath, '/' + fileRel, href);
           return;
         } else {
-          /* A standalone export cannot read unbundled files. Keep the editor
-             fallback, translating line fragments to its path:line:column form. */
-          var relHref = href;
-          var loc = '';
-          var lm = relHref.match(/#L(\d+)(?:C(\d+))?(?:-L?\d+(?:C\d+)?)?$/);
-          if (lm) {
-            loc = ':' + lm[1] + (lm[2] ? ':' + lm[2] : '');
-            relHref = relHref.slice(0, lm.index);
-          }
-          a.setAttribute('href', 'vscode://file/' + fileRoot + '/' + contentDirRel + relHref + loc);
+          /* An export cannot reach a file it does not hold: the words stay, as
+             plain text. One the graph declares opens its record (setProseFileState). */
+          a.removeAttribute('href');
+          a.removeAttribute('target');
+          if (_reproData) setProseFileState(a);
+          return;
         }
         a.setAttribute('target', '_blank');
       }
@@ -424,12 +417,17 @@ function setProseFileState(a) {
     delete a.dataset.state;
     if (a.dataset.refTitle) a.title = a.dataset.refTitle;
     else a.removeAttribute('title');
+    if (a.dataset.refRecord) { delete a.dataset.refRecord; a.removeAttribute('href'); }
   }
   if (!f) return;
   var state = reproFileState(f.logical), content = proseRefLabel(a);
   a.dataset.refTitle = a.title;
   a.title = [a.title, f.logical, state.state === 'none' ? 'external input' : reproFileStateLabel(f, state)].filter(Boolean).join(' · ');
   a.dataset.refFile = f.logical;
+  if (!a.hasAttribute('href')) {
+    a.dataset.refRecord = '';
+    a.href = '#/' + activePath + '?repro=' + encodeURIComponent(JSON.stringify({ layout: 'tree', file: f.logical }));
+  }
   a.dataset.state = state.state;
   a.classList.add('ref', 'ref-file');
   a.insertAdjacentHTML('afterbegin', reproFileTypeTag(f.type, state.state, 'ref-mark', state.cloud) + ' ');

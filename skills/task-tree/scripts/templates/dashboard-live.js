@@ -411,8 +411,8 @@ function fetchWorktrees() {
       });
       /* Point PROJECT_ROOT / RESOLVED_ROOT at the URL's worktree so every
          vscode://file/ href resolves against the worktree this tab is bound to.
-         The non-empty guard preserves the baked-in roots in standalone (file://)
-         mode, where the fetch shim returns an empty worktree list. */
+         The non-empty guard preserves the project-relative roots of a standalone
+         export, where the fetch shim returns an empty worktree list. */
       var activeId = ACTIVE_WT || _launchWtId;
       var root = _wtProjectRoots[activeId];
       if (root) PROJECT_ROOT = root;

@@ -125,7 +125,7 @@ The [step contract](../skills/task-tree/references/task-file-contract.md#reprodu
 | Cite a section | `[Sampling rules](attachments/notes.md#sampling-rules)` | Open the attachment at the heading |
 | Cite a specific line | `[estimator](../../Code/model.jl#L42)` | Jump to the line in the source preview |
 
-Resolve relative file links from the document’s directory. Match a declared path or an unambiguous resolved path. Open ordinary project files and attachments in the reader. Keep heading and line references in the URL. Reserve the local application for explicit **Open** actions. A modified click follows the link destination. Keep external URLs, offline fallbacks and sandboxed HTML handling intact.
+Resolve relative file links from the document’s directory. Match a declared path or an unambiguous resolved path. Open ordinary project files and attachments in the reader. Keep heading and line references in the URL. Reserve the local application for explicit **Open** actions. A modified click follows the link destination. Keep external URLs and sandboxed HTML handling intact. In an export, a link to a declared file opens its record, and a link to any other file it does not hold stays as plain text.
 
 On a live dashboard, saving an embedded image, PDF, table or HTML attachment updates just that item. Keep other previews and the reader in place. A refreshed PDF stays on its current page when possible. Switching back to a hidden page picks up edits made while it was away. An offline copy keeps its exported content.
 
