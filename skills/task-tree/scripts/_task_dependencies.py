@@ -311,6 +311,14 @@ class Dependencies:
         return rows
 
 
+def _ancestors(path):
+    """*path*, then every group around it, ending at the root."""
+    while path:
+        yield path
+        path = path.rpartition("/")[0]
+    yield ""
+
+
 def project(owner, step, boundary):
     if owner == boundary:
         return "step:" + step if step else None
@@ -352,18 +360,26 @@ def compose(root: Task, steps: list[Step], step_edges: list[tuple[str, str, str]
 
     active_evidence = [e for e in evidence if e["from"] not in result.archived and e["to"] not in result.archived]
     result.logical = [e for e in active_evidence if e["kind"] == "logical" and e["from"] != e["to"]]
-    for boundary, task in result.tasks.items():
-        if boundary in result.archived:
-            continue
-        nodes = ["task:" + c.path for c in task.children if c.path not in result.archived]
-        nodes += ["step:" + s.name for s in steps if s.task_path == boundary]
-        edges = {}
-        for item in active_evidence:
+    # An item shows only at the boundaries holding both of its ends.
+    boundary_edges = {}
+    for item in active_evidence:
+        for boundary in _ancestors(item["from"]):
+            if not within(item["to"], boundary):
+                continue
             source = project(item["from"], item.get("producer"), boundary)
             target = project(item["to"], item.get("consumer"), boundary)
             if source is None or target is None or source == target:
                 continue
-            edges.setdefault((source, target), []).append(item)
+            boundary_edges.setdefault(boundary, {}).setdefault((source, target), []).append(item)
+    steps_at = {}
+    for step in steps:
+        steps_at.setdefault(step.task_path, []).append("step:" + step.name)
+    for boundary, task in result.tasks.items():
+        if boundary in result.archived:
+            continue
+        nodes = ["task:" + c.path for c in task.children if c.path not in result.archived]
+        nodes += steps_at.get(boundary, [])
+        edges = boundary_edges.get(boundary, {})
         result.boundaries[boundary] = {"nodes": sorted(nodes), "edges": [
             {"from": a, "to": b, "evidence": reasons} for (a, b), reasons in sorted(edges.items())]}
         # A task-level loop warns: an error would empty the frontier for the whole tree.

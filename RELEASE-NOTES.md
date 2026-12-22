@@ -23,6 +23,7 @@
   - On phones, Graph opens with the map filling the screen.
   - Build progress and results show in Tree and Graph alike. A lost status check retries without starting a second build.
   - Task and step references use the same [cards](docs/dashboard-cards.md) everywhere: a task shows its review status and its steps show freshness.
+- **Large task trees cost less.** On a generated 1,000-task project, the check after a `task.md` edit takes about a third less CPU time and `superra task check` about half.
 
 ## [0.6.0] - 2026-12-02
 
