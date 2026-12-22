@@ -25,6 +25,10 @@
   - Task and step references use the same [cards](docs/dashboard-cards.md) everywhere: a task shows its review status and its steps show freshness.
 - **Large task trees cost less.** On a generated 1,000-task project, the check after a `task.md` edit takes about a third less CPU time and `superra task check` about half.
 
+### Fixed
+
+- **On Linux, a new task appears in an open dashboard at once.** The page could miss a `task.md` written right after its folder, until another file changed.
+
 ### Removed
 
 - **The `result-protection` skill is now part of `reproducibility`.** Its gates are in [protect-and-completion.md](skills/reproducibility/references/protect-and-completion.md#protect) and its drift-test standards in [drift-test-quality.md](skills/reproducibility/references/drift-test-quality.md). Ask for `superRA:reproducibility` where you named the old skill.

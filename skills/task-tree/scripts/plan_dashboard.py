@@ -419,7 +419,7 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
     _invalidate_repro_status(state.wt_id)
     lock_file = runner_paths(Path(state.project_root), state.plan_root).lock_file
 
-    for _, file_path_str in changes:
+    for change, file_path_str in changes:
         fp = Path(file_path_str)
         name = fp.name
 
@@ -440,6 +440,14 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
         )
         if artifact_owner is not None:
             artifact_changed_paths.add(artifact_owner)
+            continue
+
+        # Linux watches a new folder only after reporting it, so a task.md
+        # written at once inside gets no event of its own.
+        if change == 1 and fp.is_dir():  # watchfiles.Change.added
+            structural = structural or any(
+                task.parent.relative_to(state.plan_root).as_posix() not in state.task_index
+                for task in fp.rglob("task.md") if "attachments" not in task.parts)
             continue
 
         if name not in ("task.md", "comments.yaml"):

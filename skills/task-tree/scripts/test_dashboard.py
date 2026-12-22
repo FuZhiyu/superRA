@@ -7152,6 +7152,28 @@ class TestReproLockWatch:
         assert edit(original)
         assert plan_dashboard._repro_graph(state).step("extra") is None
 
+    def test_a_new_folder_event_finds_the_task_already_inside(self, repro_plan, monkeypatch):
+        """Linux can report only the folder when its task.md is written at once."""
+        import watchfiles
+
+        state = plan_dashboard._build_worktree_state("methods", repro_plan)
+        monkeypatch.setitem(plan_dashboard._worktree_cache, "methods", state)
+        queue = asyncio.Queue()
+        monkeypatch.setitem(plan_dashboard._worktree_clients, "methods", {queue})
+
+        def reloads(folder):
+            asyncio.run(plan_dashboard._rebuild_and_broadcast(state, {(watchfiles.Change.added, str(folder))}))
+            events = [queue.get_nowait() for _ in range(queue.qsize())]
+            return any("event: full-reload" in event for event in events)
+
+        folder = repro_plan / "new" / "nested"
+        folder.mkdir(parents=True)
+        assert not reloads(folder.parent)
+        _write_task_md(folder.parent / "task.md", "New", "not-started")
+        _write_task_md(folder / "task.md", "Nested", "not-started")
+        assert reloads(folder.parent)
+        assert {"new", "new/nested"} <= set(plan_dashboard._worktree_cache["methods"].task_index)
+
     def test_the_graph_cache_follows_the_state_directory(self, tmp_path):
         """A check step's stamp path is fixed when the graph is built; a moved state directory must rebuild it."""
         self._reset()
