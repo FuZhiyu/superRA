@@ -155,7 +155,7 @@ def _export_page(plan_root, route="", **options):
 # ---------------------------------------------------------------------------
 # Node-backed client logic
 #
-# Tests below extract pure client functions from the dashboard JS and run them
+# _extract_js_defs lifts pure client functions out of the page script, to run
 # under node.  Skipped when node is unavailable.
 # ---------------------------------------------------------------------------
 
@@ -281,13 +281,6 @@ def _render_markdown_image_src(
     return json.loads(proc.stdout.strip().splitlines()[-1])["src"]
 
 
-# ---------------------------------------------------------------------------
-# Sidebar state preservation: the active page stays expanded to its children,
-# and manually-opened branches survive a structural full-reload instead of
-# folding back to the root. Wiring-level regression checks (the functions are
-# DOM-bound, so we assert their presence + the call sites that drive them, in
-# the style of TestTouchSidebar above).
-# ---------------------------------------------------------------------------
 def _nested_plan(tmp_path):
     """Two four-level branches, deeper than the sidebar's first response."""
     root = tmp_path / "superRA"

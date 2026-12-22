@@ -238,7 +238,7 @@ function updateSectionBadges(taskPath, comments) {
 
 /* ── Tree-level comment badges (bubble up through collapsed ancestors) ── */
 /* Debounce window so a burst of SSE task: events triggers exactly one
-   refresh (see the htmx:sseBeforeMessage handler above). */
+   refresh (see the htmx:sseBeforeMessage handler in dashboard-live.js). */
 var COMMENT_BADGE_DEBOUNCE_MS = 150;
 var _commentBadgeRefreshTimer = null;
 function scheduleTreeCommentBadgeRefresh() {

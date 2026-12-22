@@ -306,8 +306,8 @@ function setActive(path, artifactPath, anchor) {
   var loading = activeArtifactPath ? loadActiveArtifact(path, activeArtifactPath) : loadActiveNode(path);
 
   /* Chrome: a selection means "done navigating" — auto-hide the unpinned
-     overlay and close the narrow-screen drawer. Defined in the sidebar-chrome
-     module below; guard so the router still works if it ever loads first. */
+     overlay and close the narrow-screen drawer. Defined in
+     dashboard-tree.js; guard so the router still works without it. */
   if (typeof onNavigationChrome === 'function') onNavigationChrome();
   renderWorkspaceFilterBar();
   return loading;
@@ -367,7 +367,7 @@ function updateBreadcrumb(path, artifactPath) {
 }
 
 /* ── Region content loaders ──
-   updateSidebar is implemented below (sidebar-nav); loadActiveNode fills the
+   updateSidebar is in dashboard-tree.js; loadActiveNode fills the
    reader with the active node's body, a pure function of activePath refetched
    on every nav. */
 
