@@ -27,7 +27,7 @@ Carry the protocol for one seat on a task. A dispatch prompt's first line names 
 
 ## Domain — vertical-specific discipline
 
-Carry the domain-specific knowledge workflow skills invoke when a task touches that domain. Reference files split by stage so the right chunk loads at the right phase. Currently implemented: data analysis, theory/modeling, academic writing, and slide design.
+Carry the domain-specific knowledge workflow skills invoke when a task touches that domain. Reference files split by stage so the right chunk loads at the right phase. Currently implemented: data analysis, theory/modeling, academic writing, slide design, and literature review.
 
 | Skill | Vertical | Flagship discipline |
 |---|---|---|
@@ -35,10 +35,10 @@ Carry the domain-specific knowledge workflow skills invoke when a task touches t
 | `theory-modeling` | Theory / modeling | Four-gate intuition/interpretability discipline (Objects & Notation, Assumptions, Derivations, Verification & Rendering) at creation time, plus task-level rewriting and document-internal coherence (objective-first structural rewriting, per-step local obviousness, notation/prior-result reuse, reader-perspective discipline) at integration time. Stage-scoped references: `planning.md`, `integrate-drift-tests.md`, `integration.md`, `objective-first.md`, `audience-discipline-modeling.md`, `audience-discipline-writing.md`. |
 | `academic-writing` | Academic writing / paper drafting | Four modes — Proofread / Polish / Draft / Review — with bars for editing existing text, over the reader test; loads for `.tex` by default and for publication-quality writing in other formats. Mode references: `proofread.md`, `polish.md`, `draft.md`, `review.md`, `planning.md`. Knowledge files: `handbook.md` (text authors remove, with keep cases), `conventions.md`, `style.md`, `structure.md`, `consistency/*.md` (8 dimension files), `long-form-review.md`, `refactor-and-compile.md`, `integration.md`. |
 | `slide-design` | Research slides | Audience-context discipline for research slides — context engineering, attention management, simplification, main-vs-backup slide tradeoffs, a house Beamer starter template (`assets/beamer-starter-template.tex`), and Beamer-first layout triage for wrapped bullets, overflow, and missing assets. Stage-scoped references: `planning.md`, `beamer-techniques.md`, `beamer-overlays.md`, `layout-checks.md`, `integration.md`. |
+| `literature-review` | Literature review | Search, screen, read, and synthesize papers for one question. Zotero holds the papers, their review status, and a quote-and-page note per paper; the review task holds the question, rules, search log, and synthesis. Composes with `zotero-paper-reader`. |
 
 ### Future verticals (roadmap — not yet implemented)
 
-- **Literature review** — citation integrity, claim-evidence mapping
 - **Simulation** — seed discipline, sensitivity to parameter grids, stochastic reproducibility
 
 Each plugs into the same workflow scaffolding — implementation and review discipline, task-tree handoff, autonomous-with-human-in-loop, semantic merges.
@@ -55,8 +55,8 @@ Agent-facing and standalone-invokable; called by workflow skills and role skills
 | `semantic-merge` | Tools for **semantic coherence** in branch integration. Provides mode references for workflow sync authoring, workflow sync review, and standalone merge; resolves conflicts by intent, escalates intent-changing decisions to the user, detects and resolves stale references within the merge's reach, lands a merge commit plus propagation commits as needed to reach semantic coherence (every commit leaves existing protection passing), and records the approved post-sync diff in the git log (commit messages) plus a temporary task-local `## Sync Impact` section on each affected task. Loaded by Sync / `Stage: sync` agents. |
 | `task-tree` | Directory-tree task tooling — filesystem hierarchy as task hierarchy, `task.md` per task (objective + results), sibling-only dependencies, status rollup, frontier computation, DAG rendering, legacy migration from `PLAN.md` / `RESULTS.md`, live dashboard server, and static HTML export. Load-on-demand: SKILL.md is the tree-tooling layer for orchestrators/planners/contributors, with `references/commands.md` for the mutation command surface, `references/task-file-contract.md` for task-file mechanics, and `references/internals.md` and `references/dashboard-internals.md` for contributor-facing internals. Tree-design policy lives in `superplan/references/task-tree-design.md`. The executing-agent read/edit interface lives in `using-superra §Task Interface`, not here. |
 | `worktree-data-sync` | Non-git data sync between existing worktrees (seed, diff, apply) and data teardown. Worktree lifecycle is in `agent-orchestration/references/worktree-harness-fallback.md`. |
-| `zotero-paper-reader` | Read and analyze academic papers from a Zotero library, and generate citations from it. Handles search, PDF retrieval, markdown conversion via `mistral-pdf-to-markdown`, section-by-section analysis, plus BibTeX export, `\cite`/`[@key]` insertion into a draft, master-`.bib` sync, and bibliography rendering (Better BibTeX citekeys by default). User-invocable standalone; not loaded by workflow agents. |
-| `mistral-pdf-to-markdown` | Convert a PDF to Markdown with image extraction via the Mistral OCR API. The conversion step behind `zotero-paper-reader`; also usable standalone for any scanned or complex-layout PDF. Needs a `MISTRAL_API_KEY`. User-invocable standalone; not loaded by workflow agents. |
+| `zotero-paper-reader` | Find, read, save, organize, and cite papers in a Zotero library. Handles search, PDF retrieval and reading, adding papers by DOI or BibTeX, collections, tags, notes, attachments, and citation links, plus BibTeX export, `\cite`/`[@key]` insertion into a draft, master-`.bib` sync, and bibliography rendering (Better BibTeX citekeys by default). User-invocable standalone; not loaded by workflow agents. |
+| `mistral-pdf-to-markdown` | Convert a PDF to Markdown with image extraction via the Mistral OCR API. The fallback of `zotero-paper-reader` for PDFs that cannot be read directly; also usable standalone for any scanned or complex-layout PDF. Needs a `MISTRAL_API_KEY`. User-invocable standalone; not loaded by workflow agents. |
 
 ## Meta — system-level
 

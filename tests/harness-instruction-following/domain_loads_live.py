@@ -10,6 +10,7 @@ loading every matching domain, not just the first):
 - ``theory-modeling``    — wording about deriving/solving/proving
 - ``academic-writing``   — wording about drafting/polishing reader-facing prose
 - ``slide-design``       — wording about creating/revising slides/Beamer
+- ``literature-review``  — wording about searching, screening, and synthesizing papers
 - ``reproducibility``    — wording about producing or recording a result computed by code
   (the manifest's durable-artifact rule, LC024, not a Domain-table row)
 
@@ -99,6 +100,12 @@ DOMAIN_ROWS: tuple[DomainRow, ...] = (
         skill="slide-design",
         trigger_wording=(
             "create and revise the Beamer presentation slides for this result"
+        ),
+    ),
+    DomainRow(
+        skill="literature-review",
+        trigger_wording=(
+            "search for, screen, and synthesize the papers that estimate this elasticity"
         ),
     ),
     DomainRow(

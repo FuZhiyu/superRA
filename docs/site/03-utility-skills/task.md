@@ -14,5 +14,5 @@ Utility skills supply capabilities that cut across every kind of research; a [do
 - [**refactor-and-integrate**](#/03-utility-skills/05-refactor-and-integrate) — reworks a correct-but-rough branch to match your project's naming, helpers, and docs, and prunes it to a diff a reviewer can read.
 - [**communicate**](#/03-utility-skills/06-communicate) — makes conversation, task files, reports, and reviews skimmable: outcome first, evidence and caveats next, mechanics behind links.
 - [**worktree-data-sync**](#/03-utility-skills/07-worktree-data-sync) — seeds, diffs, and reconciles the gitignored data git won't move between worktrees, so a parallel run doesn't start on an empty `Data/` directory.
-- [**zotero-paper-reader**](#/03-utility-skills/08-zotero-paper-reader) — reads papers from your Zotero library and cites them with the Better BibTeX keys your `.bib` already uses.
+- [**zotero-paper-reader**](#/03-utility-skills/08-zotero-paper-reader) — finds, reads, and saves papers in your Zotero library, and cites them with the Better BibTeX keys your `.bib` already uses.
 - [**mistral-pdf-to-markdown**](#/03-utility-skills/09-mistral-pdf-to-markdown) — converts a PDF through Mistral OCR into Markdown with extracted images, keeping scans and two-column layouts in reading order.

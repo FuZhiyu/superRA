@@ -12,7 +12,7 @@ depends_on:  []
 - **Multi-column layouts** get spliced across the page; OCR keeps reading order.
 - **Tables and figures** collapse or vanish; OCR keeps tables, headers, and lists, and saves the images.
 
-A clean single-column PDF needs only the local `pdf` skill, which is faster and free. This skill is also the conversion step behind the [Zotero reader](#/03-utility-skills/08-zotero-paper-reader).
+A clean single-column PDF needs only the local `pdf` skill, which is faster and free. The [Zotero reader](#/03-utility-skills/08-zotero-paper-reader) uses this skill for papers it cannot read directly.
 
 ## Ask with a file and a page range
 
