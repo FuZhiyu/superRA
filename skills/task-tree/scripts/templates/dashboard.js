@@ -912,6 +912,34 @@ function renderWorkspaceFilterBar(visibility) {
 function openWorkspaceFilter(anchor) { workspacePopOpen('add',anchor||document.getElementById('filter-trigger')); }
 function clearWorkspaceFilters() { _workspaceFilters=emptyWorkspaceFilters();workspacePopClose(false);applyWorkspaceFilters(true); }
 
+/* ── Floating panels ──
+   Every panel is placed by placeFloat. A panel that takes focus (the filter
+   popover, the row menu, the Build menu) is also tracked: a press outside it
+   closes it, and Escape closes it and returns focus to the control that opened
+   it. The two hover cards never take focus and close when the pointer leaves. */
+/* Place *panel* at at.left and at.below, inside *box* less an 8px margin. A panel
+   that would overflow the bottom moves above at.above, when given and it fits. */
+function placeFloat(panel, at, box) {
+  var y=box.top||0,bottom=y+box.height-8,h=panel.offsetHeight,top=at.below;
+  if(at.above!==undefined&&top+h>bottom&&at.above-h>=y+8)top=at.above-h;
+  panel.style.left=Math.max(8,Math.min(at.left,box.width-panel.offsetWidth-8))+'px';
+  panel.style.top=Math.max(y+8,Math.min(top,bottom-h))+'px';
+}
+function windowBox() { return {width:window.innerWidth,height:window.innerHeight}; }
+var _floats=[];
+function openFloats() { return (_floats=_floats.filter(function(f){return f.el.isConnected;})); }
+/* *keeps* names the pressed elements whose own click handler decides instead;
+   *close* takes whether to return focus. */
+function trackFloat(el, keeps, close) { openFloats().push({el:el,keeps:keeps,close:close}); }
+function returnFocus(control) { if(control&&control.isConnected)control.focus({preventScroll:true}); }
+document.addEventListener('pointerdown',function(e){
+  openFloats().forEach(function(f){if(!f.el.contains(e.target)&&!f.keeps(e.target))f.close(false);});
+},true);
+document.addEventListener('keydown',function(e){
+  var open=e.key==='Escape'&&openFloats().pop();
+  if(open){e.preventDefault();open.close(true);}
+});
+
 /* ── Filter popover: + Filter, the facet editors, and the dependency picker ──
    One element re-anchored under the control that opened it. A refresh rewrites
    the head and body but keeps the search box, so typing survives filtering. */
@@ -924,6 +952,7 @@ function workspacePopOpen(kind, anchor) {
   var el=document.createElement('div');el.className='wf-pop';el.id='wf-pop';el.setAttribute('role','dialog');
   document.body.appendChild(el);
   _wfPop={kind:kind,anchor:anchor,el:el,items:[],hl:0};
+  trackFloat(el,function(target){return _wfPop.anchor&&_wfPop.anchor.contains(target);},workspacePopClose);
   el.addEventListener('click',onWorkspacePopClick);el.addEventListener('change',onWorkspacePopChange);
   el.addEventListener('input',function(e){if(e.target.classList.contains('wf-pop-search')){_wfPop.hl=0;workspacePopRender();}});el.addEventListener('keydown',onWorkspacePopKeydown);
   workspacePopShow(kind);
@@ -943,7 +972,7 @@ function workspacePopShow(kind) {
 function workspacePopClose(refocus) {
   var pop=_wfPop;if(!pop)return;
   _wfPop=null;pop.el.remove();
-  if(refocus){var anchor=pop.anchor&&pop.anchor.isConnected&&pop.anchor.offsetParent?pop.anchor:workspacePopAnchor('');if(anchor)anchor.focus({preventScroll:true});}
+  if(refocus)returnFocus(pop.anchor&&pop.anchor.isConnected&&pop.anchor.offsetParent?pop.anchor:workspacePopAnchor(''));
 }
 /* Return to the chip being edited, or the header Filter button. */
 function workspacePopAnchor(kind) {
@@ -957,9 +986,8 @@ function workspacePopPosition() {
   var r=pop.anchor.getBoundingClientRect(),el=pop.el,view=window.visualViewport;
   var y=view?view.offsetTop:0, bottom=y+(view?view.height:window.innerHeight)-8;
   var top=Math.max(y+8,Math.min(r.bottom+6,bottom-220));
-  el.style.top=top+'px';
-  el.style.left=Math.max(8,Math.min(r.left,window.innerWidth-el.offsetWidth-8))+'px';
   el.style.maxHeight=Math.min(520,bottom-top)+'px';
+  placeFloat(el,{left:r.left,below:top},{top:y,width:window.innerWidth,height:bottom+8-y});
 }
 function workspacePopRender() {
   var pop=_wfPop;if(!pop)return;
@@ -1083,7 +1111,6 @@ function workspacePopHighlight() {
 }
 function onWorkspacePopKeydown(e) {
   var pop=_wfPop;if(!pop)return;
-  if(e.key==='Escape'){e.preventDefault();e.stopPropagation();workspacePopClose(true);return;}
   if(pop.kind!=='add'||!e.target.classList.contains('wf-pop-search'))return;
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();pop.hl+=e.key==='ArrowDown'?1:-1;workspacePopHighlight();}
   else if(e.key==='Enter'){var item=pop.items[pop.hl];if(!item)return;e.preventDefault();(e.shiftKey&&item.secondary||item.primary)();}
@@ -1140,7 +1167,8 @@ function openRowMenu(path, owner, at) {
     +(sheet?'<button type="button" role="menuitem" tabindex="-1" class="row-menu-cancel" data-row-action="cancel">Cancel</button>':'');
   if(sheet){backdrop=document.createElement('div');backdrop.className='row-menu-backdrop';backdrop.addEventListener('click',function(){if(!_rowPressDone)closeRowMenu(true);});document.body.appendChild(backdrop);}
   document.body.appendChild(el);
-  _rowMenu={el:el,backdrop:backdrop,owner:owner,path:path};
+  _rowMenu={el:el,backdrop:backdrop,owner:owner};
+  trackFloat(el,function(target){return sheet||target.closest('.task-row-more');},closeRowMenu);
   if(owner.classList.contains('task-row-more'))owner.setAttribute('aria-expanded','true');
   if(sheet){
     requestAnimationFrame(function(){el.classList.add('is-open');if(backdrop)backdrop.classList.add('is-open');});
@@ -1155,14 +1183,14 @@ function openRowMenu(path, owner, at) {
   } else {
     var x=at.x,y=at.y;
     if(x===undefined){var r=owner.getBoundingClientRect();x=r.right-el.offsetWidth;y=r.bottom+4;}
-    el.style.left=Math.max(8,Math.min(x,window.innerWidth-el.offsetWidth-8))+'px';el.style.top=Math.max(8,Math.min(y,window.innerHeight-el.offsetHeight-8))+'px';
+    placeFloat(el,{left:x,below:y},windowBox());
   }
   var buttons=Array.from(el.querySelectorAll('[role=menuitem]'));buttons[0].focus({preventScroll:true});
   el.addEventListener('keydown',function(e){
     var i=buttons.indexOf(document.activeElement);
     if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();buttons[(i+(e.key==='ArrowDown'?1:buttons.length-1))%buttons.length].focus();}
     else if(e.key==='Home'||e.key==='End'){e.preventDefault();buttons[e.key==='Home'?0:buttons.length-1].focus();}
-    else if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();closeRowMenu(true);}
+    else if(e.key==='Tab'){e.preventDefault();closeRowMenu(true);}
   });
   el.addEventListener('click',function(e){
     var b=e.target.closest('[data-row-action]');if(!b||_rowPressDone)return;
@@ -1178,7 +1206,7 @@ function closeRowMenu(refocus) {
   if(menu.el.classList.contains('is-sheet')&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches){menu.el.classList.remove('is-open');if(menu.backdrop)menu.backdrop.classList.remove('is-open');setTimeout(function(){menu.el.remove();if(menu.backdrop)menu.backdrop.remove();},220);}
   else {menu.el.remove();if(menu.backdrop)menu.backdrop.remove();}
   if(menu.owner.classList.contains('task-row-more'))menu.owner.setAttribute('aria-expanded','false');
-  if(refocus&&menu.owner.isConnected)menu.owner.focus({preventScroll:true});
+  if(refocus)returnFocus(menu.owner);
 }
 function rowMenuPath(row) { var node=row.closest('.task-node');return node?node.dataset.path:null; }
 function cancelRowPress() { if(_rowPress){clearTimeout(_rowPress.timer);_rowPress.row.classList.remove('is-pressing');_rowPress=null;} }
@@ -1220,7 +1248,6 @@ function initRowMenu() {
   });
   document.addEventListener('pointerdown',function(e){
     _rowPointer=e.pointerType||'mouse';_rowPressDone=false;
-    if(_rowMenu&&!_rowMenu.backdrop&&!_rowMenu.el.contains(e.target)&&!e.target.closest('.task-row-more'))closeRowMenu(false);
   },true);
 }
 function stepSearchRecord(s) {
@@ -1293,8 +1320,6 @@ function initWorkspaceControls() {
   try{_treeSidebarHidden=JSON.parse(localStorage.getItem('dashboard-tree-hidden'))===true;}catch(e){}
   updateNavigationToggle();
   var bar=document.getElementById('workspace-filter-bar');if(bar)bar.addEventListener('click',onWorkspaceFilterBarClick);
-  document.addEventListener('pointerdown',function(e){var pop=_wfPop;if(pop&&!pop.el.contains(e.target)&&!(pop.anchor&&pop.anchor.contains(e.target)))workspacePopClose(false);},true);
-  document.addEventListener('keydown',function(e){if(e.key==='Escape'&&_wfPop){e.preventDefault();workspacePopClose(true);}});
   window.addEventListener('resize',workspacePopPosition);
   if(window.visualViewport){
     window.visualViewport.addEventListener('resize',positionDialogs);
@@ -3602,7 +3627,6 @@ window.matchMedia('(max-width:759px)').addEventListener('change',function(){
   if(currentView==='reproduction'&&_reproData)drawReproView(document.getElementById('view-reproduction'),_reproData);
 });
 document.addEventListener('pointerdown',function(e){
-  if(!e.target.closest('#rp-build-menu, .rp-build-chip'))reproCloseBuildMenu();
   var log=document.querySelector('#repro-build-status details[open]');
   if(log&&!log.contains(e.target))log.open=false;
   if(currentView!=='reproduction')return;
@@ -4534,22 +4558,21 @@ function filePeekClose() {
 }
 function filePeekPlace(card, anchor) {
   var a = anchor.getBoundingClientRect(), w = window.innerWidth, h = window.innerHeight;
-  var left = Math.min(Math.max(8, a.left), Math.max(8, w - card.offsetWidth - 8)), top = a.bottom + 6;
+  var at = { left: a.left, below: a.bottom + 6, above: a.top - 6 };
+  /* A held finger covers its anchor, so the card stands clear on the roomier side. */
   if (card.classList.contains('is-touch-peek')) {
     var above = a.top - 22, below = h - a.bottom - 22;
     var room = Math.max(above, below), width = card.offsetWidth;
     var side = room < 340 && Math.max(a.left, w - a.right) >= width + 24;
     card.style.setProperty('--touch-room', (side ? h - 24 : room) + 'px');
     if (side) {
-      left = a.left > w - a.right ? a.left - width - 12 : a.right + 12;
-      top = (a.top + a.bottom - card.offsetHeight) / 2;
+      at = { left: a.left > w - a.right ? a.left - width - 12 : a.right + 12, below: (a.top + a.bottom - card.offsetHeight) / 2 };
     } else {
-      left = w <= 480 ? (w - width) / 2 : Math.max(12, Math.min(w - width - 12, (a.left + a.right - width) / 2));
-      top = above >= card.offsetHeight || above >= below ? a.top - card.offsetHeight - 10 : a.bottom + 10;
+      at = { left: w <= 480 ? (w - width) / 2 : Math.max(12, Math.min(w - width - 12, (a.left + a.right - width) / 2)),
+        below: above >= card.offsetHeight || above >= below ? a.top - card.offsetHeight - 10 : a.bottom + 10 };
     }
-  } else if (top + card.offsetHeight > h - 8 && a.top - card.offsetHeight - 6 >= 8) top = a.top - card.offsetHeight - 6;
-  card.style.left = left + 'px';
-  card.style.top = Math.max(8, Math.min(top, h - card.offsetHeight - 8)) + 'px';
+  }
+  placeFloat(card, at, windowBox());
 }
 function filePeekShow(anchor, touch) {
   filePeekClose();

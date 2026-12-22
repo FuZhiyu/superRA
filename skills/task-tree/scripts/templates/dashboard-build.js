@@ -65,16 +65,12 @@ async function reproLoadEstimates(menu, chip, stage) {
   reproPlaceFloat(menu, chip, stage);
 }
 
-/* Place a floating panel in the graph stage, or the viewport when *stage* is
-   null, below its anchor, or above when it would overflow, kept inside. */
+/* A panel in the graph stage scrolls with it, so it is placed from the stage's
+   corner; with a null *stage* it floats over the window. */
 function reproPlaceFloat(panel, anchor, stage) {
   var a = anchor.getBoundingClientRect(), s = stage ? stage.getBoundingClientRect() : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
-  panel.style.maxHeight=Math.max(0,s.height-16)+'px';
-  var left = Math.min(Math.max(8, a.left - s.left), Math.max(8, s.width - panel.offsetWidth - 8));
-  var top = a.bottom - s.top + 5;
-  if (top + panel.offsetHeight > s.height - 8 && a.top - s.top - panel.offsetHeight - 5 >= 8) top = a.top - s.top - panel.offsetHeight - 5;
-  panel.style.left = left + 'px';
-  panel.style.top = Math.max(8, Math.min(top,s.height-panel.offsetHeight-8)) + 'px';
+  panel.style.maxHeight = Math.max(0, s.height - 16) + 'px';
+  placeFloat(panel, { left: a.left - s.left, below: a.bottom - s.top + 5, above: a.top - s.top - 5 }, { width: s.width, height: s.height });
 }
 function reproCloseFloats(focusChip) {
   reproCloseBuildMenu(focusChip);
@@ -105,10 +101,10 @@ function reproOpenBuildMenu(chip) {
   menu.onkeydown = function(e) {
     var items = Array.from(menu.querySelectorAll('button:not([disabled])')), at = items.indexOf(document.activeElement);
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (items.length) items[(at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus(); }
-    else if (e.key === 'Escape' && !stage) { e.stopPropagation(); reproCloseBuildMenu(true); }
   };
   /* Outside the graph (the reader's Freshness section) the menu floats over the page. */
   if (stage) stage.appendChild(menu); else { menu.onclick = onReproClick; document.body.appendChild(menu); }
+  trackFloat(menu, function(target) { return target.closest('.rp-build-chip'); }, reproCloseBuildMenu);
   chip.setAttribute('aria-expanded', 'true');
   reproPlaceFloat(menu, chip, stage);
   reproLoadEstimates(menu, chip, stage);
@@ -120,7 +116,7 @@ function reproCloseBuildMenu(focusChip) {
   if (!menu) return;
   var chip = Array.from(document.querySelectorAll('.rp-build-chip[aria-expanded="true"]'));
   menu.remove();
-  chip.forEach(function(c) { c.setAttribute('aria-expanded', 'false'); if (focusChip) c.focus({ preventScroll: true }); });
+  chip.forEach(function(c) { c.setAttribute('aria-expanded', 'false'); if (focusChip) returnFocus(c); });
 }
 
 async function reproBuildRequest(url, body) {
