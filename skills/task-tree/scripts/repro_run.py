@@ -40,14 +40,14 @@ sys.path.insert(0, str(Path(__file__).parent))
 import build_plan  # noqa: E402
 from _repro import Graph, Out, Step, step_errors  # noqa: E402
 from _repro_acceptance import (  # noqa: E402
-    ChangedWhileRunning, capture_receipt, check_sources, current_state, mutation_lock, supersede,
+    capture_receipt, check_sources, current_state, mutation_lock, supersede,
 )
 from _repro_builds import platform_name  # noqa: E402
 from _repro_records import ATTEMPT_KEYS, output_digests, outputs_changed_by_run, run_failure, settled_run  # noqa: E402
 from _repro_scope import boundary_inputs, record_verified_inputs  # noqa: E402
 from _repro_render import DISPLAY_STATES, display_state  # noqa: E402
 from _repro_normalize import CleanerFailed, Outcome, clean, out_files, step_cleaners, step_env  # noqa: E402
-from _repro_store import atomic_json  # noqa: E402
+from _repro_store import RunRefused, atomic_json  # noqa: E402
 from _repro_state import (  # noqa: E402
     OUTPUT_CAP,
     TOML_AVAILABLE,
@@ -285,7 +285,7 @@ def _run_step(build: Build, step: Step, entry) -> str:
         else:
             attempt["duration"] = previous["duration"]
         write_run_record(paths, step.name, {"ended_at": time.time(), **attempt, "outcome": "failed", "error": str(exc),
-                                            **({"changed_files": exc.files} if isinstance(exc, ChangedWhileRunning) else {})})
+                                            **({"error_files": exc.files} if isinstance(exc, RunRefused) else {})})
         supersede(paths, step.name)  # a failed step owes a rerun
         failed_log.unlink(missing_ok=True)
         raise
@@ -522,7 +522,7 @@ def _attempt(build: Build, step: Step) -> tuple[str, str]:
         return "skipped", "build interrupted"
     except StepStopped:
         return "stopped", _stop_note(build, step)
-    except ChangedWhileRunning as exc:
+    except RunRefused as exc:
         return "failed", str(exc)
     except (StepFailed, ReproStateError, OSError) as exc:
         return "failed", f"{type(exc).__name__}: {exc}"
@@ -736,7 +736,7 @@ def run_build(
         name for name in names
         if (record := settled_run(read_run_record(paths, name))).get("outcome") == "failed" and record.get("forced", False)
     )
-    interrupted, gate, report, will_run = False, None, None, []
+    interrupted, gate, report, will_run, last_run = False, None, None, [], {}
     try:
         with mutation_lock(paths), _interrupt_on_termination():
             will_run, report = _will_run(build)
@@ -746,12 +746,17 @@ def run_build(
                 return _print_plan(build, report, gate)
             if gate:
                 print(gate, flush=True)
-            atomic_json(paths.last_run_file, {"pid": os.getpid(), "started_at": time.time()})
-            _preview(build, [name for name in will_run if name not in build.gated])
-            _schedule(build, n_workers)
-            # A step that failed to register is unknown, not gone: keep every entry.
-            if not graph.unregistered:
-                prune_lock(paths, {s.name for s in graph.steps} | {s.name for s in graph.archived_steps})
+            last_run = {"pid": os.getpid(), "started_at": time.time()}
+            atomic_json(paths.last_run_file, last_run)
+            try:
+                _preview(build, [name for name in will_run if name not in build.gated])
+                _schedule(build, n_workers)
+                # A step that failed to register is unknown, not gone: keep every entry.
+                if not graph.unregistered:
+                    prune_lock(paths, {s.name for s in graph.steps} | {s.name for s in graph.archived_steps})
+            finally:  # under the lock, so whoever sees the run end also finds how it ended
+                last_run.update(ended_at=time.time(), states=_states(build))
+                atomic_json(paths.last_run_file, last_run)
     except KeyboardInterrupt:  # whenever it came, each step's record already says what its files support
         interrupted = True
         for name in names:
@@ -782,7 +787,7 @@ def run_build(
                 detail.append(f"{name}  {outcome}")
                 detail.extend("  " + line for line in message.splitlines())
         checks = build_plan.named_checks(graph, build.targets)
-        states = _states(build)
+        states = last_run.get("states") or _states(build)
         for row in report_rows["stopped"]:
             row["state"] = states[row["name"]]
         build_result.update(summary=summary, detail=detail, counts=counts, interrupted=interrupted, behind=behind,

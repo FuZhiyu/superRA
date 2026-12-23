@@ -287,7 +287,7 @@ def _repro_status_payload(state: WorktreeState, run: _StatusRun | None = None) -
     reason in ``unavailable``, and leaves the view to read every step as
     ``unknown`` off the graph.
     """
-    started = time.monotonic()
+    started, read_at = time.monotonic(), time.time()
     project_root = Path(state.project_root)
     graph = _repro_graph(state)
     if run is not None:
@@ -305,6 +305,7 @@ def _repro_status_payload(state: WorktreeState, run: _StatusRun | None = None) -
     payload = report.to_dict()
     del payload["findings"]  # the graph payload carries them
     now = {entry.step.name: display_state(entry) for entry in report.reported}
+    payload["read_at"] = read_at  # a page can then tell whether a run ended after this
     payload["outdated_build"] = build_id if any(now.get(name) != state for name, state in left.items()) else None
     for entry, assessment in zip(payload["steps"], report.reported):
         # After a review expires, changes compare with the review. The individual

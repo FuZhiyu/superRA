@@ -20,7 +20,7 @@ from _repro_records import (
 from _repro_render import repro_command, unread_file_lines
 from _repro_scope import boundary_inputs
 from _repro_state import compute_status, local_status
-from _repro_store import ReproStateError, atomic_json, lock_holder, mutation_lock, read_lock, read_run_record
+from _repro_store import ReproStateError, RunRefused, atomic_json, few, lock_holder, mutation_lock, read_lock, read_run_record
 from _task_dependencies import dependency_order
 
 SNAPSHOT_LIMIT = 128 * 1024
@@ -50,27 +50,28 @@ def source_snapshots(step, paths, state):
     return snapshots
 
 
-class ChangedWhileRunning(ReproStateError):
-    """An input was edited during the run, so what the run read is not known."""
+def _refuse(files, why):
+    """Refuse the run over *files*, a few of which open the sentence that *why* ends."""
+    files = sorted(files)
+    raise RunRefused(few(files) + why, files)
 
-    def __init__(self, files):
-        self.files = sorted(files)
-        more = len(self.files) - 3
-        super().__init__(', '.join(self.files[:3]) + (f' and {more} more' if more > 0 else '')
-                         + ' changed while the step was running. Build it again.')
+
+def _changed(files):
+    _refuse(files, ' changed while the step was running. Build it again.')
 
 
 def capture_receipt(graph, step, paths, before, cache):
     """What a successful run read and wrote. Refuses when a dependency or saved input changed since *before*."""
     state = current_state(graph, step, paths, cache, entry=None)
     if state['deps'] != before['deps']:
-        raise ChangedWhileRunning(name for name in state['deps'].keys() | before['deps'].keys()
-                                  if state['deps'].get(name) != before['deps'].get(name))
-    if any(value is None for group in state.values() for value in group.values()):
-        raise ReproStateError(f'{step.name}: required input or output is missing after execution')
-    unhashed = unread_nodes(state)
+        _changed(name for name in state['deps'].keys() | before['deps'].keys()
+                 if state['deps'].get(name) != before['deps'].get(name))
+    missing = {name for group in state.values() for name, value in group.items() if value is None}
+    if missing:
+        _refuse(missing, (' is' if len(missing) == 1 else ' are') + ' missing although the step ended normally.')
+    unhashed = [name for name, _ in unread_nodes(state)]
     if unhashed:
-        raise ReproStateError(f'{step.name}: {unhashed[0][0]} cannot be hashed here after execution ({unhashed[0][1]})')
+        _refuse(unhashed, ' could not be read after the step ended.')
     receipt = {'state': state, 'snapshots': source_snapshots(step, paths, state),
                'spec': step.to_dict(), 'recorded_at': time.time(),
                'run': {key: value for key, value in dict(read_run_record(paths, step.name), outcome='success').items()
@@ -81,9 +82,10 @@ def capture_receipt(graph, step, paths, before, cache):
     fingerprints = lambda rows: {(r['logical'], r['resolved']): r['digest'] for r in rows}
     changed = fingerprints(boundary).items() ^ fingerprints(old_boundary).items()
     if changed:
-        raise ChangedWhileRunning({logical for (logical, _), _ in changed})
-    if any(item['digest'] is None for item in boundary):
-        raise ReproStateError(f'{step.name}: saved input is missing or unreadable after execution')
+        _changed({logical for (logical, _), _ in changed})
+    unread_inputs = {item['logical'] for item in boundary if item['digest'] is None}
+    if unread_inputs:
+        _refuse(unread_inputs, ' could not be read after the step ended.')
     receipt['boundary_inputs'] = boundary
     receipt['execution_scope'] = sorted(scope)
     receipt['id'] = identity(receipt)

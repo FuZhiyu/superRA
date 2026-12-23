@@ -13,7 +13,7 @@ This page lists every control and mark on the dashboard, by area of the screen. 
 | Control | What it does |
 |---|---|
 | The line under the title | Counts the approved tasks, then the results that need attention, as in `3/3 tasks approved · 1 stale, 3 affected` |
-| **⎇** list | Switches between copies of the project. It appears only when git keeps several working copies of it (*worktrees*). On a phone or tablet, the name of the current copy stands beside the title; tap the title to open the list. |
+| **⎇** list | Switches between copies of the project. It appears only when git keeps several working copies of it (*worktrees*). On a phone or tablet, the name of the current copy stands beside the title; tap the title to open the list. If the copy you are looking at was removed, the list says **Not available** and offers the others. |
 | **VS Code** | Opens the current task's file in VS Code. It works only on the computer that runs the dashboard. |
 | **Find** | Searches titles, task text, steps and files. The keys `/` and Ctrl-K (Cmd-K on a Mac) open it. Arrow keys move, Enter opens, Escape closes. |
 | **Filter** | Shows only part of the project, as listed further down. While filters are on, the button shows how many. |

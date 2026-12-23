@@ -89,7 +89,7 @@ A worktree's watcher runs while it has a client. A client registers before the w
 | `summary-updated` | The stream opened, or the tree changed | Updates the title |
 
 - **In the state folder the watcher follows only the run records and `last-run.json`.** Status checks rewrite the rest.
-- **Declared files are polled,** since they can lie anywhere: every 1.5 s their sizes and times are compared with what the last status read found (`stamps`). Each changed file refreshes the page at once, and again at most every 5 s while it keeps changing. The check opens no file.
+- **Declared files are polled,** since they can lie anywhere: every 1.5 s their sizes and times are compared with what the last status read found (`stamps`). Each changed file refreshes the page at once. A later change to the same file waits 5 s, or ten times the last status read if that is longer. The check opens no file.
 - **The lock sits outside a root-layout task tree and is replaced by rename,** so the watcher rearms on it.
 - **Local tabs share one stream per worktree and asset version** through the shared worker, leaving HTTP/1.1 connections for content. Paired tabs keep their own stream, so the service worker can authenticate it.
 - **An embed subscription carries a revision.** `POST /api/embeds` replaces the list only for a newer one.
@@ -102,6 +102,7 @@ A worktree's watcher runs while it has a client. A client registers before the w
 
 - **Slow** — a request past `REPRO_STATUS_BUDGET` returns the previous result with `refreshing: true`; `repro-updated` announces the finish.
 - **Stale** — call `_invalidate_repro_status` whenever runner state moves; a request joins only a computation of the current generation.
+- **Older than the last build** — `reproSettle` replaces the states of a read that began (`read_at`) before the build ended with those the build left (`ended` in the build poll). Without a record, as after a crash, a step last seen running reads `unknown`.
 - **Stuck** — one computation reads at a time, so a read that never returns blocks later ones in that worktree until the server restarts.
 
 **Graph cache.** `_repro_graph` reuses a build for `REPRO_GRAPH_TTL` seconds, keyed on task files, settings, the state folder and root-level records. The window stays short because environment variables are in no key.
@@ -109,7 +110,7 @@ A worktree's watcher runs while it has a client. A client registers before the w
 **A build outlives the server.** `dashboard_jobs.py` runs in its own process group with the login shell's environment.
 
 - **Running** — the mutation lock decides, after a short grace period for a job just started. `dashboard-build.json` in the state folder tracks the page's own job.
-- **Outcome** — `dashboard-result.json`, accepted only with the matching launch ID. It holds the state each step had at the end. `outdated` in the poll (a later run started, by `last-run.json`) or `outdated_build` in the status (a state differs) hides the message, as does **Dismiss**, which the browser stores per worktree.
+- **Outcome** — `dashboard-result.json`, accepted only with the matching launch ID. It holds the state each step had at the end, as `last-run.json` does for every build. `outdated` in the poll (a later run started, by `last-run.json`) or `outdated_build` in the status (a state differs) hides the message, as does **Dismiss**, which the browser stores per worktree.
 - **Stop** — sends the displayed job ID; the server signals only a live job with that ID.
 - **Accept** — `/api/repro/accept` calls `accept_targets`, as the CLI does. `/api/repro/accept/preview` reads the files as they are, lists every change, and returns a token for that state; a save with any other state is refused.
 - **Client** — retry a status read, never a launch. A read with no answer after `REPRO_READ_LIMIT_MS` is dropped and the next one starts. Each worktree keeps its own pending request and job.

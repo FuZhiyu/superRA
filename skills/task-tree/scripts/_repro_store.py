@@ -36,6 +36,20 @@ class ReproStateError(RuntimeError):
     """A runner-state operation that cannot proceed."""
 
 
+class RunRefused(ReproStateError):
+    """A step's command ended normally but its result cannot be kept. The text is a sentence for the reader."""
+
+    def __init__(self, text, files=()):
+        self.files = list(files)
+        super().__init__(text)
+
+
+def few(names):
+    """The first three *names*, and how many more."""
+    names = sorted(names)
+    return ', '.join(names[:3]) + (f' and {len(names) - 3} more' if len(names) > 3 else '')
+
+
 # ---------------------------------------------------------------------------
 # State directory
 # ---------------------------------------------------------------------------

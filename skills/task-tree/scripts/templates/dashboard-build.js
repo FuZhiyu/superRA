@@ -41,7 +41,7 @@ function reproChipHTML(target, label, cls, name, style, check) {
 function reproStepActions(step, entry, ch) {
   if (!reproActionsOn()) return '';
   var beside = '';
-  if (ch.state === 'stale' && !entry.incomplete) beside = '<button type="button" class="hc-btn reader-btn rp-accept-chip" data-rp-action="accept-menu" data-value="' + escapeAttr(reproStepTarget(step))
+  if (ch.state === 'stale' && !entry.settled && !entry.incomplete) beside = '<button type="button" class="hc-btn reader-btn rp-accept-chip" data-rp-action="accept-menu" data-value="' + escapeAttr(reproStepTarget(step))
     + '" aria-haspopup="dialog" aria-expanded="false" title="Keep this result without running the step">Accept</button>';
   else if (ch.state === 'affected' && entry.origin) beside = readerButton('Go to its cause', 'open', entry.origin, 'Go to its cause, ' + reproStepTitle(entry.origin));
   return reproChipHTML(reproStepTarget(step), '▶ Build', 'reader-btn rp-build-chip-reader', reproStepTitle(step.name), '', ch.check) + beside;
@@ -387,6 +387,7 @@ async function reproPollBuild() {
     if (!state.running || build.external) build.stopping = false;
     build.steps = Object.create(null);
     (state.steps || []).forEach(function(s) { build.steps[s.name] = s; });
+    build.ended = state.ended;
     if (build.running) _reproBuildTimer = setTimeout(reproPollBuild, REPRO_BUILD_POLL_MS);
   } catch (e) {
     if (build.polling !== poll) return;
@@ -395,7 +396,7 @@ async function reproPollBuild() {
   } finally {
     if (build.polling === poll) build.polling = null;
   }
-  reproPaintBuild();
+  reproResettle();
   if (was && !build.running && !build.unknown) onReproUpdated(true);
 }
 

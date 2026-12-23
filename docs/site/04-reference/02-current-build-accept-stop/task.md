@@ -33,10 +33,10 @@ These words describe a step. The [status of its task](#/01-dashboard) is separat
 | **affected** | Nothing in it changed, but an earlier step is out of date | Deal with the step it names first |
 | **never run** | The step has never finished a run | Build |
 | **missing** | An output is not on this computer | Build, if its inputs are here |
-| **failed** | The last run stopped with an error, a listed output did not exist after it, or an input was edited while it was running. For a check: it did not hold. | Read the reason under the step's name and the run log. Repair what is wrong and build again. |
+| **failed** | The last run stopped with an error, a listed output did not exist after it, or an input or the step's own description was edited while it was running. For a check: it did not hold. | Read the reason under the step's name and the run log. Repair what is wrong and build again. |
 | **unverified** | This computer cannot check one of its files, because an input that no step makes is absent, or because a file is online only or unreadable | Get the file |
 | **running** | A build is running it now | Wait, or Stop |
-| **unknown** | The dashboard could not read the state | Reload the page. If the word stays, ask the agent to run `superra repro status`. |
+| **unknown** | The dashboard could not read the state. It also appears for a few seconds after a build was cut off, for example because the computer restarted. | Wait a moment, then reload the page. If the word stays, ask the agent to run `superra repro status`. |
 
 ## What an event does
 
