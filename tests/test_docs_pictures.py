@@ -120,25 +120,45 @@ def test_docs_pictures(study):
             png = base64.b64encode(target.screenshot(**options)).decode()
             (out / f'{name}.webp').write_bytes(base64.b64decode(encoder.evaluate(AS_WEBP, png)))
 
-        # Welcome: which result is out of date, and why.
-        show(page, address(study, '02-analysis', **graph))
-        save(page, 'graph-after-edit')
+        def around(elements, margin):
+            """The smallest rectangle of the window that holds all the elements."""
+            return page.evaluate("""([elements, margin]) => {
+              const boxes = elements.map(e => document.querySelector(e).getBoundingClientRect());
+              const [left, top] = ['left', 'top'].map(side => Math.min(...boxes.map(b => b[side])) - margin);
+              const [right, bottom] = ['right', 'bottom'].map(side => Math.max(...boxes.map(b => b[side])) + margin);
+              return {x: left, y: top, width: right - left, height: bottom - top};
+            }""", [elements, margin])
 
-        # Which results are current: the whole study, without the record beside it.
+        def details():
+            page.locator('button').filter(has_text='Details').first.click()
+            page.wait_for_timeout(500)
+
+        # Welcome and Which results are current: the graph without the record beside it.
+        # First the edited step and the two that use its files, large enough for a phone.
+        cards = [f'#repro-node-{name}' for name in (ANALYSIS, 'alpha-explorer', 'check-grs-headline')]
+        show(page, address(study, '', layout='graph', expanded=['02-analysis']))
+        details()
+        while int(page.locator('#repro-zoom').inner_text().rstrip('%')) < 125:
+            page.get_by_role('button', name='Zoom in').click()
+            page.wait_for_timeout(300)
+        canvas, box = page.locator('#view-reproduction .repro-canvas').bounding_box(), around(cards, 40)
+        page.mouse.move(700, 700)
+        page.mouse.down()
+        page.mouse.move(700 + canvas['x'] - box['x'], 700 + canvas['y'] - box['y'], steps=5)
+        page.mouse.up()
+        page.mouse.move(5, 5)
+        page.wait_for_timeout(500)
+        save(page, 'graph-after-edit', clip=around(cards, 14))
+        details()
+
         page.set_viewport_size({'width': 1360, 'height': 520})
         show(page, address(study, '', layout='graph', expanded=['01-data', '02-analysis']))
-        page.locator('button').filter(has_text='Details').first.click()
-        page.wait_for_timeout(500)
+        details()
         page.get_by_role('button', name='Fit', exact=True).first.click()
         page.mouse.move(5, 5)
         page.wait_for_timeout(500)
-        save(page, 'study-after-edit', clip=page.evaluate("""() => {
-          const boxes = ['01-data', '02-analysis'].map(task => document.querySelector('.rp-task[data-task="' + task + '"]').getBoundingClientRect());
-          const [left, top] = ['left', 'top'].map(side => Math.min(...boxes.map(b => b[side])) - 8);
-          const [right, bottom] = ['right', 'bottom'].map(side => Math.max(...boxes.map(b => b[side])) + 8);
-          return {x: left, y: top, width: right - left, height: bottom - top};
-        }"""))
-        page.locator('button').filter(has_text='Details').first.click()
+        save(page, 'study-after-edit', clip=around([f'.rp-task[data-task="{task}"]' for task in ('01-data', '02-analysis')], 8))
+        details()
         page.set_viewport_size({'width': 1360, 'height': 700})
 
         # The dashboard on one page: Tree, then Graph, with one run of numbers.

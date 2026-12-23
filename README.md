@@ -6,7 +6,7 @@
 
 **[📖 Documentation](http://fuzhiyu.me/superRA/)** · **[Explore an example project →](http://fuzhiyu.me/superRA/showcase-analysis-tree.html)**
 
-![The Graph view of an asset-pricing study after one edit to the analysis script. The analysis step is marked stale, the steps that use its files are marked affected, and the step's page stands beside the graph.](docs/site/01-dashboard/attachments/graph-after-edit.webp)
+![The Graph view of an asset-pricing study after one edit to the analysis script. The panel step is fresh, the analysis step is marked stale, and the three steps after it are marked affected.](docs/site/01-dashboard/attachments/study-after-edit.webp)
 
 *The dashboard after one edit to the script that estimates the models. That step is stale, and the three results that depend on it are affected.*
 

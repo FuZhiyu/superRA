@@ -54,9 +54,9 @@ superRA helps you do empirical and theoretical research with an AI agent: a prog
 
 You see both on the **dashboard**, a page in your web browser.
 
-![The dashboard in Graph view. The step that runs 02_analysis.py is marked stale, and the page beside it names the changed script.](01-dashboard/attachments/graph-after-edit.webp)
+![Part of the graph: the step that runs 02_analysis.py is marked stale, and arrows lead to a step and a check that are marked affected.](01-dashboard/attachments/graph-after-edit.webp)
 
-*An example study after one line of `02_analysis.py` was edited. The step that runs this script is marked **stale**, and its page names the script that changed. Nothing runs again until you ask.*
+*Part of an example study after one line of `02_analysis.py` was edited. The step that runs this script is marked **stale**. The step and the check that use its results are marked **affected**. Nothing runs again until you ask.*
 
 [Open the example study →](showcase-analysis-tree.html)
 
@@ -66,7 +66,7 @@ superRA starts your scripts with the programs already on your computer. Any lang
 
 ## How a project proceeds
 
-1. **Plan.** You describe the question. The agent splits the work into tasks, which you read and correct before anything runs.
+1. **Plan.** You describe the question. The agent splits the work into tasks, shows them to you, and starts on them. Tell it to wait if you want to correct them first. You can also correct a task later.
 2. **Work.** The agent does a task, writes the results into its file, and stops for your comments. You can ask a second agent to review the result.
 3. **Finish.** You choose which results to keep. The agent writes them up and tidies the code.
 
