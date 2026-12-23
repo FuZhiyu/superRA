@@ -1,0 +1,49 @@
+---
+title: "Share with a Coauthor"
+status: not-started
+depends_on: []
+---
+
+## Objective
+
+A coauthor without superRA can read your project as one web page. Ask the agent to "export the dashboard to a file I can send", or press **Share** on a task to save that task and its subtasks. Send the file by email or put it in a shared folder. It opens in any browser, without superRA, an account or an internet connection.
+
+## What your coauthor sees
+
+| In the file | Not in the file |
+|---|---|
+| Every task, with its text, math and figures | **Build**, **Accept** and **Run check** |
+| Tree and Graph, **Find** and **Filter** | **+** for comments |
+| The state of each result, and the reason it is out of date | **Open file**, **Open `task.md`** and **VS Code** |
+| What each step reads and writes, and its command | Data files and previews, except for files in a task's `attachments/` folder |
+
+The words **Offline copy** at the top mark such a file. It shows the project at the moment you made it and does not change afterwards. Send a new one after more work.
+
+## How their comments get back to you
+
+The file cannot send anything back. Your coauthor replies as usual, by email or in a call, and can name the task or step concerned. Then either:
+
+- give the message to the agent: "My coauthor sent these comments. Add each one to the task it is about", or
+- open your own dashboard and enter them with **+**.
+
+A coauthor who uses superRA too needs no file. The tasks, comments and states are in the project's git repository, so both of you see them after the usual pull. Use the same superRA version.
+
+## Before you send it
+
+The file contains everything in the tasks, the last lines that each script printed, and the attachments. Look through it for confidential data, subject names and unpublished results that the reader should not see.
+
+superRA removes the location of the project from your copy. A path inside the project starts at the project folder, an input kept elsewhere appears as the step names it, and any other path is cut to its last part. This also holds inside logs, text files and Office files. A figure, PDF, data file or zip that visibly names a folder on your computer is left out, with a note. Some traces can remain:
+
+- a path inside compressed content, such as the text of a PDF, or drawn in a picture;
+- your user name or a folder name that stands alone, as in a printed file listing;
+- a relative path that leads out of the project and names a folder, such as `../../My Lab/study/x.csv`;
+- part of a path that is broken over two lines, or that has spaces or brackets in its folder names when that folder is no longer, or never was, on this computer.
+
+## From a terminal
+
+```bash
+./superRA/superra dashboard export --output dashboard.html
+./superRA/superra dashboard export --subtree 02-analysis --output analysis.html
+```
+
+For a project on GitHub, `./superRA/superra dashboard artifact setup` adds a workflow that makes a new export at each push.
