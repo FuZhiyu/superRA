@@ -24,6 +24,8 @@ The study builds a panel of portfolio returns, compares two asset pricing models
 
 The old tables and figures are still there, but may no longer match the code. Deal with the stale step first.
 
+**superRA watches only the files that a step lists.** If your script uses a second file, such as `helpers.py`, ask the agent to list it. Otherwise a later change in it can go unnoticed.
+
 **Who runs what:** the dashboard runs a step only when you press a button. The agent rebuilds quick steps itself and asks you before a slow one.
 
 **Before you edit a script,** ask the agent, "Which results would change if I edit `02_analysis.py`?"
