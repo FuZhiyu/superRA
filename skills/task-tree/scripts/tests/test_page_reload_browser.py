@@ -369,6 +369,35 @@ def test_a_comment_from_the_page_reaches_the_agent_with_its_block(browser, serve
     page.close()
 
 
+def test_a_comment_stays_beside_its_paragraph(browser, served):
+    server, root = served
+    def write(*blocks):
+        _write_task_md(root / 'a/task.md', 'A', 'not-started', objective='First', results='\n\n'.join(blocks))
+    target, other = 'The premium is $\\alpha = 2$ here.', 'Another paragraph.'
+    write(target, other)
+    page, _ = open_page(browser, server.url)
+    page.evaluate("setActive('a')")
+    block = page.locator('#active-node [data-section="Results"] .commentable-block')
+    block.first.locator('.comment-gutter-btn').evaluate('b => b.click()')
+    page.locator('.comment-form textarea').fill('of the premium')
+    page.get_by_role('button', name='Comment', exact=True).click()
+    beside = page.locator('.commentable-block:has(.comment-body:text-is("of the premium"))')
+    beside.wait_for()
+    dashboard.add_comment(task_dir=root / 'a', section='Results', block_index=0, text_preview='The premium is',
+                          body='an older comment', author='Reviewer')  # these saved the start of the shown text
+    for blocks in ([target, other], ['Added above.', target, other], [other, 'Added too.', 'And this.', target]):
+        write(*blocks)
+        page.reload()
+        page.wait_for_function('n => document.querySelectorAll(\'#active-node [data-section="Results"] .commentable-block\').length === n', arg=len(blocks))
+        beside.wait_for()
+        assert 'The premium is' in beside.inner_text() and 'an older comment' in beside.inner_text(), blocks
+    write(other, 'Added too.')
+    page.reload()
+    page.wait_for_selector('.comment-orphan-warning')
+    assert beside.count() == 0
+    page.close()
+
+
 def test_comment_autosave_stays_in_its_original_worktree(browser, served):
     server, root = served
     other = root.parent.parent / 'other/superRA'

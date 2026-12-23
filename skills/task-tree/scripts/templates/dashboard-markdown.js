@@ -29,18 +29,16 @@ md.core.ruler.push('repro-fences', function(state) {
   });
 });
 
-/* The HTML of *text*, with a marker before each top-level block that holds the start of its
-   source: 60 characters, or more if other text starts alike, and no further than the first
-   blank line or list item, where the reader of a comment (`split_into_blocks`) ends a block.
-   Rendering changes the text, so a comment is anchored to this. */
+/* The HTML of *text*, with a marker before each top-level block that holds its source up to the
+   first blank line or list item, where the reader of a comment (`split_into_blocks`) ends a
+   block. Rendering changes the text, so a comment is anchored to this. */
 var blockSourceAttr = 'data-source-' + Math.random().toString(36).slice(2);
 function renderWithSources(text) {
   var env = {}, lines = text.split('\n');
   var tokens = md.parse(text, env).flatMap(function(token) {
     if (token.level || token.nesting < 0 || !token.map) return [token];
-    var source = lines.slice(token.map[0], token.map[1]).join('\n').trim().split(/_list_open$/.test(token.type) ? '\n' : /\n\s*\n/)[0], end = 60;
-    while (end < source.length && text.indexOf(source.slice(0, end)) !== text.lastIndexOf(source.slice(0, end))) end += 60;
-    return [{type: 'html_block', content: '<span ' + blockSourceAttr + '="' + escapeAttr(source.slice(0, end)) + '"></span>'}, token];
+    var source = lines.slice(token.map[0], token.map[1]).join('\n').trim().split(/_list_open$/.test(token.type) ? '\n' : /\n\s*\n/)[0];
+    return [{type: 'html_block', content: '<span ' + blockSourceAttr + '="' + escapeAttr(source) + '"></span>'}, token];
   });
   return md.renderer.render(tokens, md.options, env);
 }
