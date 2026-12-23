@@ -1224,7 +1224,7 @@ def test_selection_reuses_sidebar_badges_and_refresh_updates_both_views(browser,
     page.evaluate("showView('reproduction')")
     page.wait_for_selector('.rp-task')
     page.route('**/api/repro/status*', lambda route: route.fulfill(json={
-        'steps': [{'name': 'step-0-0', 'status': 'failed'}]
+        'steps': [{'name': 'step-0-0', 'status': 'failed'}], 'read_at': time.time(), 'build': None
     }))
     page.evaluate("() => { onReproUpdated(); }")
     page.wait_for_selector('.rp-task[data-task="analysis-0"] .rp-count[data-state=failed]')
