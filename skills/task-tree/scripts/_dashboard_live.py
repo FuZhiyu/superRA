@@ -37,6 +37,8 @@ router = APIRouter()
 # read by ``lifespan`` when it creates the monitor task).
 IDLE_TIMEOUT: float = 12 * 3600.0  # a working day away from the page
 
+EMBED_CHECK_INTERVAL: float = 0.5  # seconds between checks of the files embedded in an open task
+
 # How often an open page's task files and declared files are checked, and how soon a declared file that
 # keeps changing may refresh the page again. Neither the checks nor those refreshes may take more than
 # this share of the time, so very many files are checked less often, and a large file that keeps
@@ -709,28 +711,12 @@ def _embed_version(path: Path):
             _online_only.is_online_only(path, info))
 
 
-def _embed_snapshot(files):
-    versions, targets = {}, set()
-    for path in files:
-        try:
-            target = path.resolve()
-            version = _embed_version(target)
-        except (OSError, RuntimeError):
-            version = None
-        versions[path] = version
-        if version is not None:
-            targets.add(target)
-    return versions, targets
-
-
 async def _watch_embeds(state, paths, revision, stop, queue):
-    """Rearm individual native file watches after replacement or retargeting."""
-    import watchfiles
-
+    """Tell the page which of its open files changed. A native watch would block the server for seconds when macOS is busy."""
     files = await asyncio.to_thread(_embed_files, state, paths)
     versions = None
     while not stop.is_set():
-        current, targets = await asyncio.to_thread(_embed_snapshot, files)
+        current = await asyncio.to_thread(lambda: {path: _embed_version(path) for path in files})
         if stop.is_set():
             return
         if current != versions:
@@ -743,22 +729,7 @@ async def _watch_embeds(state, paths, revision, stop, queue):
             payload = json.dumps({"revision": revision, "stamps": stamps})
             _dashboard_state._enqueue_event(queue, _dashboard_state._sse_message("embeds", payload))
             versions = current
-        if not targets:
-            try:
-                await asyncio.wait_for(stop.wait(), timeout=1)
-            except asyncio.TimeoutError:
-                pass
-            continue
-        watcher = watchfiles.awatch(*targets, recursive=False, watch_filter=None,
-                                    debounce=150, stop_event=stop, rust_timeout=1000,
-                                    yield_on_timeout=True)
         try:
-            # At every tick too: the system can leave a change unreported.
-            async for changes in watcher:
-                if await asyncio.to_thread(lambda: any(_embed_version(p) != versions[p] for p in files)):
-                    break
-        except FileNotFoundError:
-            # A producer can remove an output just before registration.
+            await asyncio.wait_for(stop.wait(), timeout=EMBED_CHECK_INTERVAL)
+        except asyncio.TimeoutError:
             pass
-        finally:
-            await watcher.aclose()

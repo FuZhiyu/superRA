@@ -337,19 +337,15 @@ class TestWatcherLifecycle:
         finally:
             self._reset()
 
-    def test_an_opened_file_that_the_system_does_not_report_still_refreshes(self, tmp_path, monkeypatch):
+    def test_an_opened_file_refreshes_without_a_native_watch(self, tmp_path, monkeypatch):
+        """Setting up a native watch can block the event loop, and so every page, for seconds."""
         import watchfiles
+        monkeypatch.setattr(watchfiles, "awatch", lambda *a, **k: pytest.fail("native watch"))
         self._reset()
         self._seed(tmp_path, "wt-a")
         state = _dashboard_state._worktree_cache["wt-a"]
         opened = Path(state.project_root) / "panel.csv"
         opened.write_text("a\n")
-
-        async def awatch(*paths, stop_event, **kwargs):
-            while not stop_event.is_set():
-                await asyncio.sleep(.05)
-                yield set()
-        monkeypatch.setattr(watchfiles, "awatch", awatch)
 
         async def _test():
             queue: asyncio.Queue[str] = asyncio.Queue()

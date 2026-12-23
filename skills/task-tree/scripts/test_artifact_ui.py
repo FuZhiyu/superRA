@@ -1286,7 +1286,6 @@ class TestAttachmentSurfaceBrowser:
 
     def test_pdf_embeds_watch_only_active_files_and_refresh_in_place(self, tmp_path, monkeypatch):
         from playwright.sync_api import expect, sync_playwright
-        import watchfiles
 
         root = _attachment_tree(tmp_path)
         task = root / "01-reader"
@@ -1302,15 +1301,14 @@ class TestAttachmentSurfaceBrowser:
         table.write_text("Code,Estimate\nA,42\n")
         source.write_text(r"\begin{tabular}{lr}Sample & 17 \\ \end{tabular}")
         watched, stops = [], []
-        original = watchfiles.awatch
+        original = _dashboard_live._watch_embeds
 
-        def trace(*paths, **kwargs):
-            if kwargs.get("recursive") is False:
-                watched.append(set(map(Path, paths)))
-                stops.append(kwargs["stop_event"])
-            return original(*paths, **kwargs)
+        def trace(state, paths, revision, stop, queue):
+            watched.append({(Path(state.project_root) / p).resolve() for p in paths})
+            stops.append(stop)
+            return original(state, paths, revision, stop, queue)
 
-        monkeypatch.setattr(watchfiles, "awatch", trace)
+        monkeypatch.setattr(_dashboard_live, "_watch_embeds", trace)
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             pdf = tmp_path / "sample.pdf"

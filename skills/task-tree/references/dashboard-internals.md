@@ -89,7 +89,7 @@ A worktree's watcher runs while it has a client. A client registers before the w
 | `summary-updated` | The stream opened, or the tree changed | Updates the title |
 
 - **In the state folder the watcher follows only the run records and `last-run.json`.** Status checks rewrite the rest.
-- **The system can leave a change unreported,** so every `FILE_CHECK_INTERVAL` the watcher compares modification times and sizes: task and comment files, attachments, acceptance records and settings (`_tree_marks`), and declared files. A late report of a change the clients have is dropped.
+- **The system can leave a change unreported,** so every `FILE_CHECK_INTERVAL` the watcher compares modification times and sizes: task and comment files, attachments, acceptance records and settings (`_tree_marks`). A late report of a change the clients have is dropped.
 - **Declared files are polled,** since they can lie anywhere: every 1.5 s their sizes and times are compared with what the last status read found (`stamps`). Each changed file refreshes the page at once. A later change to the same file waits 5 s, or ten times the last status read if that is longer. The check opens no file.
 - **The lock sits outside a root-layout task tree and is replaced by rename,** so the watcher rearms on it.
 - **Local tabs share one stream per worktree and asset version** through the shared worker, leaving HTTP/1.1 connections for content. Paired tabs keep their own stream, so the service worker can authenticate it.
