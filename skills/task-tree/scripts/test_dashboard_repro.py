@@ -400,6 +400,23 @@ class TestReproBuildRoutes:
         assert status["fetch-crsp"]["status"] == "fresh"
         assert status["fetch-crsp"]["duration"] is not None
 
+    def test_a_check_works_out_the_states_once_although_records_keep_changing(self, tree, monkeypatch):
+        state = _dashboard_state._build_worktree_state("busy", tree)
+        paths = _dashboard_repro.runner_paths(tree.parent, tree)
+        original, calls = _dashboard_repro.known_status, []
+
+        def busy(*args):
+            calls.append(1)
+            paths.runs_dir.mkdir(parents=True, exist_ok=True)
+            (paths.runs_dir / f"{len(calls)}.json").write_text("{}")
+            os.utime(paths.runs_dir, (time.time() + 1, time.time() + 1))
+            return original(*args)
+
+        monkeypatch.setattr(_dashboard_repro, "known_status", busy)
+        first = _dashboard_repro._known_states(state)
+        assert len(calls) == 1
+        assert _dashboard_repro._known_states(state)["at"] > first["at"] and len(calls) == 2, "the next check takes it again"
+
     def test_only_request_scopes_the_build_and_a_blocked_build_lists_its_files(self, tree):
         """`only` reaches the runner as `--only`; a build whose step the download gate
         blocks returns the gate's file list as `detail`."""

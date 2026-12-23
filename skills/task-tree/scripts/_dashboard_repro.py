@@ -192,13 +192,11 @@ def _known_states(state: WorktreeState) -> dict | None:
     """Each step's state as far as the saved hashes tell, and the moment (`at`) it holds for; reads no declared file.
 
     A page shows this instead of a status read that began before a record last `moved`, or while another
-    `build` ran. The answer is kept until either changes. One that a record overtook is taken again.
+    `build` ran. The answer is kept until either changes; the next check replaces one that a record overtook.
     """
     paths = runner_paths(Path(state.project_root), state.task_root)
-    for _ in range(3):
-        at, holder, moved = time.time(), lock_holder(paths), _moved_at(paths)
-        if state.known and state.known["build"] == holder and moved < state.known["at"]:
-            break
+    at, holder, moved = time.time(), lock_holder(paths), _moved_at(paths)
+    if not state.known or state.known["build"] != holder or moved >= state.known["at"]:
         try:
             report, running = known_status(_repro_graph(state), paths, holder, at)
         except ReproStateError:
