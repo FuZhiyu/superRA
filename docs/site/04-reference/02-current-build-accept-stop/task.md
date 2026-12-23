@@ -84,7 +84,7 @@ An affected step runs only if the files it reads really changed. When an earlier
 
 The page also shows that a build is running when the agent or a terminal started it. That build has no **Stop** and no **Log** on the page. When it ends, the states change and no message appears.
 
-**When it ends,** the message says how many steps ran. After a failure it names the step and shows the end of its output. If the script itself ended without an error, the message gives the reason instead, for example that an input was edited during the run. On the step's own page, that output is under **Run log** instead. The full text is in the folder `superRA/.repro/local/logs/`. Steps that depend on the failed one do not run. Steps that do not depend on it still do. The message stays until a later run starts, a step that it covers changes state, or you press **Dismiss**.
+**When it ends,** the message says how many steps ran. After a failure it names the step and shows the end of its output. If the script itself ended without an error, the message gives the reason instead, for example that an input was edited during the run. On the step's own page, the reason stands under the step's name and the output under **Run log**. The full text is in the folder `superRA/.repro/local/logs/`. Steps that depend on the failed one do not run. Steps that do not depend on it still do. The message stays until a later run starts, a step that it covers changes state, or you press **Dismiss**.
 
 ## When a file is not on this computer
 
