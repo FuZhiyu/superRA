@@ -236,11 +236,12 @@ async def _watch_worktree(wt: str, stop_event: asyncio.Event) -> None:
     # by rename, which a watch on the old file may not see again, so both cases
     # re-enter. Closing a watch drops a write that lands before the next one
     # opens, so every tick also compares both with what the last refresh read.
+    # The mark of the last run is compared too, for a run that executed no step.
     # The tick detects edits to the user config too, without watching unrelated
     # home files.
-    def _records() -> tuple[Path, Path]:
+    def _records() -> tuple[Path, ...]:
         paths = runner_paths(Path(state.project_root), state.task_root)  # `repro migrate` moves them
-        return paths.lock_file, paths.runs_dir
+        return paths.lock_file, paths.runs_dir, paths.last_run_file
 
     def _apart() -> list[Path]:
         return [path for path in _records() if path.exists() and not path.is_relative_to(state.task_root)]

@@ -134,13 +134,13 @@ Write every message as a complete sentence, and name steps and files with links.
   - If a file changes after that, nothing is accepted. The panel lists the changes again and keeps the reason.
   - An affected step has **Go to its cause** instead.
   - A result cannot be accepted after a failed run, or after a run stopped once it had changed an output. The refusal says so.
-- **Stop is not a failure.** A stopped step reads as it did before when its outputs are untouched, and **stale** when they changed.
+- **Stop is not a failure.** A stopped step keeps its earlier result when its outputs are untouched, and reads **stale** when they changed.
 - **The banner says what happened** when a build ends.
   - **Passed or complete:** only when everything asked for ran or was current. Otherwise name the check or step that did not run, and why.
   - **Failed:** the step, and the end of its output. On that step's own page the output is under **Run log**, so the banner is one sentence.
-  - **Stopped:** each step it stopped, whether its files changed, and any step that had already failed.
+  - **Stopped:** each step it stopped, whether its files changed, its state now, and any step that had already failed.
   - **Nothing ran:** why, and the file a step needs when one is not on this computer.
-  - **The message goes** once a step it covers has run again or changed state.
+  - **The message goes** once a later run starts, or a step of the build no longer has the state it had when the build ended.
 - **The page follows every run,** also one started or stopped in a terminal, and every edit to a file that a step declares.
 - **The keyboard follows the build:** to **Stop** while it runs, then to the message. After Accept it goes to the step's name.
 

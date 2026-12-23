@@ -316,8 +316,8 @@ def test_a_check_that_could_not_run_is_not_said_to_have_passed(browser, study):
     page.locator('#repro-detail .rp-build-chip').click()
     plan(page)
     press(page)
-    assert outcome(page, 'The check') == ('The check did not run. 1 earlier step ran. Check: Check the headline did not run. '
-                                          'It needs reference.csv, which is not on this machine.')
+    assert outcome(page, 'The check') == ('The check did not run. It needs reference.csv, which is not on this machine. '
+                                          '1 earlier step ran.')
     expect(page.locator('#repro-detail .reader-head .repro-step-state')).not_to_contain_text('passed', timeout=15000)
     page.evaluate("reproStartBuild('02-analysis', '')")
     expect(page.locator('#repro-build-status')).not_to_contain_text('The check did not run')
@@ -398,7 +398,7 @@ def test_a_stop_still_reports_the_failure_before_it_and_the_keyboard_follows(bro
     wait_for(study.base / 'started')
     page.keyboard.press('Enter')
     said = outcome(page, 'Build stopped')
-    assert said == ('Build stopped. Step: Try the second model had not changed any of its files, so it is as it was before. '
+    assert said == ('Build stopped. Step: Try the second model had not changed any of its files and now reads never run. '
                     'Build failed at Step: Try the first model. $ sh code/first.sh KeyError: ret')
     assert page.evaluate("document.activeElement.className") == 'rp-build-head'
     study.write('code/second.sh', 'cp Data/raw.csv out/second.csv\n')
@@ -474,12 +474,32 @@ def test_p18_stop_leaves_each_step_reading_what_its_files_support(browser, study
     page.locator('#repro-build-status').get_by_role('button', name='Stop').click()
     said = outcome(page, 'Build stopped')
     assert said == 'Build stopped. 1 step had finished and kept its result. Step: Estimate the models ' + (
-        'had started to change its files, so it stays out of date until you build it again.' if writes
-        else 'had not changed any of its files, so it is as it was before.')
+        'had started to change its files' if writes else 'had not changed any of its files') + ' and now reads stale.'
     state(page, 'stale')
     expect(page.locator('#repro-detail .rp-accept-chip')).to_have_count(0 if writes else 1)
     assert study.states()['panel'] == 'fresh' and study.states()['analysis'] == 'stale'
     assert 'failed' not in page.locator('body').inner_text()
+    page.close()
+
+
+def test_a_stop_after_a_step_wrote_new_output_gives_the_later_step_its_state_now(browser, study):
+    study.edit('analysis', before='if test -e slow; then touch started; sleep 60; fi\n')
+    study.build()
+    study.edit('panel', after='echo 2,3 >> out/panel.csv\n')
+    (study.base / 'slow').touch()
+    page = open_page(browser, study.url, selected='analysis')
+    state(page, 'affected')
+    page.evaluate("reproStartBuild('02-analysis', '')")
+    wait_for(study.base / 'started')
+    page.locator('#repro-build-status').get_by_role('button', name='Stop').click()
+    said = ('Build stopped. 1 step had finished and kept its result. '
+            'Step: Estimate the models had not changed any of its files and now reads stale.')
+    assert outcome(page, 'Build stopped') == said
+    state(page, 'stale')
+    page.wait_for_timeout(4000)
+    assert outcome(page, 'Build stopped') == said
+    page.reload()
+    assert outcome(page, 'Build stopped') == said
     page.close()
 
 
@@ -555,7 +575,7 @@ def test_the_offline_copy_has_neither_button(browser, study):
             page.close()
 
 
-def test_a_message_goes_once_a_step_it_covers_ran_again_or_changed_state(browser, study):
+def test_a_message_goes_once_a_later_run_started_or_a_state_changed(browser, study):
     """The run from the command line is over before the page asks again, so only the run records can tell."""
     study.task('03-extra', [('extra', 'Try another model', None, ['Data/raw.csv'], ['out/extra.csv'])])
     study.write('code/extra.sh', 'cp Data/raw.csv out/extra.csv\n')
@@ -569,12 +589,16 @@ def test_a_message_goes_once_a_step_it_covers_ran_again_or_changed_state(browser
         return outcome(page, 'Check')
 
     assert check() == 'Check passed.'
-    assert study.start('03-extra', '--force').wait(30) == 0
-    page.wait_for_timeout(1500)
-    expect(status).to_contain_text('Check passed.')
     page.reload()
     expect(status).to_contain_text('Check passed.')
+    study.write('code/extra.sh', 'exit 1\n')
+    assert study.start('03-extra', '--force').wait(30) == 1
+    expect(status).to_be_hidden()
+    page.reload()
+    page.wait_for_function('typeof _reproData !== "undefined" && !!_reproData')
+    expect(status).to_be_hidden()
 
+    assert check() == 'Check passed.'
     (study.base / 'broken').touch()
     assert study.start('02-analysis#check').wait(30) == 1
     state(page, 'failed')
@@ -622,6 +646,28 @@ def test_a_page_reads_the_states_one_at_a_time(browser, study):
     assert study.start('02-analysis#check').wait(30) == 1
     state(page, 'failed')
     assert page.evaluate('most') == 1
+    page.close()
+
+
+def test_a_failed_build_says_so_after_it_restored_an_input_of_a_later_step(browser, study):
+    study.task('03-extra', [('one', 'Make one', None, ['Data/raw.csv'], ['out/one.csv']),
+                            ('two', 'Make two', None, ['Data/raw.csv'], ['out/two.csv']),
+                            ('three', 'Join them', None, ['out/one.csv', 'out/two.csv'], ['out/three.csv'])])
+    for name in ('one', 'two'):
+        study.write(f'code/{name}.sh', f'cp Data/raw.csv out/{name}.csv\n')
+    study.write('code/three.sh', 'cat out/one.csv out/two.csv > out/three.csv\n')
+    study.build()
+    (study.base / 'out/one.csv').unlink()
+    study.write('code/two.sh', "echo 'KeyError: ret' >&2\nexit 3\n")
+    page = open_page(browser, study.url, '03-extra', selected='three')
+    page.evaluate("reproStartBuild('03-extra', '')")
+    said = 'Build failed at Step: Make two. 1 later step did not run. $ sh code/two.sh KeyError: ret'
+    assert outcome(page, 'Build failed') == said
+    state(page, 'affected')
+    page.wait_for_timeout(1500)
+    assert outcome(page, 'Build failed') == said
+    page.reload()
+    assert outcome(page, 'Build failed') == said
     page.close()
 
 

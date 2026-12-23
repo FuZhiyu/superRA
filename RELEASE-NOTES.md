@@ -19,7 +19,7 @@
 
 ### Changed
 
-- **Stopping a build no longer marks its steps failed.** A stopped step reads as it did before when its outputs are untouched, and `stale` when they changed. A result left by a stop that changed an output cannot be accepted.
+- **Stopping a build no longer marks its steps failed.** A stopped step keeps its earlier result when its outputs are untouched, and reads `stale` when they changed. A result left by a stop that changed an output cannot be accepted.
 - **Run check always runs the check,** also when it has passed or was accepted. `superra repro build <task>#<check>` does the same.
 - **Build says what it will do and what it did.**
   - Its panel lists the steps that will run, those that may run, and the longest it should take, going by the last runs. **Only this step** and **Run again anyway** are under **More**.

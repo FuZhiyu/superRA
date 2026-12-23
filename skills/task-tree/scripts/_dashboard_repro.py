@@ -20,6 +20,7 @@ from dashboard_jobs import REPRO_LOG_TAIL_BYTES, _log_tail
 from _repro import build_graph, covers, graph_to_dict
 from _repro_layout import root_leftovers, state_dir as _repro_state_dir
 from _repro_evidence import STATUSES, declared_paths, select_steps, stamps
+from _repro_render import display_state
 from _repro_state import compute_status
 from _repro_store import ReproStateError, lock_holder, runner_paths
 from _task_io import collect_all_tasks
@@ -292,7 +293,7 @@ def _repro_status_payload(state: WorktreeState, run: _StatusRun | None = None) -
         # A concurrent graph refresh can replace the cache while status reads.
         run.graph = graph
     paths = runner_paths(project_root, state.task_root)
-    last = dashboard_jobs.last_build(paths)  # before the states, which then are no older than the build
+    build_id, left = dashboard_jobs.last_build(paths) or (None, {})  # before the states, which then are no older
     state.file_stamps = stamps(declared_paths(graph), paths)  # so a file changed from here on differs from it
     try:
         report = compute_status(graph, paths, upstream=True, live_build=lock_holder(paths))
@@ -301,7 +302,8 @@ def _repro_status_payload(state: WorktreeState, run: _StatusRun | None = None) -
         return {**_empty_status_payload(state), "unavailable": str(exc)}
     payload = report.to_dict()
     del payload["findings"]  # the graph payload carries them
-    payload["outdated_build"] = dashboard_jobs.outdated_build(last, payload["steps"])
+    now = {entry.step.name: display_state(entry) for entry in report.reported}
+    payload["outdated_build"] = build_id if any(now.get(name) != state for name, state in left.items()) else None
     for entry, assessment in zip(payload["steps"], report.reported):
         # After a review expires, changes compare with the review. The individual
         # file outcomes still compare with the last successful run, if any.

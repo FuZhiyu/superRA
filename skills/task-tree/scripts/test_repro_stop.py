@@ -351,47 +351,64 @@ def test_a_step_last_built_alone_may_turn_out_current_when_its_input_is_restored
     assert project.read("output/a.txt") == a and after["build-a"] != before["build-a"] and after["build-b"] == before["build-b"]
 
 
-def test_a_finished_build_is_outdated_once_a_step_it_covered_ran_or_changed_state(project):
-    """The two answers the page asks for: from the run records, and from the states."""
+def _outdated(project, monkeypatch, *targets):
+    """Build as the page does, in a process of its own; then a function that says why its message is outdated:
+    a later run started, a step's state changed."""
+    from types import SimpleNamespace
+    import _dashboard_repro
     import dashboard_jobs
-    from _repro_store import atomic_json
-    import repro_run
-
-    def job(*targets, pid):
-        found = {"id": "one"}
-        with pytest.raises(SystemExit):
-            repro_run.main(["--task-root", str(project.task_root), "build", *targets], build_result=found)
-        for name in found["covered"]:  # the page's build runs in a process of its own
-            record = read_run_record(project.paths, name)
-            if record.get("started_at", 0) > began:
-                write_run_record(project.paths, name, {**record, "pid": pid})
-        atomic_json(project.paths.state_dir / dashboard_jobs.BUILD_JOB_FILENAME, {"id": "one", "pid": pid, "started_at": began})
-        atomic_json(project.paths.state_dir / dashboard_jobs.RESULT_FILENAME, found)
+    monkeypatch.setattr(_dashboard_repro, "_repro_graph", lambda state: project.graph())
+    state = SimpleNamespace(project_root=str(project.root), task_root=project.task_root)
+    paths, job = project.paths, {"id": str(time.time()), "started_at": time.time()}
+    child = subprocess.Popen([sys.executable, dashboard_jobs.__file__, job["id"], str(paths.state_dir),
+                              "--root", str(project.task_root), "build", *targets],
+                             cwd=project.root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    (paths.state_dir / dashboard_jobs.BUILD_JOB_FILENAME).write_text(json.dumps({**job, "pid": child.pid}))
+    child.wait(60)
 
     def outdated():
-        rows = [entry.to_dict() for entry in project.status().entries]
-        ran = dashboard_jobs._ran_since(dashboard_jobs._read_job(project.paths), dashboard_jobs.last_build(project.paths)[1],
-                                        dashboard_jobs._run_records(project.paths))
-        return ran, dashboard_jobs.outdated_build(dashboard_jobs.last_build(project.paths), rows) == "one"
+        return (dashboard_jobs._build_state_sync(state)["job"]["outdated"],
+                _dashboard_repro._repro_status_payload(state)["outdated_build"] == job["id"])
+    return outdated
 
-    began = time.time()
-    job(*CHAIN, pid=999999)
-    assert outdated() == (False, False)
-    assert project.run("build", "03-x", "--force") == 0
-    assert outdated() == (False, False), "a step the build did not cover"
+
+def test_a_message_is_outdated_once_a_later_run_started_or_a_state_changed(project, monkeypatch):
+    assert project.run("build", "03-x") == 0
     b = project.read("Code/b.sh")
+    outdated = _outdated(project, monkeypatch, *CHAIN)
+    assert outdated() == (False, False)
     project.write("Code/b.sh", b + "# reworded\n")
     assert outdated() == (False, True)
     project.write("Code/b.sh", b)
     assert outdated() == (False, False)
-    assert project.run("build", "check-b") == 0
-    assert outdated() == (True, False), "the same verdict, from a later run"
-    began = time.time()
-    project.write("Code/b.sh", "exit 3\n")
-    job("02-b", pid=999998)
+    assert project.run("build", "03-x", "--dry-run") == 0
+    assert outdated() == (False, False), "a dry run runs nothing"
+    assert project.run("build", "03-x", "--force") == 0
+    assert outdated() == (True, False), "a later run of a step the build did not cover"
+    outdated = _outdated(project, monkeypatch, *CHAIN)
     assert outdated() == (False, False)
-    project.write("Code/b.sh", b)
-    assert outdated() == (False, True), "the files are back, so the step is current without a run"
+    assert project.run("build", *CHAIN) == 0
+    assert outdated() == (True, False), "a later run that found nothing to do"
+
+
+def test_a_failed_build_keeps_its_message_when_it_restored_an_input_of_a_skipped_step(project, monkeypatch):
+    """The skipped step reads two outputs: the build restores one, and the step that writes the other fails."""
+    steps = "".join(f"  - name: make-{name}\n    cmd: sh Code/{name}.sh\n    deps:\n"
+                    + "".join(f"      - {dep}\n" for dep in (f"Code/{name}.sh", *deps)) + f"    outs:\n      - output/{name}.txt\n"
+                    for name, deps in (("p", ()), ("q", ()), ("r", ("output/p.txt", "output/q.txt"))))
+    project.write("superRA/04-c/task.md",
+                  f"---\ntitle: C\nstatus: not-started\n---\n\n## Reproduction\n\n```yaml\nsteps:\n{steps}```\n")
+    for name, line in (("p", "echo p > output/p.txt"), ("q", "echo q > output/q.txt"), ("r", "cat output/p.txt output/q.txt > output/r.txt")):
+        project.write(f"Code/{name}.sh", line + "\n")
+    assert project.run("build", "04-c") == 0
+    (project.root / "output/p.txt").unlink()
+    project.write("Code/q.sh", "exit 3\n")
+    outdated = _outdated(project, monkeypatch, "04-c")
+    assert read_run_record(project.paths, "make-q")["outcome"] == "failed"
+    assert project.status("04-c").entry("make-r").local_status == "fresh", "its files are current again"
+    assert outdated() == (False, False)
+    project.write("Code/q.sh", "echo q > output/q.txt\n")
+    assert outdated() == (False, True)
 
 
 def test_a_build_reports_whether_the_check_it_was_asked_for_ran(project):

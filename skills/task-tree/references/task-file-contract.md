@@ -202,7 +202,7 @@ reproduction:
 - **A Julia `.jl` dep** expands to every file it reaches through a statically resolvable `include`, so a helper edit invalidates its consumers without being listed. Each included file keeps the path as written, below the project root or a `${VAR}` directory. An `include` that does not resolve, or reaches a file outside both, is reported for hand declaration.
 - **Identical output stops the cascade.** A rerun that regenerates its outs byte for byte, after the `normalize` cleaners, leaves its descendants fresh. Steps run with `SOURCE_DATE_EPOCH=315532800` unless the environment sets it, so tools that honor it stamp a fixed date.
 - **A failed forced rerun** stays `failed` until a successful retry, which the next build attempts even with unchanged inputs.
-- **A stopped or killed run** leaves the step as it was when its outs are untouched. Once an out changed, the step reads `stale` until it is rebuilt or the earlier out is restored.
+- **A stopped or killed run** keeps the step's earlier evidence when its outs are untouched. Once an out changed, the step reads `stale` until it is rebuilt or the earlier out is restored.
 
 ### The YAML subset
 
