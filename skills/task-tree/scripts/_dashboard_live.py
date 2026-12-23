@@ -36,9 +36,11 @@ router = APIRouter()
 # read by ``lifespan`` when it creates the monitor task).
 IDLE_TIMEOUT: float = 12 * 3600.0  # a working day away from the page
 
-# How often an open page's declared files are checked, and the most of one processor that may take:
-# a folder of very many files is checked less often.
+# How often an open page's declared files are checked, and how soon one that keeps changing may refresh
+# the page again. Neither the checks nor those refreshes may take more than this share of the time, so
+# very many files are checked less often, and a large file that keeps growing is hashed less often.
 FILE_CHECK_INTERVAL: float = 1.5  # seconds
+FILE_REPEAT_INTERVAL: float = 5.0  # seconds
 FILE_CHECK_SHARE = 0.1
 
 # Heartbeat interval for periodic SSE keep-alive messages.  Must be well under
@@ -264,8 +266,9 @@ async def _watch_worktree(wt: str, stop_event: asyncio.Event) -> None:
     user_signature = _signature(user_config)
     seen = tuple(map(_signature, _records()))
     # A declared file can lie anywhere, so its size and time are compared with what the last status
-    # read found. A change counts once two checks agree on it: a file still being written waits.
-    previous = announced = None
+    # read found. Each file counts by itself: a change refreshes the page at once, unless that file did
+    # so less than the repeat interval ago; `announced` holds when.
+    announced: dict[tuple[str, bool], float] = {}
     next_check = 0.0
     while not stop_event.is_set():
         lock_file, apart, rearm = _records()[0], _apart(), False
@@ -285,12 +288,12 @@ async def _watch_worktree(wt: str, stop_event: asyncio.Event) -> None:
                     user_signature = current
                     changes = set(changes) | {(watchfiles.Change.modified, str(user_config))}
                 if (started := time.monotonic()) >= next_check:
-                    files, took = await asyncio.to_thread(_dashboard_repro._current_stamps, state)
+                    changed, took = await asyncio.to_thread(_dashboard_repro._changed_files, state)
                     next_check = started + max(FILE_CHECK_INTERVAL, took / FILE_CHECK_SHARE)
-                    if files == previous and files != state.file_stamps and announced != (files, state.file_stamps):
-                        announced = files, state.file_stamps
+                    repeat = max(FILE_REPEAT_INTERVAL, state.status_seconds / FILE_CHECK_SHARE)
+                    if any(key not in announced or started - announced[key] >= repeat for key in changed):
+                        announced.update(dict.fromkeys(changed, started))
                         changes = set(changes) | {(watchfiles.Change.modified, str(lock_file))}
-                    previous = files
                 if changes:
                     await _rebuild_and_broadcast(state, changes)
                 if rearm:

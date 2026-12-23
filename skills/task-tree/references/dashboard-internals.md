@@ -88,8 +88,8 @@ A worktree's watcher runs while it has a client. A client registers before the w
 | `embed-channel`, `embeds` | The stream opened; an embedded file changed | Subscribes; reloads only that embed |
 | `summary-updated` | The stream opened, or the tree changed | Updates the title |
 
-- **The watcher ignores the state folder,** which status checks write.
-- **Declared files are polled,** since they can lie anywhere: every 1.5 s their sizes and times are compared with what the last status read found (`stamps`), and a change two checks agree on is sent. The check opens no file.
+- **In the state folder the watcher follows only the run records and `last-run.json`.** Status checks rewrite the rest.
+- **Declared files are polled,** since they can lie anywhere: every 1.5 s their sizes and times are compared with what the last status read found (`stamps`). Each changed file refreshes the page at once, and again at most every 5 s while it keeps changing. The check opens no file.
 - **The lock sits outside a root-layout task tree and is replaced by rename,** so the watcher rearms on it.
 - **Local tabs share one stream per worktree and asset version** through the shared worker, leaving HTTP/1.1 connections for content. Paired tabs keep their own stream, so the service worker can authenticate it.
 - **An embed subscription carries a revision.** `POST /api/embeds` replaces the list only for a newer one.

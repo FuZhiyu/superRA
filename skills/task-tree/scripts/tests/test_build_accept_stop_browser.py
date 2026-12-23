@@ -522,6 +522,48 @@ def test_an_open_page_follows_an_edit_to_a_file_outside_the_task_tree(browser, s
     page.close()
 
 
+def test_a_file_that_keeps_changing_hides_no_other_edit_and_does_not_keep_the_page_reading(browser, study):
+    study.task('03-extra', [('extra', 'Write for a long time', None, ['Data/raw.csv'], ['out/extra.csv'])])
+    study.write('code/extra.sh', 'touch started\nwhile test ! -e enough; do echo 1 >> out/extra.csv; sleep .2; done\n')
+    page = open_page(browser, study.url, selected='panel')
+    state(page, 'fresh')
+    build = study.start('03-extra')
+    wait_for(study.base / 'started')
+    study.edit('panel', after='# 2\n')
+    state(page, 'stale')
+    assert build.poll() is None
+    (study.base / 'enough').touch()
+    assert build.wait(30) == 0
+
+    study.edit('panel')
+    state(page, 'fresh')
+    page.evaluate("""() => { const read = window.fetch; window.reads = 0;
+      window.fetch = (url, options) => { reads += String(url).includes('/api/repro/status'); return read(url, options); }; }""")
+    page.evaluate("revealReproStep('analysis')")
+    state(page, 'fresh')
+    done = threading.Event()
+
+    def keep_writing():
+        while not done.wait(.2):
+            with (study.base / 'out/panel.csv').open('a') as out:
+                out.write('1,2\n')
+    writer = threading.Thread(target=keep_writing)
+    writer.start()
+    try:
+        page.evaluate("revealReproStep('panel')")
+        state(page, 'stale')
+        page.evaluate("() => { reads = 0; }")
+        page.wait_for_timeout(12000)
+        assert 1 <= page.evaluate('reads') <= 3
+        study.edit('check', after='# 2\n')
+        page.evaluate("revealReproStep('check')")
+        state(page, 'stale')
+    finally:
+        done.set()
+        writer.join()
+    page.close()
+
+
 @pytest.mark.parametrize('surface', ['live', 'export'])
 def test_p13_a_figure_and_a_table_lead_to_their_source(browser, study, surface):
     url = study.url
