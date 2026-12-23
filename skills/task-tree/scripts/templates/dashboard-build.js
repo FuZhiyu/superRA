@@ -5,7 +5,7 @@
    /api/repro/explain, once per target until the next refresh. */
 var _reproBuild = { steps: {}, wt: null }, _reproBuilds = new Map();
 var _reproBuildTimer = null, _reproExplainCache = {}, _reproExplainTimer = null, _reproExplainPinned = false;
-var REPRO_BUILD_POLL_MS = 1500, REPRO_EXPLAIN_DELAY_MS = 350, REPRO_BUILD_RECENT_S = 900;
+var REPRO_BUILD_POLL_MS = 1500, REPRO_EXPLAIN_DELAY_MS = 350;
 
 function reproActionsOn() { return !!window.REPRO_ACTIONS && !window.STANDALONE; }
 function reproExplainable(state) { return !reproSettled(state) && state !== 'unknown' || state === 'accepted'; }
@@ -418,6 +418,7 @@ function reproBuildOutcomeHTML(job) {
       + (also ? ' Also failed: ' + also + (counts.failed > 4 ? ' and ' + (counts.failed - 4) + ' more' : '') + '.' : '');
   }
   function output() {
+    if (first.failure) return line(reproPartsHTML(reproFailureParts(first.failure)));
     return '<pre class="repro-log rp-build-end" tabindex="0" aria-label="End of the output of ' + escapeAttr(first.name) + '">' + escapeHtml(first.log || first.error || 'It printed nothing.') + '</pre>';
   }
   var ran = counts.executed || 0, current = counts.unchanged || 0, failed = job.failed, first = failed[0], later = counts.skipped || 0;
@@ -458,7 +459,7 @@ function reproBuildStatusHTML() {
     var progress = running.length && (running.length > 1 || running[0] !== step) ? ' · running ' + running.slice(0, 2).map(function(n) { return _reproData ? reproStepLink(n) : escapeHtml(n); }).join(', ') + (running.length > 2 ? ' and ' + (running.length - 2) + ' more' : '') : '';
     html += '<span class="rp-build-live" tabindex="-1">▶ ' + label + progress + '</span>'
       + (job?.alive ? readerButton('Stop', 'build-stop', job.id) : '');
-  } else if (job && job.summary && job.id !== build.dismissed && !reproOutdated(job) && (!job.ended_at || Date.now()/1000 - job.ended_at < REPRO_BUILD_RECENT_S)) {
+  } else if (job && job.summary && job.id !== reproDismissedBuild() && !reproOutdated(job)) {
     html += reproBuildOutcomeHTML(job);
     done = true;
   } else return html;
@@ -471,11 +472,19 @@ function reproBuildStatusHTML() {
   return html + (done ? readerButton('Dismiss', 'build-dismiss', job.id) : '');
 }
 /* A message goes once a later run has started, or a step of its build no longer has the state it had
-   when the build ended. The server decides both; after a reload the message waits for the states. */
+   when the build ended, or the reader has dismissed it. The server decides the first two; after a
+   reload the message waits for the states. */
 function reproOutdated(job) {
   return job.outdated || (_reproData ? _reproData.status.outdated_build === job.id : !!_reproPending);
 }
-function reproDismissBuild(id) { _reproBuild.dismissed = id; reproPaintBuild(); }
+function reproDismissedBuild() {
+  try { return localStorage.getItem('dashboard-build-dismissed:' + ACTIVE_WT) || _reproBuild.dismissed; } catch (e) { return _reproBuild.dismissed; }
+}
+function reproDismissBuild(id) {
+  _reproBuild.dismissed = id;
+  try { localStorage.setItem('dashboard-build-dismissed:' + ACTIVE_WT, id); } catch (e) {}
+  reproPaintBuild();
+}
 /* The banner keeps the focus it holds. After Build or Stop it takes the focus
    those left behind: Stop while the build runs, then what the build did. */
 function reproPaintBanner() {

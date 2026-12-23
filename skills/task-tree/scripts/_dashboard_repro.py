@@ -272,11 +272,11 @@ async def _repro_status_within_budget(state: WorktreeState) -> dict:
     return {**(slot.payload or _empty_status_payload(state)), "refreshing": True}
 
 
-def _current_stamps(state: WorktreeState) -> tuple[dict | None, float]:
-    """The files of the last status read as they are now (None before the first read), and the processor seconds it took."""
-    started = time.thread_time()
-    found = state.file_stamps and stamps(state.file_stamps, runner_paths(Path(state.project_root), state.task_root))
-    return found, time.thread_time() - started
+def _changed_files(state: WorktreeState) -> tuple[list, float]:
+    """The declared files that differ from what the last status read found, and the processor seconds the check took."""
+    started, read = time.thread_time(), state.file_stamps or {}
+    found = stamps(read, runner_paths(Path(state.project_root), state.task_root))
+    return [key for key, stamp in found.items() if stamp != read[key]], time.thread_time() - started
 
 
 def _repro_status_payload(state: WorktreeState, run: _StatusRun | None = None) -> dict:
@@ -287,6 +287,7 @@ def _repro_status_payload(state: WorktreeState, run: _StatusRun | None = None) -
     reason in ``unavailable``, and leaves the view to read every step as
     ``unknown`` off the graph.
     """
+    started = time.monotonic()
     project_root = Path(state.project_root)
     graph = _repro_graph(state)
     if run is not None:
@@ -298,6 +299,7 @@ def _repro_status_payload(state: WorktreeState, run: _StatusRun | None = None) -
     try:
         report = compute_status(graph, paths, upstream=True, live_build=lock_holder(paths))
         report.selected = {e.step.name for e in report.entries}
+        state.status_seconds = time.monotonic() - started
     except ReproStateError as exc:
         return {**_empty_status_payload(state), "unavailable": str(exc)}
     payload = report.to_dict()

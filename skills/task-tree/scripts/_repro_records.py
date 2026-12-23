@@ -154,6 +154,13 @@ def settled_run(record):
     return previous if previous.get('outcome') == 'failed' else dict(record, outcome='stopped')
 
 
+def run_failure(record):
+    """Why a run failed although its command ended normally, which its log cannot say; None for any other run."""
+    if record.get('outcome') != 'failed' or record.get('exit_code') != 0:
+        return None
+    return {'text': record.get('error') or 'The result could not be saved.', 'files': record.get('changed_files', [])[:3]}
+
+
 def output_digests(step, paths, cache):
     """The bytes of each declared out, or None: never the sidecar in its place."""
     states = {out.path.logical: cache.path_state(absolute(paths.project_root, out.path.resolved), glob=False)

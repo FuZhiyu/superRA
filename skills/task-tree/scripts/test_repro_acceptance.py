@@ -459,10 +459,14 @@ def test_a_file_changed_between_the_two_passes_refuses_acceptance(project, monke
     assert read_ledger(project.paths)['steps'] == {}
 
 
-def test_a_dependency_rewritten_while_its_step_runs_fails_the_step(project):
+def test_a_dependency_rewritten_while_its_step_runs_fails_the_step(project, capsys):
     project.write('Code/a.sh', 'mkdir -p output\necho hello > output/a.txt\necho "# grew" >> Code/a.sh\n')
     assert project.run('build', '01-a') == 1
-    assert 'dependencies changed during execution' in read_run_record(project.paths, 'build-a')['error']
+    said = 'Code/a.sh changed while the step was running. Build it again.'
+    assert f'✗ build-a  failed\n  {said}\n' in capsys.readouterr().out
+    entry = project.status().entry('build-a')
+    assert entry.failure == {'text': said, 'files': ['Code/a.sh']}
+    assert entry.reason.endswith(f'last run failed: {said}')
 
 
 def test_a_slow_accept_reports_progress_on_stderr_only(project, capsys):

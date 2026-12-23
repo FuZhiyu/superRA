@@ -62,6 +62,7 @@
   <div class="project-name">
     {% include "summary_bar.html" %}
     {% if not doc_mode %}<span class="header-count" id="header-count"></span>{% endif %}
+    {% if not standalone %}<span class="header-worktree" id="header-worktree" hidden></span>{% endif %}
     <button id="project-toggle" type="button" aria-label="Project details" aria-controls="project-info" aria-expanded="false"></button>
   </div>
   {% if standalone and not doc_mode %}<span class="offline-copy">Offline<span> copy</span></span>{% endif %}

@@ -39,9 +39,11 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import build_plan  # noqa: E402
 from _repro import Graph, Out, Step, step_errors  # noqa: E402
-from _repro_acceptance import capture_receipt, check_sources, current_state, mutation_lock, supersede  # noqa: E402
+from _repro_acceptance import (  # noqa: E402
+    ChangedWhileRunning, capture_receipt, check_sources, current_state, mutation_lock, supersede,
+)
 from _repro_builds import platform_name  # noqa: E402
-from _repro_records import ATTEMPT_KEYS, output_digests, outputs_changed_by_run, settled_run  # noqa: E402
+from _repro_records import ATTEMPT_KEYS, output_digests, outputs_changed_by_run, run_failure, settled_run  # noqa: E402
 from _repro_scope import boundary_inputs, record_verified_inputs  # noqa: E402
 from _repro_render import DISPLAY_STATES, display_state  # noqa: E402
 from _repro_normalize import CleanerFailed, Outcome, clean, out_files, step_cleaners, step_env  # noqa: E402
@@ -282,7 +284,8 @@ def _run_step(build: Build, step: Step, entry) -> str:
             attempt.pop("duration", None)
         else:
             attempt["duration"] = previous["duration"]
-        write_run_record(paths, step.name, {"ended_at": time.time(), **attempt, "outcome": "failed", "error": str(exc)})
+        write_run_record(paths, step.name, {"ended_at": time.time(), **attempt, "outcome": "failed", "error": str(exc),
+                                            **({"changed_files": exc.files} if isinstance(exc, ChangedWhileRunning) else {})})
         supersede(paths, step.name)  # a failed step owes a rerun
         failed_log.unlink(missing_ok=True)
         raise
@@ -519,6 +522,8 @@ def _attempt(build: Build, step: Step) -> tuple[str, str]:
         return "skipped", "build interrupted"
     except StepStopped:
         return "stopped", _stop_note(build, step)
+    except ChangedWhileRunning as exc:
+        return "failed", str(exc)
     except (StepFailed, ReproStateError, OSError) as exc:
         return "failed", f"{type(exc).__name__}: {exc}"
 
@@ -600,8 +605,9 @@ def _outcome_rows(build: Build, report: StatusReport | None) -> dict:
                 row["node"] for row in (before.files if before else ()) if row["outcome"] == "unknown"]
             rows["cannot"].append({"name": name, "files": files[:3], "file_count": len(files)})
         elif outcome == "failed":
-            ran = read_run_record(build.paths, name).get("exit_code") is not None
-            rows["failed"].append({"name": name, "error": message, "ran": ran})
+            run = read_run_record(build.paths, name)
+            rows["failed"].append({"name": name, "error": message, "ran": run.get("exit_code") is not None,
+                                   "failure": run_failure(run)})
         elif outcome == "stopped":
             run = settled_run(read_run_record(build.paths, name))
             changed = run.get("outcome") == "stopped" and bool(

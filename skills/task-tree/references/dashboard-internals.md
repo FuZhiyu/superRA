@@ -43,7 +43,7 @@ Load when changing the dashboard's server, page, offline export or remote access
 ## Server and Worktrees
 
 - **One server per repository.** Its port (8100–8999, the next free one on a collision), PID and log follow the git common directory. A launch reuses the server that `/healthz` identifies as this repository's. It replaces one of an older version only when options and remote access would stay the same and no worktree has a build running.
-- **Every request names its worktree with `?wt=`;** without it, the launch worktree answers. There is no server-side switch. The client adds the selector with `wtUrl()`.
+- **Every request names its worktree with `?wt=`;** without it, the launch worktree answers. There is no server-side switch. The client adds the selector with `wtUrl()`, and never rewrites the list while its picker may be open.
 - **One `WorktreeState` per worktree, refreshed in place,** so handlers and the watcher hold the same object.
 - **The server exits after 12 hours without an `/events` connection** and never during a build, unless `--keep-alive`. Only the stream's own teardown may unregister a client, or the count goes wrong.
 - **Stop a watcher through its event,** not by cancelling the task.
@@ -88,8 +88,8 @@ A worktree's watcher runs while it has a client. A client registers before the w
 | `embed-channel`, `embeds` | The stream opened; an embedded file changed | Subscribes; reloads only that embed |
 | `summary-updated` | The stream opened, or the tree changed | Updates the title |
 
-- **The watcher ignores the state folder,** which status checks write.
-- **Declared files are polled,** since they can lie anywhere: every 1.5 s their sizes and times are compared with what the last status read found (`stamps`), and a change two checks agree on is sent. The check opens no file.
+- **In the state folder the watcher follows only the run records and `last-run.json`.** Status checks rewrite the rest.
+- **Declared files are polled,** since they can lie anywhere: every 1.5 s their sizes and times are compared with what the last status read found (`stamps`). Each changed file refreshes the page at once, and again at most every 5 s while it keeps changing. The check opens no file.
 - **The lock sits outside a root-layout task tree and is replaced by rename,** so the watcher rearms on it.
 - **Local tabs share one stream per worktree and asset version** through the shared worker, leaving HTTP/1.1 connections for content. Paired tabs keep their own stream, so the service worker can authenticate it.
 - **An embed subscription carries a revision.** `POST /api/embeds` replaces the list only for a newer one.
@@ -109,7 +109,7 @@ A worktree's watcher runs while it has a client. A client registers before the w
 **A build outlives the server.** `dashboard_jobs.py` runs in its own process group with the login shell's environment.
 
 - **Running** — the mutation lock decides, after a short grace period for a job just started. `dashboard-build.json` in the state folder tracks the page's own job.
-- **Outcome** — `dashboard-result.json`, accepted only with the matching launch ID. It holds the state each step had at the end. `outdated` in the poll (a later run started, by `last-run.json`) or `outdated_build` in the status (a state differs) hides the message.
+- **Outcome** — `dashboard-result.json`, accepted only with the matching launch ID. It holds the state each step had at the end. `outdated` in the poll (a later run started, by `last-run.json`) or `outdated_build` in the status (a state differs) hides the message, as does **Dismiss**, which the browser stores per worktree.
 - **Stop** — sends the displayed job ID; the server signals only a live job with that ID.
 - **Accept** — `/api/repro/accept` calls `accept_targets`, as the CLI does. `/api/repro/accept/preview` reads the files as they are, lists every change, and returns a token for that state; a save with any other state is refused.
 - **Client** — retry a status read, never a launch. A read with no answer after `REPRO_READ_LIMIT_MS` is dropped and the next one starts. Each worktree keeps its own pending request and job.

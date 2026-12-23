@@ -24,9 +24,10 @@
 - **Run check always runs the check,** also when it has passed or was accepted. `superra repro build <task>#<check>` does the same.
 - **Build says what it will do and what it did.**
   - Its panel lists the steps that will run, those that may run, and the longest it should take, going by the last runs. **Only this step** and **Run again anyway** are under **More**.
-  - After a failure it names the step and shows the end of its output. A build that ran nothing says so and names the file it needs.
+  - After a failure it names the step and shows the end of its output, or names the input that was edited while the step was running. A build that ran nothing says so and names the file it needs.
   - With **Only this step** or `--only`, it names the earlier steps that are still out of date. `superra repro build --dry-run` does the same.
   - A stopped or failed run no longer replaces the recorded run time.
+- **Switch worktrees from a phone.** The header names the worktree you are in; tap it to choose another. The list no longer changes while you are choosing.
 - **The dashboard server stays up for 12 hours** after the last tab closes, instead of five minutes, and always while a build runs. An open page also follows builds started or stopped in a terminal, and shows within a few seconds that a script, input or output of a step was edited, wherever the file is. The first launch after an update replaces the server left from the older version when the new one would run with the same options and remote access. Otherwise it leaves that server running and says how to update it.
 - **Agents read Zotero PDFs directly.** Mistral conversion is now only for scans and layouts that cannot be read, and the converted file is attached to the Zotero item for reuse.
 - **The Zotero script needs Python 3.11 or later**, because pyzotero 1.18 does.

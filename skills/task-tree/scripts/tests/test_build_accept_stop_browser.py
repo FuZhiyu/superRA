@@ -522,6 +522,60 @@ def test_an_open_page_follows_an_edit_to_a_file_outside_the_task_tree(browser, s
     page.close()
 
 
+def test_a_file_that_keeps_changing_hides_no_other_edit_and_does_not_keep_the_page_reading(browser, study):
+    study.task('03-extra', [('extra', 'Write for a long time', None, ['Data/raw.csv'], ['out/extra.csv'])])
+    study.write('code/extra.sh', 'touch started\nwhile test ! -e enough; do echo 1 >> out/extra.csv; sleep .2; done\n')
+    page = open_page(browser, study.url, selected='panel')
+    state(page, 'fresh')
+    build = study.start('03-extra')
+    wait_for(study.base / 'started')
+    study.edit('panel', after='# 2\n')
+    state(page, 'stale')
+    assert build.poll() is None
+    (study.base / 'enough').touch()
+    assert build.wait(30) == 0
+
+    study.edit('panel')
+    state(page, 'fresh')
+    page.evaluate("""() => { const read = window.fetch; window.reads = 0;
+      window.fetch = (url, options) => { reads += String(url).includes('/api/repro/status'); return read(url, options); }; }""")
+    page.evaluate("revealReproStep('analysis')")
+    state(page, 'fresh')
+    done = threading.Event()
+
+    def keep_writing():
+        while not done.wait(.2):
+            with (study.base / 'out/panel.csv').open('a') as out:
+                out.write('1,2\n')
+    writer = threading.Thread(target=keep_writing)
+    writer.start()
+    try:
+        page.evaluate("revealReproStep('panel')")
+        state(page, 'stale')
+        page.evaluate("() => { reads = 0; }")
+        page.wait_for_timeout(12000)
+        assert 1 <= page.evaluate('reads') <= 3
+        study.edit('check', after='# 2\n')
+        page.evaluate("revealReproStep('check')")
+        state(page, 'stale')
+    finally:
+        done.set()
+        writer.join()
+    page.close()
+
+
+def test_an_input_edited_during_the_run_is_named_as_the_reason(browser, study):
+    study.edit('analysis', after='echo "# edited" >> code/analysis.sh\n')
+    page = open_page(browser, study.url, selected='panel')
+    page.evaluate("reproStartBuild('02-analysis#analysis', '')")
+    said = 'analysis.sh changed while the step was running. Build it again.'
+    assert outcome(page, 'Build failed') == f'Build failed at Step: Estimate the models. {said}'
+    page.evaluate("revealReproStep('analysis')")
+    state(page, 'failed')
+    assert words(page.locator('#repro-detail .rp-causes li').first) == said
+    page.close()
+
+
 @pytest.mark.parametrize('surface', ['live', 'export'])
 def test_p13_a_figure_and_a_table_lead_to_their_source(browser, study, surface):
     url = study.url
@@ -621,6 +675,31 @@ def test_a_message_goes_once_a_later_run_started_or_a_state_changed(browser, stu
     page.reload()
     state(page, 'affected')
     expect(status).to_be_hidden()
+    page.close()
+
+
+def test_a_message_stays_for_hours_and_a_dismissed_one_stays_away(browser, study):
+    study.edit('check', before="echo 'KeyError: ret' >&2\nexit 3\n")
+    page = open_page(browser, study.url, selected='panel')
+    page.evaluate("reproStartBuild('02-analysis#check', '')")
+    outcome(page, 'Check failed')
+    local = study.root / '.repro/local'
+    for name, keys in (('dashboard-build', ['started_at']), ('dashboard-result', ['ended_at']), ('last-run', ['started_at'])):
+        path = local / f'{name}.json'
+        record = json.loads(path.read_text())
+        path.write_text(json.dumps(record | {key: record[key] - 5 * 3600 for key in keys}))
+    page.reload()
+    assert 'KeyError: ret' in outcome(page, 'Check failed')
+
+    status = page.locator('#repro-build-status')
+    status.get_by_role('button', name='Dismiss').click()
+    expect(status).to_be_hidden()
+    page.reload()
+    page.wait_for_function('typeof _reproData !== "undefined" && !!_reproData')
+    page.wait_for_timeout(2500)
+    expect(status).to_be_hidden()
+    page.evaluate("reproStartBuild('02-analysis#check', '')")
+    outcome(page, 'Check failed')
     page.close()
 
 

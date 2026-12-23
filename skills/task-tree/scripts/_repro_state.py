@@ -19,7 +19,7 @@ from _repro_evidence import (
 )
 from _repro_layout import absolute
 from _repro_provenance import check_elsewhere_reason
-from _repro_records import apply_acceptance, outputs_changed_by_run, read_ledger, settled_run
+from _repro_records import apply_acceptance, outputs_changed_by_run, read_ledger, run_failure, settled_run
 from _repro_render import (
     DOWNLOAD_NOTES, STALE_RULE, capped, capped_join, format_size, format_status, render_dag,
     repro_command, unread_file_lines, unverified_boundary,
@@ -57,6 +57,7 @@ class StepStatus:
     origin: str | None = None  # a lifted step: the furthest-upstream producer whose own state is blocking
     unavailable: list[dict] = field(default_factory=list)  # per input not on this machine: node, why, producers
     last_outcome: str | None = None  # how the last run ended: success, failed or stopped
+    failure: dict | None = None  # `run_failure` of a failed step
     incomplete: bool = False  # a stopped run had started to change the outputs, so nothing may be built on them
 
     def to_dict(self) -> dict:
@@ -78,6 +79,7 @@ class StepStatus:
             "duration": self.duration,
             "last_run": self.last_run,
             "last_outcome": self.last_outcome,
+            "failure": self.failure,
             "incomplete": self.incomplete,
             "running": self.running,
             "started_at": self.started_at,
@@ -342,8 +344,9 @@ def _classify(
         result.status = "failed"
         # Keep whatever moved since that run — a dep edited after the failure is
         # the trigger a rerun answers to, and the log is where the last one died.
-        log_ref = result.log or paths.log_ref(step.name)
-        result.reason = f"{result.reason}; last run failed, see {log_ref}"
+        result.failure = run_failure(record)
+        cause = f": {result.failure['text']}" if result.failure else f", see {result.log or paths.log_ref(step.name)}"
+        result.reason = f"{result.reason}; last run failed{cause}"
     result.files = _file_rows(step, paths, cache, outputs, externals, outcomes)
     return result
 

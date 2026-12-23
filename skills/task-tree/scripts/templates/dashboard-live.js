@@ -316,15 +316,20 @@ function worktreeLabel(wt) {
    id). Lets a refresh-on-open re-fetch skip the innerHTML rebuild when nothing
    changed, so reopening the dropdown never flickers the native popup. */
 var _wtSignature = '';
+/* The picker may be open. Safari does not focus a select on click. */
+var _wtPicking = false;
 
 function populateWorktreeSelector(data) {
   var selector = document.getElementById('worktree-selector');
   var select = document.getElementById('worktree-select');
   if (!selector || !select) return;
 
+  var current = document.getElementById('header-worktree');
+
   /* Hide if single worktree or no data */
   if (!data || !data.worktrees || data.worktrees.length <= 1) {
     selector.style.display = 'none';
+    if (current) current.hidden = true;
     _wtSignature = '';
     return;
   }
@@ -332,10 +337,21 @@ function populateWorktreeSelector(data) {
   /* The active worktree = the URL's ?wt=, defaulting to the launch worktree when
      the URL names none. Match the option whose token equals that id. */
   var activeId = ACTIVE_WT || _launchWtId;
+  if (current) {
+    current.textContent = '⎇ ' + (_wtTabLabels[activeId] || activeId);
+    current.hidden = false;
+  }
 
-  /* Skip the rebuild when the option set and selection are unchanged — a
-     refresh-on-open fires this on every dropdown click, and rewriting the
-     options under an open native picker would collapse it. */
+  /* Rewriting the options under an open picker loses the choice being made.
+     Leaving the selector fetches the list again. */
+  var active = activeId === data.launch_wt_id ? '' : activeId;
+  if ((_wtPicking || document.activeElement === select) &&
+      Array.from(select.options).some(function(opt) { return opt.value === active; })) {
+    select.value = active;
+    return;
+  }
+
+  /* Skip the rebuild when the option set and selection are unchanged. */
   var signature = activeId + '|' + data.worktrees.map(function(wt) {
     return (wt.wt_id || '') + ':' + (wt.branch || '') + ':' + (wt.plan_title || '') + ':' + (wt.is_agent ? 1 : 0);
   }).join('|');
@@ -438,6 +454,12 @@ function fetchWorktrees() {
 function switchWorktree(token) {
   token = token || '';
   if (token === ACTIVE_WT) return;
+  /* On a phone the selector sits in a menu that covers the page it switches. */
+  var toggle = document.getElementById('project-toggle');
+  if (toggle && toggle.offsetWidth) {
+    toggle.setAttribute('aria-expanded', 'false');
+    document.getElementById('worktree-select').blur();
+  }
   var hash = location.hash || '';
   var search = token ? ('?wt=' + encodeURIComponent(token)) : '';
   history.pushState(
@@ -528,26 +550,18 @@ function reconnectSse() {
   htmx.process(main);
 }
 
-/* Refresh the worktree list whenever the user reaches for the dropdown, so a
-   worktree created or removed since page load shows up without a manual page
-   refresh. The signature guard in populateWorktreeSelector makes this a no-op
-   when nothing changed, so reopening never flickers the popup. focus covers
-   keyboard; mousedown covers the click that opens the native picker. */
+/* Refresh the worktree list as the user reaches for the selector, so a worktree
+   created or removed since page load shows up. On a phone, opening the menu
+   that holds it does this (initProjectMenu). */
 function initWorktreeSelectorRefresh() {
   var select = document.getElementById('worktree-select');
   if (!select) return;
-  /* Opening the dropdown by mouse fires both mousedown and focus on the same
-     click; opening by keyboard fires focus alone. Coalesce same-tick pairs
-     into a single fetch. */
-  var pending = false;
-  var refresh = function() {
-    if (pending) return;
-    pending = true;
-    setTimeout(function() { pending = false; }, 0);
-    fetchWorktrees();
-  };
-  select.addEventListener('mousedown', refresh);
-  select.addEventListener('focus', refresh);
+  function done() { _wtPicking = false; }
+  select.addEventListener('pointerenter', fetchWorktrees);
+  select.addEventListener('pointerdown', function() { _wtPicking = true; });
+  select.addEventListener('change', done);
+  select.addEventListener('blur', function() { done(); fetchWorktrees(); });
+  document.addEventListener('pointerdown', function(e) { if (e.target !== select) done(); });
 }
 
 /* Fetch worktrees on page load */

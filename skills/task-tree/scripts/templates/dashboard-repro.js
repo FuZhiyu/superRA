@@ -319,6 +319,13 @@ function reproChangeParts(change, entry, upstream) {
   if (upstream) return [file, out ? ' differs from the output that step recorded.' : ' differs from the version that step used.'];
   return [file, out ? ' differs from the output this step recorded.' : ' differs from the version used for this step.'];
 }
+/* The runner's sentence on why a run that ended normally failed, with its files as links. */
+function reproFailureParts(failure) {
+  return failure.files.reduce(function(parts, file) {
+    var text = parts.pop(), at = text.indexOf(file);
+    return at < 0 ? parts.concat(text) : parts.concat(text.slice(0, at), {file:file}, text.slice(at + file.length));
+  }, [failure.text]);
+}
 /* An affected entry names the step that changed, then what changed there. */
 function reproReasonParts(entry, statuses) {
   if (!entry) return [['No status is available for this step.']];
@@ -334,7 +341,7 @@ function reproReasonParts(entry, statuses) {
     else reasons.push(lead.concat([state === 'stale' ? ', which is out of date.' : ', whose results need checking.']));
   }
   if (entry.incomplete) reasons.push(['The last run was stopped after it had started to change an output.']);
-  if (own === 'failed') reasons.push([check ? 'The check did not hold, or its script stopped with an error.' : 'The last run failed.']);
+  if (own === 'failed') reasons.push(entry.failure ? reproFailureParts(entry.failure) : [check ? 'The check did not hold, or its script stopped with an error.' : 'The last run failed.']);
   if (own === 'missing' && check) reasons.push(['There’s no saved result for this check.']);
   else if (own === 'missing' && !changes.length) reasons.push(['There’s no saved run for this step.']);
   else changes.forEach(c => reasons.push(reproChangeParts(c,entry)));
