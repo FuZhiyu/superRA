@@ -148,7 +148,7 @@ Ask the agent to "open the dashboard"; it starts a local server and refreshes as
 
 **A normal launch can make the dashboard available on Tailscale.** The local URL still works. When the host is connected to Tailscale and [Serve](https://tailscale.com/docs/features/tailscale-serve) can verify its HTTPS route, superRA also prints a private HTTPS URL. Only the host owner's Tailscale account can pair a browser. Tagged devices without a user identity cannot pair.
 
-1. On the host, run `./superRA/superra dashboard` from the project in a private terminal. It keeps serving for 12 hours after the last tab closes; add `--keep-alive` to remove the limit. The host must stay awake.
+1. On the host, run `./superRA/superra dashboard` from the project in a private terminal. It keeps serving for 12 hours after the last tab closes; add `--keep-alive` to remove the limit. After a superRA update, a launch replaces the running server only when the new one would run with the same options and the same remote access; otherwise it leaves that server running and prints the command that replaces it. The host must stay awake.
 2. Connect your other device to Tailscale with the same account and open the printed HTTPS link within five minutes. The browser pairs automatically and removes the token from the address bar. Bookmark the resulting dashboard URL. Safari needs site storage and service workers. Pairing worked in the iOS simulator. A physical iPhone remains untested.
 
 **Open a task directly.** Ask the agent for a private dashboard link to that task. Each handoff uses a fresh pairing link when Tailscale is available. To make one yourself, run `./superRA/superra dashboard --no-open --route '#/01-sample'` in a private terminal. Replace the quoted fragment with the part of the dashboard address beginning with `#/` to open a particular file or graph selection.
@@ -161,7 +161,7 @@ Ask the agent to "open the dashboard"; it starts a local server and refreshes as
 
 **To keep a dashboard local**, run `./superRA/superra dashboard --local`. This also withdraws the remote route on a running server for the rest of its lifetime. Stop the background server with `./superRA/superra dashboard stop` and launch normally to re-enable automatic serving. An explicit non-loopback `--host` serves the unauthenticated dashboard directly. Avoid it for remote access.
 
-If the link is missing, check Tailscale login, MagicDNS, HTTPS certificates and `tailscale serve status`. An occupied or reserved port, unavailable CLI or ambiguous identity keeps the dashboard local. The launcher leaves existing routes alone. It never enables Funnel. Worktrees share one server. If the original worktree disabled Serve, stop the server and relaunch from the enabled worktree. Stop an older server before changing its lifetime or upgrading to this version.
+If the link is missing, check Tailscale login, MagicDNS, HTTPS certificates and `tailscale serve status`. An occupied or reserved port, unavailable CLI or ambiguous identity keeps the dashboard local. The launcher leaves existing routes alone. It never enables Funnel. Worktrees share one server. If the original worktree disabled Serve, stop the server and relaunch from the enabled worktree. Stop a running server before changing its lifetime.
 
 ### Set user defaults and project overrides
 

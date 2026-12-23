@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import socket
 import time
@@ -435,6 +436,58 @@ class TestBackgroundLaunch:
                 assert pid == first and "A build is running, so the dashboard stays on the older superRA." in said
             pid, said = launch()
             assert pid != first and not _dashboard_launch._pid_alive(first) and "Dashboard running at" in said
+        finally:
+            _dashboard_launch.stop_background(task_root, str(common))
+
+    @pytest.mark.parametrize("record, expected", [
+        ({"origin": "https://host.example.ts.net:8443"}, True), ({"reason": "Tailscale is not running"}, True),
+        ({"reason": "disabled by configuration"}, False), ({"local": True, "reason": ""}, False), (None, False)])
+    def test_a_running_server_says_whether_other_devices_may_open_it(self, tmp_path, monkeypatch, record, expected):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        remote = _dashboard_launch.dashboard_remote
+        if record is not None:
+            remote.descriptor("0" * 16, 1).write_text(json.dumps(record))
+        assert remote.wanted("0" * 16, 1) is expected
+
+    def test_an_older_server_stays_when_this_launch_would_start_it_differently(self, tmp_path, monkeypatch, capsys):
+        pytest.importorskip("uvicorn")
+        task_root = _serve_tree(tmp_path)
+        common = tmp_path / "common.git"
+        common.mkdir()
+        port = _free_port()
+        monkeypatch.setattr(_dashboard_state, "_discovered_worktree_map", lambda: {})
+
+        def launch(**options):
+            assert _dashboard_launch.serve_background(task_root, port, str(common), open_browser=False, **options) == 0
+            return _dashboard_launch._health(port)["pid"], capsys.readouterr().out
+
+        def left(why, command):
+            return (f"The dashboard stays on an older superRA, because {why}. "
+                    f"To replace it, run: superra dashboard stop && {command}\n")
+
+        try:
+            first, _ = launch(idle_timeout=0)
+            monkeypatch.setattr(_dashboard_launch, "VERSION", "999.0.0")
+            pid, said = launch()
+            assert pid == first and left("it was started with --keep-alive", "superra dashboard --keep-alive") in said
+            # Remote access is off in tests, so stand in for what the running server and this worktree allow.
+            for running, here, why in ((True, False, "other devices can open it, and could not if it restarted from here"),
+                                       (False, True, "other devices cannot open it, and could if it restarted from here")):
+                with monkeypatch.context() as patch:
+                    patch.setattr(_dashboard_launch.dashboard_remote, "wanted", lambda *_: running)
+                    patch.setattr(_dashboard_launch.dashboard_remote, "supported", lambda *_: here)
+                    patch.setattr(_dashboard_launch.dashboard_remote, "allowed", lambda *_: here)
+                    pid, said = launch(idle_timeout=0)
+                    assert pid == first and left(why, "superra dashboard --keep-alive") in said
+            health = _dashboard_launch._health
+            with monkeypatch.context() as patch:  # a version that reports no options
+                patch.setattr(_dashboard_launch, "_health", lambda *a, **k: {
+                    key: value for key, value in health(*a, **k).items() if key != "options"})
+                pid, said = launch(idle_timeout=0)
+                assert pid == first and left("it does not say how it was started", "superra dashboard --keep-alive") in said
+            pid, said = launch(idle_timeout=0)
+            assert pid != first and "older superRA" not in said
+            assert health(port)["options"] == ["--keep-alive"]
         finally:
             _dashboard_launch.stop_background(task_root, str(common))
 

@@ -216,6 +216,12 @@ def _older(version: str | None, than: str | None) -> bool:
     return bool(than) and (not version or parts(version) < parts(than))
 
 
+def _options(idle_timeout: float | None, local: bool) -> list[str]:
+    """The options that change how long a server runs and who can open it, as a launch would name them."""
+    idle = [] if idle_timeout is None else ["--keep-alive"] if idle_timeout == 0 else [f"--idle-timeout {idle_timeout:g}"]
+    return idle + (["--local"] if local else [])
+
+
 def _build_running_in(task_roots) -> bool:
     return any(lock_holder(runner_paths(root.parent, root)) is not None for root in task_roots)
 
@@ -300,7 +306,8 @@ def serve_background(
     candidate port is probed: our own dashboard is reused and its PID file repaired,
     another repository's or a foreign process is passed over, and the first free
     port gets the new server. A server of an older superRA is replaced on its own
-    port, unless a build is running. If a concurrent launch wins that port, this one's
+    port when nothing but its version would change and no build is running;
+    otherwise it stays and one line says why. If a concurrent launch wins that port, this one's
     child is terminated and the winner reused.
     """
     pid_path = _pid_file(task_root, git_common_dir)
@@ -327,7 +334,7 @@ def serve_background(
         return 0
 
     def _replaced(old_pid: int, old_port: int, old_host: str) -> bool:
-        """Stop our server when it is of an older superRA and no build is running, so this launch starts a new one."""
+        """Stop our server when it is of an older superRA and this launch would start it the same way."""
         serving = _health(old_port, probe_host=_probe_host(old_host))
         if old_host != host or serving is None or serving["pid"] != old_pid or not _older(serving.get("version"), VERSION):
             return False
@@ -335,7 +342,20 @@ def serve_background(
             print(f"A build is running, so the dashboard stays on the older superRA. "
                   f"Launch it again after the build to update it to {VERSION}.")
             return False
-        return _terminate(old_pid)
+        old, new = serving.get("options"), _options(idle_timeout, local)
+        old_remote = dashboard_remote.wanted(repo_id, old_pid)
+        new_remote = dashboard_remote.supported(host, doc_mode) and not local and dashboard_remote.allowed(task_root)
+        if old == new and old_remote == new_remote:
+            return _terminate(old_pid)
+        why = ("it does not say how it was started" if old is None
+               else f"it was started with {' '.join(old) or 'no options'}" if old != new
+               else "other devices can open it, and could not if it restarted from here" if old_remote
+               else "other devices cannot open it, and could if it restarted from here")
+        command = ["superra dashboard", *dict.fromkeys([*(old or ()), *new]), *(["--doc-mode"] if doc_mode else []),
+                   *([f"--host {host}"] if host != "127.0.0.1" else [])]
+        print(f"The dashboard stays on an older superRA, because {why}. "
+              f"To replace it, run: superra dashboard stop && {' '.join(command)}")
+        return False
 
     def _report_mode_conflict(
         conflict_port: int, conflict_host: str, existing_doc_mode: bool

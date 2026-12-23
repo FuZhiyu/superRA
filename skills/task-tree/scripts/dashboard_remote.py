@@ -41,6 +41,19 @@ def allowed(root: Path) -> bool:
         return False
 
 
+def supported(host: str, doc_mode: bool) -> bool:
+    return not doc_mode and host == "127.0.0.1" and os.name == "posix" and os.environ.get("SUPERRA_DASHBOARD_LOCAL") != "1"
+
+
+def wanted(repo_id: str, pid: int) -> bool:
+    """Whether the running server serves other devices, or would once Tailscale allows it."""
+    try:
+        record = json.loads(descriptor(repo_id, pid).read_text())
+    except (OSError, ValueError):
+        return False
+    return not record.get("local") and record.get("reason") != "disabled by configuration"
+
+
 def _directory() -> Path:
     path = Path.home() / ".local/state/superra/listeners"
     path.mkdir(mode=0o700, parents=True, exist_ok=True)

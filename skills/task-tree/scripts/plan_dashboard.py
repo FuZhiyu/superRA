@@ -126,7 +126,7 @@ async def _local_app(scope, receive, send):
 async def healthz():
     """Identify this process as a superRA dashboard.
 
-    The launcher reads the PID, serve mode, repository identity and version here,
+    The launcher reads the PID, serve mode, repository identity, version and options here,
     so it can reuse a server whose PID file is missing, never adopts another
     repository's dashboard on the same port, and replaces an older server.
     """
@@ -136,6 +136,7 @@ async def healthz():
         "doc_mode": _dashboard_state.DOC_MODE,
         "repo_id": _dashboard_state.REPO_ID,
         "version": _dashboard_launch.VERSION,
+        "options": _dashboard_state.OPTIONS,
     }
 
 
@@ -427,6 +428,7 @@ def launch(
     root = root.resolve()
     _dashboard_state.TASK_ROOT = root
     _dashboard_state.DOC_MODE = doc_mode
+    _dashboard_state.OPTIONS = _dashboard_launch._options(idle_timeout, local)
 
     if not root.exists():
         print(f"Error: task root not found: {root}", file=sys.stderr)
@@ -459,8 +461,7 @@ def launch(
     url = _dashboard_launch._dashboard_url(port, root, host, route)
     if idle_timeout is not None:
         _dashboard_live.IDLE_TIMEOUT = idle_timeout
-    if (not doc_mode and host == "127.0.0.1" and os.name == "posix"
-            and os.environ.get("SUPERRA_DASHBOARD_LOCAL") != "1"):
+    if dashboard_remote.supported(host, doc_mode):
         try:
             _dashboard_state._remote = dashboard_remote.Remote(
                 app, root, _dashboard_state.REPO_ID, local, _dashboard_live.IDLE_TIMEOUT == 0, url, git_common_dir)
