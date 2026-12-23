@@ -32,9 +32,9 @@ BLOCKING = ("stale", "missing", "failed")
 class Unread:
     """An existing file or directory this machine cannot hash without downloading it.
 
-    *why* is ``online-only`` or ``unreadable`` (a read failed). *size* is the
-    file's size, known only for an `SF_DATALESS` file; a legacy placeholder's
-    zero size and a directory carry none.
+    *why* is ``online-only`` or ``unreadable`` (a read failed); `HashCache.known`
+    adds ``not-read``. *size* is the file's size, known only for an
+    `SF_DATALESS` file; a legacy placeholder's zero size and a directory carry none.
     """
 
     why: str
@@ -49,7 +49,7 @@ HASH_THREADS_ENV = "SUPERRA_HASH_THREADS"
 MAX_HASH_THREADS = 8
 PARALLEL_BYTES = 16 << 20  # below this much uncached content, a thread pool costs more than it saves
 _MISS = object()
-_PEEK = "not-read"  # a readable file a `HashCache.peeker` did not read
+_PEEK = "not-read"  # a readable file a view of a `HashCache` did not read
 
 
 def hash_threads() -> int:
@@ -83,8 +83,9 @@ class HashCache:
         self._dirty = False
         self._fresh: set[str] = set()  # stored here since the file was last read or written
         self._saved: tuple | None = None  # the file's (size, mtime_ns) when last read or written
-        self._peek = False  # a `peeker` view: answers without reading a byte
-        self._peeked: dict[tuple, object] = {}  # a peeker's answers, by (path, glob)
+        self._peek: str | Unread | None = None  # a view's answer for a file it would have to read
+        self._peeked: dict[tuple, object] = {}  # a view's answers, by (path, glob)
+        self.unsure = 0  # answers of a `known` view that miss a file's content
         # superRA's own records and state, which every build rewrites, are never part of a dependency.
         self._own = None if path is None else _own_records(path.parent)
         self._flush_lock = threading.Lock()
@@ -155,7 +156,7 @@ class HashCache:
     def _hashed(self, path: Path, info: os.stat_result) -> str | Unread | None:
         value = self._known(path, info)
         if value is _MISS and self._peek:
-            return _PEEK if os.access(path, os.R_OK) else Unread("unreadable")
+            return self._peek if os.access(path, os.R_OK) else Unread("unreadable")
         return self._store(path, info, self._digest(path)) if value is _MISS else value
 
     def peeker(self) -> "HashCache":
@@ -165,10 +166,19 @@ class HashCache:
         answer (absent, online-only, unreadable, a broken link in a folder or a glob) comes from
         the code that hashes, so it cannot disagree with a build.
         """
+        return self._view(_PEEK)
+
+    def known(self) -> "HashCache":
+        """A view that reads no file: one whose hash nothing has saved is `Unread`, and counted in `unsure`."""
+        if self.path is not None:
+            self._merge_saved()
+        return self._view(Unread(_PEEK))
+
+    def _view(self, answer: str | Unread) -> "HashCache":
         view = HashCache()
         view._entries = self._entries
         view._own = self._own
-        view._peek = True
+        view._peek = answer
         return view
 
     def warm(self, files: Iterable[tuple[Path, os.stat_result]]) -> None:
@@ -268,6 +278,7 @@ class HashCache:
         key = (str(path), glob)
         if key not in self._peeked:
             self._peeked[key] = self._path_state(path, glob)
+        self.unsure += self._peeked[key] == Unread(_PEEK)
         return self._peeked[key]
 
     def _path_state(self, path: Path, glob: bool | None = None) -> str | Unread | None:

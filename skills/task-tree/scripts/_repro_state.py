@@ -59,6 +59,7 @@ class StepStatus:
     last_outcome: str | None = None  # how the last run ended: success, failed or stopped
     failure: dict | None = None  # `run_failure` of a failed step
     incomplete: bool = False  # a stopped run had started to change the outputs, so nothing may be built on them
+    unsure: bool = False  # assessed through `HashCache.known`: a file it did not read could change `local_status`
 
     def to_dict(self) -> dict:
         return {
@@ -228,8 +229,13 @@ def compute_status(
     # carries it for every step, from one peeker so that steps sharing an input share its scan.
     peek = cache.peeker() if completed_locks is None else None
     for step in steps:
+        unsure = cache.unsure
         entry = local_status(graph, step, paths, cache, lock.get(step.name), ledger["steps"].get(step.name),
                              by_consumer.get(step.name, []), memo=memo, live_build=live_build)
+        # A change or a missing output that was seen stands, whatever the unread files hold.
+        entry.unsure = cache.unsure > unsure and (
+            entry.local_status not in ("stale", "missing") or bool(entry.acceptance_invalid)
+            or entry.last_outcome in ("failed", "stopped"))
         entry.external_consumers = sorted(readers.get(step.name, ()))
         if peek is not None:
             entry.unavailable = _unavailable(graph, step, paths, peek)

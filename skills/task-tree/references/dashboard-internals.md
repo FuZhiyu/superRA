@@ -102,7 +102,7 @@ A worktree's watcher runs while it has a client. A client registers before the w
 
 - **Slow** — a request past `REPRO_STATUS_BUDGET` returns the previous result with `refreshing: true`; `repro-updated` announces the finish.
 - **Stale** — call `_invalidate_repro_status` whenever runner state moves; a request joins only a computation of the current generation.
-- **Older than the last build** — `reproSettle` replaces the states of a read that began (`read_at`) before the build ended with those the build left (`ended` in the build poll). Without a record, as after a crash, a step last seen running reads `unknown`.
+- **Older than the last build** — `reproSettle` replaces the states of a read that began (`read_at`) before the build ended with those the build recorded for its steps and the later ones (`ended` in the build poll). After a killed build, the steps it had started (`ended.cut`) and the later ones read `unknown`.
 - **Stuck** — one computation reads at a time, so a read that never returns blocks later ones in that worktree until the server restarts.
 
 **Graph cache.** `_repro_graph` reuses a build for `REPRO_GRAPH_TTL` seconds, keyed on task files, settings, the state folder and root-level records. The window stays short because environment variables are in no key.
@@ -110,7 +110,7 @@ A worktree's watcher runs while it has a client. A client registers before the w
 **A build outlives the server.** `dashboard_jobs.py` runs in its own process group with the login shell's environment.
 
 - **Running** — the mutation lock decides, after a short grace period for a job just started. `dashboard-build.json` in the state folder tracks the page's own job.
-- **Outcome** — `dashboard-result.json`, accepted only with the matching launch ID. It holds the state each step had at the end, as `last-run.json` does for every build. `outdated` in the poll (a later run started, by `last-run.json`) or `outdated_build` in the status (a state differs) hides the message, as does **Dismiss**, which the browser stores per worktree.
+- **Outcome** — `dashboard-result.json`, accepted only with the matching launch ID. It holds the state each step of the build had at the end; `last-run.json` does so for every build and adds the later steps, assessed through `HashCache.known`, which reads no file. `outdated` in the poll (a later run started, by `last-run.json`) or `outdated_build` in the status (a state differs) hides the message, as does **Dismiss**, which the browser stores per worktree.
 - **Stop** — sends the displayed job ID; the server signals only a live job with that ID.
 - **Accept** — `/api/repro/accept` calls `accept_targets`, as the CLI does. `/api/repro/accept/preview` reads the files as they are, lists every change, and returns a token for that state; a save with any other state is refused.
 - **Client** — retry a status read, never a launch. A read with no answer after `REPRO_READ_LIMIT_MS` is dropped and the next one starts. Each worktree keeps its own pending request and job.

@@ -712,18 +712,21 @@ async function loadReproData(force) {
 
 /* What the page shows of one status read. A read can take longer than the end of a
    build, and until it is done the page has one from while the build ran. So once the
-   build check says nothing runs, no step reads running, and a step of that build has
-   the state its run left it in. Where none was recorded, as after a crash, a step that
-   was running reads unknown. */
+   build check says nothing runs, no step reads running, and the steps of that build and
+   those after them have the states the build recorded as it ended. A build that was
+   killed recorded none: the steps it had started and those after them read unknown. */
 function reproSettle(read) {
   var build = _reproBuild, ended = build.ended;
   if (build.wt !== ACTIVE_WT || build.running !== false || build.unknown) return read;
-  var before = !!ended && read.status.read_at < ended.at, changed = false;
+  var before = !!ended && read.status.read_at < ended.at, states = Object.assign(Object.create(null), before && ended.states), changed = false;
+  var cut = (read.status.steps || []).filter(function(e) { return e.running && !states[e.name]; }).map(function(e) { return e.name; }).concat(before && ended.cut || []);
+  var outgoing = cut.length ? reproProject(read.graph).outgoing : {}, unknown = new Set(cut);
+  unknown.forEach(function(name) { (outgoing[name] || []).forEach(function(e) { unknown.add(e.to); }); });  // also visits what it adds
   var steps = (read.status.steps || []).map(function(e) {
-    var state = before && Object.hasOwn(ended.states, e.name) ? ended.states[e.name].replace(' ', '-') : '';
+    var state = unknown.has(e.name) ? 'unknown' : (states[e.name] || '').replace(' ', '-');
     if (!e.running && (!state || state === reproDisplayState(e, e.kind === 'check'))) return e;
     changed = true;
-    return {name: e.name, kind: e.kind, settled: state || 'unknown'};
+    return {name: e.name, kind: e.kind, settled: state};
   });
   return changed ? {graph: read.graph, status: Object.assign({}, read.status, {steps: steps}), read: read} : read;
 }
