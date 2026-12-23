@@ -29,6 +29,7 @@ from playwright.sync_api import expect
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _dashboard_export
+import _dashboard_live
 import _dashboard_repro
 import _dashboard_state
 import plan_dashboard as dashboard
@@ -633,7 +634,10 @@ def test_an_open_page_follows_an_edit_to_a_file_outside_the_task_tree(browser, s
     page.close()
 
 
-def test_a_file_that_keeps_changing_hides_no_other_edit_and_does_not_keep_the_page_reading(browser, study):
+def test_a_file_that_keeps_changing_hides_no_other_edit_and_does_not_keep_the_page_reading(browser, study, monkeypatch):
+    monkeypatch.setattr(_dashboard_live, 'FILE_CHECK_SHARE', 1)  # a slow machine does not stretch the 5 s between two reads
+    reads, read = [], _dashboard_repro._repro_status_payload
+    monkeypatch.setattr(_dashboard_repro, '_repro_status_payload', lambda *args: reads.append(1) or read(*args))
     study.task('03-extra', [('extra', 'Write for a long time', None, ['Data/raw.csv'], ['out/extra.csv'])])
     study.write('code/extra.sh', 'touch started\nwhile test ! -e enough; do echo 1 >> out/extra.csv; sleep .2; done\n')
     page = open_page(browser, study.url, selected='panel')
@@ -648,8 +652,6 @@ def test_a_file_that_keeps_changing_hides_no_other_edit_and_does_not_keep_the_pa
 
     study.edit('panel')
     state(page, 'fresh')
-    page.evaluate("""() => { const read = window.fetch; window.reads = 0;
-      window.fetch = (url, options) => { reads += String(url).includes('/api/repro/status'); return read(url, options); }; }""")
     page.evaluate("revealReproStep('analysis')")
     state(page, 'fresh')
     done = threading.Event()
@@ -663,9 +665,9 @@ def test_a_file_that_keeps_changing_hides_no_other_edit_and_does_not_keep_the_pa
     try:
         page.evaluate("revealReproStep('panel')")
         state(page, 'stale')
-        page.evaluate("() => { reads = 0; }")
+        reads.clear()
         page.wait_for_timeout(12000)
-        assert 1 <= page.evaluate('reads') <= 3
+        assert 1 <= len(reads) <= 3
         study.edit('check', after='# 2\n')
         page.evaluate("revealReproStep('check')")
         state(page, 'stale')

@@ -276,7 +276,11 @@ class TestWatcherLifecycle:
                 pending.clear()
         monkeypatch.setattr(watchfiles, "awatch", awatch)
         monkeypatch.setattr(_dashboard_live, "FILE_CHECK_INTERVAL", .2)
-        review = runner_paths(root.parent, root).acceptance_dir / "build.json"
+        paths = runner_paths(root.parent, root)
+        review = paths.acceptance_dir / "build.json"
+        paths.runs_dir.mkdir(parents=True)
+        paths.run_file("build").write_text("{}")
+        paths.lock_file.write_text('{"steps": {}, "version": 2}')
 
         def edit():
             _write_task_md(root / "a/task.md", "Renamed", "not-started")
@@ -328,7 +332,8 @@ class TestWatcherLifecycle:
                 if reported and path:
                     pending.append((watchfiles.Change.modified, str(root / path)))
                 assert (await events(queue, 1)).count(event) == 1, change.__name__
-            pending.extend((watchfiles.Change.added, str(path)) for path in (root, root / "a", root / "a/task.md"))  # late
+            pending.extend((watchfiles.Change.added, str(path)) for path in (  # late
+                root, root / "a", root / "a/task.md", review.parent.parent, review, paths.lock_file, paths.run_file("build")))
             assert await events(queue, .5) == []
             await _dashboard_live._stop_watcher("wt-a")
 

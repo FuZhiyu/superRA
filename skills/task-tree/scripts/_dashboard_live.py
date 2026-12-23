@@ -25,7 +25,7 @@ import _artifacts as artifacts
 import _config
 import _online_only
 from _repro import CONFIG_FILENAME, reproduction_sources
-from _repro_layout import LOCAL_DIRNAME, REPRO_DIRNAME, ROOT_STATE_DIRNAME, RUNS_DIRNAME
+from _repro_layout import LOCAL_DIRNAME, REPRO_DIRNAME, ROOT_STATE_DIRNAME, RUNS_DIRNAME, TREE_ACCEPTANCE_DIRNAME
 from _repro_store import lock_holder, runner_paths
 from _task_io import ATTACHMENTS_DIRNAME
 
@@ -77,6 +77,12 @@ _standalone_process_owner = False
 def _is_lock(path: Path, lock_file: Path) -> bool:
     """Whether a watched change is the committed lock, however the watcher spells the project root."""
     return path.name == lock_file.name and path.parent.name == lock_file.parent.name
+
+
+def _is_record(path: Path, lock_file: Path) -> bool:
+    """Whether a watched change is runner state other than an acceptance record."""
+    return _is_lock(path, lock_file) or ROOT_STATE_DIRNAME in path.parts or (
+        REPRO_DIRNAME in path.parts and path.parent.name != TREE_ACCEPTANCE_DIRNAME)
 
 
 def _is_run_record(path: Path) -> bool:
@@ -318,9 +324,11 @@ async def _watch_worktree(wt: str, stop_event: asyncio.Event, marks: dict[str, t
         )
         try:
             async for changes in watcher:
-                now_at = {path: _signature(path) for _, path in changes}
-                changes = {(kind, path) for kind, path in changes  # a late report can name what the clients already have
-                           if reported.get(path, marks.get(path, False)) != now_at[path]}
+                # A late report can name what the clients already have. One about a lock or a run only
+                # wakes this loop: `seen` tells whether they changed.
+                now_at = {path: _signature(path) for _, path in changes if not _is_record(Path(path), lock_file)}
+                changes = {(kind, path) for kind, path in changes
+                           if path in now_at and reported.get(path, marks.get(path, False)) != now_at[path]}
                 reported.update(now_at)
                 now = tuple(map(_signature, _records()))
                 if now != seen:
