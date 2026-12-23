@@ -128,15 +128,20 @@ Write every message as a complete sentence, and name steps and files with links.
 - **Build does one thing:** it brings the chosen result up to date, running earlier steps first. Its panel says which steps will run, which may run, and the longest the build should take.
   - The time is an estimate from the last runs. A step with no recorded time is named.
   - **More** holds **Only this step** (**Only this task** on a task) and **Run again anyway**.
+  - An affected result is never called current. When only earlier steps are out of date, say so and link to them.
 - **Run check** always runs the check. The steps before it run only if they are out of date.
-- **Accept** sits beside Build on a stale step. Its panel shows what changed and needs a written reason. It writes the same record as `superra repro accept`.
+- **Accept** sits beside Build on a stale step. Its panel lists every changed input, output and definition, read from the files when it opens, and needs a written reason. It writes the same record as `superra repro accept`.
+  - If a file changes after that, nothing is accepted. The panel lists the changes again and keeps the reason.
   - An affected step has **Go to its cause** instead.
   - A result cannot be accepted after a failed run, or after a run stopped once it had changed an output. The refusal says so.
 - **Stop is not a failure.** A stopped step reads as it did before when its outputs are untouched, and **stale** when they changed.
 - **The banner says what happened** when a build ends.
-  - **Failed:** the step, and the end of its output. The step's page keeps it under **Run log**.
-  - **Stopped:** each step it stopped, and whether its files changed.
+  - **Passed or complete:** only when everything asked for ran or was current. Otherwise name the check or step that did not run, and why.
+  - **Failed:** the step, and the end of its output. On that step's own page the output is under **Run log**, so the banner is one sentence.
+  - **Stopped:** each step it stopped, whether its files changed, and any step that had already failed.
   - **Nothing ran:** why, and the file a step needs when one is not on this computer.
+- **The page follows every run,** also one started or stopped in a terminal.
+- **The keyboard follows the build:** to **Stop** while it runs, then to the message. After Accept it goes to the step's name.
 
 ## Filter Tree and Graph
 

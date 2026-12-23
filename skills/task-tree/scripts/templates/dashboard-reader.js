@@ -929,7 +929,17 @@ function reproRowInfo(entry,role) {
       note:item.sidecar?'State checked through '+item.sidecar.logical:''};
   };
 }
+/* A refresh keeps the focus where it was in the open step, or on the step's name when that control is gone. */
 function renderReproDetail(name) {
+  var host=document.getElementById('repro-detail'),held=host&&host.dataset.step&&host.contains(document.activeElement)&&document.activeElement;
+  var step=held&&host.dataset.step,again=function(el){return el.dataset.rpAction&&host.querySelector('[data-rp-action="'+el.dataset.rpAction+'"]'+(el.dataset.value!=null?'[data-value="'+CSS.escape(el.dataset.value)+'"]':''));};
+  drawReproDetail(name);
+  if(held&&!held.isConnected&&host.dataset.step===step)(again(held)||host.querySelector('.reader-title'))?.focus({preventScroll:true});
+  var panel=host&&document.getElementById('rp-build-menu'),chip=panel&&!panel._anchor.isConnected&&again(panel._anchor);
+  if(chip){panel._anchor=chip;chip.setAttribute('aria-expanded','true');reproPlacePanel(panel);}
+  reproPaintBanner();
+}
+function drawReproDetail(name) {
   var host=document.getElementById('repro-detail');
   if(!host)return;
   var files=_reproFile&&reproFiles();
@@ -1432,8 +1442,8 @@ function refreshReproCards() {
    showing them. */
 function onReproUpdated(fromBuild) {
   if (!fromBuild && reproActionsOn()) reproPollBuild();
+  reproRetryAccept();
   scheduleEmbedWatch();
-  _reproData = null;
   _reproExplainCache = {};
   if (currentView === 'reproduction') renderReproView(true);
   else loadReproData(true).then(function(data) {
@@ -1443,6 +1453,9 @@ function onReproUpdated(fromBuild) {
   }).catch(function() {});
   var loading = _reproPending;
   loading?.catch(function() {  // a load that a newer one replaced leaves the page alone
-    if (!_reproData && (!_reproPending || _reproPending === loading)) refreshReproCards();
+    if (_reproPending && _reproPending !== loading) return;
+    _reproData = null;  // the states on the page may no longer hold
+    refreshReproCards();
+    reproPaintBanner();
   });
 }

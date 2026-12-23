@@ -68,35 +68,43 @@ function reproPlanTime(rows) {
   return '<p class="rp-plan-time">' + (known.length ? 'At most about ' + reproDuration(total) + (unknown.length ? ', plus the steps with no recorded time' : '') + ', going by the last runs.' : '')
     + (unknown.length ? (known.length ? ' ' : '') + 'No recorded time for ' + names + '.' : '') + '</p>';
 }
-function reproPlanHTML(plan, check) {
+/* The earlier steps that keep a result from being current. */
+function reproBehindHTML(names, lead) {
+  if (!names || !names.length) return '';
+  return '<p>' + lead + ' still read' + (lead === 'It' ? 's' : '') + ' affected, because an earlier step is not current: ' + names.slice(0, REPRO_PLAN_CAP).map(reproStepLink).join(', ')
+    + (names.length > REPRO_PLAN_CAP ? ' and ' + (names.length - REPRO_PLAN_CAP) + ' more' : '') + '.</p>';
+}
+function reproPlanHTML(plan, noun) {
   if (!plan) return '<p>The list of steps could not be worked out. You can still start the build.</p>';
   function name(row) { return reproStepLink(row.name) + (row.duration != null ? ' <span class="repro-hint rp-plan-each">' + reproDuration(row.duration) + '</span>' : ''); }
-  var any = plan.run.length + plan.maybe.length;
-  return (any ? '' : plan.cannot.length ? '<p>Nothing will run.</p>' : '<p>Nothing will run. ' + (check ? 'This check' : 'This result') + ' is already current.</p>')
+  var any = plan.run.length + plan.maybe.length, behind = plan.behind || [];
+  return (any ? '' : plan.cannot.length ? '<p>Nothing will run.</p>' : behind.length ? '<p>Nothing will run, because nothing here has changed.</p>'
+    : '<p>Nothing will run. ' + (noun === 'check' ? 'This check' : 'This result') + ' is already current.</p>')
     + reproPlanList('Will run', plan.run, name)
     + reproPlanList('May run, if the files they read change', plan.maybe, name)
     + reproPlanList(plan.refused ? 'Files needed first' : 'Cannot run here', plan.cannot, function(row) { return reproStepLink(row.name) + reproNeeds(row); })
-    + (any ? reproPlanTime(plan.run.concat(plan.maybe)) : '');
+    + (any ? reproPlanTime(plan.run.concat(plan.maybe)) : '') + reproBehindHTML(behind, any ? 'This ' + noun + ' will' : 'It');
 }
-/* The three plans come from the last complete status. Right after a change
-   there is none yet, so ask for the status once and try again. */
-async function reproLoadPlans(menu) {
-  var wt = ACTIVE_WT, plans = {};
+/* The plans come from the last complete status. Right after a change there is
+   none yet, so ask for the status once and try again. "Only this step" also
+   compares the files it takes as they are, so that plan is read when asked for. */
+async function reproLoadPlans(menu, only) {
+  var wt = ACTIVE_WT, plans = {}, mode = only ? 'only' : '';
   async function read() {
-    var response = await fetch(wtUrl('/api/repro/estimate?target=' + encodeURIComponent(menu.dataset.target)));
+    var response = await fetch(wtUrl('/api/repro/estimate?target=' + encodeURIComponent(menu.dataset.target) + (only ? '&only=1' : '')));
     if (response.ok) plans = await response.json();
   }
   try {
     await read();
-    if (!plans['']) { await fetch(wtUrl('/api/repro/status')); await read(); }
+    if (!plans[mode]) { await fetch(wtUrl('/api/repro/status')); await read(); }
   } catch (e) { /* The build still works without a plan. */ }
   if (!menu.isConnected || wt !== ACTIVE_WT) return;
-  menu._plans = plans;
+  Object.assign(menu._plans, only ? {only: plans.only || null} : {'': plans[''] || null, force: plans.force || null});
   reproPaintPlan(menu);
 }
 function reproPaintPlan(menu) {
-  var mode = menu.dataset.mode, plans = menu._plans, plan = plans && plans[mode], check = menu.dataset.check === '1', start = menu.querySelector('[data-rp-action=build]');
-  menu.querySelector('.rp-plan').innerHTML = plans ? reproPlanHTML(plan, check) : '<p>Working out which steps will run…</p>';
+  var mode = menu.dataset.mode, plan = menu._plans[mode], plans = plan !== undefined, start = menu.querySelector('[data-rp-action=build]');
+  menu.querySelector('.rp-plan').innerHTML = plans ? reproPlanHTML(plan, menu.dataset.noun) : '<p>Working out which steps will run…</p>';
   menu.querySelectorAll('[data-rp-action=build-mode]').forEach(function(b) { b.setAttribute('aria-pressed', String(b.dataset.mode === mode)); });
   start.dataset.mode = mode;
   start.disabled = reproBuildBusy() || !plans || !!plan && !plan.run.length && !plan.maybe.length;
@@ -155,7 +163,8 @@ function reproOpenBuildMenu(chip) {
     + '<details class="rp-build-more"><summary>More</summary>' + choice('only', 'Only this ' + noun, 'Earlier steps do not run. The files they wrote are used as they are.')
     + (check ? '' : choice('force', 'Run again anyway', name ? 'Runs this step even if its result is current.' : 'Runs every step of this task, even those already current.')) + '</details>');
   if (!menu) return;
-  menu.dataset.check = check ? '1' : '';
+  menu.dataset.noun = noun;
+  menu._plans = {};
   menu.querySelector('details').ontoggle = function() { reproPlacePanel(menu); };
   reproPaintPlan(menu);
   reproLoadPlans(menu);
@@ -164,6 +173,7 @@ function reproSetBuildMode(control) {
   var menu = control.closest('#rp-build-menu');
   menu.dataset.mode = menu.dataset.mode === control.dataset.mode ? '' : control.dataset.mode;
   reproPaintPlan(menu);
+  if (menu.dataset.mode === 'only' && menu._plans.only === undefined) reproLoadPlans(menu, true);
 }
 function reproCloseBuildMenu(focusChip) {
   var menu = document.getElementById('rp-build-menu');
@@ -173,46 +183,66 @@ function reproCloseBuildMenu(focusChip) {
 }
 
 /* ── Accept ──
-   The panel shows what changed since the result was last run or accepted. The
-   server refuses the acceptance if a file changes after that, or with no reason. */
+   The panel lists every change the acceptance would cover, read from the files
+   when it opens. The server refuses the acceptance if anything differs from that
+   list, or with no reason; the panel then lists the changes again. */
 async function reproOpenAccept(chip) {
   if (!_reproData) return;
-  var target = chip.dataset.value, name = target.slice(target.indexOf('#') + 1), wt = ACTIVE_WT;
-  var panel = reproOpenPanel(chip, 'accept', 'Accept: ' + reproStepTitle(name),
-    '<p>Keep this result without running the step. Do this only when the change below cannot alter the result.</p>'
-    + '<h4>What changed</h4><div class="rp-accept-changes" aria-live="polite">' + reproCausesHTML(reproStatusIndex(_reproData)[name], true) + '<p class="repro-hint">Reading the files…</p></div>'
+  var target = chip.dataset.value;
+  var panel = reproOpenPanel(chip, 'accept', 'Accept: ' + reproStepTitle(target.slice(target.indexOf('#') + 1)),
+    '<p>Keep this result without running the step. Do this only when the changes below cannot alter the result.</p>'
+    + '<h4>What changed</h4><div class="rp-accept-changes" tabindex="-1" aria-live="polite"></div>'
     + '<label>Why does the result still hold?<textarea rows="3" required placeholder="For example: I only reworded a comment."></textarea></label>'
     + '<p class="repro-hint">Your reason is saved with the project.</p><p class="rp-build-error" role="alert"></p>'
     + '<div class="rp-panel-actions"><button type="button" class="reader-btn is-primary" data-rp-action="accept" data-value="' + escapeAttr(target) + '" disabled>Accept</button>' + readerButton('Cancel', 'accept-cancel') + '</div>');
   if (!panel) return;
-  var reason = panel.querySelector('textarea'), changes = panel.querySelector('.rp-accept-changes'), error = panel.querySelector('.rp-build-error');
-  reason.oninput = function() { reproAcceptReady(panel); };
+  panel.querySelector('textarea').oninput = function() { reproAcceptReady(panel); };
+  await reproLoadAccept(panel);
+}
+async function reproLoadAccept(panel) {
+  var target = panel.dataset.target, name = target.slice(target.indexOf('#') + 1), wt = ACTIVE_WT;
+  var changes = panel.querySelector('.rp-accept-changes'), error = panel.querySelector('.rp-build-error');
+  delete panel.dataset.seen;
+  reproAcceptReady(panel);
+  error.textContent = '';
+  changes.innerHTML = '<p class="repro-hint">Reading the files…</p>';
   try {
     var preview = await reproBuildRequest('/api/repro/accept/preview', {target: target});
     if (preview.refusal) throw new Error(preview.refusal);
-    delete _reproExplainCache[target + '\n--diff'];
-    var why = await reproExplainFetch(target, true);
+    onReproUpdated(true);  // the states behind the panel, and on its chips, may be older than the files it read
+    await _reproPending;
     if (!panel.isConnected || wt !== ACTIVE_WT) return;
-    changes.innerHTML = reproCausesHTML(reproStatusIndex(_reproData)[name], true) + reproAcceptDiffs(why.groups || [])
-      + (preview.behind.length ? '<p>This step will still read affected, because an earlier step is not current: ' + preview.behind.slice(0, REPRO_PLAN_CAP).map(function(b) { return reproStepLink(b.name); }).join(', ') + '.</p>' : '');
+    changes.innerHTML = reproAcceptChanges(preview.changes, name) + reproBehindHTML(preview.behind.map(function(b) { return b.name; }), 'This step will');
     panel.dataset.seen = preview.seen;
     reproAcceptReady(panel);
   } catch (e) {
     if (!panel.isConnected) return;
-    changes.querySelector('.repro-hint')?.remove();
+    changes.innerHTML = _reproData ? reproCausesHTML(reproStatusIndex(_reproData)[name], true) : '';
     error.textContent = e.message;
   }
   reproPlacePanel(panel);
 }
-function reproAcceptDiffs(groups) {
-  var rows = groups.flatMap(function(g) { return g.rows; }).filter(function(row) { return row.diff; });
-  return rows.map(function(row) {
-    var diff = row.diff.replace(/^@@ -\d+(?:,\d+)? \+(\d+).*$/gm, 'From line $1:');
-    return '<details open><summary>' + escapeHtml(row.node) + '</summary><pre class="repro-log">' + escapeHtml(diff) + '</pre></details>';
-  }).join('') + (rows.length ? '<p class="repro-hint">A line that starts with + was added. A line that starts with - was removed.</p>' : '');
+/* Every changed input, output and definition, each with its changed lines where those can be compared. */
+function reproAcceptChanges(rows, name) {
+  if (!rows.length) return '<p>No file and no definition differs from the saved run.</p>';
+  var entry = Object.assign({}, workspaceStepIndex().byName[name], {review_changed: rows[0].accepted, files: rows.map(function(row) {
+    return {node: reproChangeNode(row), role: row.kind === 'output' ? 'output' : 'dependency', outcome: 'changed'};
+  })});
+  var items = rows.map(function(row) {
+    var diff = row.diff && row.diff.replace(/^@@ -\d+(?:,\d+)? \+(\d+).*$/gm, 'From line $1:');
+    return '<li>' + reproPartsHTML(reproChangeParts(row, entry)) + (diff ? '<details open><summary>Changed lines</summary><pre class="repro-log">' + escapeHtml(diff) + '</pre></details>'
+      : row.kind === 'dependency' && row.change === 'changed' ? ' Its changed lines cannot be shown.' : '') + '</li>';
+  });
+  return '<ul class="rp-causes">' + Array.from(new Set(items)).join('') + '</ul>'
+    + (rows.some(function(row) { return row.diff; }) ? '<p class="repro-hint">A line that starts with + was added. A line that starts with - was removed.</p>' : '');
 }
 function reproAcceptReady(panel) {
   panel.querySelector('[data-rp-action=accept]').disabled = !panel.dataset.seen || panel.dataset.sending === '1' || !panel.querySelector('textarea').value.trim();
+}
+/* A panel that was refused, for instance because a build was running, tries again once something changes. */
+function reproRetryAccept() {
+  var panel = document.getElementById('rp-build-menu');
+  if (panel && panel.dataset.kind === 'accept' && !panel.dataset.seen && panel.querySelector('.rp-build-error').textContent) reproLoadAccept(panel);
 }
 async function reproAccept(control) {
   var panel = control.closest('#rp-build-menu'), error = panel.querySelector('.rp-build-error'), wt = ACTIVE_WT;
@@ -224,9 +254,11 @@ async function reproAccept(control) {
     if (panel.isConnected) reproCloseBuildMenu(true);
     if (wt === ACTIVE_WT) onReproUpdated();
   } catch (e) {
-    error.textContent = e.message;
     panel.dataset.sending = '';
+    if (e.stale) await reproLoadAccept(panel);
     reproAcceptReady(panel);
+    if (!error.textContent) error.textContent = e.message + (e.stale ? ' The list is up to date again. Read it, then decide.' : '');
+    if (panel.isConnected && panel.contains(document.activeElement) || document.activeElement === document.body) panel.querySelector('.rp-accept-changes').focus({preventScroll: true});
     reproPlacePanel(panel);
   }
 }
@@ -237,6 +269,7 @@ async function reproBuildRequest(url, body) {
   if (!response.ok) {
     var error = new Error(payload.detail || ('Request failed (' + response.status + ')'));
     error.refused = response.status < 500;
+    error.stale = response.status === 409;
     throw error;
   }
   return payload;
@@ -266,7 +299,7 @@ function reproBuildSession(next) {
 }
 async function reproStartBuild(target, mode) {
   if (!reproActionsOn() || reproBuildBusy()) return;
-  var seen = _reproBuilds.get(ACTIVE_WT), build = reproBuildSession({pending:'start'});
+  var seen = _reproBuilds.get(ACTIVE_WT), build = reproBuildSession({pending:'start', follow:true});
   try {
     var job = await reproBuildRequest('/api/repro/build', {target:target, only:mode==='only', force:mode==='force'});
     if (!job.id) throw new Error('Missing build identifier');
@@ -293,7 +326,7 @@ async function reproStopBuild(id) {
   var old = _reproBuild;
   if (!reproActionsOn() || old.wt !== ACTIVE_WT || !old.running || !old.job?.alive ||
       old.job.id !== id || old.pending || old.stopping || old.unknown) return;
-  var build = reproBuildSession({pending:'stop', job:old.job, steps:old.steps, running:true});
+  var build = reproBuildSession({pending:'stop', follow:true, job:old.job, steps:old.steps, running:true});
   try {
     await reproBuildRequest('/api/repro/build/stop', {id:id});
     build.stopping = true;
@@ -365,48 +398,59 @@ async function reproPollBuild() {
 /* ── What the build did ── */
 function reproCount(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
 function reproBuildOutcomeHTML(job) {
-  var counts = job.counts, check = job.target?.includes('#') && workspaceStepIndex()?.byName[job.target.split('#')[1]]?.kind === 'check';
+  var counts = job.counts;
+  function done(head, rest, failed) {
+    return '<div class="rp-build-done' + (failed ? ' is-failed' : '') + '"><p class="rp-build-head" tabindex="-1">' + head + '</p>' + rest + '</div>';
+  }
   if (!counts || !job.cannot) {  // it ended before it could say which steps it reached
     var word = job.interrupted ? 'Build stopped' : job.returncode ? 'Build failed' : job.returncode === 0 ? 'Build complete' : 'Last build';
-    return '<div class="rp-build-done' + (job.returncode && !job.interrupted ? ' is-failed' : '') + '"><p class="rp-build-head">' + word + ' · ' + escapeHtml(job.summary) + '</p></div>';
+    return done(word + ' · ' + escapeHtml(job.summary), '', job.returncode && !job.interrupted);
   }
   function line(html) { return '<p>' + html + '</p>'; }
   function lines(rows, total, html) { return rows.slice(0, 3).map(function(row) { return line(html(row)); }).join('') + (total > 3 ? line('The log lists ' + (total - 3) + ' more.') : ''); }
-  var ran = counts.executed || 0, current = counts.unchanged || 0, failed = job.failed, stopped = job.stopped, later = counts.skipped || 0, head, rest = '';
-  var cannot = lines(job.cannot, job.cannot.length, function(row) { return reproStepLink(row.name) + ' did not run. It' + reproNeeds(row); });
-  if (job.interrupted) {
-    head = 'Build stopped.' + (ran ? ' ' + reproCount(ran, 'step') + ' had finished and kept ' + (ran === 1 ? 'its result.' : 'their results.') : '');
-    rest = lines(stopped, counts.stopped || 0, function(row) {
-      return reproStepLink(row.name) + (row.changed ? ' had started to change its files, so it stays out of date until you build it again.' : ' had not changed any of its files, so it is as it was before.');
-    });
-  } else if (counts.failed) {
-    var first = failed[0], kind = workspaceStepIndex()?.byName[first.name]?.kind;
-    head = kind === 'check' ? 'Check failed: ' + reproStepLink(first.name) + '.' : 'Build failed at ' + reproStepLink(first.name) + '.';
-    head += (failed.length > 1 ? ' Also failed: ' + failed.slice(1, 4).map(function(row) { return reproStepLink(row.name); }).join(', ') + (counts.failed > 4 ? ' and ' + (counts.failed - 4) + ' more' : '') + '.' : '')
-      + (later ? ' ' + reproCount(later, 'later step') + ' did not run.' : '');
-    rest = '<pre class="repro-log rp-build-end" tabindex="0" aria-label="End of the output of ' + escapeAttr(first.name) + '">' + escapeHtml(first.log || first.error || 'It printed nothing.') + '</pre>' + cannot;
-  } else if (!ran) {
-    head = 'Nothing ran.' + (job.cannot.length ? '' : ' Every step was already current.');
-    rest = cannot;
-  } else {
-    head = check && ran === 1 ? 'Check passed.' : 'Build complete. ' + reproCount(ran, 'step') + ' ran' + (current ? ', and ' + current + (current === 1 ? ' was' : ' were') + ' already current.' : '.');
-    rest = cannot;
+  function failure() {
+    var link = reproStepLink(first.name), also = failed.slice(1, 4).map(function(row) { return reproStepLink(row.name); }).join(', ');
+    return (workspaceStepIndex()?.byName[first.name]?.kind === 'check' ? 'Check failed: ' + link + '.' : 'Build failed at ' + link + '.')
+      + (also ? ' Also failed: ' + also + (counts.failed > 4 ? ' and ' + (counts.failed - 4) + ' more' : '') + '.' : '');
   }
-  return '<div class="rp-build-done' + (counts.failed && !job.interrupted ? ' is-failed' : '') + '"><p class="rp-build-head">' + head + '</p>' + rest + '</div>';
+  function output() {
+    return '<pre class="repro-log rp-build-end" tabindex="0" aria-label="End of the output of ' + escapeAttr(first.name) + '">' + escapeHtml(first.log || first.error || 'It printed nothing.') + '</pre>';
+  }
+  var ran = counts.executed || 0, current = counts.unchanged || 0, failed = job.failed, first = failed[0], later = counts.skipped || 0;
+  /* Null unless the build was asked for a check: then whether that check itself ran and passed. */
+  var asked = job.checked != null, target = asked && job.target.split('#')[1];
+  var short = (counts.blocked || 0) + (counts.unverified || 0), behind = job.behind || [];
+  var cannot = lines(job.cannot, short, function(row) { return reproStepLink(row.name) + ' did not run. It' + reproNeeds(row); });
+  if (job.interrupted) return done('Build stopped.' + (ran ? ' ' + reproCount(ran, 'step') + ' had finished and kept ' + (ran === 1 ? 'its result.' : 'their results.') : '')
+    + (asked && !job.checked && !job.stopped.length && !failed.length ? ' The check did not run.' : ''),
+    lines(job.stopped, counts.stopped || 0, function(row) {
+      return reproStepLink(row.name) + (row.changed ? ' had started to change its files, so it stays out of date until you build it again.' : ' had not changed any of its files, so it is as it was before.');
+    }) + (first ? line(failure()) + output() : ''), first);
+  if (first) {
+    var log = document.querySelector('#repro-detail[data-step="' + CSS.escape(first.name) + '"] [data-run-log]');
+    return done(failure() + (asked && first.name !== target ? ' The check did not run.' : later ? ' ' + reproCount(later, 'later step') + ' did not run.' : ''),
+      log && log.checkVisibility() ? '' : output() + cannot, true);  // that step's own page shows the output below
+  }
+  if (asked) return done(job.checked ? 'Check passed.' + (ran > 1 ? ' ' + reproCount(ran - 1, 'earlier step') + ' ran first.' : '')
+    : 'The check did not run.' + (ran ? ' ' + reproCount(ran, 'earlier step') + ' ran.' : ''), cannot + reproBehindHTML(behind, 'It'));
+  if (!ran) return done('Nothing ran.' + (short ? '' : behind.length ? ' Nothing you asked for has changed.' : ' Every step was already current.'), cannot + reproBehindHTML(behind, 'It'));
+  return done((short ? '' : 'Build complete. ') + reproCount(ran, 'step') + ' ran'
+    + (short ? ', and ' + reproCount(short, 'step') + ' could not run on this machine.'
+      : current ? ', and ' + current + (behind.length ? ' had not changed.' : current === 1 ? ' was already current.' : ' were already current.') : '.'), cannot + reproBehindHTML(behind, 'It'));
 }
 function reproBuildStatusHTML() {
   var build = _reproBuild, job = build.job, done = false;
   if (build.wt !== ACTIVE_WT) return '';
-  var html = build.error ? '<span class="rp-build-error">' + escapeHtml(build.error) + '</span>' : '';
+  var html = build.error ? '<span class="rp-build-error" tabindex="-1">' + escapeHtml(build.error) + '</span>' : '';
   if (build.pending || build.unknown || build.stopping) {
-    html += '<span class="rp-build-live">' + reproBuildMessage() + '</span>';
+    html += '<span class="rp-build-live" tabindex="-1">' + reproBuildMessage() + '</span>';
   } else if (build.running) {
     var running = Object.keys(build.steps), target = job?.target || '';
     var step = target.includes('#') ? target.slice(target.indexOf('#') + 1) : '';
     var title = step ? (_reproData ? reproStepTitle(step) : step) : reproTaskTitle(target === '.' ? '' : target);
     var label = job?.alive ? 'Building · ' + escapeHtml(title) : 'Building outside the dashboard';
     var progress = running.length && (running.length > 1 || running[0] !== step) ? ' · running ' + running.slice(0, 2).map(function(n) { return _reproData ? reproStepLink(n) : escapeHtml(n); }).join(', ') + (running.length > 2 ? ' and ' + (running.length - 2) + ' more' : '') : '';
-    html += '<span class="rp-build-live">▶ ' + label + progress + '</span>'
+    html += '<span class="rp-build-live" tabindex="-1">▶ ' + label + progress + '</span>'
       + (job?.alive ? readerButton('Stop', 'build-stop', job.id) : '');
   } else if (job && job.summary && job.id !== build.dismissed && !reproFailureSettled(job) && (!job.ended_at || Date.now()/1000 - job.ended_at < REPRO_BUILD_RECENT_S)) {
     html += reproBuildOutcomeHTML(job);
@@ -426,13 +470,14 @@ function reproFailureSettled(job) {
   return !!entry && (entry.last_run > job.ended_at || reproChannels(entry).own === 'fresh');
 }
 function reproDismissBuild(id) { _reproBuild.dismissed = id; reproPaintBuild(); }
-/* Repaint build state in place, so polling never re-lays out the graph. */
-function reproPaintBuild() {
+/* The banner keeps the focus it holds. After Build or Stop it takes the focus
+   those left behind: Stop while the build runs, then what the build did. */
+function reproPaintBanner() {
   var host = document.getElementById('repro-build-status'), html = reproBuildStatusHTML();
   if (host && host._html !== html) {
     var log = host.querySelector('details[open] .rp-menu-body');
-    var scroll = log && log.scrollTop;
-    var focus = host.contains(document.activeElement) && document.activeElement, tail = host.querySelector('.rp-build-end')?.scrollTop ?? null;
+    var scroll = log && log.scrollTop, held = host.contains(document.activeElement) && document.activeElement;
+    var follow = held || _reproBuild.follow && document.activeElement === document.body, tail = host.querySelector('.rp-build-end')?.scrollTop ?? null;
     host.innerHTML = html;
     host._html = html;
     var details = host.querySelector('details');
@@ -442,8 +487,15 @@ function reproPaintBuild() {
     }
     var end = host.querySelector('.rp-build-end');
     if (end) end.scrollTop = tail === null ? end.scrollHeight : tail;
-    if (focus) host.querySelector(focus.tagName)?.focus({preventScroll:true});
+    if (follow) {
+      var same = held && (held.dataset.rpAction ? '[data-rp-action="' + held.dataset.rpAction + '"]' : /^(SUMMARY|PRE)$/.test(held.tagName) && held.tagName);
+      (same && host.querySelector(same) || host.querySelector('[data-rp-action=build-stop]') || host.querySelector('.rp-build-head,.rp-build-live,.rp-build-error'))?.focus({preventScroll:true});
+    }
   }
+}
+/* Repaint build state in place, so polling never re-lays out the graph. */
+function reproPaintBuild() {
+  reproPaintBanner();
   var menu = document.getElementById('rp-build-menu');
   if (menu && menu.dataset.kind === 'build') {
     var busy = reproBuildBusy(), hint = menu.querySelector('.rp-panel-actions + .repro-hint');

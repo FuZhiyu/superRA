@@ -236,7 +236,7 @@ def accept(graph, paths, targets, reason, reviews, *, dry_run=False, cache=None,
             if dry_run:
                 return result
             if expect is not None and review_token(result) != expect:
-                raise ReproStateError('The files changed after you opened this. Read what changed, then accept again.')
+                raise ReproStateError('The files changed after you read this list, so nothing was accepted.')
             if not result['ready']:
                 raise ReproStateError('acceptance requires --reason describing the reviewed current results')
             # Recheck every file immediately before writing; a changed size or mtime rehashes it.

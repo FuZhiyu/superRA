@@ -202,8 +202,8 @@ One file per step, sealed by its `id`. A record whose `id` does not match, after
 
 `repro_run.py` runs steps in dependency order, on threads under `-j`.
 
-- **One rule decides freshness.** A build checks each step with `compute_status` as it starts, with the whole selection as `scope`, the rule `status` reports. A dry run decides the same way and records nothing.
-- **`fresh`, a valid acceptance included, and `unverified` skip unless forced.** Naming a check forces it. Any other step first needs every input on disk, not online-only.
+- **One rule decides freshness.** A build checks each step with `compute_status` as it starts, with the whole selection as `scope`, the rule `status` reports. `build_plan.plan` applies it to one status, for the dry run and the dashboard's Build panel.
+- **`fresh`, a valid acceptance included, and `unverified` skip unless forced.** Any other step first needs every input on disk, not online-only.
 - **Success is recorded last:** verify the outs, capture the receipt, then write the lock entry. A dependency that changed during the run fails the step. Running supersedes the step's acceptance. A stop with the outs untouched restores the earlier run record and acceptance.
 - **Two locks** — `mutation_lock` excludes other processes that build, accept, revoke, normalize or migrate; `RECORD_LOCK` serializes record writes among one build's threads.
 - **Parallel hashing names only files the serial code will hash** (`HashCache.warm`), so it adds no reads for a never-built step.

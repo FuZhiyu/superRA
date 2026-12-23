@@ -224,7 +224,7 @@ def _read_result(paths, job):
         return None
     if isinstance(result, dict) and job.get("id") and result.get("id") == job["id"]:
         return {key: result[key] for key in ("returncode", "ended_at", "summary", "detail", "counts", "interrupted",
-                                             "failed", "stopped", "cannot") if key in result}
+                                             "failed", "stopped", "cannot", "behind", "checked") if key in result}
     return None
 
 

@@ -352,9 +352,17 @@ def _validate_build_target(graph, target) -> str:
     return target
 
 
+def _only_estimate(state: WorktreeState, graph, steps: list[dict], target: str) -> dict:
+    paths = runner_paths(Path(state.project_root), state.task_root)
+    report = compute_status(graph, paths, targets=[target], live_build=lock_holder(paths))
+    return build_plan.only_estimate(graph, report, steps, target)
+
+
 @router.get("/api/repro/estimate")
-async def repro_estimate(request: Request, target: str):
-    """Use the active worktree's last complete snapshot. Never trigger another scan."""
+async def repro_estimate(request: Request, target: str, only: bool = False):
+    """What building *target* would do, from the worktree's last complete status, so opening the Build panel
+    reads no file. *only* also compares the target's saved inputs, as `build --only` does.
+    """
     state = await _dashboard_state.resolve_worktree(request)
     slot = _repro_status_slots.get(state.wt_id)
     if (not _repro_actions_enabled() or not slot or not slot.graph or not slot.payload
@@ -363,8 +371,11 @@ async def repro_estimate(request: Request, target: str):
     graph, snapshot = slot.graph, slot.payload
     _validate_build_target(graph, target)
     try:
-        estimates = await asyncio.to_thread(build_plan.estimates, graph, snapshot["steps"], target)
-    except build_plan.CycleError:
+        if only:
+            estimates = {"only": await asyncio.to_thread(_only_estimate, state, graph, snapshot["steps"], target)}
+        else:
+            estimates = await asyncio.to_thread(build_plan.estimates, graph, snapshot["steps"], target)
+    except (build_plan.CycleError, ReproStateError):
         return {}
     if slot.payload is not snapshot or slot.payload_generation != slot.generation:
         return {}
@@ -448,7 +459,10 @@ async def _accept_request(request: Request) -> tuple[dict, WorktreeState]:
 
 @router.post("/api/repro/accept/preview")
 async def repro_accept_preview(request: Request):
-    """What accepting the target would cover, and why it cannot be accepted when it cannot."""
+    """Everything accepting the step would cover, read from the files as they are now, or why it cannot be accepted.
+
+    `seen` names exactly the state `changes` describes, so an acceptance that sends it back covers nothing else.
+    """
     from _repro_acceptance import review_token
     body, state = await _accept_request(request)
     try:
@@ -457,7 +471,24 @@ async def repro_accept_preview(request: Request):
         return {"refusal": str(exc)}
     if all(row["record"] is None for row in result["steps"]):
         return {"refusal": "This result is already current, so there is nothing to accept."}
-    return {"seen": review_token(result), "behind": result["behind"]}
+    changes = [dict(change, accepted=bool(row["baseline_details"].get("reviewed") or row["baseline_details"].get("basis")))
+               for row in result["steps"] for change in row["changes"]]
+    try:
+        explained = await asyncio.to_thread(_repro_explain_sync, state, body.get("target"), True)
+    except HTTPException:
+        explained = {"steps": []}  # the list stands without its line-by-line differences
+    return {"seen": review_token(result), "behind": result["behind"], "changes": _with_diffs(changes, explained["steps"])}
+
+
+def _with_diffs(changes: list[dict], explained: list[dict]) -> list[dict]:
+    """The preview's changes as status rows, each with its text difference when that compares the same two versions."""
+    diffs = {(row["node"], row["recorded"], row["current"]): row["diff"] for step in explained for row in step["rows"]}
+    spec = next((c["change"] for step in explained for c in step["changes"] if c["kind"] == "spec"), "changed")
+    return [{"node": change["node"].removesuffix("::boundary"), "kind": change["kind"], "accepted": change["accepted"],
+             "change": spec if change["kind"] == "spec" else "removed" if change["after"] is None
+             else "changed" if change["before"] is not None
+             else "unbaselined" if change["kind"] == "boundary" else "added",
+             "diff": diffs.get((change["node"], change["before"], change["after"]))} for change in changes]
 
 
 @router.post("/api/repro/accept")

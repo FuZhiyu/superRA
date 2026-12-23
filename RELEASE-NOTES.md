@@ -14,7 +14,7 @@
 - **Set dashboard and reproduction defaults across projects** in `~/.config/superra/config.yaml`. [Project settings](docs/site/03-utility-skills/01-task-tree/task.md#set-user-defaults-and-project-overrides) take precedence, so a project can enable automatic serving even when your default is `off`.
 - **Embed a PDF in task text** with the Markdown link title `"embed"`, as in `[Monthly estimates](attachments/estimates.pdf "embed")`. The dashboard keeps the source link and shows one page below the paragraph, with page controls only for a multi-page document. See [Inline PDFs](docs/dashboard-cards.md#inline-pdfs).
 - **Embedded files refresh in place.** Saving an embedded figure, PDF, table or HTML attachment updates that item on the open page. Other embeds, the scroll position and the current PDF page stay put.
-- **Accept a result from the dashboard.** **Accept** sits beside **Build** on a stale step, shows what changed and asks for a reason. It writes the same record as `superra repro accept`. An affected step links to its cause instead.
+- **Accept a result from the dashboard.** **Accept** sits beside **Build** on a stale step, lists every file that changed and asks for a reason. It writes the same record as `superra repro accept`. An affected step links to its cause instead.
 - **A figure leads to its source.** Clicking a figure or table in a task opens its page, with what it needs one click away.
 
 ### Changed
@@ -24,8 +24,9 @@
 - **Build says what it will do and what it did.**
   - Its panel lists the steps that will run, those that may run, and the longest it should take, going by the last runs. **Only this step** and **Run again anyway** are under **More**.
   - After a failure it names the step and shows the end of its output. A build that ran nothing says so and names the file it needs.
+  - With **Only this step** or `--only`, it names the earlier steps that are still out of date. `superra repro build --dry-run` does the same.
   - A stopped or failed run no longer replaces the recorded run time.
-- **The dashboard server stays up for 12 hours** after the last tab closes, instead of five minutes, and always while a build runs. The first launch after an update replaces the server left from the older version.
+- **The dashboard server stays up for 12 hours** after the last tab closes, instead of five minutes, and always while a build runs. An open page also follows builds started or stopped in a terminal. The first launch after an update replaces the server left from the older version.
 - **Agents read Zotero PDFs directly.** Mistral conversion is now only for scans and layouts that cannot be read, and the converted file is attached to the Zotero item for reuse.
 - **The Zotero script needs Python 3.11 or later**, because pyzotero 1.18 does.
 - **The dashboard reader is easier to scan.**

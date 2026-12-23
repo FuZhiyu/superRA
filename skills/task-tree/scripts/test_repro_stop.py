@@ -282,3 +282,64 @@ def test_a_live_record_of_a_dead_build_is_not_running(project):
     write_run_record(project.paths, "build-x", {"outcome": "pending", "pid": 999999})
     entry = project.status("03-x").entry("build-x")
     assert (entry.status, entry.running, entry.last_outcome) == ("fresh", False, "stopped")
+
+
+def test_only_names_the_earlier_step_and_never_calls_an_affected_result_current(project, capsys):
+    assert project.run("build", *CHAIN) == 0
+    project.write("Code/a.sh", project.read("Code/a.sh") + "echo more >> output/a.txt\n")
+    capsys.readouterr()
+    waits = "The result still reads affected, because an earlier step is not current: build-a. Build without --only to include it."
+    assert project.run("build", "02-b#build-b", "--only", "--dry-run") == 0
+    dry = capsys.readouterr().out
+    assert "Nothing to execute: the steps you named have not changed." in dry and waits in dry
+    assert project.run("build", "02-b#build-b", "--only") == 0
+    built = capsys.readouterr().out
+    assert "Nothing ran: the steps you named have not changed." in built and waits in built
+    assert "current." not in built.replace(waits, "") and "fresh" not in dry.partition("Nothing")[2]
+    project.write("Code/b.sh", project.read("Code/b.sh") + "# reworded\n")
+    before = project.run_times()
+    assert project.run("build", "02-b", "--only", "--dry-run") == 0
+    dry = capsys.readouterr().out
+    assert "Would execute 1 step(s):\n  build-b" in dry and "May execute 1 more, if the files they read change:\n  check-b" in dry
+    assert project.run_times() == before
+
+
+def test_the_only_plan_compares_a_saved_input_behind_a_sidecar(project, capsys):
+    """The sidecar still matches, so only the comparison `--only` makes finds the changed bytes."""
+    from _repro_state import compute_status
+    from build_plan import only_estimate
+    _use_a_sidecar(project)
+    assert project.run("build", *CHAIN) == 0
+    project.write("output/a.txt", "changed without updating sidecar\n")
+    everything = [entry.to_dict() for entry in project.status().entries]
+    assert {row["name"]: row["status"] for row in everything}["build-b"] == "fresh"
+    alone = compute_status(project.graph(), project.paths, targets=["02-b#build-b"])
+    assert [row["name"] for row in only_estimate(project.graph(), alone, everything, "02-b#build-b")["run"]] == ["build-b"]
+    capsys.readouterr()
+    assert project.run("build", "02-b#build-b", "--only", "--dry-run") == 0
+    assert "Would execute 1 step(s):\n  build-b" in capsys.readouterr().out
+
+
+def test_a_retried_failure_counts_as_rewriting_what_the_next_step_reads(project, capsys):
+    assert project.run("build", *CHAIN) == 0
+    a = project.read("Code/a.sh")
+    project.write("Code/a.sh", "echo half > output/a.txt\nexit 3\n")
+    assert project.run("build", "01-a", "--force") == 1
+    project.write("Code/a.sh", a)
+    capsys.readouterr()
+    assert project.run("build", "02-b#build-b", "--dry-run") == 0
+    out = capsys.readouterr().out
+    assert "Would execute 1 step(s):\n  build-a" in out and "May execute 1 more, if the files they read change:\n  build-b" in out
+
+
+def test_a_build_reports_whether_the_check_it_was_asked_for_ran(project):
+    def result(*targets):
+        import repro_run
+        found = {}
+        with pytest.raises(SystemExit):
+            repro_run.main(["--task-root", str(project.task_root), "build", *targets], build_result=found)
+        return found
+    assert result("02-b#check-b")["checked"] is True
+    assert result("02-b")["checked"] is None
+    project.write("Code/b.sh", "exit 3\n")
+    assert result("02-b#check-b")["checked"] is False

@@ -581,6 +581,19 @@ class TestReproBuildRoutes:
             assert entry["status"] == "fresh" and entry["acceptance"]["reason"] == "Only a comment."
             assert "nothing to accept" in self._preview(c)["refusal"]
 
+    def test_the_preview_lists_every_change_the_acceptance_covers(self, tree):
+        self._stale(tree)
+        out = tree.parent / "build/crsp.csv"
+        out.write_bytes(b"\0" * 2_000_000)
+        task = tree / "01-ingest/task.md"
+        task.write_text(task.read_text().replace("cmd: sh code/fetch.sh", "cmd: sh  code/fetch.sh"))
+        with self._client(tree) as c:
+            changes = {(row["node"], row["kind"]): row for row in self._preview(c)["changes"]}
+        assert set(changes) == {("code/fetch.sh", "dependency"), ("${OUT}/crsp.csv", "output"), ("fetch-crsp::spec", "spec")}
+        assert "+# reworded" in changes["code/fetch.sh", "dependency"]["diff"]
+        assert changes["${OUT}/crsp.csv", "output"]["diff"] is None
+        assert not any(row["accepted"] for row in changes.values())
+
     def test_the_page_records_the_bytes_the_command_records(self, tree, monkeypatch):
         import _repro_acceptance
         import repro_run
@@ -688,7 +701,8 @@ class TestReproBuildRoutes:
             assert c.get("/api/repro/status").json()["steps"]
             with patch.object(_dashboard_repro, "_repro_graph", side_effect=AssertionError("rescanned graph")), \
                  patch.object(repro_run.HashCache, "path_state", side_effect=AssertionError("rescanned input")):
-                estimate = c.get("/api/repro/estimate?target=02-panel").json()["only"]
+                assert c.get("/api/repro/estimate?target=02-panel").json()[""]["run"]
+            estimate = c.get("/api/repro/estimate?target=02-panel&only=1").json()["only"]
         result = {}
         with pytest.raises(SystemExit) as exit_code:
             repro_run.main(["--root", str(tree), "build", "02-panel", "--only"], build_result=result)
@@ -728,7 +742,8 @@ class TestReproBuildRoutes:
             assert (await pending)["steps"]
             plans = await _dashboard_repro.repro_estimate(None, "02-panel")
             assert [row["name"] for row in plans[""]["run"]] == ["fetch-crsp", "merge-panel"]
-            assert plans["only"]["run"] == []
+            only = await _dashboard_repro.repro_estimate(None, "02-panel", True)
+            assert only["only"]["refused"] and only["only"]["run"] == []
 
         monkeypatch.setattr(_dashboard_repro, "_repro_status_slots", {})
         monkeypatch.setattr(_dashboard_state, "resolve_worktree", resolve)
@@ -747,8 +762,7 @@ class TestReproBuildRoutes:
             url = "/api/repro/estimate?target=02-panel"
             estimates = c.get(url).json()
             assert len(estimates[""]["run"]) == len(estimates["force"]["run"]) == 2
-            assert estimates["only"]["run"] == []
-            assert [row["files"] for row in estimates["only"]["cannot"]] == [["${OUT}/crsp.csv"]]
+            assert "only" not in estimates
             assert c.get("/api/repro/estimate?target=nope").status_code == 400
             _dashboard_repro._invalidate_repro_status(_dashboard_state._launch_wt_id)
             assert c.get(url).json() == {}
@@ -771,7 +785,6 @@ class TestReproBuildRoutes:
             found = estimates(graph, steps, target)[mode]
             return [{row["name"]: row.get("duration", row.get("files")) for row in found[part]}
                     for part in ("run", "maybe", "cannot")]
-        assert plan("t2#b", "only") == [{}, {}, {}]
         assert plan("t2#b", "") == [{"a": 2}, {"b": 1}, {}]
         assert plan("t2#b", "force") == [{"a": 2, "b": 1}, {}, {}]
         stuck = {"x": ["D/cloud.csv"], "y": ["D/cloud.csv"]}
@@ -789,13 +802,13 @@ class TestReproBuildRoutes:
             steps = [dict(name="a", status="fresh", unavailable=[], duration=2),
                      dict(name="c", status="fresh", unavailable=[], duration=1, **accepted)]
             plans = estimates(graph, steps, "t#c")
-            assert [[row["name"] for row in plans[mode]["run"]] for mode in ("", "only")] == [["c"], ["c"]]
+            assert [row["name"] for row in plans[""]["run"]] == ["c"]
             assert estimates(graph, steps, "t")[""]["run"] == []  # a task's own build skips a check that is current
 
     @pytest.mark.skipif(_NODE is None, reason="node not available")
     def test_the_plan_is_told_in_sentences(self):
         defs = _extract_js_defs(["reproDuration", "formatArtifactBytes", "REPRO_PLAN_CAP", "reproPlanList",
-                                 "reproNeeds", "reproPlanTime", "reproPlanHTML"])
+                                 "reproNeeds", "reproPlanTime", "reproBehindHTML", "reproPlanHTML"])
         script = defs + r"""
 function reproStepLink(n){return n;} function reproFileLink(f){return f;}
 console.log(JSON.stringify(JSON.parse(require('fs').readFileSync(0,'utf8')).map(function(p){
@@ -805,16 +818,17 @@ console.log(JSON.stringify(JSON.parse(require('fs').readFileSync(0,'utf8')).map(
         step = lambda name, duration=None: dict(name=name, duration=duration)  # noqa: E731
         empty = dict(run=[], maybe=[], cannot=[], refused=False)
         lacks = dict(name="x", files=["D/cloud.csv"], file_count=1, bytes=2048, after=None)
-        plans = [(dict(empty, run=[step("a", 2), step("c")], maybe=[step("b", 1)]), False),
-                 (empty, False), (dict(empty, cannot=[lacks, dict(lacks, name="y", files=[], file_count=0, after="x")]), False),
-                 (dict(empty, run=[step("a")]), False), (None, False)]
+        plans = [(dict(empty, run=[step("a", 2), step("c")], maybe=[step("b", 1)]), "task"),
+                 (empty, "step"), (dict(empty, cannot=[lacks, dict(lacks, name="y", files=[], file_count=0, after="x")]), "task"),
+                 (dict(empty, run=[step("a")], behind=["p"]), "step"), (dict(empty, behind=["p", "q"]), "step"), (None, "step")]
         out = json.loads(subprocess.check_output([_NODE, "-e", script], input=json.dumps(plans), text=True))
         assert out == [
             "Will run|a 2.0 s|c|May run, if the files they read change|b 1.0 s|"
             "At most about 3.0 s, plus the steps with no recorded time, going by the last runs. No recorded time for c.|",
             "Nothing will run. This result is already current.|",
             "Nothing will run.|Cannot run here|x needs D/cloud.csv (2.0 KiB), which is not on this machine.|y waits for x.|",
-            "Will run|a|No recorded time for a.|",
+            "Will run|a|No recorded time for a.|This step will still read affected, because an earlier step is not current: p.|",
+            "Nothing will run, because nothing here has changed.|It still reads affected, because an earlier step is not current: p, q.|",
             "The list of steps could not be worked out. You can still start the build.|"]
 
     @pytest.mark.parametrize("dep,output", [("parts/a.csv","parts"), ("parts/*.csv","parts/a.csv"),
@@ -839,16 +853,33 @@ console.log(JSON.stringify(JSON.parse(require('fs').readFileSync(0,'utf8')).map(
         steps[0]["unavailable"] = []
         assert runs(estimates(graph, steps, "t")[""]) == ["P", "B", "C"]
 
+    def test_a_forced_step_counts_as_rewriting_what_the_next_one_reads(self):
+        """A step stale only through a file that a forced step writes again may turn out current."""
+        from _repro import Graph, Out, PathRef, Step
+        from build_plan import estimates
+        graph = Graph(steps=[Step("a", "t", outs=[Out(PathRef("a.csv", "a.csv"))]), Step("b", "t")], step_edges=[("a", "b", "a.csv")])
+        steps = [dict(name="a", status="fresh", unavailable=[], changes=[]),
+                 dict(name="b", status="stale", unavailable=[], changes=[dict(node="a.csv", kind="dependency", change="changed")])]
+        found = estimates(graph, steps, "t#b")
+        assert [[row["name"] for row in found[""][part]] for part in ("run", "maybe")] == [["b"], []]
+        steps[0]["status"] = "stale"
+        assert [[row["name"] for row in estimates(graph, steps, "t#b")[""][part]] for part in ("run", "maybe")] == [["a"], ["b"]]
+        steps[0]["status"] = "fresh"
+        from build_plan import plan
+        forced = plan(graph, ["a", "b"], ["a"], {row["name"]: row for row in steps})
+        assert (forced.run, forced.maybe) == ({"a"}, {"b"})
+
     def test_only_does_not_skip_through_an_unselected_step(self):
         from _repro import Graph, Step
-        from build_plan import estimates
+        from build_plan import behind, estimates, plan
         graph = Graph(steps=[Step("A", "t"), Step("B", "other"), Step("C", "t")],
                       step_edges=[("A","B","a"), ("B","C","b")])
         steps = [dict(name="A", status="failed", unavailable=[dict(node="ext", why="offline", producers=[])]),
                  dict(name="B", status="fresh", unavailable=[]),
                  dict(name="C", status="stale", unavailable=[])]
-        plans = estimates(graph, steps, "t")
-        assert [[row["name"] for row in plans[mode]["run"]] for mode in ("only", "")] == [["C"], []]
+        entries = {row["name"]: row for row in steps}
+        assert plan(graph, ["A", "C"], [], entries).run == {"C"} and estimates(graph, steps, "t")[""]["run"] == []
+        assert behind(graph, ["A", "C"], entries) == [] and behind(graph, ["C"], entries) == ["A"]
 
 
 class TestReproExportSnapshot:

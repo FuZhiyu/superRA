@@ -308,7 +308,8 @@ function reproChangeParts(change, entry, upstream) {
     if (sidecar) return [file, ' or its verification file is missing here.'];
     return [out ? 'Output ' : change.kind === 'boundary' ? 'Saved input ' : 'Input ', file, ' is missing here.'];
   }
-  if (change.change==='added') return [file, ' isn’t listed among the saved inputs.'];
+  if (change.change==='added') return [file, ' isn’t listed among the saved ' + (out ? 'outputs.' : 'inputs.')];
+  if (change.change==='removed') return [file, ' is no longer ' + (out ? 'written' : 'read') + ' by this step.'];
   if (change.change==='unbaselined') return ['There’s no saved version of ', file, ' to compare.'];
   if (change.change!=='changed') return [file,' could not be compared with the saved record.'];
   if (sidecar) return [file,review ? ' differs from its accepted record.' : ' has a different verification record.'];
@@ -357,12 +358,13 @@ function reproReasonParts(entry, statuses) {
 }
 
 function reproCauses(entry, statuses) {
-  return reproReasonParts(entry, statuses || reproStatusIndex(_reproData)).map(function(parts) {
-    return parts.map(function(part) {
-      if (typeof part === 'string') return escapeHtml(part);
-      return part.step ? reproStepLink(part.step) : reproFileLink(part.file, null, null, null, {noTag:true});
-    }).join('');
-  });
+  return reproReasonParts(entry, statuses || reproStatusIndex(_reproData)).map(reproPartsHTML);
+}
+function reproPartsHTML(parts) {
+  return parts.map(function(part) {
+    if (typeof part === 'string') return escapeHtml(part);
+    return part.step ? reproStepLink(part.step) : reproFileLink(part.file, null, null, null, {noTag:true});
+  }).join('');
 }
 /* The causes as a list: the first REPRO_CAUSE_CAP, then the rest behind a disclosure unless *all*. */
 function reproCausesHTML(entry, all, statuses) {
@@ -674,8 +676,8 @@ function reproNavigate(patch, overview) {
 
 /* Coalesce the graph and status requests and ignore superseded loads. */
 async function loadReproData(force) {
-  if (_reproData && !force) return _reproData;
   if (_reproPending && !force) return _reproPending;
+  if (_reproData && !force) return _reproData;
   var seq = ++_reproLoadSeq;
   var pending = (async function() {
     var both = await Promise.all([fetch(wtUrl('/api/repro/graph')), fetch(wtUrl('/api/repro/status'))]);

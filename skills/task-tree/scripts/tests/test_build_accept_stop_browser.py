@@ -10,7 +10,9 @@ import base64
 import json
 import os
 import re
+import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -48,20 +50,22 @@ RESULTS = ('\n## Results\n\n![The alphas](attachments/fig.png)\n\n[Table 1](atta
            '![Not made by a step](attachments/photo.png)\n')
 
 
+def declare(steps):
+    import yaml
+    rows = [{'name': name, 'title': title, 'runner': 'sh', 'script': f'code/{name}.sh', 'deps': deps,
+             **({'outs': outs} if outs else {}), **({'kind': kind} if kind else {})}
+            for name, title, kind, deps, outs in steps]
+    return '\n## Reproduction\n\n```yaml\n' + yaml.safe_dump({'steps': rows}, sort_keys=False) + '```\n'
+
+
 class Project:
     def __init__(self, base):
         self.base, self.root = base, base / 'superRA'
         (self.root / '02-analysis/attachments').mkdir(parents=True)
         self.write('superRA/task.md', '---\ntitle: A study\nstatus: in-progress\n---\n\n## Objective\n\nPrice assets.\n')
         self.write('superRA/config.yaml', 'reproduction:\n  runners:\n    sh: sh {script}\n')
-        import yaml
         for task, steps in STEPS.items():
-            rows = [{'name': name, 'title': title, 'runner': 'sh', 'script': f'code/{name}.sh', 'deps': deps,
-                     **({'outs': outs} if outs else {}), **({'kind': kind} if kind else {})}
-                    for name, title, kind, deps, outs in steps]
-            self.write(f'superRA/{task}/task.md', f'---\ntitle: {task[3:].title()}\nstatus: in-progress\n---\n\n## Objective\n\nDo it.\n'
-                       + (RESULTS if task == '02-analysis' else '')
-                       + '\n## Reproduction\n\n```yaml\n' + yaml.safe_dump({'steps': rows}, sort_keys=False) + '```\n')
+            self.task(task, steps)
         self.write('Data/raw.csv', 'id,ret\n1,2\n')
         for name, script in SCRIPTS.items():
             self.write(f'code/{name}.sh', script)
@@ -72,6 +76,15 @@ class Project:
         target = self.base / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
+
+    def task(self, name, steps):
+        self.write(f'superRA/{name}/task.md', f'---\ntitle: {name[3:].title()}\nstatus: in-progress\n---\n\n## Objective\n\nDo it.\n'
+                   + (RESULTS if name == '02-analysis' else '') + declare(steps))
+
+    def start(self, *args):
+        """A build from a terminal, in its own process as a researcher would run it."""
+        return subprocess.Popen([sys.executable, str(Path(repro_run.__file__)), '--task-root', str(self.root), 'build', *args],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
 
     def edit(self, name, before='', after=''):
         self.write(f'code/{name}.sh', before + SCRIPTS[name] + after)
@@ -127,7 +140,7 @@ def words(locator):
 
 def plan(page):
     """The open Build panel's lists: heading, then the short name of each step in it."""
-    page.wait_for_function("!!document.querySelector('#rp-build-menu')._plans")
+    page.wait_for_function("(m => m._plans[m.dataset.mode] !== undefined)(document.querySelector('#rp-build-menu'))")
     return page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('.rp-plan h4')].map(h =>
       [h.textContent, [...h.nextElementSibling.querySelectorAll('li > .ref-step')].map(a => a.dataset.value)]))""")
 
@@ -140,6 +153,13 @@ def outcome(page, starts):
     status = page.locator('#repro-build-status .rp-build-done')
     expect(status).to_contain_text(starts, timeout=30000)
     return words(status)
+
+
+def wait_for(path):
+    deadline = time.monotonic() + 20
+    while not path.exists():
+        assert time.monotonic() < deadline, f'{path.name} never appeared'
+        time.sleep(.05)
 
 
 def state(page, word):
@@ -155,7 +175,7 @@ def test_p2_p3_run_check_names_what_will_run_and_skips_what_did_not_change(brows
     assert re.search(r'At most about \S+ \S+, going by the last runs\.', panel)
     assert 'superra' not in panel and page.locator('.rp-build-item').first.is_hidden()
     press(page)
-    assert outcome(page, 'Build complete') == 'Build complete. 2 steps ran, and 1 was already current.'
+    assert outcome(page, 'Check passed') == 'Check passed. 1 earlier step ran first.'
     state(page, 'passed')
     page.close()
 
@@ -233,17 +253,169 @@ def test_p6_accept_shows_the_change_needs_a_reason_and_clears_what_follows(brows
     page.close()
 
 
-def test_accept_is_refused_when_the_file_changes_under_the_open_panel(browser, study):
+def test_accept_lists_a_data_file_that_changed_after_the_page_opened_and_every_later_change(browser, study):
     study.edit('analysis', before='# reworded\n')
     page = open_page(browser, study.url, selected='analysis')
-    page.evaluate('onReproUpdated = () => {}')
+    state(page, 'stale')
+    (study.base / 'out/panel.csv').write_bytes(b'\0\1' * 300_000)  # outside the task tree, and no text to compare
     page.locator('#repro-detail .rp-accept-chip').click()
-    page.wait_for_function("!!document.querySelector('#rp-build-menu').dataset.seen")
-    page.locator('#rp-build-menu textarea').fill('I only reworded a comment.')
-    study.edit('analysis', before='# reworded\n', after='echo 9,9 >> out/other.csv\n')
-    page.locator('#rp-build-menu [data-rp-action=accept]').click()
-    expect(page.locator('#rp-build-menu .rp-build-error')).to_contain_text('changed')
+    panel, changed = page.locator('#rp-build-menu'), page.locator('#rp-build-menu .rp-accept-changes > ul > li')
+    expect(changed).to_have_count(2)
+    said = [words(row) for row in changed.all()]
+    assert any(row.startswith('analysis.sh differs') and '+# reworded' in row for row in said)
+    assert 'panel.csv differs from the version used for this step. Its changed lines cannot be shown.' in said
+    assert page.evaluate("reproStatusIndex(_reproData).analysis.changes.length") == 2, 'the page behind the panel caught up'
+    expect(page.locator('#repro-detail .rp-accept-chip')).to_have_attribute('aria-expanded', 'true')
+    panel.locator('textarea').fill('I only reworded a comment.')
+    study.edit('analysis', before='# reworded again\n')
+    (study.base / TABLE).write_text('id,ret\n9,9\n')
+    panel.get_by_role('button', name='Accept', exact=True).click()
+    expect(panel.locator('.rp-build-error')).to_have_text('The files changed after you read this list, so nothing was accepted. '
+                                                         'The list is up to date again. Read it, then decide.')
     assert study.states()['analysis'] == 'stale'
+    expect(changed).to_have_count(3)
+    assert '+# reworded again' in words(panel) and 'table.csv differs from the output this step recorded.' in words(panel)
+    assert panel.locator('textarea').input_value() == 'I only reworded a comment.'
+    assert page.evaluate("document.activeElement.className") == 'rp-accept-changes'
+    assert 'This step will still read affected, because an earlier step is not current: Step: Build the panel.' in words(panel)
+    panel.get_by_role('button', name='Accept', exact=True).click()
+    state(page, 'affected')
+    assert page.evaluate("document.activeElement.className") == 'reader-title repro-detail-title'
+    page.close()
+
+
+def test_accept_waits_for_a_running_build_and_keeps_the_reason(browser, study):
+    study.edit('analysis', before='# reworded\n')
+    study.edit('panel', before='touch started\nsleep 3\n')
+    page = open_page(browser, study.url, selected='analysis')
+    page.locator('#repro-detail .rp-accept-chip').click()
+    panel = page.locator('#rp-build-menu')
+    page.wait_for_function("!!document.querySelector('#rp-build-menu').dataset.seen")
+    panel.locator('textarea').fill('I only reworded a comment.')
+    run = study.start('01-data')
+    wait_for(study.base / 'started')
+    panel.get_by_role('button', name='Accept', exact=True).click()
+    expect(panel.locator('.rp-build-error')).to_contain_text('is running')
+    expect(panel.get_by_role('button', name='Accept', exact=True)).to_be_disabled()
+    run.communicate(timeout=20)
+    expect(panel.locator('.rp-build-error')).to_have_text('', timeout=15000)
+    assert panel.locator('textarea').input_value() == 'I only reworded a comment.'
+    panel.get_by_role('button', name='Accept', exact=True).click()
+    state(page, 'accepted')
+    page.close()
+
+
+def test_a_check_that_could_not_run_is_not_said_to_have_passed(browser, study):
+    analysis, check = STEPS['02-analysis']
+    study.task('02-analysis', [analysis, (*check[:3], [TABLE, 'Data/reference.csv'], [])])
+    study.write('Data/reference.csv', 'id,ret\n1,2\n')
+    study.build()
+    study.edit('analysis', after='# reworded\n')
+    page = open_page(browser, study.url, selected='check')
+    (study.base / 'Data/reference.csv').unlink()
+    page.locator('#repro-detail .rp-build-chip').click()
+    plan(page)
+    press(page)
+    assert outcome(page, 'The check') == ('The check did not run. 1 earlier step ran. Check: Check the headline did not run. '
+                                          'It needs reference.csv, which is not on this machine.')
+    expect(page.locator('#repro-detail .reader-head .repro-step-state')).not_to_contain_text('passed', timeout=15000)
+    page.evaluate("reproStartBuild('02-analysis', '')")
+    expect(page.locator('#repro-build-status')).not_to_contain_text('The check did not run')
+    assert 'complete' not in outcome(page, 'did not run')
+    page.close()
+
+
+def test_an_open_page_follows_a_run_from_the_command_line(browser, study):
+    """The script reads two files it does not declare, so each run changes nothing a build records but how it ended."""
+    study.edit('panel', after='if test -e slow; then printf half > out/panel.csv; touch started; sleep 60; fi\n')
+    study.edit('check', before='test ! -e broken || exit 1\n')
+    study.build()
+    lock = (study.root / '.repro/lock.json').read_bytes()
+    page = open_page(browser, study.url, selected='check')
+    state(page, 'passed')
+    (study.base / 'broken').touch()
+    assert study.start('02-analysis#check').wait(30) == 1
+    state(page, 'failed')
+    (study.base / 'broken').unlink()
+    assert study.start('02-analysis#check').wait(30) == 0
+    state(page, 'passed')
+    page.close()
+
+    page = open_page(browser, study.url, '01-data', selected='panel')
+    state(page, 'fresh')
+    (study.base / 'slow').touch()
+    run = study.start('01-data', '--force')
+    wait_for(study.base / 'started')
+    state(page, 'running')
+    expect(page.locator('#repro-build-status')).to_contain_text('Building outside the dashboard')
+    os.killpg(run.pid, signal.SIGINT)
+    assert run.wait(30) == 1
+    state(page, 'stale')
+    expect(page.locator('#repro-build-status')).to_be_hidden()
+    assert study.states()['panel'] == 'stale' and (study.root / '.repro/lock.json').read_bytes() == lock
+    page.close()
+
+
+def test_only_this_shows_what_the_build_runs_and_never_calls_an_affected_result_current(browser, study):
+    study.edit('panel', after='echo 2,3 >> out/panel.csv\n')
+    page = open_page(browser, study.url, selected='analysis')
+    state(page, 'affected')
+    page.locator('#repro-detail .rp-build-chip').click()
+    page.locator('.rp-build-more summary').click()
+    page.locator('[data-rp-action=build-mode][data-mode=only]').click()
+    assert plan(page) == {}
+    expect(page.locator('.rp-plan')).to_have_text('Nothing will run, because nothing here has changed.It still reads affected, '
+                                                  'because an earlier step is not current: Step: Build the panel.')
+    expect(page.locator('#rp-build-menu [data-rp-action=build]')).to_be_disabled()
+    assert 'already current' not in words(page.locator('#rp-build-menu .rp-plan'))
+    study.edit('analysis', after='# reworded\n')
+    page.reload()
+    page.wait_for_function('typeof _reproData !== "undefined" && !!_reproData')
+    page.evaluate("""() => { const chip = document.createElement('button'); chip.className = 'rp-build-chip'; chip.dataset.value = '02-analysis';
+        chip.dataset.rpAction = 'build-menu'; document.querySelector('#repro-detail').append(chip); reproOpenBuildMenu(chip); }""")
+    page.locator('.rp-build-more summary').click()
+    page.locator('[data-rp-action=build-mode][data-mode=only]').click()
+    assert plan(page) == {'Will run': ['analysis'], 'May run, if the files they read change': ['check']}
+    assert 'This task will still read affected, because an earlier step is not current: Step: Build the panel.' in words(page.locator('.rp-plan'))
+    press(page)
+    assert outcome(page, 'Build complete') == ('Build complete. 1 step ran, and 1 had not changed. '
+                                               'It still reads affected, because an earlier step is not current: Step: Build the panel.')
+    page.close()
+
+
+def test_a_stop_still_reports_the_failure_before_it_and_the_keyboard_follows(browser, study):
+    study.task('03-extra', [('first', 'Try the first model', None, ['Data/raw.csv'], ['out/first.csv']),
+                            ('second', 'Try the second model', None, ['Data/raw.csv'], ['out/second.csv'])])
+    study.write('code/first.sh', "echo 'KeyError: ret' >&2\nexit 3\n")
+    study.write('code/second.sh', 'touch started\nsleep 60\n')
+    page = open_page(browser, study.url, '03-extra', selected='second')
+    page.evaluate("""() => { const chip = document.createElement('button'); chip.className = 'rp-build-chip'; chip.dataset.value = '03-extra';
+        chip.dataset.rpAction = 'build-menu'; document.querySelector('#repro-detail').append(chip); reproOpenBuildMenu(chip); }""")
+    plan(page)
+    page.locator('#rp-build-menu [data-rp-action=build]').focus()
+    page.keyboard.press('Enter')
+    page.wait_for_function("document.activeElement.dataset.rpAction === 'build-stop'")
+    wait_for(study.base / 'started')
+    page.keyboard.press('Enter')
+    said = outcome(page, 'Build stopped')
+    assert said == ('Build stopped. Step: Try the second model had not changed any of its files, so it is as it was before. '
+                    'Build failed at Step: Try the first model. $ sh code/first.sh KeyError: ret')
+    assert page.evaluate("document.activeElement.className") == 'rp-build-head'
+    page.close()
+
+
+def test_a_failed_step_s_own_page_shows_its_error_once(browser, study):
+    study.edit('analysis', before="echo 'KeyError: ret' >&2\nexit 3\n")
+    page = open_page(browser, study.url, selected='analysis')
+    page.locator('#repro-detail .rp-build-chip').click()
+    plan(page)
+    press(page)
+    state(page, 'failed')
+    expect(page.locator('#repro-build-status .rp-build-end')).to_have_count(0)
+    assert outcome(page, 'Build failed') == 'Build failed at Step: Estimate the models.'
+    assert 'KeyError: ret' in page.locator('#repro-detail [data-run-log]').inner_text()
+    page.evaluate("revealReproStep('panel')")
+    expect(page.locator('#repro-build-status .rp-build-end')).to_contain_text('KeyError: ret')
     page.close()
 
 
@@ -269,7 +441,7 @@ def test_p10_a_failure_names_its_step_and_shows_its_error(browser, study):
     plan(page)
     press(page)
     said = outcome(page, 'Build failed')
-    assert said.startswith('Build failed at Step: Estimate the models. 1 later step did not run.')
+    assert said.startswith('Build failed at Step: Estimate the models. The check did not run.')
     assert said.endswith('KeyError: no column named ret')
     page.locator('#repro-build-status .rp-build-head .ref-step').click()
     page.wait_for_selector('#repro-detail[data-step=analysis]')
@@ -292,8 +464,7 @@ def test_p18_stop_leaves_each_step_reading_what_its_files_support(browser, study
     press(page)
     page.wait_for_function("document.querySelector('#repro-detail').dataset.state === 'running'")
     assert page.locator('#repro-detail .rp-accept-chip').count() == 0
-    while not (study.base / 'started').exists():
-        time.sleep(.05)
+    wait_for(study.base / 'started')
     # Closing the page does not stop the build; the next page still offers Stop.
     page.close()
     page = open_page(browser, study.url, selected='analysis')

@@ -117,7 +117,6 @@ class Build:
     names: list[str]
     cache: HashCache
     forced: set[str]
-    dry_run: bool
     requested: set[str] = field(default_factory=set)  # the steps the targets select themselves
     targets: list[str] = field(default_factory=list)  # as typed, for the commands a message names
     only: bool = False
@@ -163,40 +162,23 @@ def _missing_inputs(build: Build, step: Step) -> str | None:
     return "\n".join([f"{len(rows)} input(s) not on this machine:", *lines])
 
 
-def _unwritten_inputs(build: Build, step: Step) -> str:
-    """Dry run, below a step that would execute: the inputs not on this machine that no such step writes.
-
-    Which step writes an input is the graph's answer (`step_edges`), so a glob or a
-    directory is supplied by the steps the graph links it to. The result is a blocked step's detail.
-    """
-    would = {name for name, (outcome, _) in build.outcomes.items() if outcome == "would execute"}
-    writers = input_writers(build.graph, step)
-    rows = build_plan.unwritten(_unreadable_inputs(build, step), writers, would)
-    if not rows:
-        return ""
-    return "\n".join([f"{len(rows)} input(s) not on this machine:",
-                      *unread_file_lines(rows, build.command("status", "--json"))])
-
-
 def _run_step(build: Build, step: Step, entry) -> str:
-    """Execute one step; returns the outcome (`executed` / `unchanged` / `would execute`)."""
+    """Execute one step; returns the outcome (`executed` / `unchanged` / `unverified`)."""
     graph, paths = build.graph, build.paths
     check_sources(graph)
     forced = step.name in build.forced
     if not forced and entry.status == "fresh":
-        if entry.boundary_verified and not build.dry_run:
+        if entry.boundary_verified:
             record_verified_inputs(paths, step.name, read_lock(paths.lock_file).get(step.name),
                                    entry.boundary_verified)
         return "unchanged"
     if not forced and entry.status == "unverified":
         return "unverified"  # never run on files this machine cannot check; its outputs are used as they are
-    if build.stopping.is_set() and not build.dry_run:  # before supersede and the run record touch anything
+    if build.stopping.is_set():  # before supersede and the run record touch anything
         raise NotStarted
     blocked = _missing_inputs(build, step)
     if blocked:
         raise Blocked("" if step.name in build.gated else blocked)  # the gate already listed a gated step's files
-    if build.dry_run:
-        return "would execute"
     # A rerun an acceptance or an unverified saved input required stays owed
     # if it fails, like a forced one: restored bytes must not read as fresh.
     must_retry = forced or bool(entry.acceptance_invalid) or any(c.kind == "boundary" for c in entry.changes)
@@ -446,18 +428,12 @@ def _schedule(build: Build, n_workers: int) -> None:
     with ThreadPoolExecutor(max_workers=n_workers) as pool:
         try:
             while pending or futures:
-                waiting = len(pending)
                 for name in list(pending):
                     states = [build.outcomes.get(parent, ("",))[0] for parent in parents[name]]
                     culprit = next((p for p, state in zip(parents[name], states)
                                     if state in ("failed", "stopped", "skipped") or p in build.unusable), None)
                     if culprit is not None:
                         build.outcomes[name] = ("skipped", f"ancestor {culprit} did not complete")
-                        pending.remove(name)
-                    elif build.dry_run and "would execute" in states and name not in build.gated:
-                        if not all(parent in build.outcomes for parent in parents[name]):
-                            continue  # a producer still to settle may fail, or leave an input unwritten
-                        build.outcomes[name] = _assumed(build, build.graph.step(name))
                         pending.remove(name)
                     elif all(parent in build.outcomes for parent in parents[name]) and not build.stopping.is_set():
                         step = build.graph.step(name)
@@ -468,8 +444,6 @@ def _schedule(build: Build, n_workers: int) -> None:
                         build.outcomes[name] = ("skipped", "build interrupted")
                     pending.clear()
                 if not futures:
-                    if len(pending) < waiting:
-                        continue  # a dry run settles steps without a future
                     for name in pending:  # only a dependency cycle leaves nothing runnable
                         build.outcomes[name] = ("skipped", "dependency cycle")
                     pending.clear()
@@ -532,15 +506,6 @@ def _cannot_start(build: Build, entry, detail: str) -> tuple[str, str]:
         "its last run failed and it cannot rerun here, so the steps that read its outputs are skipped", detail]))
 
 
-def _assumed(build: Build, step: Step) -> tuple[str, str]:
-    """Dry run: a step below one that would execute is costed too, unless an input it needs cannot be here."""
-    try:
-        unwritten = _unwritten_inputs(build, step)
-        return _cannot_start(build, _decide(build, step), unwritten) if unwritten else ("would execute", "")
-    except (ReproStateError, OSError) as exc:
-        return "failed", f"{type(exc).__name__}: {exc}"
-
-
 def _attempt(build: Build, step: Step) -> tuple[str, str]:
     try:
         entry = _decide(build, step)
@@ -564,13 +529,13 @@ def _stop_note(build: Build, step: Step) -> str:
     return "its outputs are as they were before the build"
 
 
-_MARKS = {"executed": "✓", "unchanged": "·", "unverified": "?", "blocked": "⊘", "would execute": "~", "failed": "✗",
+_MARKS = {"executed": "✓", "unchanged": "·", "unverified": "?", "blocked": "⊘", "failed": "✗",
           "stopped": "-", "skipped": "-"}
 
 
 def _report(build: Build, name: str) -> None:
     outcome, detail = build.outcomes[name]
-    if build.dry_run or outcome in ("unchanged", "unverified") or (outcome == "blocked" and not detail):
+    if outcome in ("unchanged", "unverified") or (outcome == "blocked" and not detail):
         return  # a step that did not run is only counted; the gate already listed a gated step's files
     print(f"{_MARKS[outcome]} {name}  {outcome}"
           + "".join(f"\n  {line}" for line in detail.splitlines()), flush=True)
@@ -582,7 +547,7 @@ def _will_run(build: Build) -> tuple[list[str], StatusReport]:
     One stale only through upstream decides at its start.
     """
     report = compute_status(build.graph, build.paths, targets=[build.target(build.graph.step(n)) for n in build.names],
-                            cache=build.cache, completed_locks=build.completed, scope=build.names)
+                            cache=build.cache)
     return build_plan.will_run(build.names, build.forced, lambda n: report.entry(n).local_status), report
 
 
@@ -644,9 +609,20 @@ def _outcome_rows(build: Build, report: StatusReport | None) -> dict:
     return {kind: found[:OUTPUT_CAP] for kind, found in rows.items()}
 
 
+def _behind(build: Build) -> list[str]:
+    """With `--only`: the earlier steps outside the build that keep its results from being current."""
+    if not build.only:
+        return []
+    report = compute_status(build.graph, build.paths, targets=build.targets, upstream=True, cache=build.cache)
+    return build_plan.behind(build.graph, build.names, {e.step.name: e.to_dict() for e in report.entries})
+
+
+def _waits_on(build: Build, behind: list[str]) -> str:
+    return (f"The result still reads affected, because an earlier step is not current: "
+            f"{capped_join(behind, build.command('status', '--json'))}. Build without --only to include it.")
+
+
 def _nothing_ran(cannot: list[dict]) -> str:
-    if not cannot:
-        return "Nothing ran: every step is already current."
     first = cannot[0]
     more = first["file_count"] - len(first["files"])
     needs = ", ".join(first["files"]) + (f" and {more} more" if more else "")
@@ -667,6 +643,42 @@ def _preview(build: Build, will_run: list[str]) -> None:
         rows.append(f"{name:<{width}}  {f'{duration:.1f}s' if duration is not None else 'no recorded duration'}")
     print(f"Also building {len(added)} producer(s) the targets read:")
     print("\n".join(capped(rows, "producer(s)", build.command("build", "--dry-run"))))
+
+
+def _print_plan(build: Build, report: StatusReport, gate: str | None) -> int:
+    """`build --dry-run`: what cannot run here and why, then what would run and may run. 1 when a step cannot run."""
+    entries = {entry.step.name: entry.to_dict() for entry in report.entries}
+    try:
+        plan = build_plan.plan(build.graph, build.names, build.forced, entries)
+    except build_plan.CycleError:
+        raise ReproStateError("the selected steps depend on each other in a cycle") from None
+    stopped = [name for name in build.names if name in plan.unusable or name in plan.cannot and name not in plan.left]
+    for name in stopped:
+        if name in plan.cannot:
+            rows = [] if name in build.gated else plan.cannot[name]  # the gate lists a gated step's files
+            outcome, detail = _cannot_start(build, report.entry(name), "\n".join(
+                [f"{len(rows)} input(s) not on this machine:", *unread_file_lines(rows, build.command("status", "--json"))]
+                if rows else []))
+        else:
+            outcome, detail = "skipped", f"ancestor {plan.unusable[name]} did not complete"
+        if outcome == "blocked" and not detail:
+            continue
+        print((f"{_MARKS['blocked']} {name}  blocked" if outcome == "blocked"
+               else f"{_MARKS['failed']} {name}  cannot run")
+              + "".join(f"\n  {line}" for line in detail.splitlines()))
+    behind = _behind(build)
+    run, maybe = ([name for name in build.names if name in group] for group in (plan.run, plan.maybe))
+    if run or maybe:
+        print(format_cost(run, build.paths, maybe))
+    elif not stopped:
+        print("Nothing to execute: "
+              + (f"{len(plan.left)} step(s) read files this machine cannot check, and the rest are current." if plan.left
+                 else "the steps you named have not changed." if behind else "every selected step is fresh."))
+    if behind:
+        print(_waits_on(build, behind))
+    if gate:
+        print(gate)
+    return 1 if stopped else 0
 
 
 def run_build(
@@ -695,15 +707,14 @@ def run_build(
     check_sources(graph)
     cache = HashCache(paths.cache_file)
     build = Build(graph=graph, paths=paths, names=list(names), cache=cache, forced=set(force_names or ()),
-                  dry_run=dry_run, requested=set(names if requested is None else requested),
+                  requested=set(names if requested is None else requested),
                   targets=list(targets or ()), only=only)
     boundary = boundary_inputs(graph, names, paths, cache)
     saved = [f"Saved input: {item['logical']} from {item['producer']} ({item['provenance']}; upstream not verified)"
              for item in boundary]
     if saved:
         print("\n".join(capped(saved, "saved input(s)", build.command("status", "--json"), indent="")))
-    missing = ((item["logical"], item["producer"]) for item in boundary
-               if item["digest"] is None and not item.get("here"))
+    missing = [(item["logical"], item["producer"]) for item in build_plan.missing_saved_inputs(boundary)]
     refusal = build_plan.saved_input_error(missing, build.command("status", "--json"))
     if refusal:
         raise ReproStateError(refusal)
@@ -717,13 +728,14 @@ def run_build(
             will_run, report = _will_run(build)
             print(_scope_line(build, report))
             gate = _gate(build, will_run, report)
-            if not dry_run:
-                if gate:
-                    print(gate, flush=True)
-                _preview(build, [name for name in will_run if name not in build.gated])
+            if dry_run:
+                return _print_plan(build, report, gate)
+            if gate:
+                print(gate, flush=True)
+            _preview(build, [name for name in will_run if name not in build.gated])
             _schedule(build, n_workers)
             # A step that failed to register is unknown, not gone: keep every entry.
-            if not dry_run and not graph.unregistered:
+            if not graph.unregistered:
                 prune_lock(paths, {s.name for s in graph.steps} | {s.name for s in graph.archived_steps})
     except KeyboardInterrupt:  # whenever it came, each step's record already says what its files support
         interrupted = True
@@ -731,25 +743,6 @@ def run_build(
             build.outcomes.setdefault(name, ("skipped", "build interrupted"))
     finally:
         cache.flush()
-    if dry_run:
-        pending = [name for name in names if build.outcomes.get(name, ("",))[0] == "would execute"]
-        stopped = [name for name in names if build.outcomes.get(name, ("",))[0] in ("blocked", "failed", "skipped")]
-        for name in stopped:
-            outcome, detail = build.outcomes[name]
-            if outcome == "blocked" and not detail:
-                continue  # listed with the gate's files below
-            print((f"{_MARKS['blocked']} {name}  blocked" if outcome == "blocked"
-                   else f"{_MARKS['failed']} {name}  cannot run")
-                  + "".join(f"\n  {line}" for line in detail.splitlines()))
-        if pending or not stopped:
-            doubtful = build_plan.uncertain(graph, [name for name in will_run if name not in build.forced], lambda name: [
-                (change.node, change.kind) for change in report.entry(name).changes
-                if report.entry(name).local_status != "failed"])
-            certain = [name for name in pending if name in will_run and name not in doubtful]
-            print(format_cost(certain, paths, [name for name in pending if name not in certain]))
-        if gate:
-            print(gate)
-        return 1 if stopped else 0
     counts = {}
     for outcome, _ in build.outcomes.values():
         counts[outcome] = counts.get(outcome, 0) + 1
@@ -757,10 +750,15 @@ def run_build(
         f"{counts[k]} {k}" for k in ("executed", "unchanged", "unverified", "blocked", "failed", "stopped", "skipped")
         if counts.get(k))
     report_rows = _outcome_rows(build, report)
+    behind = _behind(build) if counts.keys() <= {"executed", "unchanged", "unverified"} else []
     if interrupted:
         print("Build stopped. Steps that had finished keep their results.", file=sys.stderr)
-    elif not dry_run and not counts.get("executed") and not any(row["ran"] for row in report_rows["failed"]):
-        print(_nothing_ran(report_rows["cannot"]))
+    elif not counts.get("executed") and not any(row["ran"] for row in report_rows["failed"]):
+        print(_nothing_ran(report_rows["cannot"]) if report_rows["cannot"]
+              else "Nothing ran: every step is already current." if not behind
+              else "Nothing ran: the steps you named have not changed.")
+    if behind:
+        print(_waits_on(build, behind))
     print(summary)
     if build_result is not None:
         detail = gate.splitlines() if gate else []
@@ -768,7 +766,10 @@ def run_build(
             if outcome == "failed" or (outcome == "blocked" and message):
                 detail.append(f"{name}  {outcome}")
                 detail.extend("  " + line for line in message.splitlines())
-        build_result.update(summary=summary, detail=detail, counts=counts, interrupted=interrupted, **report_rows)
+        checks = build_plan.named_checks(graph, build.targets)
+        build_result.update(summary=summary, detail=detail, counts=counts, interrupted=interrupted, behind=behind,
+                            checked=all(build.outcomes[name][0] == "executed" for name in checks) if checks else None,
+                            **report_rows)
     legacy = [p.name for p in (paths.legacy_lock_file, paths.legacy_builds_file) if p.is_file()]
     if paths.lock_file.is_file() and legacy:
         print(f"{paths.ref(paths.lock_file)} now holds the build records; {', '.join(legacy)} no longer read. "
@@ -782,8 +783,6 @@ def run_build(
 
 def format_cost(names: list[str], paths: RunnerPaths, maybe: list[str] = ()) -> str:
     """What a `build --dry-run` would run or may run, and the most it should take going by each step's last run."""
-    if not names and not maybe:
-        return "Nothing to execute: every selected step is fresh."
     width = max(len(name) for name in [*names, *maybe])
     durations = {name: read_run_record(paths, name).get("duration") for name in [*names, *maybe]}
     lines = []
