@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 
 from _repro_store import (
-    ReproStateError, adopt_root_state, atomic_json, ensure_state_dir, lock_holder, runner_paths,
+    ReproStateError, adopt_root_state, atomic_json, ensure_state_dir, lock_holder, read_json, runner_paths,
 )
 
 RESULT_FILENAME = "dashboard-result.json"
@@ -144,54 +144,31 @@ def _start_build_sync(state, target: str, only: bool, force: bool) -> dict:
     return job
 
 
-def _run_records(paths) -> dict[str, dict]:
-    records = {}
-    for record_file in sorted(paths.runs_dir.glob("*.json")):
-        try:
-            record = json.loads(record_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if isinstance(record, dict):
-            records[record_file.stem] = record
-    return records
-
-
-def _ran_since(job: dict, covered: dict | None, records: dict[str, dict]) -> bool:
-    """Whether a step *job* covered has run again. A job that ended before it could name its steps covers them all."""
-    return any(record.get("pid") != job.get("pid") and (record.get("started_at") or 0) > job.get("started_at", 0)
-               for name, record in records.items() if covered is None or name in covered)
-
-
 def last_build(paths) -> tuple[str, dict] | None:
-    """The page's last finished build and the steps it covered, each with whether it was left current."""
+    """The page's last finished build and the state each of its steps had as it ended."""
     job = _read_job(paths)
-    covered = (_read_result(paths, job) or {}).get("covered") if job else None
-    return (job["id"], covered) if covered else None
-
-
-def outdated_build(last: tuple[str, dict] | None, steps: list[dict]) -> str | None:
-    """The id of *last* when a step it covered is current and was not, or the reverse. *steps* must be read after *last*."""
-    own = {row["name"]: row["local_status"] == "fresh" for row in steps}
-    return last[0] if last and any(left is not None and own.get(name, left) != left for name, left in last[1].items()) else None
+    states = (_read_result(paths, job) or {}).get("states") if job else None
+    return (job["id"], states) if states else None
 
 
 def _build_state_sync(state) -> dict:
     """Whether a build is running here, the page's last build, and the executing steps.
 
-    The job is `outdated` once a step it covered has run again, and `ran_at` is when any step last started.
+    The job is `outdated` once a later run started, here or elsewhere, and `ran_at` is when the last run did.
     """
     paths = runner_paths(Path(state.project_root), state.task_root)
     holder = lock_holder(paths)
     job = _read_job(paths)
-    records = _run_records(paths)
+    last = read_json(paths.last_run_file, {})
+    ran_at = last.get("started_at", 0)
     running = holder is not None
     if job is not None:
         result = _read_result(paths, job)
-        covered = result.pop("covered", None) if result else None
         if result:
+            result.pop("states", None)
             job.update(result)
         job["alive"] = _job_alive(job, holder)
-        job["outdated"] = not job["alive"] and _ran_since(job, covered, records)
+        job["outdated"] = last.get("pid") != job.get("pid") and ran_at > job.get("started_at", 0)
         running = running or job["alive"]
         tail = _log_tail(paths.logs_dir / BUILD_LOG_FILENAME, BUILD_LOG_TAIL_LINES, REPRO_LOG_TAIL_BYTES)
         if not result:
@@ -200,10 +177,17 @@ def _build_state_sync(state) -> dict:
             summary = "Stopped before a result was recorded." if job.get("interrupted") else "Build result unavailable. See the log."
             job.update(summary="" if job["alive"] else summary, detail=[])
         job["log_tail"] = tail
-    steps = [{"name": name, "started_at": record.get("started_at")} for name, record in records.items()
-             if holder and record.get("outcome") in ("running", "pending") and record.get("pid") == holder]
-    return {"running": running, "job": job, "steps": steps,
-            "ran_at": max((record.get("started_at") or 0 for record in records.values()), default=0)}
+    steps = []
+    if running and paths.runs_dir.is_dir():
+        for record_file in sorted(paths.runs_dir.glob("*.json")):
+            try:
+                record = json.loads(record_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if (isinstance(record, dict) and record.get("outcome") in ("running", "pending")
+                    and holder and record.get("pid") == holder):
+                steps.append({"name": record_file.stem, "started_at": record.get("started_at")})
+    return {"running": running, "job": job, "steps": steps, "ran_at": ran_at}
 
 
 def _stop_build_sync(state, expected_id: str | None = None) -> dict:
@@ -254,7 +238,7 @@ def _read_result(paths, job):
         return None
     if isinstance(result, dict) and job.get("id") and result.get("id") == job["id"]:
         return {key: result[key] for key in ("returncode", "ended_at", "summary", "detail", "counts", "interrupted",
-                                             "failed", "stopped", "cannot", "behind", "checked", "covered") if key in result}
+                                             "failed", "stopped", "cannot", "behind", "checked", "states") if key in result}
     return None
 
 

@@ -45,6 +45,7 @@ from _repro_records import ATTEMPT_KEYS, output_digests, outputs_changed_by_run,
 from _repro_scope import boundary_inputs, record_verified_inputs  # noqa: E402
 from _repro_render import DISPLAY_STATES, display_state  # noqa: E402
 from _repro_normalize import CleanerFailed, Outcome, clean, out_files, step_cleaners, step_env  # noqa: E402
+from _repro_store import atomic_json  # noqa: E402
 from _repro_state import (  # noqa: E402
     OUTPUT_CAP,
     TOML_AVAILABLE,
@@ -590,30 +591,30 @@ def _gate(build: Build, will_run: list[str], report: StatusReport) -> str | None
 
 
 def _outcome_rows(build: Build, report: StatusReport | None) -> dict:
-    """The steps a final message names: those that failed, were stopped, or could not run, each with what explains it.
-
-    `covered` holds every step of the build, with whether it was left current, or None when that is not known.
-    """
-    rows, covered = {"failed": [], "stopped": [], "cannot": []}, {}
+    """The steps a final message names: those that failed, were stopped, or could not run, each with what explains it."""
+    rows = {"failed": [], "stopped": [], "cannot": []}
     for name, (outcome, message) in build.outcomes.items():
-        before = report and report.entry(name)
-        was_current = before and before.local_status == "fresh"
-        covered[name] = True if outcome in ("executed", "unchanged") else False if was_current is False else None
         if outcome in ("blocked", "unverified") or name in build.unusable:
+            before = report and report.entry(name)
             files = [row[0] for row in _unreadable_inputs(build, build.graph.step(name))] or [
                 row["node"] for row in (before.files if before else ()) if row["outcome"] == "unknown"]
             rows["cannot"].append({"name": name, "files": files[:3], "file_count": len(files)})
         elif outcome == "failed":
-            run = read_run_record(build.paths, name)
-            covered[name] = False if run.get("outcome") == "failed" else None
-            rows["failed"].append({"name": name, "error": message, "ran": run.get("exit_code") is not None})
+            ran = read_run_record(build.paths, name).get("exit_code") is not None
+            rows["failed"].append({"name": name, "error": message, "ran": ran})
         elif outcome == "stopped":
             run = settled_run(read_run_record(build.paths, name))
             changed = run.get("outcome") == "stopped" and bool(
                 outputs_changed_by_run(build.graph.step(name), build.paths, build.cache, run))
-            covered[name] = was_current and not changed
             rows["stopped"].append({"name": name, "changed": changed})
-    return {"covered": covered, **{kind: found[:OUTPUT_CAP] for kind, found in rows.items()}}
+    return {kind: found[:OUTPUT_CAP] for kind, found in rows.items()}
+
+
+def _states(build: Build) -> dict[str, str]:
+    """The word a reader sees for each step of the build as it ends."""
+    report = compute_status(build.graph, build.paths, targets=[build.target(build.graph.step(n)) for n in build.names],
+                            upstream=True, cache=build.cache)
+    return {name: display_state(report.entry(name)) for name in build.names}
 
 
 def _behind(build: Build) -> list[str]:
@@ -739,6 +740,7 @@ def run_build(
                 return _print_plan(build, report, gate)
             if gate:
                 print(gate, flush=True)
+            atomic_json(paths.last_run_file, {"pid": os.getpid(), "started_at": time.time()})
             _preview(build, [name for name in will_run if name not in build.gated])
             _schedule(build, n_workers)
             # A step that failed to register is unknown, not gone: keep every entry.
@@ -774,9 +776,12 @@ def run_build(
                 detail.append(f"{name}  {outcome}")
                 detail.extend("  " + line for line in message.splitlines())
         checks = build_plan.named_checks(graph, build.targets)
+        states = _states(build)
+        for row in report_rows["stopped"]:
+            row["state"] = states[row["name"]]
         build_result.update(summary=summary, detail=detail, counts=counts, interrupted=interrupted, behind=behind,
                             checked=all(build.outcomes[name][0] == "executed" for name in checks) if checks else None,
-                            **report_rows)
+                            states=states, **report_rows)
     legacy = [p.name for p in (paths.legacy_lock_file, paths.legacy_builds_file) if p.is_file()]
     if paths.lock_file.is_file() and legacy:
         print(f"{paths.ref(paths.lock_file)} now holds the build records; {', '.join(legacy)} no longer read. "

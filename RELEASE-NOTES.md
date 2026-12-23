@@ -20,14 +20,14 @@
 ### Changed
 
 - **The documentation starts with three short pages:** what superRA is for, [the dashboard on one page](docs/site/01-dashboard/task.md), and [which results are current](docs/site/02-current-results/task.md). A [reference](docs/site/04-reference/task.md) covers every control, the exact rules for Build, Accept and Stop, adding a Stata, R, Python or Julia script, sharing with a coauthor, phones and settings. The other pages have new numbers, so old bookmarks such as `#/03-utility-skills/01-task-tree` no longer open.
-- **Stopping a build no longer marks its steps failed.** A stopped step reads as it did before when its outputs are untouched, and `stale` when they changed. A result left by a stop that changed an output cannot be accepted.
+- **Stopping a build no longer marks its steps failed.** A stopped step keeps its earlier result when its outputs are untouched, and reads `stale` when they changed. A result left by a stop that changed an output cannot be accepted.
 - **Run check always runs the check,** also when it has passed or was accepted. `superra repro build <task>#<check>` does the same.
 - **Build says what it will do and what it did.**
   - Its panel lists the steps that will run, those that may run, and the longest it should take, going by the last runs. **Only this step** and **Run again anyway** are under **More**.
   - After a failure it names the step and shows the end of its output. A build that ran nothing says so and names the file it needs.
   - With **Only this step** or `--only`, it names the earlier steps that are still out of date. `superra repro build --dry-run` does the same.
   - A stopped or failed run no longer replaces the recorded run time.
-- **The dashboard server stays up for 12 hours** after the last tab closes, instead of five minutes, and always while a build runs. An open page also follows builds started or stopped in a terminal. The first launch after an update replaces the server left from the older version when the new one would run with the same options and remote access. Otherwise it leaves that server running and prints the command that replaces it.
+- **The dashboard server stays up for 12 hours** after the last tab closes, instead of five minutes, and always while a build runs. An open page also follows builds started or stopped in a terminal, and shows within a few seconds that a script, input or output of a step was edited, wherever the file is. The first launch after an update replaces the server left from the older version when the new one would run with the same options and remote access. Otherwise it leaves that server running and says how to update it.
 - **Agents read Zotero PDFs directly.** Mistral conversion is now only for scans and layouts that cannot be read, and the converted file is attached to the Zotero item for reuse.
 - **The Zotero script needs Python 3.11 or later**, because pyzotero 1.18 does.
 - **The dashboard reader is easier to scan.**

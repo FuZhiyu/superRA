@@ -83,12 +83,13 @@ A worktree's watcher runs while it has a client. A client registers before the w
 |---|---|---|
 | `task:<path>` | One `task.md` or `comments.yaml` changed | Swaps the sidebar row, reloads the open task |
 | `full-reload` | Tasks were added or removed, or the watcher restarted on a changed tree | Refreshes sidebar and reader in place; a deleted selection falls back to its nearest ancestor |
-| `repro-updated` | The lock, a step's run record, a task-root acceptance, settings, a declaration, or a task's title, status or `depends_on` changed; or a slow status finished | Refetches graph and status, one read at a time; events close together share a read |
+| `repro-updated` | The lock, a step's run record, a task-root acceptance, settings, a declaration, a file a step declares, or a task's title, status or `depends_on` changed; or a slow status finished | Refetches graph and status, one read at a time; events close together share a read |
 | `artifacts:<path>` | An attachment changed | Carries the new manifest |
 | `embed-channel`, `embeds` | The stream opened; an embedded file changed | Subscribes; reloads only that embed |
 | `summary-updated` | The stream opened, or the tree changed | Updates the title |
 
 - **The watcher ignores the state folder,** which status checks write.
+- **Declared files are polled,** since they can lie anywhere: every 1.5 s their sizes and times are compared with what the last status read found (`stamps`), and a change two checks agree on is sent. The check opens no file.
 - **The lock sits outside a root-layout task tree and is replaced by rename,** so the watcher rearms on it.
 - **Local tabs share one stream per worktree and asset version** through the shared worker, leaving HTTP/1.1 connections for content. Paired tabs keep their own stream, so the service worker can authenticate it.
 - **An embed subscription carries a revision.** `POST /api/embeds` replaces the list only for a newer one.
@@ -108,10 +109,10 @@ A worktree's watcher runs while it has a client. A client registers before the w
 **A build outlives the server.** `dashboard_jobs.py` runs in its own process group with the login shell's environment.
 
 - **Running** — the mutation lock decides, after a short grace period for a job just started. `dashboard-build.json` in the state folder tracks the page's own job.
-- **Outcome** — `dashboard-result.json`, accepted only with the matching launch ID. It lists the steps the build covered; `outdated` in the poll (a covered step ran later) or `outdated_build` in the status (its state changed) hides the message.
+- **Outcome** — `dashboard-result.json`, accepted only with the matching launch ID. It holds the state each step had at the end. `outdated` in the poll (a later run started, by `last-run.json`) or `outdated_build` in the status (a state differs) hides the message.
 - **Stop** — sends the displayed job ID; the server signals only a live job with that ID.
 - **Accept** — `/api/repro/accept` calls `accept_targets`, as the CLI does. `/api/repro/accept/preview` reads the files as they are, lists every change, and returns a token for that state; a save with any other state is refused.
-- **Client** — retry a status read, never a launch. Each worktree keeps its own pending request and job.
+- **Client** — retry a status read, never a launch. A read with no answer after `REPRO_READ_LIMIT_MS` is dropped and the next one starts. Each worktree keeps its own pending request and job.
 - **Estimate** — `/api/repro/estimate` plans from the last complete status and reads no file; `only=1` also compares the target's saved inputs, which no full status does.
 
 ## Page State

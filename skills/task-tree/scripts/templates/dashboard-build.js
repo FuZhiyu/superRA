@@ -347,7 +347,7 @@ async function reproPollBuild() {
   var was = build.running, tracked = was && build.job?.alive && build.job;
   var poll = build.polling = {};
   try {
-    var response = await fetch(wtUrl('/api/repro/build'));
+    var response = await fetch(wtUrl('/api/repro/build'), {signal:AbortSignal.timeout(REPRO_READ_LIMIT_MS)});
     var state = response.ok && await response.json();
     if (build.polling !== poll) return;
     if (typeof state.running !== 'boolean') throw new Error('No build status');
@@ -375,7 +375,7 @@ async function reproPollBuild() {
       }
     }
     if (!build.error || state.running) build.errorSeen = null;
-    else if (state.ran_at > (build.errorSeen ??= state.ran_at)) {  // a step ran after the message was shown
+    else if (state.ran_at > (build.errorSeen ??= state.ran_at)) {  // a run started after the message was shown
       build.error = '';
       build.startFailed = false;
     }
@@ -424,19 +424,21 @@ function reproBuildOutcomeHTML(job) {
   /* Null unless the build was asked for a check: then whether that check itself ran and passed. */
   var asked = job.checked != null, target = asked && job.target.split('#')[1];
   var short = (counts.blocked || 0) + (counts.unverified || 0), behind = job.behind || [];
-  var cannot = lines(job.cannot, short, function(row) { return reproStepLink(row.name) + ' did not run. It' + reproNeeds(row); });
+  var unable = asked && job.cannot.find(function(row) { return row.name === target; });
+  var notRun = 'The check did not run.' + (unable ? ' It' + reproNeeds(unable) : '');
+  var cannot = lines(job.cannot.filter(function(row) { return row !== unable; }), short - (unable ? 1 : 0), function(row) { return reproStepLink(row.name) + ' did not run. It' + reproNeeds(row); });
   if (job.interrupted) return done('Build stopped.' + (ran ? ' ' + reproCount(ran, 'step') + ' had finished and kept ' + (ran === 1 ? 'its result.' : 'their results.') : '')
-    + (asked && !job.checked && !job.stopped.length && !failed.length ? ' The check did not run.' : ''),
+    + (asked && !job.checked && !job.stopped.length && !failed.length ? ' ' + notRun : ''),
     lines(job.stopped, counts.stopped || 0, function(row) {
-      return reproStepLink(row.name) + (row.changed ? ' had started to change its files, so it stays out of date until you build it again.' : ' had not changed any of its files, so it is as it was before.');
+      return reproStepLink(row.name) + (row.changed ? ' had started to change its files' : ' had not changed any of its files') + ' and now reads <strong>' + escapeHtml(row.state) + '</strong>.';
     }) + (first ? line(failure()) + output() : ''), first);
   if (first) {
     var log = document.querySelector('#repro-detail[data-step="' + CSS.escape(first.name) + '"] [data-run-log]');
-    return done(failure() + (asked && first.name !== target ? ' The check did not run.' : later ? ' ' + reproCount(later, 'later step') + ' did not run.' : ''),
+    return done(failure() + (asked && first.name !== target ? ' ' + notRun : later ? ' ' + reproCount(later, 'later step') + ' did not run.' : ''),
       log && log.checkVisibility() ? '' : output() + cannot, true);  // that step's own page shows the output below
   }
   if (asked) return done(job.checked ? 'Check passed.' + (ran > 1 ? ' ' + reproCount(ran - 1, 'earlier step') + ' ran first.' : '')
-    : 'The check did not run.' + (ran ? ' ' + reproCount(ran, 'earlier step') + ' ran.' : ''), cannot + reproBehindHTML(behind, 'It'));
+    : notRun + (ran ? ' ' + reproCount(ran, 'earlier step') + ' ran.' : ''), cannot + reproBehindHTML(behind, 'It'));
   if (!ran) return done('Nothing ran.' + (short ? '' : behind.length ? ' Nothing you asked for has changed.' : ' Every step was already current.'), cannot + reproBehindHTML(behind, 'It'));
   return done((short ? '' : 'Build complete. ') + reproCount(ran, 'step') + ' ran'
     + (short ? ', and ' + reproCount(short, 'step') + ' could not run on this machine.'
@@ -468,8 +470,8 @@ function reproBuildStatusHTML() {
   }
   return html + (done ? readerButton('Dismiss', 'build-dismiss', job.id) : '');
 }
-/* A message goes once a step it covers has run again or changed state. The server decides both,
-   from the run records and the states; after a reload the message waits for those states. */
+/* A message goes once a later run has started, or a step of its build no longer has the state it had
+   when the build ended. The server decides both; after a reload the message waits for the states. */
 function reproOutdated(job) {
   return job.outdated || (_reproData ? _reproData.status.outdated_build === job.id : !!_reproPending);
 }

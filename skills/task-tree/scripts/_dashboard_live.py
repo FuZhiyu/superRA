@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import AsyncGenerator
@@ -34,6 +35,11 @@ router = APIRouter()
 # straight to ``_idle_monitor`` or by setting ``IDLE_TIMEOUT`` before launch (it is
 # read by ``lifespan`` when it creates the monitor task).
 IDLE_TIMEOUT: float = 12 * 3600.0  # a working day away from the page
+
+# How often an open page's declared files are checked, and the most of one processor that may take:
+# a folder of very many files is checked less often.
+FILE_CHECK_INTERVAL: float = 1.5  # seconds
+FILE_CHECK_SHARE = 0.1
 
 # Heartbeat interval for periodic SSE keep-alive messages.  Must be well under
 # IDLE_TIMEOUT so dead connections are pruned before they hold the server open.
@@ -230,11 +236,12 @@ async def _watch_worktree(wt: str, stop_event: asyncio.Event) -> None:
     # by rename, which a watch on the old file may not see again, so both cases
     # re-enter. Closing a watch drops a write that lands before the next one
     # opens, so every tick also compares both with what the last refresh read.
+    # The mark of the last run is compared too, for a run that executed no step.
     # The tick detects edits to the user config too, without watching unrelated
     # home files.
-    def _records() -> tuple[Path, Path]:
+    def _records() -> tuple[Path, ...]:
         paths = runner_paths(Path(state.project_root), state.task_root)  # `repro migrate` moves them
-        return paths.lock_file, paths.runs_dir
+        return paths.lock_file, paths.runs_dir, paths.last_run_file
 
     def _apart() -> list[Path]:
         return [path for path in _records() if path.exists() and not path.is_relative_to(state.task_root)]
@@ -256,11 +263,15 @@ async def _watch_worktree(wt: str, stop_event: asyncio.Event) -> None:
     user_config = _config.user_config_path()
     user_signature = _signature(user_config)
     seen = tuple(map(_signature, _records()))
+    # A declared file can lie anywhere, so its size and time are compared with what the last status
+    # read found. A change counts once two checks agree on it: a file still being written waits.
+    previous = announced = None
+    next_check = 0.0
     while not stop_event.is_set():
         lock_file, apart, rearm = _records()[0], _apart(), False
         watcher = watchfiles.awatch(
             state.task_root, *apart, stop_event=stop_event, watch_filter=_watch_filter,
-            yield_on_timeout=True,
+            yield_on_timeout=True, rust_timeout=1000,
         )
         try:
             async for changes in watcher:
@@ -273,6 +284,13 @@ async def _watch_worktree(wt: str, stop_event: asyncio.Event) -> None:
                 if current != user_signature:
                     user_signature = current
                     changes = set(changes) | {(watchfiles.Change.modified, str(user_config))}
+                if (started := time.monotonic()) >= next_check:
+                    files, took = await asyncio.to_thread(_dashboard_repro._current_stamps, state)
+                    next_check = started + max(FILE_CHECK_INTERVAL, took / FILE_CHECK_SHARE)
+                    if files == previous and files != state.file_stamps and announced != (files, state.file_stamps):
+                        announced = files, state.file_stamps
+                        changes = set(changes) | {(watchfiles.Change.modified, str(lock_file))}
+                    previous = files
                 if changes:
                     await _rebuild_and_broadcast(state, changes)
                 if rearm:

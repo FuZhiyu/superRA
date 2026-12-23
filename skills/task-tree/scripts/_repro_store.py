@@ -58,6 +58,10 @@ class RunnerPaths:
         return self.state_dir / layout.RUNS_DIRNAME
 
     @property
+    def last_run_file(self) -> Path:
+        return self.state_dir / "last-run.json"
+
+    @property
     def stamps_dir(self) -> Path:
         return self.state_dir / "stamps"
 

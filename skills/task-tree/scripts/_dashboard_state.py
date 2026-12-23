@@ -49,7 +49,7 @@ DOC_MODE: bool = False
 # the same hash.  Set from the launcher-supplied ``--repo-id`` (falling back to a
 # fresh derivation) before serving; empty until then.
 REPO_ID: str = ""
-OPTIONS: list[str] = []  # how this server was started, reported by /healthz to a later launch
+OPTIONS: dict = {}  # how this server was started, reported by /healthz to a later launch
 _remote = None
 
 # The ``--host`` this process binds (``serve``): an explicit name is trusted.
@@ -94,6 +94,7 @@ class WorktreeState:
     search_index: list[dict[str, str]] | None = None
     graph_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
     graph_cache: tuple[float, tuple, object] | None = None
+    file_stamps: dict | None = None  # the declared files as the last status read found them
     revision: int = 0
 
     def invalidate_tree(self) -> None:

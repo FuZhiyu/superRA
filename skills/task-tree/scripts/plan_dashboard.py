@@ -428,7 +428,7 @@ def launch(
     root = root.resolve()
     _dashboard_state.TASK_ROOT = root
     _dashboard_state.DOC_MODE = doc_mode
-    _dashboard_state.OPTIONS = _dashboard_launch._options(idle_timeout, local)
+    _dashboard_state.OPTIONS = {"idle_timeout": idle_timeout, "local": local}
 
     if not root.exists():
         print(f"Error: task root not found: {root}", file=sys.stderr)
