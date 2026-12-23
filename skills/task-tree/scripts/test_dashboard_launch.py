@@ -408,6 +408,42 @@ class TestBackgroundLaunch:
         finally:
             _dashboard_launch.stop_background(task_root, str(common))
 
+    def test_a_launch_replaces_an_older_server_unless_a_build_is_running(self, tmp_path, monkeypatch, capsys):
+        pytest.importorskip("uvicorn")
+        from _repro_store import ensure_state_dir, mutation_lock, runner_paths
+        task_root = _serve_tree(tmp_path)
+        common = tmp_path / "common.git"
+        common.mkdir()
+        port = _free_port()
+        monkeypatch.setattr(_dashboard_state, "_discovered_worktree_map", lambda: {})
+
+        def launch():
+            assert _dashboard_launch.serve_background(task_root, port, str(common), open_browser=False) == 0
+            pid, bound, _ = _dashboard_launch._read_pid_port(_dashboard_launch._pid_file(task_root, str(common)))
+            assert bound == port and _dashboard_launch._health(port)["pid"] == pid
+            return pid, capsys.readouterr().out
+
+        try:
+            first, _ = launch()
+            assert _dashboard_launch._health(port)["version"] == _dashboard_launch.VERSION
+            assert launch()[0] == first, "the same version is reused, from whichever worktree it is launched"
+            monkeypatch.setattr(_dashboard_launch, "VERSION", "999.0.0")
+            paths = runner_paths(task_root.parent, task_root)
+            ensure_state_dir(paths)
+            with mutation_lock(paths):
+                pid, said = launch()
+                assert pid == first and "A build is running, so the dashboard stays on the older superRA." in said
+            pid, said = launch()
+            assert pid != first and not _dashboard_launch._pid_alive(first) and "Dashboard running at" in said
+        finally:
+            _dashboard_launch.stop_background(task_root, str(common))
+
+    @pytest.mark.parametrize("running,installed,older", [
+        (None, "0.7.0", True), ("0.6.9", "0.7.0", True), ("0.9.0", "0.10.0", True),
+        ("0.7.0", "0.7.0", False), ("0.8.0", "0.7.0", False), (None, None, False)])
+    def test_only_an_older_server_is_replaced(self, running, installed, older):
+        assert _dashboard_launch._older(running, installed) is older
+
     def test_lost_race_terminates_child_and_reuses_winner(self, tmp_path, monkeypatch):
         """A launch that loses the concurrent bind race reuses the winner and
         leaves no lingering child.

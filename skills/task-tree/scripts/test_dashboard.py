@@ -197,6 +197,7 @@ class TestServerRoutes:
         assert body["pid"] == os.getpid()
         assert body["doc_mode"] is doc_mode
         assert body["repo_id"] == "abc123repoid"
+        assert re.fullmatch(r"\d+\.\d+\.\d+\S*", body["version"])
 
     def test_index_contains_workspace_shell(self, client):
         # The master-detail workspace renders an empty shell server-side; the

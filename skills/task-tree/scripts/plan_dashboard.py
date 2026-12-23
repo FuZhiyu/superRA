@@ -126,15 +126,16 @@ async def _local_app(scope, receive, send):
 async def healthz():
     """Identify this process as a superRA dashboard.
 
-    The launcher reads the PID, serve mode and repository identity here, so it can
-    reuse a server whose PID file is missing and never adopts another repository's
-    dashboard on the same port.
+    The launcher reads the PID, serve mode, repository identity and version here,
+    so it can reuse a server whose PID file is missing, never adopts another
+    repository's dashboard on the same port, and replaces an older server.
     """
     return {
         "service": "superra-dashboard",
         "pid": os.getpid(),
         "doc_mode": _dashboard_state.DOC_MODE,
         "repo_id": _dashboard_state.REPO_ID,
+        "version": _dashboard_launch.VERSION,
     }
 
 

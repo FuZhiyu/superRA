@@ -42,7 +42,7 @@ Load when changing the dashboard's server, page, offline export or remote access
 
 ## Server and Worktrees
 
-- **One server per repository.** Its port (8100–8999, the next free one on a collision), PID and log follow the git common directory. A launch reuses the server that `/healthz` identifies as this repository's.
+- **One server per repository.** Its port (8100–8999, the next free one on a collision), PID and log follow the git common directory. A launch reuses the server that `/healthz` identifies as this repository's. It replaces one of an older version, unless a worktree has a build running.
 - **Every request names its worktree with `?wt=`;** without it, the launch worktree answers. There is no server-side switch. The client adds the selector with `wtUrl()`.
 - **One `WorktreeState` per worktree, refreshed in place,** so handlers and the watcher hold the same object.
 - **The server exits after 12 hours without an `/events` connection** and never during a build, unless `--keep-alive`. Only the stream's own teardown may unregister a client, or the count goes wrong.
