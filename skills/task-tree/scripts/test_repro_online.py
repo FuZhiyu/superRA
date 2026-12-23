@@ -17,6 +17,7 @@ import pytest
 import _online_only
 import _repro_evidence
 from _repro_acceptance import accept, current_state, inspect_baseline
+from _repro_render import display_state
 from _repro_scope import _bytes_verified
 from _repro_state import DOWNLOAD_NOTES, SF_DATALESS, HashCache, ReproStateError, Unread, read_lock
 from test_repro_acceptance import review
@@ -299,6 +300,18 @@ def test_an_unverified_producer_lifts_nothing_and_a_stale_one_lifts_an_unverifie
     project.write("Code/a.sh", "mkdir -p output\necho changed > output/a.txt\n")
     check = project.status(*CHAIN).entry("check-b")
     assert (check.status, check.local_status, check.origin) == ("stale", "unverified", "build-a")
+
+
+def test_a_build_records_a_later_step_as_unverified_only_when_the_next_read_does(project, offline):
+    assert project.run("build", ".") == 0
+    offline.evict("output/b.txt")
+    _clear_cache(project)
+    project.write("Code/a.sh", project.read("Code/a.sh") + "# again\n")
+    project.status()
+    assert project.run("build", "01-a") == 0
+    ended = json.loads(project.paths.last_run_file.read_text())["states"]
+    assert ended == {"build-a": "fresh", "build-b": "unverified", "check-b": "unverified"}
+    assert {name: display_state(project.status().entry(name)) for name in ended} == ended
 
 
 def test_build_never_runs_an_unverified_step(project, offline, capsys):

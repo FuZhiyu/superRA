@@ -184,7 +184,7 @@ def _execution_contract(graph, names):
 class BuildGuard:
     def __init__(self, graph, root, names, signature=None):
         self.root, self.names = root, frozenset(names)
-        self.signature = source_signature(root) if signature is None else signature
+        self.signature = self.began = source_signature(root) if signature is None else signature
         self.contract = _execution_contract(graph, self.names)
         self.cache = {}
         self.lock = threading.RLock()

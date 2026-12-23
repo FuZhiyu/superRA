@@ -395,7 +395,8 @@ class TestReproBuildRoutes:
             status = {e["name"]: e for e in read["steps"]}
         assert state["job"]["returncode"] == 0
         assert state["job"]["summary"] == "1 step(s): 1 executed"
-        assert state["ended"]["states"] == {"fetch-crsp": "fresh"} and state["ran_at"] < state["ended"]["at"] < read["read_at"]
+        assert state["ended"]["states"] == {"fetch-crsp": "fresh", "merge-panel": "never run", "check-ingest": "never run"}
+        assert state["ran_at"] < state["ended"]["at"] < read["read_at"]
         assert status["fetch-crsp"]["status"] == "fresh"
         assert status["fetch-crsp"]["duration"] is not None
 

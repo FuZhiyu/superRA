@@ -775,7 +775,68 @@ def test_a_slow_read_never_leaves_a_step_running_after_the_build(browser, study,
     if first == 'fresh':
         assert frames[0]['header'].strip() == frames[-1]['header'].strip() == '0/2 tasks approved'
     else:
-        assert f'1 {first}' in frames[0]['header']
+        assert f"{3 if ending == 'killed' else 1} {first}" in frames[0]['header']  # nothing after a killed step is known
+    page.close()
+
+
+MORE = 'echo 3,4 >> out/panel.csv\n'
+
+
+@pytest.mark.parametrize('case, target, shown', [
+    ('changed', '01-data', ['fresh', 'stale', 'affected']),
+    ('identical', '01-data', ['fresh', 'fresh', 'passed']),
+    ('changed in a terminal', '01-data', ['fresh', 'stale', 'affected']),
+    ('only this step', '02-analysis#analysis', ['stale', 'affected', 'stale']),
+    ('later step edited', '01-data', ['fresh', 'stale', 'affected']),
+    ('killed', '01-data', ['unknown', 'unknown', 'unknown'])])
+def test_every_frame_after_a_build_shows_what_the_next_read_finds(browser, study, monkeypatch, case, target, shown):
+    """The states of all three steps, the cards of the last two and the counts, while that read takes 2 more seconds."""
+    built = 'analysis' if case == 'only this step' else 'panel'
+    ends = {'identical': '', 'only this step': f'echo 3,4 >> {TABLE}\n'}.get(case, MORE)
+    if case == 'only this step':
+        study.edit('panel', after='# edited\n')
+    study.edit(built, after=ends + 'touch started\nwhile test ! -e go; do sleep .05; done\n')
+    page = open_page(browser, study.url, selected='analysis', layout='graph')
+    if case in ('changed in a terminal', 'killed'):
+        run = study.start(target)
+    else:
+        page.evaluate('([target, only]) => reproStartBuild(target, only)', [target, 'only' if case == 'only this step' else ''])
+    wait_for(study.base / 'started')
+    page.wait_for_function("name => _reproData.status.steps.some(e => e.name === name && e.running)", arg=built)
+    if case == 'later step edited':
+        study.edit('analysis', after='# edited\n')
+        page.wait_for_function("reproDisplayState(_reproData.status.steps.find(e => e.name === 'analysis')) === 'stale'")
+    read = _dashboard_repro.compute_status
+    monkeypatch.setattr(_dashboard_repro, 'compute_status', lambda *args, **kwargs: (time.sleep(2), read(*args, **kwargs))[1])
+    page.evaluate("""since => {
+      window.frames_ = [];
+      const card = name => document.querySelector('.repro-node[data-step=' + name + '] .rp-mark').dataset.state;
+      const state = name => reproDisplayState(reproStatusIndex(_reproData)[name], name === 'check');
+      (function look() {
+        const status = (_reproData.read || _reproData).status;
+        if (_reproBuild.running === false && !_reproBuild.unknown) frames_.push({
+          states: ['panel', 'analysis', 'check'].map(state), cards: ['analysis', 'check'].map(card),
+          header: document.querySelector('#header-count').textContent, message: document.querySelector('#repro-build-status').textContent,
+          read: status.read_at > since && !(status.read_at < _reproBuild.ended?.at) && !status.steps.some(e => e.running)});
+        requestAnimationFrame(look);
+      })();
+    }""", time.time())
+    if case == 'killed':
+        os.killpg(run.pid, signal.SIGKILL)
+    else:
+        (study.base / 'go').touch()
+    page.wait_for_function('frames_.length && frames_.at(-1).read', timeout=40000)
+    page.wait_for_timeout(300)
+    frames = page.evaluate('frames_')
+    (study.base / 'go').touch()
+    before, after = ([f for f in frames if f['read'] == done] for done in (False, True))
+    found = ['stale', 'stale', 'affected'] if case == 'killed' else shown
+    assert len(before) > 30
+    for part, states in ((before, shown), (after, found)):
+        assert all(f['states'] == states and f['cards'] == states[1:] and f['header'] == part[0]['header'] for f in part)
+    assert case == 'killed' or before[0]['header'] == after[0]['header']
+    if 'terminal' not in case and case != 'killed':
+        assert frames[0]['message'].strip().startswith('Build complete')
     page.close()
 
 
