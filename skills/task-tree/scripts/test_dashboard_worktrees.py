@@ -431,13 +431,16 @@ class TestWorktreeSelectorLiveRefresh:
             assert options.all_text_contents() == ["main", "second"]
             page.evaluate("window.kept = document.querySelector('#worktree-select option')")
             with page.expect_response("**/api/worktrees*") as unchanged:
-                select.focus()
+                select.hover()
             unchanged.value.finished()
             page.wait_for_timeout(200)
             assert page.evaluate("kept.isConnected")
-            select.blur()
-            listed.append(found[2])
+            # The picker is open: a slow answer must not replace the choices in it.
             select.focus()
+            listed.append(found[2])
+            page.evaluate("fetchWorktrees()")
+            assert page.evaluate("kept.isConnected")
+            select.blur()
             page.wait_for_function("document.querySelectorAll('#worktree-select option').length === 3")
             assert options.all_text_contents()[-1] == "third"
 
