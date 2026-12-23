@@ -55,7 +55,7 @@ class RunnerPaths:
 
     @property
     def runs_dir(self) -> Path:
-        return self.state_dir / "runs"
+        return self.state_dir / layout.RUNS_DIRNAME
 
     @property
     def stamps_dir(self) -> Path:

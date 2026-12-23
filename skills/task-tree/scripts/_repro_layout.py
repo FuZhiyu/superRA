@@ -23,6 +23,7 @@ TASK_ROOT_DIRNAME = "superRA"
 TASK_ROOT_DIRNAMES = (TASK_ROOT_DIRNAME, ".plan")
 REPRO_DIRNAME = ".repro"
 LOCAL_DIRNAME = "local"
+RUNS_DIRNAME = "runs"  # one record per step, inside this machine's state
 TREE_LOCK_FILENAME = "lock.json"
 TREE_ACCEPTANCE_DIRNAME = "acceptance"
 

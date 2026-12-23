@@ -24,7 +24,7 @@ import _artifacts as artifacts
 import _config
 import _online_only
 from _repro import CONFIG_FILENAME, reproduction_sources
-from _repro_layout import LOCAL_DIRNAME, REPRO_DIRNAME
+from _repro_layout import LOCAL_DIRNAME, REPRO_DIRNAME, ROOT_STATE_DIRNAME, RUNS_DIRNAME
 from _repro_store import lock_holder, runner_paths
 
 router = APIRouter()
@@ -67,6 +67,11 @@ def _is_lock(path: Path, lock_file: Path) -> bool:
     return path.name == lock_file.name and path.parent.name == lock_file.parent.name
 
 
+def _is_run_record(path: Path) -> bool:
+    """Whether a watched change is a step's run record, which every run writes when it starts and when it ends."""
+    return path.suffix == ".json" and path.parent.name == RUNS_DIRNAME
+
+
 async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
     """Apply one ``watchfiles`` change set to *state* and broadcast the
     ``full-reload``, ``summary-updated`` and ``task:<path>`` events it causes.
@@ -83,9 +88,9 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
         fp = Path(file_path_str)
         name = fp.name
 
-        # A build rewrote the committed lock, or an acceptance record changed,
-        # so step freshness moved.
-        if _is_lock(fp, lock_file) or REPRO_DIRNAME in fp.parts:
+        # A build rewrote the committed lock, an acceptance record changed, or a
+        # run started or ended, so step freshness moved.
+        if _is_lock(fp, lock_file) or REPRO_DIRNAME in fp.parts or ROOT_STATE_DIRNAME in fp.parts:
             repro_lock_changed = True
             continue
 
@@ -217,27 +222,29 @@ async def _watch_worktree(wt: str, stop_event: asyncio.Event) -> None:
     if state is None:
         return
 
-    # The committed reproduction lock sits at the project root, outside the
-    # watched task root, so a build would otherwise be invisible here. Watch the
-    # file itself — cheap and non-recursive — but it does not exist until the
-    # project's first build, and a watch set is fixed for the life of an
-    # ``awatch``. So while the lock is absent, ask ``awatch`` to yield on its
-    # timeout as well. The tick also detects edits to the user config without
-    # watching unrelated home files. A build replaces the lock by
-    # rename, so a change to it also re-enters: a watch on the old file would
-    # not see the next build on an inode-based backend. Closing that watch drops
-    # a write that lands before the next one opens, so the reopened watch ticks
-    # once and compares the lock with what the last refresh read.
-    def _lock_file() -> Path:
-        return runner_paths(Path(state.project_root), state.task_root).lock_file
+    # A build changes the committed lock and the run records of its steps; one
+    # that fails, is stopped, or reproduces the same results changes only the
+    # latter. A project that keeps its records at its root has both outside the
+    # watched task root, so each is watched on its own once it exists. A watch
+    # set is fixed for the life of an ``awatch``, and a build replaces the lock
+    # by rename, which a watch on the old file may not see again, so both cases
+    # re-enter. Closing a watch drops a write that lands before the next one
+    # opens, so every tick also compares both with what the last refresh read.
+    # The tick detects edits to the user config too, without watching unrelated
+    # home files.
+    def _records() -> tuple[Path, Path]:
+        paths = runner_paths(Path(state.project_root), state.task_root)  # `repro migrate` moves them
+        return paths.lock_file, paths.runs_dir
 
-    lock_file = _lock_file()
+    def _apart() -> list[Path]:
+        return [path for path in _records() if path.exists() and not path.is_relative_to(state.task_root)]
+
     default_filter = watchfiles.DefaultFilter()
     local_state = f"{os.sep}{REPRO_DIRNAME}{os.sep}{LOCAL_DIRNAME}{os.sep}"
 
     def _watch_filter(change, path: str) -> bool:
-        """Drop this machine's reproduction state, which a status check itself rewrites."""
-        return local_state not in path + os.sep and default_filter(change, path)
+        """Of this machine's reproduction state, only the run records: a status check rewrites the rest."""
+        return (local_state not in path + os.sep or _is_run_record(Path(path))) and default_filter(change, path)
 
     def _signature(path):
         try:
@@ -248,40 +255,27 @@ async def _watch_worktree(wt: str, stop_event: asyncio.Event) -> None:
 
     user_config = _config.user_config_path()
     user_signature = _signature(user_config)
-    refreshed = None  # the lock's signature when a lock change last re-armed the watch
+    seen = tuple(map(_signature, _records()))
     while not stop_event.is_set():
-        lock_file = _lock_file()  # `repro migrate` moves it
-        watching_lock = lock_file.is_file()
-        watch_paths = [state.task_root] + ([lock_file] if watching_lock else [])
-        rearm = False
+        lock_file, apart, rearm = _records()[0], _apart(), False
         watcher = watchfiles.awatch(
-            *watch_paths, stop_event=stop_event, watch_filter=_watch_filter,
+            state.task_root, *apart, stop_event=stop_event, watch_filter=_watch_filter,
             yield_on_timeout=True,
         )
         try:
             async for changes in watcher:
-                if refreshed is not None:
-                    if _signature(lock_file) != refreshed:
-                        changes = set(changes) | {(watchfiles.Change.modified, str(lock_file))}
-                    refreshed = None
+                now = tuple(map(_signature, _records()))
+                if now != seen:
+                    changes = set(changes) | {(watchfiles.Change.modified, str(lock_file))}
+                    rearm = _apart() != apart or lock_file in apart and now[0] != seen[0]
+                    seen = now
                 current = _signature(user_config)
                 if current != user_signature:
                     user_signature = current
                     changes = set(changes) | {(watchfiles.Change.modified, str(user_config))}
                 if changes:
-                    lock_read = _signature(lock_file)
                     await _rebuild_and_broadcast(state, changes)
-                    if watching_lock and any(_is_lock(Path(path), lock_file) for _, path in changes):
-                        refreshed = lock_read
-                        rearm = True
-                        break
-                if not watching_lock and lock_file.is_file():
-                    # The first build just wrote the lock. Its write is not in
-                    # this watch set, so announce it here rather than waiting
-                    # for the second build.
-                    _dashboard_repro._invalidate_repro_status(state.wt_id)
-                    await _dashboard_state._broadcast("repro-updated", "{}", state.wt_id)
-                    rearm = True
+                if rearm:
                     break
         finally:
             # Close the generator explicitly: breaking out of the `async for`

@@ -157,6 +157,44 @@ class TestWatcherLifecycle:
             self._reset()
             loop.close()
 
+    @pytest.mark.parametrize("layout", ["task root", "project root"])
+    def test_a_run_that_changes_no_committed_record_reaches_the_page(self, tmp_path, layout):
+        """A failed, stopped or unchanged run writes only its run record; a status check's cache is no news."""
+        from _repro_store import ensure_state_dir, runner_paths, write_run_record
+        loop = asyncio.new_event_loop()
+        self._reset()
+        self._seed(tmp_path, "wt-a")
+        project = tmp_path / "wt-a"
+        if layout == "project root":
+            (project / "repro-lock.json").write_text('{"steps": {}, "version": 2}\n')
+        paths = runner_paths(project, project / "superRA")
+        assert paths.runs_dir.is_relative_to(project / "superRA") is (layout == "task root")
+        ensure_state_dir(paths)
+
+        async def _test():
+            queue: asyncio.Queue[str] = asyncio.Queue()
+            _dashboard_state._worktree_clients["wt-a"] = {queue}
+            await _dashboard_live._ensure_watcher("wt-a")
+            await asyncio.sleep(1.5)
+            while not queue.empty():
+                queue.get_nowait()
+            paths.cache_file.write_text("{}")
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(queue.get(), 1)
+            for outcome in ("running", "failed"):
+                write_run_record(paths, "step", {"outcome": outcome})
+                assert "repro-updated" in await asyncio.wait_for(queue.get(), 10)
+                await asyncio.sleep(0.5)
+                while not queue.empty():
+                    queue.get_nowait()
+            await _dashboard_live._stop_watcher("wt-a")
+
+        try:
+            loop.run_until_complete(_test())
+        finally:
+            self._reset()
+            loop.close()
+
     def test_watcher_start_ignores_child_order(self, tmp_path):
         """Building the reproduction graph reorders cached children in place;
         a page load after that is still not told to reload."""

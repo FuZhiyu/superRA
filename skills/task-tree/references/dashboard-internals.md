@@ -83,7 +83,7 @@ A worktree's watcher runs while it has a client. A client registers before the w
 |---|---|---|
 | `task:<path>` | One `task.md` or `comments.yaml` changed | Swaps the sidebar row, reloads the open task |
 | `full-reload` | Tasks were added or removed, or the watcher restarted on a changed tree | Refreshes sidebar and reader in place; a deleted selection falls back to its nearest ancestor |
-| `repro-updated` | The lock, a task-root acceptance, settings, a declaration, or a task's title, status or `depends_on` changed; or a slow status finished | Refetches graph and status |
+| `repro-updated` | The lock, a step's run record, a task-root acceptance, settings, a declaration, or a task's title, status or `depends_on` changed; or a slow status finished | Refetches graph and status |
 | `artifacts:<path>` | An attachment changed | Carries the new manifest |
 | `embed-channel`, `embeds` | The stream opened; an embedded file changed | Subscribes; reloads only that embed |
 | `summary-updated` | The stream opened, or the tree changed | Updates the title |
