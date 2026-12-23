@@ -332,6 +332,25 @@ def test_a_retried_failure_counts_as_rewriting_what_the_next_step_reads(project,
     assert "Would execute 1 step(s):\n  build-a" in out and "May execute 1 more, if the files they read change:\n  build-b" in out
 
 
+def test_a_step_last_built_alone_may_turn_out_current_when_its_input_is_restored(project, capsys):
+    """`--only` read the changed input, and rebuilding the earlier step brings back the bytes it read."""
+    _use_a_sidecar(project)
+    assert project.run("build", *CHAIN) == 0
+    assert project.run("build", "02-b#build-b", "--only", "--force") == 0
+    a, before = project.read("output/a.txt"), project.run_times()
+    project.write("output/a.txt", "by hand\n")
+    project.write("output/a.txt.sha256", "0" * 64 + "  a.txt\n")
+    row = project.status("02-b").entry("build-b").to_dict()
+    assert {(change["node"], change["kind"]) for change in row["changes"]} == {("${OUT}/a.txt", "dependency"), ("${OUT}/a.txt", "boundary")}
+    capsys.readouterr()
+    assert project.run("build", "02-b#build-b", "--dry-run") == 0
+    out = capsys.readouterr().out
+    assert "Would execute 1 step(s):\n  build-a" in out and "May execute 1 more, if the files they read change:\n  build-b" in out
+    assert project.run("build", "02-b#build-b") == 0
+    after = project.run_times()
+    assert project.read("output/a.txt") == a and after["build-a"] != before["build-a"] and after["build-b"] == before["build-b"]
+
+
 def test_a_build_reports_whether_the_check_it_was_asked_for_ran(project):
     def result(*targets):
         import repro_run

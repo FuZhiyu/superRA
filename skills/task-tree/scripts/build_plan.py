@@ -103,11 +103,10 @@ def plan(graph, names, forced, entries):
         if local(name) == "failed" or entries[name].get("incomplete"):
             found.unusable[name] = None
     # A step whose only recorded changes are inputs that another step here writes again may turn out current.
-    outputs = graph.outputs.nodes
-    writer = {node[0]: name for name in starting for node in step_nodes(graph.step(name), outputs)[1]}
+    rewritten = {(reader, node) for writer, reader, node in graph.step_edges if writer in starting}
     for name in found.run - set(forced):
         changes = entries[name].get("changes") if local(name) != "failed" else None
-        if changes and all(c["kind"] == "dependency" and writer.get(c["node"], name) != name for c in changes):
+        if changes and all(c["kind"] in ("dependency", "boundary") and (name, c["node"]) in rewritten for c in changes):
             found.run.remove(name)
             found.maybe.add(name)
     return found
