@@ -418,6 +418,7 @@ function reproBuildOutcomeHTML(job) {
       + (also ? ' Also failed: ' + also + (counts.failed > 4 ? ' and ' + (counts.failed - 4) + ' more' : '') + '.' : '');
   }
   function output() {
+    if (first.failure) return line(reproPartsHTML(reproFailureParts(first.failure)));
     return '<pre class="repro-log rp-build-end" tabindex="0" aria-label="End of the output of ' + escapeAttr(first.name) + '">' + escapeHtml(first.log || first.error || 'It printed nothing.') + '</pre>';
   }
   var ran = counts.executed || 0, current = counts.unchanged || 0, failed = job.failed, first = failed[0], later = counts.skipped || 0;

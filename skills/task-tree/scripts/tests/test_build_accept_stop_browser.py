@@ -564,6 +564,18 @@ def test_a_file_that_keeps_changing_hides_no_other_edit_and_does_not_keep_the_pa
     page.close()
 
 
+def test_an_input_edited_during_the_run_is_named_as_the_reason(browser, study):
+    study.edit('analysis', after='echo "# edited" >> code/analysis.sh\n')
+    page = open_page(browser, study.url, selected='panel')
+    page.evaluate("reproStartBuild('02-analysis#analysis', '')")
+    said = 'analysis.sh changed while the step was running. Build it again.'
+    assert outcome(page, 'Build failed') == f'Build failed at Step: Estimate the models. {said}'
+    page.evaluate("revealReproStep('analysis')")
+    state(page, 'failed')
+    assert words(page.locator('#repro-detail .rp-causes li').first) == said
+    page.close()
+
+
 @pytest.mark.parametrize('surface', ['live', 'export'])
 def test_p13_a_figure_and_a_table_lead_to_their_source(browser, study, surface):
     url = study.url

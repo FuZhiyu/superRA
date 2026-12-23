@@ -50,11 +50,22 @@ def source_snapshots(step, paths, state):
     return snapshots
 
 
+class ChangedWhileRunning(ReproStateError):
+    """An input was edited during the run, so what the run read is not known."""
+
+    def __init__(self, files):
+        self.files = sorted(files)
+        more = len(self.files) - 3
+        super().__init__(', '.join(self.files[:3]) + (f' and {more} more' if more > 0 else '')
+                         + ' changed while the step was running. Build it again.')
+
+
 def capture_receipt(graph, step, paths, before, cache):
     """What a successful run read and wrote. Refuses when a dependency or saved input changed since *before*."""
     state = current_state(graph, step, paths, cache, entry=None)
     if state['deps'] != before['deps']:
-        raise ReproStateError(f'{step.name}: dependencies changed during execution; rerun')
+        raise ChangedWhileRunning(name for name in state['deps'].keys() | before['deps'].keys()
+                                  if state['deps'].get(name) != before['deps'].get(name))
     if any(value is None for group in state.values() for value in group.values()):
         raise ReproStateError(f'{step.name}: required input or output is missing after execution')
     unhashed = unread_nodes(state)
@@ -68,8 +79,9 @@ def capture_receipt(graph, step, paths, before, cache):
     boundary = boundary_inputs(graph, scope, paths, cache, consumers=[step])
     old_boundary = before.get('boundary_inputs', [])
     fingerprints = lambda rows: {(r['logical'], r['resolved']): r['digest'] for r in rows}
-    if fingerprints(boundary) != fingerprints(old_boundary):
-        raise ReproStateError(f'{step.name}: saved inputs changed during execution; rerun')
+    changed = fingerprints(boundary).items() ^ fingerprints(old_boundary).items()
+    if changed:
+        raise ChangedWhileRunning({logical for (logical, _), _ in changed})
     if any(item['digest'] is None for item in boundary):
         raise ReproStateError(f'{step.name}: saved input is missing or unreadable after execution')
     receipt['boundary_inputs'] = boundary
