@@ -499,6 +499,7 @@ def test_a_stop_still_reports_the_failure_before_it_and_the_keyboard_follows(bro
     study.write('code/first.sh', "echo 'KeyError: ret' >&2\nexit 3\n")
     study.write('code/second.sh', 'touch started\nsleep 60\n')
     page = open_page(browser, study.url, '03-extra', selected='second')
+    state(page, 'never run')  # the server walked the tree before this task was written
     page.evaluate("""() => { const chip = document.createElement('button'); chip.className = 'rp-build-chip'; chip.dataset.value = '03-extra';
         chip.dataset.rpAction = 'build-menu'; document.querySelector('#repro-detail').append(chip); reproOpenBuildMenu(chip); }""")
     plan(page)
