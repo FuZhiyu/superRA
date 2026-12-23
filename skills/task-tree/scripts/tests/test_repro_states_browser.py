@@ -388,12 +388,13 @@ def test_external_run_never_offers_stop_or_claims_a_previous_result(browser, sta
     expect(host.get_by_role('button')).to_have_count(0)
     page.locator('#repro-detail .rp-build-chip').click()
     expect(page.locator('#rp-build-menu [data-rp-action=build]')).to_be_disabled()
-    reply(page, 2, {'running': False, 'job': previous})
+    # The server says whether the outside run covered a step of the earlier build.
+    reply(page, 2, {'running': False, 'job': dict(previous, outdated=True)})
     expect(host).to_be_hidden()
     page.wait_for_function('!!_reproData')
     page.evaluate('() => { onReproUpdated(); }')
     reply(page, 3, {'running': False, 'job': previous})
-    expect(host).to_be_hidden()
+    expect(host).to_contain_text('Build complete')
     assert page.evaluate("sent.every(s => s[0] === 'GET')")
     page.close()
 

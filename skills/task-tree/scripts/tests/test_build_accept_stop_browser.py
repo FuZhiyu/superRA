@@ -401,6 +401,9 @@ def test_a_stop_still_reports_the_failure_before_it_and_the_keyboard_follows(bro
     assert said == ('Build stopped. Step: Try the second model had not changed any of its files, so it is as it was before. '
                     'Build failed at Step: Try the first model. $ sh code/first.sh KeyError: ret')
     assert page.evaluate("document.activeElement.className") == 'rp-build-head'
+    study.write('code/second.sh', 'cp Data/raw.csv out/second.csv\n')
+    assert study.start('03-extra#second').wait(30) == 0
+    expect(page.locator('#repro-build-status')).to_be_hidden()
     page.close()
 
 
@@ -531,6 +534,51 @@ def test_the_offline_copy_has_neither_button(browser, study):
             page.wait_for_selector(f'#repro-detail[data-step={selected}]', state='attached')
             assert page.locator('.rp-build-chip, .rp-accept-chip').count() == 0
             page.close()
+
+
+def test_a_message_goes_once_a_step_it_covers_ran_again_or_changed_state(browser, study):
+    """The run from the command line is over before the page asks again, so only the run records can tell."""
+    study.task('03-extra', [('extra', 'Try another model', None, ['Data/raw.csv'], ['out/extra.csv'])])
+    study.write('code/extra.sh', 'cp Data/raw.csv out/extra.csv\n')
+    study.edit('check', before='test ! -e broken || exit 1\n')
+    study.build()
+    page = open_page(browser, study.url, selected='check')
+    status = page.locator('#repro-build-status')
+
+    def check():
+        page.evaluate("reproStartBuild('02-analysis#check', '')")
+        return outcome(page, 'Check')
+
+    assert check() == 'Check passed.'
+    assert study.start('03-extra', '--force').wait(30) == 0
+    page.wait_for_timeout(1500)
+    expect(status).to_contain_text('Check passed.')
+    page.reload()
+    expect(status).to_contain_text('Check passed.')
+
+    (study.base / 'broken').touch()
+    assert study.start('02-analysis#check').wait(30) == 1
+    state(page, 'failed')
+    expect(status).to_be_hidden()
+    page.reload()
+    state(page, 'failed')
+    expect(status).to_be_hidden()
+
+    assert check().startswith('Check failed')
+    (study.base / 'broken').unlink()
+    assert study.start('02-analysis#check').wait(30) == 0
+    state(page, 'passed')
+    expect(status).to_be_hidden()
+
+    page.evaluate("reproStartBuild('02-analysis', 'force')")
+    assert outcome(page, 'Build complete') == 'Build complete. 2 steps ran, and 1 was already current.'
+    study.edit('analysis', after='# reworded\n')
+    state(page, 'affected')
+    expect(status).to_be_hidden()
+    page.reload()
+    state(page, 'affected')
+    expect(status).to_be_hidden()
+    page.close()
 
 
 def test_a_page_reads_the_states_one_at_a_time(browser, study):

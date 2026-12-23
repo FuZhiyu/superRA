@@ -285,6 +285,7 @@ def _repro_status_payload(state: WorktreeState, run: _StatusRun | None = None) -
         # A concurrent graph refresh can replace the cache while status reads.
         run.graph = graph
     paths = runner_paths(project_root, state.task_root)
+    last = dashboard_jobs.last_build(paths)  # before the states, which then are no older than the build
     try:
         report = compute_status(graph, paths, upstream=True, live_build=lock_holder(paths))
         report.selected = {e.step.name for e in report.entries}
@@ -292,6 +293,7 @@ def _repro_status_payload(state: WorktreeState, run: _StatusRun | None = None) -
         return {**_empty_status_payload(state), "unavailable": str(exc)}
     payload = report.to_dict()
     del payload["findings"]  # the graph payload carries them
+    payload["outdated_build"] = dashboard_jobs.outdated_build(last, payload["steps"])
     for entry, assessment in zip(payload["steps"], report.reported):
         # After a review expires, changes compare with the review. The individual
         # file outcomes still compare with the last successful run, if any.

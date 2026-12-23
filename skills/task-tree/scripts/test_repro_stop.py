@@ -351,6 +351,49 @@ def test_a_step_last_built_alone_may_turn_out_current_when_its_input_is_restored
     assert project.read("output/a.txt") == a and after["build-a"] != before["build-a"] and after["build-b"] == before["build-b"]
 
 
+def test_a_finished_build_is_outdated_once_a_step_it_covered_ran_or_changed_state(project):
+    """The two answers the page asks for: from the run records, and from the states."""
+    import dashboard_jobs
+    from _repro_store import atomic_json
+    import repro_run
+
+    def job(*targets, pid):
+        found = {"id": "one"}
+        with pytest.raises(SystemExit):
+            repro_run.main(["--task-root", str(project.task_root), "build", *targets], build_result=found)
+        for name in found["covered"]:  # the page's build runs in a process of its own
+            record = read_run_record(project.paths, name)
+            if record.get("started_at", 0) > began:
+                write_run_record(project.paths, name, {**record, "pid": pid})
+        atomic_json(project.paths.state_dir / dashboard_jobs.BUILD_JOB_FILENAME, {"id": "one", "pid": pid, "started_at": began})
+        atomic_json(project.paths.state_dir / dashboard_jobs.RESULT_FILENAME, found)
+
+    def outdated():
+        rows = [entry.to_dict() for entry in project.status().entries]
+        ran = dashboard_jobs._ran_since(dashboard_jobs._read_job(project.paths), dashboard_jobs.last_build(project.paths)[1],
+                                        dashboard_jobs._run_records(project.paths))
+        return ran, dashboard_jobs.outdated_build(dashboard_jobs.last_build(project.paths), rows) == "one"
+
+    began = time.time()
+    job(*CHAIN, pid=999999)
+    assert outdated() == (False, False)
+    assert project.run("build", "03-x", "--force") == 0
+    assert outdated() == (False, False), "a step the build did not cover"
+    b = project.read("Code/b.sh")
+    project.write("Code/b.sh", b + "# reworded\n")
+    assert outdated() == (False, True)
+    project.write("Code/b.sh", b)
+    assert outdated() == (False, False)
+    assert project.run("build", "check-b") == 0
+    assert outdated() == (True, False), "the same verdict, from a later run"
+    began = time.time()
+    project.write("Code/b.sh", "exit 3\n")
+    job("02-b", pid=999998)
+    assert outdated() == (False, False)
+    project.write("Code/b.sh", b)
+    assert outdated() == (False, True), "the files are back, so the step is current without a run"
+
+
 def test_a_build_reports_whether_the_check_it_was_asked_for_ran(project):
     def result(*targets):
         import repro_run

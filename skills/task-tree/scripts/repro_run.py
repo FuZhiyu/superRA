@@ -590,23 +590,30 @@ def _gate(build: Build, will_run: list[str], report: StatusReport) -> str | None
 
 
 def _outcome_rows(build: Build, report: StatusReport | None) -> dict:
-    """The steps a final message names: those that failed, were stopped, or could not run, each with what explains it."""
-    rows = {"failed": [], "stopped": [], "cannot": []}
+    """The steps a final message names: those that failed, were stopped, or could not run, each with what explains it.
+
+    `covered` holds every step of the build, with whether it was left current, or None when that is not known.
+    """
+    rows, covered = {"failed": [], "stopped": [], "cannot": []}, {}
     for name, (outcome, message) in build.outcomes.items():
+        before = report and report.entry(name)
+        was_current = before and before.local_status == "fresh"
+        covered[name] = True if outcome in ("executed", "unchanged") else False if was_current is False else None
         if outcome in ("blocked", "unverified") or name in build.unusable:
-            entry = report and report.entry(name)
             files = [row[0] for row in _unreadable_inputs(build, build.graph.step(name))] or [
-                row["node"] for row in (entry.files if entry else ()) if row["outcome"] == "unknown"]
+                row["node"] for row in (before.files if before else ()) if row["outcome"] == "unknown"]
             rows["cannot"].append({"name": name, "files": files[:3], "file_count": len(files)})
         elif outcome == "failed":
-            ran = read_run_record(build.paths, name).get("exit_code") is not None
-            rows["failed"].append({"name": name, "error": message, "ran": ran})
+            run = read_run_record(build.paths, name)
+            covered[name] = False if run.get("outcome") == "failed" else None
+            rows["failed"].append({"name": name, "error": message, "ran": run.get("exit_code") is not None})
         elif outcome == "stopped":
             run = settled_run(read_run_record(build.paths, name))
             changed = run.get("outcome") == "stopped" and bool(
                 outputs_changed_by_run(build.graph.step(name), build.paths, build.cache, run))
+            covered[name] = was_current and not changed
             rows["stopped"].append({"name": name, "changed": changed})
-    return {kind: found[:OUTPUT_CAP] for kind, found in rows.items()}
+    return {"covered": covered, **{kind: found[:OUTPUT_CAP] for kind, found in rows.items()}}
 
 
 def _behind(build: Build) -> list[str]:

@@ -383,7 +383,8 @@ class TestReproBuildRoutes:
 
     def test_build_runs_reports_and_refreshes_state(self, tree):
         with self._client(tree) as c:
-            assert c.get("/api/repro/build").json() == {"enabled": True, "running": False, "job": None, "steps": []}
+            assert c.get("/api/repro/build").json() == {
+                "enabled": True, "running": False, "job": None, "steps": [], "ran_at": 0}
             r = c.post("/api/repro/build", json={"target": "01-ingest#fetch-crsp"})
             assert r.status_code == 200, r.text
             assert r.json()["command"] == "superra repro build '01-ingest#fetch-crsp'"

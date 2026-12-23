@@ -374,11 +374,15 @@ async function reproPollBuild() {
         build.error = '';
       }
     }
+    if (!build.error || state.running) build.errorSeen = null;
+    else if (state.ran_at > (build.errorSeen ??= state.ran_at)) {  // a step ran after the message was shown
+      build.error = '';
+      build.startFailed = false;
+    }
     build.unknown = build.unconfirmed = false;
     build.running = state.running;
     build.external = state.running && !job?.alive;
     // An external process can hold the lock alongside a previous dashboard result.
-    if (build.external) build.ignoreId = job?.id;
     build.job = build.external || (job && !job.alive && job.id === build.ignoreId) ? null : job;
     if (!state.running || build.external) build.stopping = false;
     build.steps = Object.create(null);
@@ -452,7 +456,7 @@ function reproBuildStatusHTML() {
     var progress = running.length && (running.length > 1 || running[0] !== step) ? ' · running ' + running.slice(0, 2).map(function(n) { return _reproData ? reproStepLink(n) : escapeHtml(n); }).join(', ') + (running.length > 2 ? ' and ' + (running.length - 2) + ' more' : '') : '';
     html += '<span class="rp-build-live" tabindex="-1">▶ ' + label + progress + '</span>'
       + (job?.alive ? readerButton('Stop', 'build-stop', job.id) : '');
-  } else if (job && job.summary && job.id !== build.dismissed && !reproFailureSettled(job) && (!job.ended_at || Date.now()/1000 - job.ended_at < REPRO_BUILD_RECENT_S)) {
+  } else if (job && job.summary && job.id !== build.dismissed && !reproOutdated(job) && (!job.ended_at || Date.now()/1000 - job.ended_at < REPRO_BUILD_RECENT_S)) {
     html += reproBuildOutcomeHTML(job);
     done = true;
   } else return html;
@@ -464,10 +468,10 @@ function reproBuildStatusHTML() {
   }
   return html + (done ? readerButton('Dismiss', 'build-dismiss', job.id) : '');
 }
-/* A failure is no longer news once its step ran again or its files are back as they were. */
-function reproFailureSettled(job) {
-  var entry = job.failed && job.failed[0] && _reproData && reproStatusIndex(_reproData)[job.failed[0].name];
-  return !!entry && (entry.last_run > job.ended_at || reproChannels(entry).own === 'fresh');
+/* A message goes once a step it covers has run again or changed state. The server decides both,
+   from the run records and the states; after a reload the message waits for those states. */
+function reproOutdated(job) {
+  return job.outdated || (_reproData ? _reproData.status.outdated_build === job.id : !!_reproPending);
 }
 function reproDismissBuild(id) { _reproBuild.dismissed = id; reproPaintBuild(); }
 /* The banner keeps the focus it holds. After Build or Stop it takes the focus

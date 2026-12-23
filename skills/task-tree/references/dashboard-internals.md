@@ -108,7 +108,7 @@ A worktree's watcher runs while it has a client. A client registers before the w
 **A build outlives the server.** `dashboard_jobs.py` runs in its own process group with the login shell's environment.
 
 - **Running** — the mutation lock decides, after a short grace period for a job just started. `dashboard-build.json` in the state folder tracks the page's own job.
-- **Outcome** — `dashboard-result.json`, accepted only with the matching launch ID.
+- **Outcome** — `dashboard-result.json`, accepted only with the matching launch ID. It lists the steps the build covered; `outdated` in the poll (a covered step ran later) or `outdated_build` in the status (its state changed) hides the message.
 - **Stop** — sends the displayed job ID; the server signals only a live job with that ID.
 - **Accept** — `/api/repro/accept` calls `accept_targets`, as the CLI does. `/api/repro/accept/preview` reads the files as they are, lists every change, and returns a token for that state; a save with any other state is refused.
 - **Client** — retry a status read, never a launch. Each worktree keeps its own pending request and job.
