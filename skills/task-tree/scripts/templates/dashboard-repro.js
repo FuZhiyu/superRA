@@ -718,6 +718,7 @@ async function loadReproData(force) {
    read on show began, and from then on no older read replaces it. */
 var _reproKnown = null;
 function reproTakeKnown(wt, known) {
+  if (wt !== ACTIVE_WT) return;  // a late answer from the worktree the page left
   var last = _reproKnown?.wt === wt ? _reproKnown : null;
   if (known && !(last?.at >= known.at)) _reproKnown = Object.assign({}, known, {wt:wt, shown:last?.shown});
 }

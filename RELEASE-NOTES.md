@@ -58,6 +58,7 @@
 
 - **The dashboard snapshot workflow works outside the superRA repository.** `superra dashboard artifact setup` now installs a GitHub workflow that runs the project's own `superRA/superra`. Run the setup command again to replace an older copy.
 - **`superra dashboard --root X export` exports X.** A `--root` before `export` or `stop` was ignored, and the command used the tree it found itself.
+- **A page follows the worktree you switched to.** New tasks, edited files and builds from a terminal did not show there until you reloaded the page.
 - **A comment on a list, a table or a formula keeps its place.** `superra task read` could show it as orphaned although nobody had edited the text. Comments saved earlier keep the old anchor.
 - **A task's graph no longer loses a press or keyboard focus.** A click or key pressed while the dashboard refreshed its data was dropped, and a redraw took focus off the fold buttons.
 - **A shared dashboard file no longer reveals where the project sits on your computer.** An export carried the project's full path in the page, its links and its step logs. Paths now start at the project folder, a declared input kept elsewhere appears as declared, and any other path is cut to its file name, in text and Office attachments too. See [what an export holds](docs/site/03-utility-skills/01-task-tree/task.md#share-a-snapshot-as-one-html-file). Exports you have already sent keep their paths; export again to replace them.

@@ -122,12 +122,6 @@
 <!-- ── Content ── -->
 <div class="main-content"{% if not standalone %} hx-ext="sse" sse-connect="/events{% if wt_id %}?wt={{ wt_id | urlencode }}{% endif %}"{% endif %}>
   {% if not standalone %}
-  <div hidden sse-swap="summary-updated" hx-target="#header-title" hx-swap="outerHTML"></div>
-  {#- Hidden element to catch full-reload SSE events -#}
-  <div id="sse-full-reload" sse-swap="full-reload" hx-swap="none" style="display:none;"></div>
-  {#- A build rewrote the reproduction lock: refresh the freshness the
-      Reproduction view and the task-page step cards show. -#}
-  <div id="sse-repro-updated" sse-swap="repro-updated" hx-swap="none" style="display:none;"></div>
   {% endif %}
 
   {#- Master-detail workspace: persistent sidebar nav-tree + drill-down main panel.

@@ -11,6 +11,7 @@ import json
 import os
 import random
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -35,6 +36,7 @@ import repro_run
 import uvicorn
 from _repro_render import display_state
 from _repro_store import lock_holder
+from _worktree_discovery import WorktreeInfo
 from test_dag_workspace_browser import browser  # noqa: F401
 
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')
@@ -379,6 +381,57 @@ def test_the_panel_refuses_what_the_build_would_refuse_and_names_the_wrong_defin
     count = page.locator('.rp-diagnostics summary')
     expect(count).to_have_text(re.compile('^1 error'))
     expect(count).not_to_contain_text('blocked')
+    page.close()
+
+
+def test_a_page_that_switched_worktrees_follows_the_one_it_shows(browser, study, monkeypatch, tmp_path_factory):
+    away = Project.__new__(Project)
+    away.base = tmp_path_factory.mktemp('side') / 'study'
+    away.root = away.base / 'superRA'
+    shutil.copytree(study.base, away.base)
+    listed = [WorktreeInfo(path=str(p.base), branch=branch, head='a' * 40, task_root=str(p.root), tree_title=None, is_current=False,
+                           is_locked=False, is_prunable=False, is_agent=False, last_activity=1.0) for p, branch in ((study, 'main'), (away, 'side'))]
+    monkeypatch.setattr(_dashboard_state, 'discover_worktrees', lambda: listed)
+    page = open_page(browser, study.url, selected='panel')
+    page.evaluate("""() => { window.calls = [];
+      for (const name of ['onFullReload', 'onReproUpdated']) {
+        const original = window[name];
+        window[name] = (...args) => { calls.push(name); return original(...args); };
+      } }""")
+
+    def switch(label):
+        page.select_option('#worktree-select', label=label)
+        page.wait_for_function('() => _sseOpened && _sseSource?.readyState === 1 && !!_reproData')
+        page.wait_for_timeout(2500)
+        page.evaluate('calls.length = 0')
+
+    def step(name):
+        page.wait_for_function('([name, word]) => reproDisplayState(reproStatusIndex(_reproData)[name], false) === word', arg=name, timeout=15000)
+    page.wait_for_function("document.querySelectorAll('#worktree-select option').length === 2")
+    for label, here, hidden in [('side', away, study), ('main', study, away), ('side', away, study)]:
+        switch(label)
+        hidden.edit('panel', after=f'# hidden {time.time()}\n')
+        page.wait_for_timeout(2500)
+        assert page.evaluate('calls') == [], 'an edit in the worktree that the page left'
+        here.edit('panel', after=f'# {time.time()}\n')
+        step(['panel', 'stale'])
+        page.wait_for_timeout(2500)
+        assert page.evaluate('calls') == ['onReproUpdated']
+        page.evaluate('calls.length = 0')
+        name = f'1{len(list(here.root.iterdir()))}-new'
+        here.task(name, [])
+        page.wait_for_selector(f'#nav-tree [data-path="{name}"]', timeout=15000)
+        page.wait_for_timeout(2500)
+        assert page.evaluate('calls.filter(c => c === "onFullReload")') == ['onFullReload']
+        title = here.root / 'task.md'
+        title.write_text(title.read_text().replace('title: ', f'title: {label} '))
+        expect(page.locator('#header-title')).to_contain_text(label, timeout=15000)
+        assert here.start('01-data').wait(60) == 0
+        step(['panel', 'fresh'])
+        # A late answer from the worktree the page left changes nothing.
+        page.evaluate("""() => { const before = _reproKnown;
+          reproTakeKnown('elsewhere', {at: Date.now(), moved: Date.now(), build: null, states: {}, started: {}});
+          if (_reproKnown !== before) throw new Error('taken'); }""")
     page.close()
 
 

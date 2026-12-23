@@ -271,7 +271,7 @@ document.body.addEventListener('htmx:sseBeforeMessage', function(event) {
     return;
   }
   var taskPath = event.target && event.target.dataset ? event.target.dataset.path : undefined;
-  if (taskPath === undefined) return;  /* not a sidebar row (summary bar / full-reload) */
+  if (taskPath === undefined) return;  /* not a sidebar row */
   if (withinCommentEditWindow(taskPath)) {
     event.preventDefault();
     delete _commentEditPaths[taskPath];
@@ -543,9 +543,8 @@ async function applyWorktree(wtId, path, artifactPath) {
    extension caches its EventSource in the connect element's internalData; close
    the old one (left open, it keeps delivering the previous worktree's summary
    and reload events to this page), rewrite sse-connect to carry the new ?wt=, then re-process the
-   element so the extension opens a fresh source and re-binds every sse-swap
-   listener under it (summary bar, full-reload sentinel, and — after the sidebar
-   rebuild re-runs htmx.process — the nav rows). No-op in standalone mode. */
+   element so the extension opens a fresh source. The htmx:sseOpen handler binds the
+   page's own listeners to it; the sidebar rebuild binds the rows. No-op in standalone mode. */
 function reconnectSse() {
   if (window.STANDALONE || !window.htmx) return;
   var main = document.querySelector('.main-content');
@@ -581,17 +580,6 @@ function initWorktreeSelectorRefresh() {
 fetchWorktrees();
 initWorktreeSelectorRefresh();
 
-/* ── SSE full-reload: structural changes (task added/deleted, worktree switch) ──
-   #sse-full-reload carries hx-swap="none", so htmx never mutates the DOM for this
-   event — the sse extension calls api.swap with a none-spec and fires no
-   htmx:beforeSwap. The reliable signal is htmx:sseBeforeMessage on the element
-   itself (the same hook task:<path> rows use); use it purely as a trigger to
-   rebuild the sidebar and restore activePath. */
-var fullReloadEl = document.getElementById('sse-full-reload');
-if (fullReloadEl) {
-  fullReloadEl.addEventListener('htmx:sseBeforeMessage', function() { onFullReload(); });
-}
-
 /* ── SSE reopen: the stream dropped, so events may have been missed ──
    The server reloads a page on its first connect only when the tree changed
    since the cache it was rendered from. Every later open of the same stream
@@ -603,6 +591,11 @@ document.body.addEventListener('htmx:sseOpen', function(e) {
   var source = e.detail?.source;
   if (source && source !== _sseSource) {
     _sseSource = source;
+    /* Bound to the stream itself: after a worktree switch htmx leaves an element it has already
+       processed listening to the closed one. The sidebar rows are new at each switch. */
+    source.addEventListener('full-reload', () => onFullReload());
+    source.addEventListener('repro-updated', () => onReproUpdated());
+    source.addEventListener('summary-updated', event => { document.getElementById('header-title').outerHTML = event.data; });
     if (!source.setEmbedFiles) {
       source.setEmbedFiles = bindEmbedChannel(source, versions => receiveEmbedVersions(source, versions));
     }
@@ -612,11 +605,3 @@ document.body.addEventListener('htmx:sseOpen', function(e) {
   if (_sseOpened) onFullReload();
   _sseOpened = true;
 });
-
-/* ── SSE repro-updated: a build rewrote the committed lock ──
-   Same hx-swap="none" trigger-only pattern as full-reload; the payload is empty
-   because the client re-fetches both reproduction payloads itself. */
-var reproUpdatedEl = document.getElementById('sse-repro-updated');
-if (reproUpdatedEl) {
-  reproUpdatedEl.addEventListener('htmx:sseBeforeMessage', function() { onReproUpdated(); });
-}
