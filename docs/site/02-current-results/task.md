@@ -33,9 +33,9 @@ Nothing has run. The old tables and figures are still there, and superRA tells y
 
 Building a later step also runs any earlier step that it depends on and that is out of date. On a check, the button reads **Run check**.
 
-**Stop** ends a build that takes too long. A step that had already begun to change its files stays stale until you build it again.
+**Stop** ends a build that takes too long. A step that had already begun to change its files is then stale. Build it again. **Stop** appears only for a build that you started on the dashboard. To stop one that the agent started, tell the agent.
 
-If a script stops with an error, the step reads **failed**, and a message shows the end of its output. Fix the script and build again.
+If a script stops with an error, the step reads **failed**, and the dashboard shows the last lines that the script printed. Fix the script and build again.
 
 ## Accept: keep the result without running it
 

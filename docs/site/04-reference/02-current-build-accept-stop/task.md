@@ -17,13 +17,13 @@ A step is current when both of these hold:
 
 superRA compares the **content** of the files. Opening, copying or syncing a file changes nothing. Any changed character counts, even in a comment. When a step writes a PDF, superRA first removes the dates inside it, so an identical figure counts as identical. If you undo a change exactly, it no longer counts as a change.
 
-**Only listed files count.** If a script reads a file that the step does not list, superRA does not notice when that file changes. The same holds for a new version of Stata or of a package. For Julia, scripts brought in with `include` are found automatically when the path is written out in the script. In other languages, list the helper files.
+**Only listed files count.** If a script reads a file that the step does not list, superRA does not notice when that file changes. The same holds for a new version of Stata or of a package. [Add your own script](#/04-reference/03-add-a-script) shows how to list a file.
 
-A result that you accept takes the place of a successful run in these two rules.
-
-A step's state is separate from the task's status. An approved task can hold a stale step, because a file can change after the approval.
+After you accept a result, superRA compares later changes with the files as they were when you accepted, not with those of the last run.
 
 ## Every state
+
+These words describe a step. The [status of its task](#/01-dashboard) is separate.
 
 | State | Meaning | What you can do |
 |---|---|---|
@@ -31,7 +31,7 @@ A step's state is separate from the task's status. An approved task can hold a s
 | **accepted** | Someone kept the result with a reason, without running it | Run it if you doubt the reason |
 | **stale** | Its script, an input, its command or an output changed | Build, or Accept unless a stopped run changed an output |
 | **affected** | Nothing in it changed, but an earlier step is out of date | Deal with the step it names first |
-| **never run** | The step is new | Build |
+| **never run** | The step has never finished a run | Build |
 | **missing** | An output is not on this computer | Build, if its inputs are here |
 | **failed** | The last run stopped with an error, or the check did not hold | Read the run log, repair, build again |
 | **unverified** | This computer cannot check one of its files, because an input that no step makes is absent, or because a file is online only or unreadable | Get the file |
@@ -40,7 +40,9 @@ A step's state is separate from the task's status. An approved task can hold a s
 
 ## What an event does
 
-When a step is out of date for any of these reasons, the steps that come after it are affected.
+A step that itself reads a changed or deleted file is **stale**. Steps further along, whose own files are unchanged, are **affected**. For example, if you edit the panel by hand, the regressions that read it are stale, and the check on the regression table is affected.
+
+superRA keeps a record of each run: which files the step read and wrote, and for each a *fingerprint*, a short code that changes when the content does. The record is the file `superRA/.repro/lock.json`, which is saved in git with the project. Your coauthors therefore see the same states as you, as long as their copies of the files are the same. A failed run is noted only on the computer where it ran; elsewhere the step reads stale.
 
 | What happened | What you see |
 |---|---|
@@ -50,10 +52,8 @@ When a step is out of date for any of these reasons, the steps that come after i
 | A raw data file is absent, but the outputs made from it are here | The step that reads it is unverified, and later steps keep their state |
 | You restore the old script after a failed run that changed no output | The step reads as it did before. If you then change something else, it reads failed until a run succeeds. |
 | You restore the old script after a failed run that changed an output | The step still reads failed. Build it again. |
-| A coauthor changes a script and builds, and you pull the script, the outputs and the record | The step is fresh for you too, if your copies of its other inputs are the same |
-| You open the project on a new computer | Steps whose files are all in git read as they did when they were last saved there. Steps with an output kept outside git read missing. Steps that lack only a raw data file read unverified. |
-
-The record is the file `superRA/.repro/lock.json`, which is saved in git with the project. This is how your coauthors see the same states as you, as long as their copies of the files are the same. A failed run is noted only on the computer where it ran; elsewhere the step reads stale.
+| A coauthor changes a script, builds, and shares the script, the outputs and the record through git | Once you have received them, the step is fresh for you too, if your copies of its other inputs are the same |
+| You open the project on a new computer | Steps whose files are all in git read as they did when they were last saved there. A step whose output is kept outside git reads missing, and the steps that read this output are stale, because their input is absent. Build the step that makes it. Steps that lack only a raw data file read unverified. |
 
 ## Build
 
@@ -72,14 +72,16 @@ An affected step runs only if the files it reads really changed. When an earlier
 
 *The Build panel on the edited step of the example study.*
 
-**More** holds two choices. Pick one, read the new list, then press **Build**.
+**More** holds two choices. Pick one, read the new list, then press **Build**. A check has only the first, because **Run check** always runs it.
 
 - **Only this step** (or task, or check) leaves earlier steps alone and uses their files as they are. If an earlier step is out of date, the result will still read affected afterwards.
 - **Run again anyway** runs the step even if it is current.
 
-**While it runs,** you can close the page or leave it; the build goes on. The page also shows a build that the agent or a terminal started; when that one ends, the states change and no message appears. Only one build runs at a time in a project folder.
+**While it runs,** you can close the page or leave it; the build goes on. **Log**, in the message at the top, shows the command and one line for each step, during the build and after it. Only one build runs at a time in a project folder.
 
-**When it ends,** the message says how many steps ran. After a failure it names the step and shows the end of its output. On the step's own page, that output is under **Run log** instead. The full text is in the folder `superRA/.repro/local/logs/`. Steps that depend on the failed one do not run. Steps that do not depend on it still do. The message disappears once any later run starts or a step that it covers changes state. **Dismiss** removes it sooner.
+The page also shows that a build is running when the agent or a terminal started it. That build has no **Stop** and no **Log** on the page. When it ends, the states change and no message appears.
+
+**When it ends,** the message says how many steps ran. After a failure it names the step and shows the end of its output. On the step's own page, that output is under **Run log** instead. The full text is in the folder `superRA/.repro/local/logs/`. Steps that depend on the failed one do not run. Steps that do not depend on it still do. The message stays until a later run starts, a step that it covers changes state, or you press **Dismiss**.
 
 ## When a file is not on this computer
 
@@ -109,14 +111,16 @@ Accept is refused, or not offered, in these cases:
 | stopped after it began to change an output | Build |
 | a check that has never run | Run the check |
 | a step that has never run | Build, or ask the agent to accept outputs that you already have |
+| any step, while a build runs | Wait until the build ends |
 
 ## Stop
 
-**Stop** ends the running script. A stopped build is not a failure.
+**Stop** ends the running script. It appears only for a build that you started on the dashboard. To stop one that the agent started, tell the agent. A stopped build is not a failure.
 
 - Steps that had finished keep their new results.
-- A stopped step that had not changed any output keeps its earlier result. Its state can still change from affected to stale, when the step before it had finished with a new output.
+- A stopped step that had not changed any output keeps its earlier result. It can still turn from affected to stale if an earlier step in the same build wrote new content. For example, you build a table. superRA first rebuilds the panel, whose numbers change, and you press **Stop** while the table runs. The table is now stale, because its input changed.
 - A stopped step that had begun to change an output is stale. Its files may be half written, so it cannot be accepted. Build it again, or put the old output back, for example from git.
+- A step that had never finished a run still reads never run, even if it left a half-written file.
 
 The message names each stopped step and the state it has now.
 

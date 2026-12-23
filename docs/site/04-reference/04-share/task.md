@@ -15,7 +15,7 @@ A coauthor without superRA can read your project as one web page. Ask the agent 
 | Every task that you exported, with its text, math and figures | **Build**, **Accept** and **Run check** |
 | Tree and Graph, **Find** and **Filter** | **+** for comments |
 | The state of each result, and the reason it is out of date | **Open file**, **Open `task.md`** and **VS Code** |
-| What each step reads and writes, and its command | Data files and previews, except for files in a task's `attachments/` folder |
+| What each step reads and writes, and its command | Data files and previews. Figures appear in the text, and files in a task's `attachments/` folder open from **Attachments** in the task list. |
 
 The words **Offline copy** at the top mark such a file. It shows the project at the moment you made it and does not change afterwards. Send a new one after more work.
 
@@ -32,7 +32,7 @@ A coauthor who uses superRA too needs no file. The tasks, comments and states ar
 
 The file contains everything in the tasks, the last lines that each script printed, and the attachments. Look through it for confidential data, subject names and unpublished results that the reader should not see.
 
-superRA removes the location of the project from your copy. A path inside the project starts at the project folder, an input kept elsewhere appears as the step names it, and any other path is cut to its last part. This also holds inside logs, text files and Office files. A figure, PDF, data file or zip that visibly names a folder on your computer is left out, with a note. Some traces can remain:
+superRA removes the location of the project from your copy. A path inside the project starts at the project folder, an input kept elsewhere appears as the step names it, such as `${DATA}/prices.csv`, and any other path is cut to its last part. This also holds inside logs, text files and Office files. A figure, PDF, data file or zip that visibly names a folder on your computer is left out, with a note. Some traces can remain:
 
 - a path inside compressed content, such as the text of a PDF, or drawn in a picture;
 - your user name or a folder name that stands alone, as in a printed file listing;

@@ -13,7 +13,7 @@ This page lists every control and mark on the dashboard, by area of the screen. 
 | Control | What it does |
 |---|---|
 | The line under the title | Counts the approved tasks, then the results that need attention, as in `3/3 tasks approved · 1 stale, 3 affected` |
-| **⎇** list | Switches between copies of the project. It appears only when git keeps several working copies of it (*worktrees*). |
+| **⎇** list | Switches between copies of the project. It appears only when git keeps several working copies of it (*worktrees*). On a phone or tablet, the name of the current copy stands beside the title; tap the title to open the list. |
 | **VS Code** | Opens the current task's file in VS Code. It works only on the computer that runs the dashboard. |
 | **Find** | Searches titles, task text, steps and files. The keys `/` and Ctrl-K (Cmd-K on a Mac) open it. Arrow keys move, Enter opens, Escape closes. |
 | **Filter** | Shows only part of the project, as listed further down. While filters are on, the button shows how many. |
@@ -24,7 +24,7 @@ This page lists every control and mark on the dashboard, by area of the screen. 
 
 While a build runs, and after it ends, a message appears under this row. [Build, Accept and Stop](#/04-reference/02-current-build-accept-stop) explains it.
 
-The page updates itself when a task, a script, a data file or a comment changes, usually within a few seconds. The browser tab is named after the open page. The web address records the page, the view and the filters, so a copied address brings them back.
+The page updates itself when a task, a script, a data file or a comment changes, usually within a few seconds. The browser tab shows the name of the open task. The web address records the page, the view and the filters, so a copied address brings them back.
 
 ## The task list
 
@@ -45,11 +45,15 @@ Filters apply to Tree and Graph alike. While one is on, a bar shows what is sele
 | **Awaiting review** | Tasks that are implemented but not approved |
 | **Needs a rebuild** | Steps that are stale, missing, failed or never run, and the steps they affect |
 | **Hide shelved** | Everything except archived and postponed tasks |
-| **Task status**, **Step state** | The statuses or states you tick. **only** keeps one and drops the others. For a status, **is not** leaves out the ones you tick. |
+| **Task status**, **Step state** | The statuses or states you tick. **only** keeps one and drops the others; **all** and **none** tick or clear a group. For a status, **is not** leaves out the ones you tick. |
 | **Task subtree** | A task and its subtasks (**under**), or everything else (**not under**) |
 | **Dependencies of a task or step**, **of a file** | What it needs, what it affects, or both |
 
-Click an entry in the bar to change it, or its **×** to remove it. Two different filters narrow each other. Two values of the same filter add up. A task that is shown faintly does not match; it is there to show where a match sits. If a filter hides the task you are reading, a note above it says so.
+To find a filter faster, type in the box at the top of the list, for example a task's name. The signs beside a match mean: **in**, show only this part of the project; **⇡**, what it needs; **⇣**, what it affects; **⇅**, both.
+
+You can use several filters together. With **Awaiting review** and **Needs a rebuild** both on, you see only tasks that wait for review and hold an out-of-date step. If you tick both **stale** and **failed** under **Step state**, you see steps in either state.
+
+Click an entry in the bar to change it, or its **×** to remove it. A task that is shown faintly does not match; it is there to show where a match sits. If a filter hides the task you are reading, a note above it says so.
 
 ## A task's page
 
@@ -62,12 +66,12 @@ Click an entry in the bar to change it, or its **×** to remove it. Two differen
 | **▶ Build** | Brings the task's results up to date, including earlier steps in other tasks that they depend on |
 | **Dependencies** | Lists the tasks and files on either side |
 | A section's heading | Folds or unfolds the section |
-| **Reproduction** | A small graph of the task's own steps, with their inputs and outputs. **−**, **+** and **Fit** change its size. **Enlarge** opens it over the page, and Escape closes it. |
+| **Reproduction** | A small graph of the task's own steps, with their inputs and outputs. **−**, **+** and **Fit** change its size. **Enlarge** opens it over the page, and Escape closes it. After a click on a step in it, **Show step card** leads to the step in the text, and **Clear** ends the selection. |
 | **Command**, on a step in the text | Shows what superRA types to run it. **Show in graph** finds the step in the small graph. |
 | **YAML declaration** | Shows the lines in the task file that define the step |
 | **Subtasks** | Lists the tasks inside this one |
 
-**Comments.** Move the mouse over a paragraph, table or figure and click **+**. **Comment** or Ctrl-Enter (Cmd-Enter on a Mac) saves it, and Escape cancels. A saved comment can be edited, or marked **Resolve** once dealt with. **Delete** removes it at once, without a further question. The number beside a section's heading counts its open comments. Comments are saved in the project beside the task, with the name git uses for you. If the paragraph is rewritten, the comment stays at the same place in the section.
+**Comments.** Move the mouse over a paragraph, table or figure and click **+**. **Comment** or Ctrl-Enter (Cmd-Enter on a Mac) saves it, and Escape cancels. **Edit** changes a saved comment. **Resolve** marks it as dealt with; it stays under its paragraph, and **Unresolve** opens it again. **Delete** removes it at once, without a further question. The number beside a section's heading counts its open comments. Comments are saved in the project beside the task, with the name git uses for you. If the paragraph is rewritten, the comment stays at the same place in the section.
 
 **Links in the text.** A small label with an icon stands for a task, step or file, and shows its current state. Click it to open the page. Hold the mouse over a file for a quick look.
 
@@ -82,10 +86,11 @@ It names the task, the state and the reason for that state, then lists the comma
 | **▶ Build**, or **▶ Run check** | [Runs the step](#/04-reference/02-current-build-accept-stop) if it is out of date, after any earlier step that needs it. A check always runs. |
 | **Accept** | Keeps a stale result without running it. The button is absent when [Accept is not allowed](#/04-reference/02-current-build-accept-stop). |
 | **Go to its cause** | On an affected step, opens the earlier step that is out of date |
-| **View declaration** | Shows the lines that define the step |
+| **What this needs**, **What this affects** | Filter the project to the work before or after this step |
+| **View declaration** | Shows the lines that define the step. **← Back to task** or **← Back to file** returns. |
 | **Copy command** | Copies the command, to run it yourself |
 | **Parameters**, **Declared command** | The settings passed to the script, and the command as written in the task file. They appear only if the step has them. |
-| **Show … more**, **View all** | Shows the rest of a long list of files or steps |
+| **Show … more**, **View all**, **+1** | Show the rest of a long list of files or steps |
 | **Run log** | What the script printed when its last run failed |
 | **Run & evidence** | When it last ran, what it printed, and the reason if it was accepted |
 
@@ -93,21 +98,24 @@ It names the task, the state and the reason for that state, then lists the comma
 
 Click a file, or a figure or table in a task's results. The page shows a preview, the step it is an **Output of**, the checks that read it, and the steps it is **Used by**.
 
+- **What this needs** and **What this affects** filter the project to the steps before or after this file.
 - **Tables** (CSV, Stata, Parquet, Arrow, Feather) show up to the first 50 rows and 24 columns. A quick look shows five by five.
 - **PDF files** have arrows for the pages. LaTeX tables appear as tables. Pictures, code, Markdown, notebooks and web pages also have a preview.
 - **Open file** opens it in the program you use for that kind of file. When you open the dashboard from another device, the button shows the file in the page instead.
 - **Technical details** holds the fingerprints superRA compares.
-- **Download** saves a copy of an attachment. **Retry** loads a preview again after it failed.
+- **Find a step or task…** searches a long list of steps that use the file.
+- **On an attachment,** **Open** or **Open in new tab** opens it, **Download** saves a copy, and **Back to task** returns.
+- **Retry** loads a preview again after it failed.
 
-A **cloud** marks a file that Dropbox, iCloud or a similar service keeps online only. superRA never downloads it.
+A **cloud** marks a file that Dropbox, iCloud or a similar service keeps online only. A step may need you to [get the file first](#/04-reference/02-current-build-accept-stop).
 
 ## The graph
 
-- **Click** a task or step to open its page. Its inputs and outputs appear beside it, and the cards it is directly linked to stay bright. **Click a file** to follow it, or an **arrow** to list the files it carries.
+- **Click** a task or step to open its page. Its inputs and outputs appear beside it, and the cards it is directly linked to stay bright. **Click a file** to follow it, or an **arrow** to list the files it carries. **Close connection** closes that list.
 - **The arrow button on a task** shows or hides the steps inside.
-- **Hold the mouse** over a step that is not current to read why.
-- **▶** appears on a step you point at or select, and starts a build.
-- **Move and zoom:** drag to move; pinch or Ctrl-scroll, or use **−** and **+**, to zoom. **Fit** shows everything. **Overview** also folds the tasks and removes the filters. After a click on the graph, the arrow keys move it, `0` fits it, and `c` centers the selected card.
+- **Hold the mouse** over a step that is not current to read why. **Show details** on that card lists each file that changed, and **Close** ends it.
+- **▶ Build** on a task's card, and **▶** on a step you point at or select, open the [Build panel](#/04-reference/02-current-build-accept-stop).
+- **Move and zoom:** drag to move; pinch or Ctrl-scroll, or use **−** and **+**, to zoom. **Fit** shows everything. **Overview** also folds the tasks and removes the filters. After a click on an empty part of the graph, the arrow keys move it, `+` and `-` zoom, `0` fits it, and `c` centers the selected card.
 - **Drag the bar** between the graph and the page to change their widths.
 - **Clear filters and reveal** appears when a filter hides the card you selected.
 - **Files** hides or shows arrows by the type of file they carry.
@@ -127,7 +135,16 @@ A round mark belongs to a step and a square one to a check. **Status key**, abov
 - **A solid line** is a file that one step writes and another reads. **A dashed line** links two tasks where one must wait for the other but reads none of its files. **Cycle** on a card means that tasks or steps wait for each other in a loop, which the agent has to remove.
 - **The time on a card** is how long the last run on this computer took.
 - **Three kinds of card:** a large white frame is a task, a card with a colored left edge is a step, and a card with round corners is a check.
-- **Beside a file,** `→ 2` means that two steps read it, `final` that no step does, `external` that no step writes it, and `script` that it is code. **changed** means that it differs from the last run, **new input** that the step did not read it then, and **no saved run** or **no saved version** that superRA has nothing to compare it with.
+
+| Beside a file | Meaning |
+|---|---|
+| `→ 2` | Two steps read it |
+| `final` | No step reads it |
+| `external` | No step writes it; it comes from outside the project's scripts |
+| `script` | It is code |
+| **changed** | It differs from the version of the last run |
+| **new input** | The step did not read it in the last run |
+| **no saved run**, **no saved version** | superRA has nothing to compare it with |
 
 | Task status | Color | Meaning |
 |---|---|---|
@@ -136,7 +153,7 @@ A round mark belongs to a step and a square one to a check. **Status key**, abov
 | **implemented** | Yellow | Done, with a review or your approval still open |
 | **revise** | Red | Sent back with comments |
 | **approved** | Green | Finished |
-| **postponed** | Blue-gray | Set aside. Tasks that wait for it stay blocked. Its steps stay in the graph and can still be built. |
-| **archived** | Pale gray | Dropped. Tasks no longer wait for it, and its steps leave the graph. |
+| **postponed** | Blue-gray | Set aside for now |
+| **archived** | Pale gray | Dropped |
 
-[Task files and statuses](#/07-utility-skills/01-task-tree) explains who sets a status and how a parent task gets its own.
+[Task files and statuses](#/07-utility-skills/01-task-tree) explains who sets a status, how a parent task gets its own, and what happens to tasks that wait for a postponed or archived one.

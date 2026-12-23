@@ -60,7 +60,7 @@ A superRA project moves through three phases, and you steer each one. The [Quick
 
 | Phase | What it does | Say |
 |---|---|---|
-| **[PLAN](#/05-workflows/01-plan)** | Scopes the work into a task tree you review before any code is written. | `superplan` |
+| **[PLAN](#/05-workflows/01-plan)** | Splits the work into a task tree and shows it to you. The work then starts, unless you told the agent to wait. | `superplan` |
 | **[IMPLEMENT](#/05-workflows/02-implement)** | Runs the tasks with you, taking independent review where it earns its cost; autonomous on request. | ask to work a task, or `superimplement` for autonomous |
 | **[INTEGRATE](#/05-workflows/03-integrate)** | Protects the results you keep, syncs with your base branch, refactors, and ships. | `superintegrate` |
 

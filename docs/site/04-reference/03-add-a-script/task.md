@@ -45,7 +45,7 @@ outs:
 | `deps` | Every other file the script reads: data, and scripts that it calls. `data/raw/*.csv` stands for all matching files. |
 | `outs` | Every file or folder the script writes |
 
-- **List every file the script reads.** superRA does not notice a change in a file that is missing from the list.
+- **List every file the script reads.** superRA [does not notice a change](#/04-reference/02-current-build-accept-stop) in any other file.
 - **List an output in one step only.** If two scripts write the same file, superRA reports an error.
 - **Paths start at the project folder,** and the script runs from there. A `cd` or `setwd` to a folder on your own computer would break the step for a coauthor.
 - **Steps connect by themselves.** If another step writes `data/returns.dta`, superRA draws the arrow and runs that step first when it is out of date.
@@ -76,7 +76,8 @@ Stata can finish without reporting a failure even when the do-file stopped with 
 ```sh
 #!/bin/sh
 # Run a do-file. Fail if its log shows an error or does not reach the end.
-stata=/Applications/Stata/StataMP.app/Contents/MacOS/StataMP
+edition=StataMP
+stata="/Applications/Stata/$edition.app/Contents/MacOS/$edition"
 log="$(basename "$1" .do).log"
 rm -f "$log"
 "$stata" -e do "$1"
@@ -84,8 +85,8 @@ cat "$log"
 grep -q '^end of do-file' "$log" && ! grep -Eq '^r\([0-9]+\);' "$log"
 ```
 
-- **Set the third line** to the place of your Stata. The name ends in `StataSE` or `StataBE` for the other editions.
-- **On Linux,** use `stata=stata-mp`, and `-b` in place of `-e`.
+- **For another edition,** change `StataMP` in the third line to `StataSE` or `StataBE`. If Stata is not in the usual folder, change the fourth line too.
+- **On Linux,** write `stata=stata-mp` in the fourth line, and `-b` in place of `-e`.
 - **Do not end the do-file with** `exit, STATA`. The log would then lack the line `end of do-file` that the script looks for.
 - **The log** `table4.log` appears in the project folder. Its text is also on the step's page.
 

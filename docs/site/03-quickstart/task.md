@@ -29,12 +29,12 @@ Tell Claude what you want to work on in plain language and ask it to `superplan`
 Using superRA, superplan an asset-pricing study on public Ken French data:
 download the factors and the 25 size-B/M portfolios, estimate CAPM and the
 Fama-French 3-factor model, and run the GRS joint test. Keep it to a handful
-of tasks.
+of tasks, and wait until I have read them.
 ```
 
 Claude looks at the project and proposes three tasks: build the panel, run the regressions and the GRS test, and write up the result. Each task becomes a small file, `task.md`, in the `superRA/` folder, saved in git. The agents read and write these files as they work, so a new session, or you next week, can see what was planned, what is done and what is left.
 
-The agent asks you about decisions it cannot settle from the project, with a recommended answer to each question. It then shows you the tasks before it runs anything. You read them on the [dashboard](#/01-dashboard).
+The agent asks you about decisions it cannot settle from the project, with a recommended answer to each question. It then shows you the tasks and waits, because the request above says so. Without that sentence, it shows you the tasks and starts on them. You read them on the [dashboard](#/01-dashboard).
 
 Here is this study right after planning: three tasks, none of them started. Open it and click a task to read the objective the planner wrote. Read the objectives; if anything is off, leave a comment on the dashboard and ask the agent to revise.
 
