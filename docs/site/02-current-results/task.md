@@ -24,7 +24,7 @@ The study builds a panel of portfolio returns, compares two asset pricing models
 
 The old tables and figures are still there, but may no longer match the code. Deal with the stale step first.
 
-**superRA watches only the files that a step lists.** If your script uses a second file, such as `helpers.py`, ask the agent to list it. Otherwise a later change in it can go unnoticed.
+**superRA watches only the files that a step lists.** If your script uses a second file, such as `helpers.py`, ask the agent to list it. Otherwise a later change in it goes unnoticed. Only Julia files read with `include` are found without listing them.
 
 **Who runs what:** the dashboard runs a step only when you press a button. The agent rebuilds quick steps itself and asks you before a slow one.
 
@@ -39,7 +39,7 @@ The old tables and figures are still there, but may no longer match the code. De
 
 | You want to | Do this |
 |---|---|
-| Try one step while an earlier script is half edited | **Only this step**, under **More** in the panel. It uses the earlier outputs as they are, and reads affected afterwards. |
+| Run a step that you edited while an earlier script is still half edited | **Only this step**, under **More** in the panel. It uses the earlier outputs as they are, and reads affected afterwards. |
 | Test a result again | **Run check**. It always runs the check itself, even when nothing has changed. |
 | End a build that takes too long | **Stop**. A step that had begun to change its files is then stale. If the agent started the build, tell the agent. |
 

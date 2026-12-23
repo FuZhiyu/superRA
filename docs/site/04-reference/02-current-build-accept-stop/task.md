@@ -17,7 +17,7 @@ A step is current when both of these hold:
 
 superRA compares the **content** of the files. Opening, copying or syncing a file changes nothing. Any changed character counts, even in a comment. When a step writes a PDF, superRA first removes the dates inside it, so an identical figure counts as identical. If you undo a change exactly, it no longer counts as a change.
 
-**Only listed files count.** If a script reads a file that the step does not list, superRA does not notice when that file changes. The same holds for a new version of Stata or of a package. [Add your own script](#/04-reference/03-add-a-script) shows how to list a file.
+**Only listed files count.** If a script reads a file that the step does not list, superRA does not notice when that file changes. Julia is an exception: superRA also watches the files that a script reads with `include`, if the path is written out in the script. A new version of Stata or of a package is not noticed either. [Add your own script](#/04-reference/03-add-a-script) shows how to list a file.
 
 ## Every state
 
@@ -38,11 +38,11 @@ These words describe a step. The [status of its task](#/01-dashboard) is separat
 
 ## What an event does
 
-**A changed file makes the steps that read it stale.** So does an output that was deleted, for the steps that read it. Steps further along, whose own files are unchanged, are **affected**. For example, if you edit the panel by hand, the regressions that read it are stale, and the check on the regression table is affected.
+**A changed file makes the steps that read it stale.** If an output is deleted, the steps that read it are stale too. Steps further along, whose own files are unchanged, are **affected**. For example, if you edit the panel by hand, the regressions that read it are stale, and the check on the regression table is affected.
 
-**A raw data file that is not here is a different case.** No step makes it, and without it superRA cannot compare. The step that reads it is **unverified**, not stale, and later steps keep their state.
+**A raw data file that is not here is a different case.** No step makes it, and without it superRA cannot compare. The step that reads it is **unverified**, not stale, and later steps keep their state. If something else in the step changed as well, it is stale, and you still need the file to build it.
 
-**A failed step reads failed until a run succeeds, or until every file of the step is back as it was at its last successful run.** Putting the old script back is therefore enough only if the failed run changed no output. Two kinds of failure end only with a successful run: that of a check, and that of a step you ran again although nothing had changed.
+**A failed step reads failed until a run succeeds.** Correct the cause and build again. If you undo the change that caused the failure instead, the earlier state often returns at once. When it does not, for example because the failed run had already changed an output, build the step again. A failed check always has to be run again.
 
 superRA keeps a record of each run: which files the step read and wrote, and for each a *fingerprint*, a short code that changes when the content does. The record is the file `superRA/.repro/lock.json`, which is saved in git with the project. Your coauthors therefore see the same states as you, as long as their copies of the files are the same. A failed run is noted only on the computer where it ran; elsewhere the step reads stale.
 
@@ -120,7 +120,7 @@ Accept is refused, or not offered, in these cases:
 **Stop** ends the running script. It appears only for a build that you started on the dashboard. To stop one that the agent started, tell the agent. A stopped build is not a failure.
 
 - Steps that had finished keep their new results.
-- A stopped step that had not changed any output still has its earlier result, and its state follows from its files as usual. For example, you build a table, and superRA first rebuilds the panel that the table reads. You press **Stop** while the table runs. If the numbers in the panel changed, the table is stale. If they did not, the table reads as it would have without the build.
+- A stopped step that had not changed any output still has its earlier result, and its state follows from its files as usual. For example, you build a table, and superRA first rebuilds the panel that the table reads. You press **Stop** while the table runs. If the numbers in the panel changed, the table is stale. If they did not, the table is as before: it ran because its own script had changed, so it still reads stale.
 - A stopped step that had begun to change an output is stale. Its files may be half written, so it cannot be accepted. Build it again, or put the old output back, for example from git.
 - A step that had never finished a run still reads never run, even if it left a half-written file.
 

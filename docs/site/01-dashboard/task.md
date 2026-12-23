@@ -53,7 +53,7 @@ Ask the agent to "open the dashboard". It opens in your browser and updates itse
 - **Before you send it, look for confidential data and unpublished results.** It holds the text, figures, attached files and the last lines that each script printed.
 - **The receiver can only read it:** no comments, no builds and no updates. After more work, [send a new file](#/04-reference/04-share).
 
-**On a phone,** you can use the dashboard while your computer is on. Ask the agent for "a private dashboard link", and read [the setup and the warning about restricted data](#/04-reference/05-phone) first.
+**On a phone,** you can use the dashboard while your computer is on. First read [the warning about restricted data and the setup](#/04-reference/05-phone). Then ask the agent for "a private dashboard link".
 
 ## The words beside a task and a step
 
@@ -65,6 +65,6 @@ A task's status says **how far the work has come**.
 | **implemented** | Done, and waiting for a review or your approval. **Tasks that depend on it can already start.** |
 | **revise** | Sent back with comments |
 | **approved** | Finished |
-| **postponed** | Set aside; ask the agent to do it. **Tasks that depend on it wait** until you resume it. |
+| **postponed** | Set aside for now. To set a task aside, ask the agent to postpone it. **Tasks that depend on it wait** until you resume it. |
 
 A step's state says **whether its result is current**, such as **fresh** or **stale**. The two are separate: in the pictures the analysis task is approved, yet one of its steps is stale after the edit.

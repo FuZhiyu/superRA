@@ -122,7 +122,7 @@ A **cloud** marks a file that Dropbox, iCloud or a similar service keeps online 
 - **Open in Tree** opens the same page in Tree, and **Locate in graph** moves the graph to the selected card. On a phone, **Back to graph** returns from the page.
 - **A count such as `2 warnings` or `1 error`** appears above the graph when something needs attention. Click it for the list.
   - **A warning** points to something to check and does not block the other steps. The most common one names a raw data file that is not on this computer: "depends on …, which no step produces and which is not on disk". If the name and folder are right, nothing is wrong with the step, and you only need to [get the file](#/04-reference/02-current-build-accept-stop).
-  - **An error** means that a step is defined wrongly, for example that two steps write the same file. Ask the agent to repair it. Until then, neither that step nor the other steps of the same task can be built.
+  - **An error** means that a step is defined wrongly, for example that two steps write the same file. Ask the agent to repair it. Until then, superRA refuses every build that includes a step of this task or needs its outputs, so also a build of the whole project. Other tasks can be built.
 
 ## Marks and colors
 
@@ -143,7 +143,7 @@ A round mark belongs to a step and a square one to a check. **Status key**, abov
 
 - **An orange outline** marks the card you selected. **Orange arrows** are the files that go into it and out of it; the other arrows and cards fade. **The label above the graph** names the selection, and may add how many steps and checks are highlighted, as in `2 of 5 steps and checks`.
 - **A dotted underline** below a task's counts means that you can hold the mouse there to read why those results need attention.
-- **A moving outline** marks a step that is running. **A red border** marks a card with an error.
+- **A moving outline** marks a step that is running. **✕ 1 error** in red, on a task's card, means that one of its steps is defined wrongly.
 - **A solid line** is a file that one step writes and another reads. **A dashed line** links two tasks where one must wait for the other but reads none of its files. **Cycle** on a card means that tasks or steps wait for each other in a loop, which the agent has to remove.
 - **The time on a card** is how long its last successful run on this computer took.
 - **Three kinds of card:** a large white frame is a task, a card with a colored left edge is a step, and a card with round corners is a check.
@@ -151,15 +151,16 @@ A round mark belongs to a step and a square one to a check. **Status key**, abov
 | Beside a file | Meaning |
 |---|---|
 | A small round or square mark, such as a half-filled amber circle | The state of the step that writes the file; the half-filled circle means that this step is stale. On a raw data file or a script, it means that the file itself has changed. A file without a mark needs no attention. |
-| A circle with a line through it, or **Missing here** | The file is not on this computer |
+| A circle with a line through it, or **Missing here** | On a raw data file: it is not on this computer. On an output: at least one output of the step that writes it is not here; the step's page names the file. |
 | The name of a step, often cut short, as in `Build the mont…` | The step that writes this input. Click the file to open its page, which names the step in full. |
 | `→ 2` | Two steps read it |
 | `final` | No step reads it |
 | `external` | No step writes it; it comes from outside the project's scripts |
 | `script` | It is code |
 | **changed** | It differs from the version of the last successful run |
-| **new input** | The step did not read it in its last successful run |
 | **no saved run**, **no saved version** | superRA has nothing to compare it with |
+
+After an input is added to a step, its page says that the step definition differs from the saved run.
 
 | Task status | Color | Meaning |
 |---|---|---|
