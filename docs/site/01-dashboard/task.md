@@ -17,7 +17,7 @@ The dashboard shows two kinds of things.
 
 ![Tree view, with numbers 1 to 7 on its main parts.](attachments/tree-numbered.webp)
 
-*Tree view of the example study, just after an edit to `02_analysis.py`. To enlarge a picture, click the line below it, then drag it sideways.*
+*Tree view of the example study, just after an edit to `02_analysis.py`. To enlarge a picture, click the line below it, then scroll it sideways.*
 
 <details><summary>Show the Tree picture at full size</summary>
 <div style="overflow-x:auto"><img src="attachments/tree-numbered.webp" alt="Tree view at full size, with numbers 1 to 7." width="1360" style="max-width:none"></div>
