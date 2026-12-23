@@ -260,7 +260,7 @@ body {
 }
 .offline-copy { flex:none; color:var(--text-mid); font-size:var(--fs-meta); white-space:nowrap; }
 .project-name { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; align-content: center; column-gap: 16px; min-width: 0; flex: 1; }
-#project-toggle, .project-title { display: none; }
+#project-toggle, .project-title, .header-worktree { display: none; }
 #project-info { display: contents; }
 .header-title {
   overflow: hidden;
@@ -357,6 +357,11 @@ body {
   /* The right edge keeps room for the arrow beside the title and the counts. */
   .project-name { min-height: 44px; padding-right: 22px; }
   .offline-copy span { display: none; }
+  /* The menu behind the title holds the selector, so its button names the worktree. */
+  .header-worktree:not([hidden]) {
+    display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font: var(--fs-meta)/1.35 var(--font-mono); color: var(--text-mid);
+  }
   #project-toggle {
     display: flex; align-items: center; justify-content: end;
     position: absolute; inset: 0; width: 100%;
@@ -384,6 +389,9 @@ body {
 }
 #navigation-toggle[aria-controls=task-preview][aria-expanded=true] { color: var(--accent); background: var(--accent-soft); }
 @media (max-width: 620px) {
+  .project-name { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(45%); }
+  .header-count { grid-area: 2 / 1 / auto / -1; }
+  .header-worktree { grid-area: 1 / 2; }
   html:not([data-doc-mode]) .header { flex-wrap: wrap; row-gap: 0; padding-bottom: 8px; }
   html:not([data-doc-mode]) .header-controls { order: 1; flex-basis: 100%; gap: 4px; }
   .header-controls .hc-btn { flex: 1 1 auto; min-width: 44px; padding-inline: 4px; }

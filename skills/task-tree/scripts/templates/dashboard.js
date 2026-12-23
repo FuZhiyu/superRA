@@ -52,6 +52,7 @@ function initProjectMenu() {
   toggle.onclick=function(){
     info.querySelector('.project-title').textContent=document.getElementById('header-title').textContent;
     toggle.setAttribute('aria-expanded',String(!expanded()));
+    if(expanded())fetchWorktrees();
   };
   function dismiss(e){if(expanded()&&!info.contains(e.target)&&!toggle.contains(e.target))close();}
   document.addEventListener('pointerdown',dismiss);
