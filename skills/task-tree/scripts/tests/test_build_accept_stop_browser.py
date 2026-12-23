@@ -531,3 +531,28 @@ def test_the_offline_copy_has_neither_button(browser, study):
             page.wait_for_selector(f'#repro-detail[data-step={selected}]', state='attached')
             assert page.locator('.rp-build-chip, .rp-accept-chip').count() == 0
             page.close()
+
+
+def test_a_page_reads_the_states_one_at_a_time(browser, study):
+    page = open_page(browser, study.url, selected='check')
+    page.wait_for_timeout(1000)
+    page.evaluate("""() => {
+      const read = window.fetch; window.reads = 0; window.open_ = 0; window.most = 0;
+      window.fetch = async (url, options) => {
+        if (!String(url).includes('/api/repro/status')) return read(url, options);
+        reads++; most = Math.max(most, ++open_);
+        await new Promise(done => setTimeout(done, 300));
+        try { return await read(url, options); } finally { open_--; }
+      };
+    }""")
+    page.evaluate("() => { for (let i = 0; i < 5; i++) onReproUpdated(); }")
+    page.wait_for_function('reads === 1 && open_ === 1')
+    page.evaluate("() => { for (let i = 0; i < 5; i++) onReproUpdated(); }")
+    page.wait_for_function('reads === 2 && open_ === 0')
+    page.wait_for_timeout(1000)
+    assert page.evaluate('[reads, most]') == [2, 1]
+    study.edit('check', before='exit 1\n')
+    assert study.start('02-analysis#check').wait(30) == 1
+    state(page, 'failed')
+    assert page.evaluate('most') == 1
+    page.close()

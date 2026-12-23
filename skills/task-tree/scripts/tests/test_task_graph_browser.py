@@ -255,15 +255,18 @@ def test_a_press_during_a_refresh_acts_at_once_and_survives_it(browser, site):
     held = []
     page.route('**/api/repro/graph*', lambda route: held.append(route))
 
-    def press_while_loading(control):
-        held.clear()
-        page.evaluate('onReproUpdated(false)')
-        control.press('Enter')
+    def loading():
         for _ in range(200):
             if held:
-                return held[0]
+                return held.pop()
             page.wait_for_timeout(20)
         raise AssertionError('the refresh never asked for the graph')
+
+    def press_while_loading(control):
+        page.evaluate('() => { onReproUpdated(false); }')
+        route = loading()
+        control.press('Enter')
+        return route
 
     route = press_while_loading(fold)
     assert fold.get_attribute('aria-expanded') == 'true'
@@ -288,16 +291,13 @@ def test_a_press_during_a_refresh_acts_at_once_and_survives_it(browser, site):
     page.wait_for_function(folded, arg='true')
     press_while_loading(fold).continue_()
     page.wait_for_function(folded, arg='false')
-    # A failed load that a newer one replaced takes nothing away.
+    # A failed load that a newer one follows takes nothing away.
     route = press_while_loading(fold)
-    held.clear()
-    page.evaluate('onReproUpdated(false)')
-    for _ in range(200):
-        if held:
-            break
-        page.wait_for_timeout(20)
+    page.evaluate('() => { onReproUpdated(false); }')
+    page.wait_for_timeout(500)
+    assert not held, 'the next read waits for this one'
     route.abort()
-    held[0].continue_()
+    loading().continue_()
     page.wait_for_function(folded, arg='true')
     title = local.locator('.rp-task-title').first
     title.focus()

@@ -209,8 +209,8 @@ async function reproLoadAccept(panel) {
   try {
     var preview = await reproBuildRequest('/api/repro/accept/preview', {target: target});
     if (preview.refusal) throw new Error(preview.refusal);
-    onReproUpdated(true);  // the states behind the panel, and on its chips, may be older than the files it read
-    await _reproPending;
+    await onReproUpdated(true);  // the states behind the panel, and on its chips, may be older than the files it read
+    if (!_reproData) throw new Error('The project could not be read. Try again.');
     if (!panel.isConnected || wt !== ACTIVE_WT) return;
     changes.innerHTML = reproAcceptChanges(preview.changes, name) + reproBehindHTML(preview.behind.map(function(b) { return b.name; }), 'This step will');
     panel.dataset.seen = preview.seen;

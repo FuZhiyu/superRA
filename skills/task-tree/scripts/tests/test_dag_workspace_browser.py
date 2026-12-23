@@ -470,7 +470,7 @@ def test_graph_refresh_updates_a_task_outside_the_loaded_sidebar(browser, worksp
     changed = next(t for t in graph['dependencies']['tasks'] if t['path'] == path)
     changed.update(title='Check both samples', status='revise')
     page.route('**/api/repro/graph*', lambda route: route.fulfill(json=graph))
-    page.evaluate('onReproUpdated()')
+    page.evaluate('() => { onReproUpdated(); }')
     page.locator('#repro-detail .fn-in .record-task .badge-revise').wait_for(timeout=5000)
     assert card.locator('.record-title').inner_text() == 'Check both samples'
     assert card.get_attribute('data-value') == path
@@ -1226,7 +1226,7 @@ def test_selection_reuses_sidebar_badges_and_refresh_updates_both_views(browser,
     page.route('**/api/repro/status*', lambda route: route.fulfill(json={
         'steps': [{'name': 'step-0-0', 'status': 'failed'}]
     }))
-    page.evaluate("onReproUpdated()")
+    page.evaluate("() => { onReproUpdated(); }")
     page.wait_for_selector('.rp-task[data-task="analysis-0"] .rp-count[data-state=failed]')
     assert page.locator(badge + ' .rp-count[data-state=failed]').count() == 1
     page.close()

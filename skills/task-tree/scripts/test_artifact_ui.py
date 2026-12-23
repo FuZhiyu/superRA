@@ -1466,7 +1466,7 @@ class TestAttachmentSurfaceBrowser:
                     chart.get_by_role("button", name="Next page").click()
                     expect(chart).to_contain_text("Page 2 of 2")
                     plot.write_bytes(_sample_pdf(browser, "1"))
-                    page.evaluate("onReproUpdated(true)")
+                    page.evaluate("() => { onReproUpdated(true); }")
                     expect(chart.locator(".pdf-pages")).to_have_count(0)
                     expect(chart.locator("canvas")).to_be_visible()
                 reasons = ["unavailable", "PDF preview failed", "preview limit",

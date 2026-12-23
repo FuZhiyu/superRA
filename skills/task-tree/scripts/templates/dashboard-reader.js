@@ -1431,11 +1431,18 @@ function refreshReproCards() {
   });
 }
 
-/* A build rewrote the lock: drop the cached payloads and repaint whatever is
-   showing them. */
+/* Runner state moved: read the graph and status again and repaint what shows them.
+   One read runs at a time. Changes that arrive together, or during a read, share the next. */
+var REPRO_GROUP_MS = 300, _reproNext = null;
 function onReproUpdated(fromBuild) {
   if (!fromBuild && reproActionsOn()) reproPollBuild();
   reproRetryAccept();
+  return _reproNext = _reproNext || reproRefresh();
+}
+async function reproRefresh() {
+  await new Promise(function(done) { setTimeout(done, REPRO_GROUP_MS); });
+  while (_reproPending) await _reproPending.catch(function() {});
+  _reproNext = null;
   scheduleEmbedWatch();
   _reproExplainCache = {};
   if (currentView === 'reproduction') renderReproView(true);
@@ -1445,8 +1452,8 @@ function onReproUpdated(fromBuild) {
     reproReaderControls();
   }).catch(function() {});
   var loading = _reproPending;
-  loading?.catch(function() {  // a load that a newer one replaced leaves the page alone
-    if (_reproPending && _reproPending !== loading) return;
+  await loading?.catch(function() {  // a load that a newer one follows leaves the page alone
+    if (_reproNext || _reproPending && _reproPending !== loading) return;
     _reproData = null;  // the states on the page may no longer hold
     refreshReproCards();
     reproPaintBanner();
