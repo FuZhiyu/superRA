@@ -155,6 +155,7 @@ def _build_state_sync(state) -> dict:
     """Whether a build is running here, the page's last build, and the executing steps.
 
     The job is `outdated` once a later run started, here or elsewhere, and `ran_at` is when the last run did.
+    `ended` says when it finished and the state it left each of its steps in; None while one runs, and for a run that was killed.
     A result without `states` is from an older superRA, which marked no runs, so it counts as outdated too.
     """
     paths = runner_paths(Path(state.project_root), state.task_root)
@@ -188,7 +189,8 @@ def _build_state_sync(state) -> dict:
             if (isinstance(record, dict) and record.get("outcome") in ("running", "pending")
                     and holder and record.get("pid") == holder):
                 steps.append({"name": record_file.stem, "started_at": record.get("started_at")})
-    return {"running": running, "job": job, "steps": steps, "ran_at": ran_at}
+    ended = None if running or "ended_at" not in last else {"at": last["ended_at"], "states": last.get("states", {})}
+    return {"running": running, "job": job, "steps": steps, "ran_at": ran_at, "ended": ended}
 
 
 def _stop_build_sync(state, expected_id: str | None = None) -> dict:

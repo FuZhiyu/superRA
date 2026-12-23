@@ -101,7 +101,9 @@ def _build_standalone_fragments(state: WorktreeState, redact: Redactor) -> dict[
     # Reproduction view — a snapshot of the graph and of the freshness state at
     # export time, built from the tree as written: a rewritten step would read as changed.
     fragments["/api/repro/graph"] = redact.data(_dashboard_repro._repro_graph_payload(state))
-    fragments["/api/repro/status"] = redact.data(_dashboard_repro._repro_status_payload(state))
+    status = _dashboard_repro._repro_status_payload(state)
+    status.pop("read_at", None)  # an export follows no build
+    fragments["/api/repro/status"] = redact.data(status)
 
     return fragments
 

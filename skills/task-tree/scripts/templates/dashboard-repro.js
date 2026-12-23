@@ -61,6 +61,7 @@ function reproStateMark(state, check, cls) {
    page does not know reads `unknown`. */
 function reproDisplayState(entry, check) {
   if (!entry) return 'unknown';
+  if (entry.settled) return entry.settled;
   if (entry.running) return 'running';
   var own = entry.local_status || entry.status, lifted = entry.status;
   if (own === 'failed' || own === 'stale') return own;
@@ -329,6 +330,7 @@ function reproFailureParts(failure) {
 /* An affected entry names the step that changed, then what changed there. */
 function reproReasonParts(entry, statuses) {
   if (!entry) return [['No status is available for this step.']];
+  if (entry.settled) return [['The build has ended. The files of this step are being checked.']];
   var own = reproChannels(entry).own, check = entry.kind === 'check', changes = entry.changes || [], reasons = [];
   if (entry.running) reasons.push(['Running now.']);
   if (entry.origin) {
@@ -695,14 +697,9 @@ async function loadReproData(force) {
     if (!g.ok || !s.ok) throw new Error('reproduction data unavailable');
     var loaded = { graph: await g.json(), status: await s.json() };
     if (seq === _reproLoadSeq) {
-      _reproData = loaded;
+      _reproData = loaded = reproSettle(loaded);
       if (reproActionsOn() && _reproBuild.wt!==ACTIVE_WT) reproPollBuild();
-      else reproPaintBuild();
-      refreshReproCards();
-      refreshProseRefs();
-      syncTreeRollups();
-      syncTaskCounts();
-      applyWorkspaceFilters(false);
+      reproPaintStates();
     }
     return loaded;
   })();
@@ -711,6 +708,42 @@ async function loadReproData(force) {
     if (e.name === 'TimeoutError' && seq === _reproLoadSeq) setTimeout(onReproUpdated);
     throw e;
   } finally { if (_reproPending === pending) _reproPending = null; }
+}
+
+/* What the page shows of one status read. A read can take longer than the end of a
+   build, and until it is done the page has one from while the build ran. So once the
+   build check says nothing runs, no step reads running, and a step of that build has
+   the state its run left it in. Where none was recorded, as after a crash, a step that
+   was running reads unknown. */
+function reproSettle(read) {
+  var build = _reproBuild, ended = build.ended;
+  if (build.wt !== ACTIVE_WT || build.running !== false || build.unknown) return read;
+  var before = !!ended && read.status.read_at < ended.at, changed = false;
+  var steps = (read.status.steps || []).map(function(e) {
+    var state = before && Object.hasOwn(ended.states, e.name) ? ended.states[e.name].replace(' ', '-') : '';
+    if (!e.running && (!state || state === reproDisplayState(e, e.kind === 'check'))) return e;
+    changed = true;
+    return {name: e.name, kind: e.kind, settled: state || 'unknown'};
+  });
+  return changed ? {graph: read.graph, status: Object.assign({}, read.status, {steps: steps}), read: read} : read;
+}
+/* Everything outside the graph and the reader that shows a step's state. */
+function reproPaintStates() {
+  reproPaintBuild();
+  refreshReproCards();
+  refreshProseRefs();
+  syncTreeRollups();
+  syncTaskCounts();
+  applyWorkspaceFilters(false);
+}
+/* The build check answered: show the last read as that leaves it. */
+function reproResettle() {
+  var shown = _reproData && reproSettle(_reproData.read || _reproData);
+  if (!shown || shown === _reproData) { reproPaintBuild(); return; }
+  _reproData = shown;
+  reproPaintStates();
+  if (currentView === 'reproduction') drawReproView(document.getElementById('view-reproduction'), shown);
+  else { renderReproDetail(_reproSelected); reproReaderControls(); }
 }
 
 /* step name -> its status entry, for the states the graph's nodes wear. */

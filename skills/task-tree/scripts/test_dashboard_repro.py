@@ -236,7 +236,9 @@ console.log(JSON.stringify([reproFiles()[edge.via].members,members.filter(f=>f.r
         assert packed.headers["content-encoding"] == "gzip"
         assert "content-encoding" not in plain.headers
         assert packed.headers["vary"] == plain.headers["vary"] == "Accept-Encoding"
-        assert packed.json() == plain.json() and packed.json()["steps"]
+        packed, plain = packed.json(), plain.json()
+        assert packed.pop("read_at", 0) <= plain.pop("read_at", 0)
+        assert packed == plain and packed["steps"]
 
     def test_status_route_degrades_when_the_lock_cannot_be_read(
         self, repro_tree, monkeypatch
@@ -384,14 +386,16 @@ class TestReproBuildRoutes:
     def test_build_runs_reports_and_refreshes_state(self, tree):
         with self._client(tree) as c:
             assert c.get("/api/repro/build").json() == {
-                "enabled": True, "running": False, "job": None, "steps": [], "ran_at": 0}
+                "enabled": True, "running": False, "job": None, "steps": [], "ran_at": 0, "ended": None}
             r = c.post("/api/repro/build", json={"target": "01-ingest#fetch-crsp"})
             assert r.status_code == 200, r.text
             assert r.json()["command"] == "superra repro build '01-ingest#fetch-crsp'"
             state = self._finish(c)
-            status = {e["name"]: e for e in c.get("/api/repro/status").json()["steps"]}
+            read = c.get("/api/repro/status").json()
+            status = {e["name"]: e for e in read["steps"]}
         assert state["job"]["returncode"] == 0
         assert state["job"]["summary"] == "1 step(s): 1 executed"
+        assert state["ended"]["states"] == {"fetch-crsp": "fresh"} and state["ran_at"] < state["ended"]["at"] < read["read_at"]
         assert status["fetch-crsp"]["status"] == "fresh"
         assert status["fetch-crsp"]["duration"] is not None
 

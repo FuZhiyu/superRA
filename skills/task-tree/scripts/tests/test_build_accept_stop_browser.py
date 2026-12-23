@@ -572,7 +572,7 @@ def test_an_input_edited_during_the_run_is_named_as_the_reason(browser, study):
     assert outcome(page, 'Build failed') == f'Build failed at Step: Estimate the models. {said}'
     page.evaluate("revealReproStep('analysis')")
     state(page, 'failed')
-    assert words(page.locator('#repro-detail .rp-causes li').first) == said
+    expect(page.locator('#repro-detail .rp-causes li').first).to_have_text(said, timeout=15000)
     page.close()
 
 
@@ -728,6 +728,57 @@ def test_a_page_reads_the_states_one_at_a_time(browser, study):
     page.close()
 
 
+@pytest.mark.parametrize('ending, layout', [
+    ('finished', 'graph'), ('finished', 'tree'), ('failed', 'graph'), ('stopped', 'graph'), ('terminal', 'tree'), ('killed', 'graph')])
+def test_a_slow_read_never_leaves_a_step_running_after_the_build(browser, study, monkeypatch, ending, layout):
+    """Every frame after the build check says nothing runs is looked at, while the status read takes 4 more seconds."""
+    first = {'finished': 'fresh', 'failed': 'failed', 'stopped': 'stale', 'terminal': 'fresh', 'killed': 'unknown'}[ending]
+    study.edit('panel', after='touch started\nwhile test ! -e go; do sleep .05; done\ntest ! -e broken\n')
+    page = open_page(browser, study.url, '01-data', selected='panel', layout=layout)
+    if ending in ('terminal', 'killed'):
+        run = study.start('.')
+    else:
+        page.evaluate("reproStartBuild('.', '')")
+    wait_for(study.base / 'started')
+    page.wait_for_function("_reproData.status.steps.some(e => e.name === 'panel' && e.running)")
+    read = _dashboard_repro.compute_status
+    monkeypatch.setattr(_dashboard_repro, 'compute_status', lambda *args, **kwargs: (time.sleep(4), read(*args, **kwargs))[1])
+    page.evaluate("""since => {
+      window.frames_ = [];
+      (function look() {
+        if (_reproBuild.running === false && !_reproBuild.unknown) frames_.push({
+          running: document.querySelectorAll('[data-state=running], .is-running, .rp-running').length,
+          word: document.querySelector('#repro-detail .reader-head .repro-step-state').textContent,
+          card: document.querySelector('.repro-node[data-step=panel] .repro-node-label')?.textContent,
+          header: document.querySelector('#header-count').textContent,
+          message: document.querySelector('#repro-build-status').textContent,
+          read: (r => r.read_at > since && !(r.read_at < _reproBuild.ended?.at) && !r.steps.some(e => e.running))((_reproData.read || _reproData).status)});
+        requestAnimationFrame(look);
+      })();
+    }""", time.time())
+    if ending == 'failed':
+        (study.base / 'broken').touch()
+    if ending == 'stopped':
+        page.locator('#repro-build-status').get_by_role('button', name='Stop').click()
+    elif ending == 'killed':
+        os.killpg(run.pid, signal.SIGKILL)
+    else:
+        (study.base / 'go').touch()
+    page.wait_for_function('frames_.length && frames_.at(-1).read', timeout=40000)
+    frames = page.evaluate('frames_')
+    (study.base / 'go').touch()
+    assert len([f for f in frames if not f['read']]) > 30  # the read was slow, so the states before it were on show
+    assert not [f for f in frames if f['running'] or 'running' in f['header'] or 'Building' in f['message']]
+    assert frames[0]['word'] == first and (layout == 'tree' or first in frames[0]['card'])
+    said = {'finished': 'Build complete', 'failed': 'Build failed', 'stopped': 'Build stopped'}.get(ending, '')
+    assert frames[0]['message'].strip().startswith(said)
+    if first == 'fresh':
+        assert frames[0]['header'].strip() == frames[-1]['header'].strip() == '0/2 tasks approved'
+    else:
+        assert f'1 {first}' in frames[0]['header']
+    page.close()
+
+
 def test_a_failed_build_says_so_after_it_restored_an_input_of_a_later_step(browser, study):
     study.task('03-extra', [('one', 'Make one', None, ['Data/raw.csv'], ['out/one.csv']),
                             ('two', 'Make two', None, ['Data/raw.csv'], ['out/two.csv']),
@@ -767,6 +818,7 @@ def test_a_read_with_no_answer_is_dropped_and_the_next_one_starts(browser, study
     }""")
     study.edit('check', before='exit 1\n')
     assert study.start('02-analysis#check').wait(30) == 1
+    page.wait_for_function('dropped.length === 1')
     state(page, 'failed')
     page.evaluate("() => { silent = '/api/repro/build'; reproStartBuild('02-analysis#check', ''); }")
     outcome(page, 'Check failed')
