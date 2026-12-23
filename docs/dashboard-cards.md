@@ -140,7 +140,7 @@ Write every message as a complete sentence, and name steps and files with links.
   - **Failed:** the step, and the end of its output. When the command itself ended normally, the reason instead, such as an input that changed while the step was running or an output it did not write. On that step's own page the output is under **Run log**, so the banner is one sentence.
   - **Stopped:** each step it stopped, whether its files changed, its state now, and any step that had already failed.
   - **Nothing ran:** why, and the file a step needs when one is not on this computer.
-  - **The states change with the message.** Once nothing runs, no step reads **running**. The steps of the build and all steps after them have the state that the next reading of the files will find. Until that reading is done, a step reads **unknown** if its state depends on a file whose contents the build does not know, and after a build that was killed so does every step it had started and every step after those.
+  - **The states change with the message.** Each step shows the newest thing known about it, and a step that has ended never reads **running**, also while another build runs. A step reads **unknown** while its state depends on a changed file that has not been read yet.
   - **The message goes** once a later run starts, a step of the build no longer has the state it had when the build ended, or the reader dismisses it. No time limit applies, and a dismissed message stays away after a reload.
 - **The page follows every run,** also one started or stopped in a terminal, and every edit to a file that a step declares.
 - **The keyboard follows the build:** to **Stop** while it runs, then to the message. After Accept it goes to the step's name.

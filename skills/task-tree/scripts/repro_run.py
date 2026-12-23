@@ -45,12 +45,10 @@ from _repro_acceptance import (  # noqa: E402
 from _repro_builds import platform_name  # noqa: E402
 from _repro_records import ATTEMPT_KEYS, output_digests, outputs_changed_by_run, run_failure, settled_run  # noqa: E402
 from _repro_scope import boundary_inputs, record_verified_inputs  # noqa: E402
-from _repro_signals import downstream_steps  # noqa: E402
 from _repro_render import DISPLAY_STATES, display_state  # noqa: E402
 from _repro_normalize import CleanerFailed, Outcome, clean, out_files, step_cleaners, step_env  # noqa: E402
 from _repro_store import RunRefused, atomic_json  # noqa: E402
 from _repro_state import (  # noqa: E402
-    BLOCKING,
     OUTPUT_CAP,
     TOML_AVAILABLE,
     HashCache,
@@ -84,7 +82,6 @@ from _repro_state import (  # noqa: E402
     write_lock_entry,
     write_run_record,
 )
-from _task_dependencies import dependency_order  # noqa: E402
 from _task_io import TASK_ROOT_DIRNAME, resolve_task_root_arg  # noqa: E402
 from _repro_layout import ROOT_RECORDS  # noqa: E402
 
@@ -220,6 +217,7 @@ def _run_step(build: Build, step: Step, entry) -> str:
                 os.replace(log_path, failed_log)
 
         attempt["started_at"] = started = time.time()
+        build.cache.flush()
         write_run_record(paths, step.name, {**attempt, "outcome": "running"})
         with log_path.open("w", encoding="utf-8") as log:
             log.write(f"$ {step.cmd}\n")
@@ -297,6 +295,7 @@ def _run_step(build: Build, step: Step, entry) -> str:
                       built_on={"platform": platform_name()},
                       sizes=node_sizes(build.cache, paths.project_root,
                                        deps + products))
+    build.cache.flush()  # before the records, so a page that sees them can state the later steps without reading a file
     supersede(paths, step.name)  # an acceptance stands until a run replaces the result it covers
     write_lock_entry(paths, step.name, entry)
     build.completed[step.name] = entry
@@ -619,44 +618,11 @@ def _outcome_rows(build: Build, report: StatusReport | None) -> dict:
     return {kind: found[:OUTPUT_CAP] for kind, found in rows.items()}
 
 
-def _graph_now(build: Build) -> Graph:
-    """The declarations as they are when the build ends; an edit to a step outside it does not stop the build."""
-    from _repro_acceptance import load_graph
-    from _repro_records import source_signature
-    guard = getattr(build.graph, "_build_guard", None)
-    if guard is None or source_signature(guard.root, guard.cache) == guard.began:
-        return build.graph
-    return load_graph(guard.root, build.paths.project_root, bound=False)
-
-
 def _states(build: Build) -> dict[str, str]:
-    """The word a reader sees, as the build ends, for each of its steps and each step after them.
-
-    No file is read for a step after the build. Where that leaves its state open, it is `unknown`.
-    """
-    def assess(names, cache):
-        return compute_status(graph, build.paths, targets=[build.target(graph.step(n)) for n in names],
-                              upstream=True, cache=cache)
-
-    graph = _graph_now(build)
-    names = [name for name in build.names if graph.step(name)]
-    if not names:
-        return {}
-    own = assess(names, build.cache)
-    states = {name: display_state(own.entry(name)) for name in names}
-    later = [name for name in downstream_steps(graph, names) if name not in states]
-    if not later:
-        return states
-    report = assess(later, build.cache.known())
-    parents, unsure = graph.parents(report.by_name), set()
-    for name in dependency_order(parents):
-        entry = report.entry(name)
-        settled = entry.local_status in BLOCKING or any(
-            report.entry(p).status in BLOCKING for p in parents[name] if p not in unsure)
-        if entry.unsure or not settled and not unsure.isdisjoint(parents[name]):
-            unsure.add(name)
-    states.update((name, "unknown" if name in unsure else display_state(report.entry(name))) for name in later)
-    return states
+    """The word a reader sees for each step of the build as it ends."""
+    report = compute_status(build.graph, build.paths, targets=[build.target(build.graph.step(n)) for n in build.names],
+                            upstream=True, cache=build.cache)
+    return {name: display_state(report.entry(name)) for name in build.names}
 
 
 def _behind(build: Build) -> list[str]:
@@ -772,7 +738,7 @@ def run_build(
         name for name in names
         if (record := settled_run(read_run_record(paths, name))).get("outcome") == "failed" and record.get("forced", False)
     )
-    interrupted, gate, report, will_run, last_run = False, None, None, [], {}
+    interrupted, gate, report, will_run = False, None, None, []
     try:
         with mutation_lock(paths), _interrupt_on_termination():
             will_run, report = _will_run(build)
@@ -782,17 +748,12 @@ def run_build(
                 return _print_plan(build, report, gate)
             if gate:
                 print(gate, flush=True)
-            last_run = {"pid": os.getpid(), "started_at": time.time()}
-            atomic_json(paths.last_run_file, last_run)
-            try:
-                _preview(build, [name for name in will_run if name not in build.gated])
-                _schedule(build, n_workers)
-                # A step that failed to register is unknown, not gone: keep every entry.
-                if not graph.unregistered:
-                    prune_lock(paths, {s.name for s in graph.steps} | {s.name for s in graph.archived_steps})
-            finally:  # under the lock, so whoever sees the run end also finds how it ended
-                last_run.update(ended_at=time.time(), states=_states(build))
-                atomic_json(paths.last_run_file, last_run)
+            atomic_json(paths.last_run_file, {"pid": os.getpid(), "started_at": time.time()})
+            _preview(build, [name for name in will_run if name not in build.gated])
+            _schedule(build, n_workers)
+            # A step that failed to register is unknown, not gone: keep every entry.
+            if not graph.unregistered:
+                prune_lock(paths, {s.name for s in graph.steps} | {s.name for s in graph.archived_steps})
     except KeyboardInterrupt:  # whenever it came, each step's record already says what its files support
         interrupted = True
         for name in names:
@@ -823,12 +784,12 @@ def run_build(
                 detail.append(f"{name}  {outcome}")
                 detail.extend("  " + line for line in message.splitlines())
         checks = build_plan.named_checks(graph, build.targets)
-        states = last_run.get("states") or _states(build)
+        states = _states(build)
         for row in report_rows["stopped"]:
-            row["state"] = states.get(row["name"], "unknown")
+            row["state"] = states[row["name"]]
         build_result.update(summary=summary, detail=detail, counts=counts, interrupted=interrupted, behind=behind,
                             checked=all(build.outcomes[name][0] == "executed" for name in checks) if checks else None,
-                            states={name: states[name] for name in names if name in states}, **report_rows)
+                            states=states, **report_rows)
     legacy = [p.name for p in (paths.legacy_lock_file, paths.legacy_builds_file) if p.is_file()]
     if paths.lock_file.is_file() and legacy:
         print(f"{paths.ref(paths.lock_file)} now holds the build records; {', '.join(legacy)} no longer read. "

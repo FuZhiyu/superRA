@@ -330,7 +330,7 @@ function reproFailureParts(failure) {
 /* An affected entry names the step that changed, then what changed there. */
 function reproReasonParts(entry, statuses) {
   if (!entry) return [['No status is available for this step.']];
-  if (entry.settled) return [['The build has ended. The files of this step are being checked.']];
+  if (entry.settled) return [['The files of this step are being checked.']];
   var own = reproChannels(entry).own, check = entry.kind === 'check', changes = entry.changes || [], reasons = [];
   if (entry.running) reasons.push(['Running now.']);
   if (entry.origin) {
@@ -691,16 +691,17 @@ async function loadReproData(force) {
   if (_reproData && !force) return _reproData;
   var seq = ++_reproLoadSeq;
   var pending = (async function() {
-    var limit = {signal:AbortSignal.timeout(REPRO_READ_LIMIT_MS)};
+    var limit = {signal:AbortSignal.timeout(REPRO_READ_LIMIT_MS)}, wt = ACTIVE_WT;
     var both = await Promise.all([fetch(wtUrl('/api/repro/graph'), limit), fetch(wtUrl('/api/repro/status'), limit)]);
     var g = both[0], s = both[1];
     if (!g.ok || !s.ok) throw new Error('reproduction data unavailable');
     var loaded = { graph: await g.json(), status: await s.json() };
+    reproTakeKnown(wt, loaded.status.known);
     if (seq === _reproLoadSeq) {
       _reproData = loaded = reproSettle(loaded);
       if (reproActionsOn() && _reproBuild.wt!==ACTIVE_WT) reproPollBuild();
       reproPaintStates();
-    }
+    } else reproResettle();
     return loaded;
   })();
   _reproPending = pending;
@@ -710,25 +711,31 @@ async function loadReproData(force) {
   } finally { if (_reproPending === pending) _reproPending = null; }
 }
 
-/* What the page shows of one status read. A read can take longer than the end of a
-   build, and until it is done the page has one from while the build ran. So once the
-   build check says nothing runs, no step reads running, and the steps of that build and
-   those after them have the states the build recorded as it ended. A build that was
-   killed recorded none: the steps it had started and those after them read unknown. */
+/* The page shows the newest thing known about each step. A status read holds for the
+   moment it began. With each answer about builds comes what the saved hashes tell at
+   that moment (`known`), without waiting for files to be read; a step whose files have
+   to be read first is unknown there. It is shown once a run started or ended after the
+   read on show began, and from then on no older read replaces it. */
+var _reproKnown = null;
+function reproTakeKnown(wt, known) {
+  var last = _reproKnown?.wt === wt ? _reproKnown : null;
+  if (known && !(last?.at >= known.at)) _reproKnown = Object.assign({}, known, {wt:wt, shown:last?.shown});
+}
+function reproOvertaken(read) {
+  var known = _reproKnown, at = read.status.read_at || 0;  // 0: the first read is still under way
+  return known?.wt === ACTIVE_WT && at < known.at && (known.shown || at <= known.moved || read.status.build !== known.build);
+}
 function reproSettle(read) {
-  var build = _reproBuild, ended = build.ended;
-  if (build.wt !== ACTIVE_WT || build.running !== false || build.unknown) return read;
-  var before = !!ended && read.status.read_at < ended.at, states = Object.assign(Object.create(null), before && ended.states), changed = false;
-  var cut = (read.status.steps || []).filter(function(e) { return e.running && !states[e.name]; }).map(function(e) { return e.name; }).concat(before && ended.cut || []);
-  var outgoing = cut.length ? reproProject(read.graph).outgoing : {}, unknown = new Set(cut);
-  unknown.forEach(function(name) { (outgoing[name] || []).forEach(function(e) { unknown.add(e.to); }); });  // also visits what it adds
+  if (!reproOvertaken(read)) return read;
+  var known = _reproKnown, changed = false;
+  known.shown = true;
   var steps = (read.status.steps || []).map(function(e) {
-    var state = unknown.has(e.name) ? 'unknown' : (states[e.name] || '').replace(' ', '-');
-    if (!e.running && (!state || state === reproDisplayState(e, e.kind === 'check'))) return e;
+    var state = (known.states[e.name] || 'unknown').replace(' ', '-');
+    if (state === reproDisplayState(e, e.kind === 'check')) return e;
     changed = true;
-    return {name: e.name, kind: e.kind, settled: state};
+    return state === 'running' ? Object.assign({}, e, {running:true, started_at:known.started[e.name]}) : {name: e.name, kind: e.kind, settled: state};
   });
-  return changed ? {graph: read.graph, status: Object.assign({}, read.status, {steps: steps}), read: read} : read;
+  return changed ? {graph: read.graph, status: Object.assign({}, read.status, {steps: steps}), read: read, known: known} : read;
 }
 /* Everything outside the graph and the reader that shows a step's state. */
 function reproPaintStates() {
@@ -741,7 +748,7 @@ function reproPaintStates() {
 }
 /* The build check answered: show the last read as that leaves it. */
 function reproResettle() {
-  var shown = _reproData && reproSettle(_reproData.read || _reproData);
+  var shown = _reproData && (_reproData.known === _reproKnown && _reproData.known ? _reproData : reproSettle(_reproData.read || _reproData));
   if (!shown || shown === _reproData) { reproPaintBuild(); return; }
   _reproData = shown;
   reproPaintStates();

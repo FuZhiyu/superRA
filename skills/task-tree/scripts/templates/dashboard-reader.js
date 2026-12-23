@@ -953,8 +953,7 @@ function drawReproDetail(name) {
   var crumb=!activeArtifactPath&&document.querySelector('#crumbs .crumb.active');if(crumb)crumb.disabled=!visible;
   if(!visible){host.innerHTML='';host.removeAttribute('data-step');reproReaderBack('');return;}
   var same=host.dataset.step===name, opened=new Set(Array.from(host.querySelectorAll('details[open]')).map(function(el){return el.dataset.detailSection;}));
-  var entry=reproStatusIndex(_reproData)[name], live=reproIsRunning(name,entry);
-  if(live&&entry)entry=Object.assign({},entry,{running:true});
+  var entry=reproStatusIndex(_reproData)[name];
   var ch=reproChannels(entry,step.kind==='check');
   var external={};(_reproData.graph.external_inputs||[]).filter(function(e){return (e.consumers||[]).indexOf(name)!==-1;}).forEach(function(e){external[e.logical]=e;});
   var inputs=(step.deps||[]).map(reproRowInfo(entry,'dependency'));
@@ -996,7 +995,7 @@ function drawReproDetail(name) {
   if(log&&!failed)evidence+='<h4>Run log</h4>'+log;
   var command=step.cmd||step.cmd_logical||'', declared=step.cmd_logical||command;
   var code=escapeHtml(command);if(window.hljs&&hljs.getLanguage('bash'))code=hljs.highlight(command,{language:'bash',ignoreIllegals:true}).value;
-  host.dataset.step=name;host.dataset.state=ch.state;host.dataset.running=live;
+  host.dataset.step=name;host.dataset.state=ch.state;
   reproReaderBack(focused?readerButton('← Back to file','back-to-file'):readerButton('← Back to task','task',step.task));
   host.innerHTML='<article class="repro-detail">'
     +readerHeadHTML(step.kind==='check'?'Check':'Step',reproStepTitle(name),name,readerStepState(ch),{task:step.task,cls:'repro-detail-head',titleCls:'repro-detail-title',slugCls:'repro-detail-name',

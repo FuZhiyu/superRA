@@ -59,7 +59,7 @@ class StepStatus:
     last_outcome: str | None = None  # how the last run ended: success, failed or stopped
     failure: dict | None = None  # `run_failure` of a failed step
     incomplete: bool = False  # a stopped run had started to change the outputs, so nothing may be built on them
-    unsure: bool = False  # assessed through `HashCache.known`: a file it did not read could change `local_status`
+    unsure: bool = False  # assessed through `HashCache.known`: a file it did not read could change the state
 
     def to_dict(self) -> dict:
         return {
@@ -250,6 +250,24 @@ def compute_status(
     return report
 
 
+def known_status(graph: Graph, paths: RunnerPaths, live_build: int | None, at: float) -> tuple[StatusReport, dict]:
+    """Every step as far as the saved hashes tell, reading no declared file, and when each running step started.
+
+    A step is `unsure` where the hashes do not tell. One that ended after *at* still counts as running, and
+    files that a running step may be writing count as they were when it started.
+    """
+    running = {}
+    for name in graph.by_name if live_build else ():
+        record = read_run_record(paths, name)
+        if record.get("pid") == live_build and (
+                record.get("outcome") in ("running", "pending") or record.get("ended_at", 0) > at):
+            running[name] = record.get("started_at")
+    writing = [absolute(paths.project_root, ref.resolved) for name in running for out in graph.by_name[name].outs
+               for ref in (out.path, out.sidecar) if ref is not None]
+    cache = HashCache(paths.cache_file).known(writing)
+    return compute_status(graph, paths, cache=cache, completed_locks={}, live_build=live_build), running
+
+
 def _external_consumers(graph: Graph, names: set[str]) -> dict[str, set[str]]:
     """For each selected step, the steps in other tasks that read its outs."""
     readers = {}
@@ -282,7 +300,9 @@ def _cascade(report: StatusReport) -> None:
     origins = {}
     for name in dependency_order(parents):
         entry = by_name[name]
-        blocked = next((p for p in parents[name] if by_name[p].status in BLOCKING), None)
+        blocked = next((p for p in parents[name] if by_name[p].status in BLOCKING and not by_name[p].unsure), None)
+        if not blocked and entry.status not in BLOCKING and any(by_name[p].unsure for p in parents[name]):
+            entry.unsure = True
         if blocked and entry.status in ('fresh', 'unverified'):
             entry.origin = origins.get(blocked, blocked)
             origin = by_name[entry.origin]

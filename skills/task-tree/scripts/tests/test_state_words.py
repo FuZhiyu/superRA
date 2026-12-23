@@ -46,7 +46,7 @@ CASES = [
 def entry(status, local, extra, kind="build", **more):
     fields = {"running": False, "changes": [], "acceptance": None, "origin": "up", "reason": "why", "local_reason": "x is online-only",
               **extra, **more}
-    return SimpleNamespace(status=status, local_status=local, step=SimpleNamespace(kind=kind), **fields)
+    return SimpleNamespace(status=status, local_status=local, step=SimpleNamespace(kind=kind), unsure=False, **fields)
 
 
 @pytest.mark.parametrize("status,local,extra,step,check", CASES)

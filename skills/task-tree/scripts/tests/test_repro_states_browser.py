@@ -342,7 +342,7 @@ def test_build_feedback_tracks_one_job_through_lost_status_and_stop(browser, sta
     page.wait_for_function('replies.length === 5')
     expect(host).to_contain_text('Checking again')
     assert 'earlier' not in host.inner_text()
-    running = {'running': True, 'job': dict(JOB, alive=True, log_tail='working'), 'steps': [{'name': 'merge'}]}
+    running = {'running': True, 'job': dict(JOB, alive=True, log_tail='working')}
     reply(page, 4, running)
     expect(host).to_contain_text('Building · Merge')
     assert 'superra repro build' not in host.inner_text()

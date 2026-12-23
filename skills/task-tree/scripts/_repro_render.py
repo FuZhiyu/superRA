@@ -51,6 +51,8 @@ def display_state(entry: StepStatus) -> str:
     """
     if entry.running:
         return "running"
+    if entry.unsure:
+        return "unknown"
     own = entry.local_status or entry.status
     if own in ("failed", "stale"):
         return own

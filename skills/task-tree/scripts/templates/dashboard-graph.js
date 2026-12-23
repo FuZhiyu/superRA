@@ -770,10 +770,10 @@ function reproCardHTML(n,box,head,statuses,local) {
   if(n.type==='step') {
     var step=n.step,entry=statuses[n.id],check=step.kind==='check',ch=reproChannels(entry,check),code=reproStepCode(step),base=ch.label+(n.cycle?' · '+n.cycleKind:''),target=reproStepTarget(step);
     var script=code.length?escapeHtml(reproLeaf(code[0].logical))+(code.length>1?' +'+(code.length-1):'')+(reproFileState(code[0].logical).cloud?' '+REPRO_CLOUD_HTML:''):step.title?escapeHtml(n.id):'';
-    return '<button class="repro-node '+ch.cls+(check?' is-check':'')+(n.cycle?' is-cycle':'')+(reproIsRunning(n.id,entry)?' is-running':'')+'" data-rp-action="select" aria-controls="'+(local?'local-step-files':'task-preview')+'" data-value="'+escapeAttr(n.id)+'" data-node-id="'+escapeAttr(n.id)+'" data-step="'+escapeAttr(n.id)+'"'+(!local&&reproExplainable(ch.state)?' data-rp-explain="'+escapeAttr(target)+'"':'')+(box?' id="'+prefix+reproNodeId(n.id)+'"':'')+style+'>'
+    return '<button class="repro-node '+ch.cls+(check?' is-check':'')+(n.cycle?' is-cycle':'')+(ch.state==='running'?' is-running':'')+'" data-rp-action="select" aria-controls="'+(local?'local-step-files':'task-preview')+'" data-value="'+escapeAttr(n.id)+'" data-node-id="'+escapeAttr(n.id)+'" data-step="'+escapeAttr(n.id)+'"'+(!local&&reproExplainable(ch.state)?' data-rp-explain="'+escapeAttr(target)+'"':'')+(box?' id="'+prefix+reproNodeId(n.id)+'"':'')+style+'>'
       +reproKindHTML(check?'Check':'Step',script,code.map(function(d){return d.logical;}).join('\n'))
       +'<span class="repro-node-name'+(step.title?' has-title':'')+'" title="'+escapeAttr([step.title,n.id,step.description].filter(Boolean).join(' · '))+'">'+escapeHtml(workspaceStepLabel(n.id))+(ch.cloud?'<span class="repro-cloud-tag" title="Online-only here">'+REPRO_CLOUD_HTML+' online-only</span>':'')+'</span>'
-      +'<span class="repro-node-state">'+ch.mark+'<span class="repro-node-label" data-base="'+escapeAttr(base)+'">'+reproNodeLabelHTML(base,n.id,entry)+'</span></span></button>'
+      +'<span class="repro-node-state">'+ch.mark+'<span class="repro-node-label" data-base="'+escapeAttr(base)+'">'+reproNodeLabelHTML(base,entry)+'</span></span></button>'
       +(local||!box?'':reproChipHTML(target,'▶','rp-build-chip-step',n.id,'left:'+(box.x+box.width-26-(check?6:0))+'px;top:'+(box.y+4)+'px',check));
   }
   var total=0,explain=false;n.steps.forEach(function(s){var e=statuses[s.name];if(e&&e.duration!=null)total+=e.duration;if(reproExplainable(reproDisplayState(e)))explain=true;});

@@ -385,8 +385,8 @@ class TestReproBuildRoutes:
 
     def test_build_runs_reports_and_refreshes_state(self, tree):
         with self._client(tree) as c:
-            assert c.get("/api/repro/build").json() == {
-                "enabled": True, "running": False, "job": None, "steps": [], "ran_at": 0, "ended": None}
+            assert c.get("/api/repro/build").json() | {"known": None} == {
+                "enabled": True, "running": False, "job": None, "ran_at": 0, "known": None}
             r = c.post("/api/repro/build", json={"target": "01-ingest#fetch-crsp"})
             assert r.status_code == 200, r.text
             assert r.json()["command"] == "superra repro build '01-ingest#fetch-crsp'"
@@ -395,8 +395,8 @@ class TestReproBuildRoutes:
             status = {e["name"]: e for e in read["steps"]}
         assert state["job"]["returncode"] == 0
         assert state["job"]["summary"] == "1 step(s): 1 executed"
-        assert state["ended"]["states"] == {"fetch-crsp": "fresh", "merge-panel": "never run", "check-ingest": "never run"}
-        assert state["ran_at"] < state["ended"]["at"] < read["read_at"]
+        assert state["known"]["states"] == {"fetch-crsp": "fresh", "merge-panel": "never run", "check-ingest": "never run"}
+        assert state["ran_at"] < state["known"]["at"] < read["read_at"]
         assert status["fetch-crsp"]["status"] == "fresh"
         assert status["fetch-crsp"]["duration"] is not None
 
@@ -449,9 +449,9 @@ class TestReproBuildRoutes:
         monkeypatch.setenv("SLOW", "30")
         with self._client(tree) as c:
             assert c.post("/api/repro/build", json={"target": "01-ingest"}).status_code == 200
-            state = _wait_for(lambda: (lambda s: s if s["steps"] else None)(c.get("/api/repro/build").json()))
+            state = _wait_for(lambda: (lambda s: s if s["known"]["started"] else None)(c.get("/api/repro/build").json()))
             assert state["running"] and state["job"]["alive"]
-            assert [s["name"] for s in state["steps"]] == ["fetch-crsp"]
+            assert list(state["known"]["started"]) == ["fetch-crsp"]
             entry = {e["name"]: e for e in c.get("/api/repro/status").json()["steps"]}["fetch-crsp"]
             assert entry["running"] is True and entry["reason"] == "building now"
             assert entry["status"] != "failed"
@@ -486,7 +486,7 @@ class TestReproBuildRoutes:
             assert signals == [(job["pid"], jobs.signal.SIGTERM)]
             jobs._reap_build(SimpleNamespace(wait=lambda: -jobs.signal.SIGTERM), paths, job)
             state = c.get("/api/repro/build").json()
-        assert not state["running"] and not state["steps"]
+        assert not state["running"] and not state["known"]["started"]
         assert state["job"]["interrupted"] is True
         assert state["job"]["summary"] == "Stopped before a result was recorded."
 
@@ -499,7 +499,7 @@ class TestReproBuildRoutes:
         write_run_record(paths, "fetch-crsp", {"outcome": "running", "started_at": 1.0, "pid": 999999})
         with mutation_lock(paths), self._client(tree) as c:
             state = c.get("/api/repro/build").json()
-            assert state["running"] is True and state["steps"] == []
+            assert state["running"] is True and state["known"]["started"] == {}
             entry = {e["name"]: e for e in c.get("/api/repro/status").json()["steps"]}["fetch-crsp"]
             assert entry["status"] == "missing" and entry["running"] is False
             assert c.post("/api/repro/build", json={"target": "01-ingest"}).status_code == 409
@@ -511,7 +511,7 @@ class TestReproBuildRoutes:
         monkeypatch.setenv("SLOW", "30")
         with self._client(tree) as c:
             started = c.post("/api/repro/build", json={"target": "01-ingest"}).json()
-            _wait_for(lambda: c.get("/api/repro/build").json()["steps"])
+            _wait_for(lambda: c.get("/api/repro/build").json()["known"]["started"])
         with self._client(tree) as c:
             state = c.get("/api/repro/build").json()
             assert state["running"] and state["job"]["id"] == started["id"]
@@ -1072,7 +1072,7 @@ def _run_repro_render_node(harness_body):
         "reproRef", "REPRO_KIND_WORDS", "reproRefKind", "reproRefLead", "reproNote", "reproInTask", "reproStepNote", "reproTaskNote", "reproTaskMark", "reproTaskStatus", "reproTaskLink", "navRowStatus", "navNodeId", "workspaceTaskIndex", "workspaceTaskTitle",
         "onReproClick", "reproNavigate", "reproHash", "fileFocusAnchor", "_projectMap",
         "_reproBuild", "reproActionsOn", "reproExplainable", "reproStepTarget", "reproTaskTarget",
-        "reproIsRunning", "reproNodeLabelHTML", "reproTimeHTML", "reproKindHTML", "reproCardHTML", "reproCountWords", "reproSentenceHTML", "_reproCardHeights", "reproMeasureCards", "reproLayoutCards", "_reproHeadHeights", "REPRO_KEY", "reproChipHTML", "reproBuildStatusHTML",
+        "reproNodeLabelHTML", "reproTimeHTML", "reproKindHTML", "reproCardHTML", "reproCountWords", "reproSentenceHTML", "_reproCardHeights", "reproMeasureCards", "reproLayoutCards", "_reproHeadHeights", "REPRO_KEY", "reproChipHTML", "reproBuildStatusHTML",
         "REPRO_FILE_TYPES", "REPRO_TYPE_OF", "reproLeaf", "reproFileType", "reproFileTypeTag",
         "_reproFilesMemo", "reproFiles", "reproEdgeCarries", "_reproHiddenTypes", "reproEdgeTypes", "reproTypeFilter", "reproTypeMenuHTML", "reproStepCode",
         "escapeHtml", "escapeAttr",

@@ -19,7 +19,9 @@ import _repro_evidence
 from _repro_acceptance import accept, current_state, inspect_baseline
 from _repro_render import display_state
 from _repro_scope import _bytes_verified
-from _repro_state import DOWNLOAD_NOTES, SF_DATALESS, HashCache, ReproStateError, Unread, read_lock
+from _repro_state import (
+    DOWNLOAD_NOTES, SF_DATALESS, HashCache, ReproStateError, Unread, known_status, read_lock,
+)
 from test_repro_acceptance import review
 from test_repro_runner import CHAIN, TASK_A, Project, _use_a_sidecar, project  # noqa: F401
 
@@ -302,16 +304,19 @@ def test_an_unverified_producer_lifts_nothing_and_a_stale_one_lifts_an_unverifie
     assert (check.status, check.local_status, check.origin) == ("stale", "unverified", "build-a")
 
 
-def test_a_build_records_a_later_step_as_unverified_only_when_the_next_read_does(project, offline):
+def test_the_saved_hashes_tell_an_unverified_step_from_one_with_an_unread_file(project, offline):
     assert project.run("build", ".") == 0
     offline.evict("output/b.txt")
     _clear_cache(project)
     project.write("Code/a.sh", project.read("Code/a.sh") + "# again\n")
     project.status()
     assert project.run("build", "01-a") == 0
-    ended = json.loads(project.paths.last_run_file.read_text())["states"]
-    assert ended == {"build-a": "fresh", "build-b": "unverified", "check-b": "unverified"}
-    assert {name: display_state(project.status().entry(name)) for name in ended} == ended
+    known = known_status(project.graph(), project.paths, None, 0)[0]
+    for name, state in {"build-a": "fresh", "build-b": "unverified", "check-b": "unverified"}.items():
+        assert display_state(known.entry(name)) == display_state(project.status().entry(name)) == state
+    project.write("Code/b.sh", project.read("Code/b.sh") + "# again\n")
+    known = known_status(project.graph(), project.paths, None, 0)[0]
+    assert [display_state(known.entry(name)) for name in ("build-b", "check-b")] == ["unknown", "unknown"]
 
 
 def test_build_never_runs_an_unverified_step(project, offline, capsys):

@@ -152,11 +152,9 @@ def last_build(paths) -> tuple[str, dict] | None:
 
 
 def _build_state_sync(state) -> dict:
-    """Whether a build is running here, the page's last build, and the executing steps.
+    """Whether a build is running here, and the page's last build.
 
     The job is `outdated` once a later run started, here or elsewhere, and `ran_at` is when the last run did.
-    `ended` says when it finished and the state it left its steps and the later ones in; None while one runs. A run that was
-    killed recorded no states: then `cut` names the steps it had started, and `at` is its last sign of life.
     A result without `states` is from an older superRA, which marked no runs, so it counts as outdated too.
     """
     paths = runner_paths(Path(state.project_root), state.task_root)
@@ -180,25 +178,7 @@ def _build_state_sync(state) -> dict:
             summary = "Stopped before a result was recorded." if job.get("interrupted") else "Build result unavailable. See the log."
             job.update(summary="" if job["alive"] else summary, detail=[])
         job["log_tail"] = tail
-    steps, ended = [], None
-    if not running and "ended_at" in last:
-        ended = {"at": last["ended_at"], "states": last.get("states", {})}
-    elif not running and last:
-        ended = {"at": ran_at, "states": {}, "cut": []}
-    pid = holder if running else last.get("pid") if ended and "cut" in ended else None
-    for record_file in sorted(paths.runs_dir.glob("*.json")) if pid else ():
-        try:
-            record, written = json.loads(record_file.read_text(encoding="utf-8")), record_file.stat().st_mtime
-        except (OSError, ValueError):
-            continue
-        if not isinstance(record, dict) or record.get("pid") != pid:
-            continue
-        if not running:
-            ended["cut"].append(record_file.stem)
-            ended["at"] = max(ended["at"], written)
-        elif record.get("outcome") in ("running", "pending"):
-            steps.append({"name": record_file.stem, "started_at": record.get("started_at")})
-    return {"running": running, "job": job, "steps": steps, "ran_at": ran_at, "ended": ended}
+    return {"running": running, "job": job, "ran_at": ran_at}
 
 
 def _stop_build_sync(state, expected_id: str | None = None) -> dict:

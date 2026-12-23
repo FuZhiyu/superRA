@@ -3,7 +3,7 @@
    anything does. The page shows what a build did from GET /api/repro/build, which
    it polls while one runs. Only an explicit request for details fetches
    /api/repro/explain, once per target until the next refresh. */
-var _reproBuild = { steps: {}, wt: null }, _reproBuilds = new Map();
+var _reproBuild = { wt: null }, _reproBuilds = new Map();
 var _reproBuildTimer = null, _reproExplainCache = {}, _reproExplainTimer = null, _reproExplainPinned = false;
 var REPRO_BUILD_POLL_MS = 1500, REPRO_EXPLAIN_DELAY_MS = 350;
 
@@ -11,14 +11,11 @@ function reproActionsOn() { return !!window.REPRO_ACTIONS && !window.STANDALONE;
 function reproExplainable(state) { return !reproSettled(state) && state !== 'unknown' || state === 'accepted'; }
 function reproStepTarget(step) { return (step.task || '.') + '#' + step.name; }
 function reproTaskTarget(path) { return path || '.'; }
-function reproIsRunning(name, entry) { return !!_reproBuild.steps[name] || !!(entry && entry.running); }
-/* A live build outranks the state in the last status payload. */
-function reproNodeLabelHTML(base, name, entry) {
+function reproNodeLabelHTML(base, entry) {
   var time = entry && entry.duration;
-  if (reproIsRunning(name, entry)) {
-    var started = (_reproBuild.steps[name] || {}).started_at || (entry && entry.started_at);
+  if (entry && entry.running) {
     base = 'running';
-    time = started ? Math.max(0, Math.round(Date.now() / 1000 - started)) : null;
+    time = entry.started_at ? Math.max(0, Math.round(Date.now() / 1000 - entry.started_at)) : null;
   }
   return escapeHtml(base) + reproTimeHTML(time);
 }
@@ -290,7 +287,7 @@ function reproBuildSession(next) {
   _reproBuildTimer = null;
   _reproBuild.polling = null;
   var saved = !next && _reproBuilds.get(ACTIVE_WT);
-  _reproBuild = saved || Object.assign({steps:{}, wt:ACTIVE_WT}, next);
+  _reproBuild = saved || Object.assign({wt:ACTIVE_WT}, next);
   _reproBuilds.set(ACTIVE_WT, _reproBuild);
   if (saved?.running && !saved.pending) saved.unknown = true;
   reproCloseBuildMenu(false);
@@ -326,7 +323,7 @@ async function reproStopBuild(id) {
   var old = _reproBuild;
   if (!reproActionsOn() || old.wt !== ACTIVE_WT || !old.running || !old.job?.alive ||
       old.job.id !== id || old.pending || old.stopping || old.unknown) return;
-  var build = reproBuildSession({pending:'stop', follow:true, job:old.job, steps:old.steps, running:true});
+  var build = reproBuildSession({pending:'stop', follow:true, job:old.job, running:true});
   try {
     await reproBuildRequest('/api/repro/build/stop', {id:id});
     build.stopping = true;
@@ -349,7 +346,8 @@ async function reproPollBuild() {
   try {
     var response = await fetch(wtUrl('/api/repro/build'), {signal:AbortSignal.timeout(REPRO_READ_LIMIT_MS)});
     var state = response.ok && await response.json();
-    if (build.polling !== poll) return;
+    reproTakeKnown(build.wt, state && state.known);
+    if (build.polling !== poll) { reproResettle(); return; }
     if (typeof state.running !== 'boolean') throw new Error('No build status');
     var job = state.job;
     if (tracked && job?.id !== tracked.id) {
@@ -385,9 +383,6 @@ async function reproPollBuild() {
     // An external process can hold the lock alongside a previous dashboard result.
     build.job = build.external || (job && !job.alive && job.id === build.ignoreId) ? null : job;
     if (!state.running || build.external) build.stopping = false;
-    build.steps = Object.create(null);
-    (state.steps || []).forEach(function(s) { build.steps[s.name] = s; });
-    build.ended = state.ended;
     if (build.running) _reproBuildTimer = setTimeout(reproPollBuild, REPRO_BUILD_POLL_MS);
   } catch (e) {
     if (build.polling !== poll) return;
@@ -397,7 +392,7 @@ async function reproPollBuild() {
     if (build.polling === poll) build.polling = null;
   }
   reproResettle();
-  if (was && !build.running && !build.unknown) onReproUpdated(true);
+  if (!build.running && !build.unknown && (was || _reproData && reproOvertaken(_reproData))) onReproUpdated(true);
 }
 
 /* ── What the build did ── */
@@ -453,11 +448,11 @@ function reproBuildStatusHTML() {
   if (build.pending || build.unknown || build.stopping) {
     html += '<span class="rp-build-live" tabindex="-1">' + reproBuildMessage() + '</span>';
   } else if (build.running) {
-    var running = Object.keys(build.steps), target = job?.target || '';
+    var running = (_reproData?.status.steps || []).filter(function(e) { return e.running; }).map(function(e) { return e.name; }), target = job?.target || '';
     var step = target.includes('#') ? target.slice(target.indexOf('#') + 1) : '';
     var title = step ? (_reproData ? reproStepTitle(step) : step) : reproTaskTitle(target === '.' ? '' : target);
     var label = job?.alive ? 'Building · ' + escapeHtml(title) : 'Building outside the dashboard';
-    var progress = running.length && (running.length > 1 || running[0] !== step) ? ' · running ' + running.slice(0, 2).map(function(n) { return _reproData ? reproStepLink(n) : escapeHtml(n); }).join(', ') + (running.length > 2 ? ' and ' + (running.length - 2) + ' more' : '') : '';
+    var progress = running.length && (running.length > 1 || running[0] !== step) ? ' · running ' + running.slice(0, 2).map(reproStepLink).join(', ') + (running.length > 2 ? ' and ' + (running.length - 2) + ' more' : '') : '';
     html += '<span class="rp-build-live" tabindex="-1">▶ ' + label + progress + '</span>'
       + (job?.alive ? readerButton('Stop', 'build-stop', job.id) : '');
   } else if (job && job.summary && job.id !== reproDismissedBuild() && !reproOutdated(job)) {
@@ -521,18 +516,10 @@ function reproPaintBuild() {
   }
   var container = document.getElementById('view-reproduction');
   if (!container || !_reproData) return;
-  var statuses = reproStatusIndex(_reproData), job = _reproBuild.job, detail = document.getElementById('repro-detail'), open = detail && detail.dataset.step;
-  /* The open step's page follows its run. */
-  if (open && open === _reproSelected && detail.dataset.running !== String(reproIsRunning(open, statuses[open]))) renderReproDetail(open);
-  container.querySelectorAll('.repro-node[data-step]').forEach(function(node) {
-    var name = node.dataset.step, entry = statuses[name], label = node.querySelector('.repro-node-label');
-    var running = reproIsRunning(name, entry), ch = reproChannels(entry, node.classList.contains('is-check'));
-    node.classList.toggle('is-running', running);
-    node.classList.toggle('rp-running', running);
-    node.classList.toggle(ch.cls, !running || ch.state === 'running');
-    var mark = node.querySelector('.repro-node-state .rp-mark'), state = running ? 'running' : ch.state;
-    if (mark.dataset.state !== state) mark.outerHTML = reproStateMark(state, ch.check);
-    label.innerHTML = reproNodeLabelHTML(label.dataset.base, name, entry);
+  var statuses = reproStatusIndex(_reproData), job = _reproBuild.job;
+  container.querySelectorAll('.repro-node.is-running').forEach(function(node) {  // only the time moves on between two reads
+    var label = node.querySelector('.repro-node-label');
+    label.innerHTML = reproNodeLabelHTML(label.dataset.base, statuses[node.dataset.step]);
   });
   document.querySelectorAll('.rp-build-chip').forEach(function(chip) {
     var building = _reproBuild.running && job && job.alive && job.target === chip.dataset.value;

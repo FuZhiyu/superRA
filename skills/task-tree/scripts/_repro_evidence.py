@@ -85,6 +85,7 @@ class HashCache:
         self._saved: tuple | None = None  # the file's (size, mtime_ns) when last read or written
         self._peek: str | Unread | None = None  # a view's answer for a file it would have to read
         self._peeked: dict[tuple, object] = {}  # a view's answers, by (path, glob)
+        self._held: list[str] = []  # files whose saved hash a view takes, whatever is on disk
         self.unsure = 0  # answers of a `known` view that miss a file's content
         # superRA's own records and state, which every build rewrites, are never part of a dependency.
         self._own = None if path is None else _own_records(path.parent)
@@ -122,7 +123,8 @@ class HashCache:
         if info.st_size == 0 and _online_only.has_placeholder_xattr(path):
             return Unread("online-only")  # never an empty file's hash
         cached = self._entries.get(str(path))
-        if cached and cached[0] == info.st_size and cached[1] == info.st_mtime_ns:
+        if cached and (cached[0] == info.st_size and cached[1] == info.st_mtime_ns
+                       or any(str(path) == held or str(path).startswith(held + os.sep) for held in self._held)):
             return cached[2]
         if _online_only.file_flags(info) & SF_DATALESS:
             return Unread("online-only", info.st_size)
@@ -168,11 +170,14 @@ class HashCache:
         """
         return self._view(_PEEK)
 
-    def known(self) -> "HashCache":
-        """A view that reads no file: one whose hash nothing has saved is `Unread`, and counted in `unsure`."""
-        if self.path is not None:
-            self._merge_saved()
-        return self._view(Unread(_PEEK))
+    def known(self, held: Iterable[Path] = ()) -> "HashCache":
+        """A view that reads no file: one whose hash nothing has saved is `Unread`, and counted in `unsure`.
+
+        *held* files and folders, which a running step may be writing, count as they last were.
+        """
+        view = self._view(Unread(_PEEK))
+        view._held = [str(path) for path in held]
+        return view
 
     def _view(self, answer: str | Unread) -> "HashCache":
         view = HashCache()

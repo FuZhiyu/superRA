@@ -9,6 +9,7 @@ test runs the scripts of its own small project through the live server.
 import base64
 import json
 import os
+import random
 import re
 import signal
 import socket
@@ -32,6 +33,8 @@ import _dashboard_state
 import plan_dashboard as dashboard
 import repro_run
 import uvicorn
+from _repro_render import display_state
+from _repro_store import lock_holder
 from test_dag_workspace_browser import browser  # noqa: F401
 
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')
@@ -247,7 +250,7 @@ def test_p6_accept_shows_the_change_needs_a_reason_and_clears_what_follows(brows
     send.click()
     expect(panel).to_have_count(0)
     state(page, 'accepted')
-    assert 'Reason given: “I only reworded a comment.”' in words(page.locator('#repro-detail'))
+    expect(page.locator('#repro-detail')).to_contain_text('Reason given: “I only reworded a comment.”')
     expect(page.locator('#header-count')).not_to_contain_text('affected')
     assert set(study.states().values()) == {'fresh'}
     page.close()
@@ -264,7 +267,7 @@ def test_accept_lists_a_data_file_that_changed_after_the_page_opened_and_every_l
     said = [words(row) for row in changed.all()]
     assert any(row.startswith('analysis.sh differs') and '+# reworded' in row for row in said)
     assert 'panel.csv differs from the version used for this step. Its changed lines cannot be shown.' in said
-    assert page.evaluate("reproStatusIndex(_reproData).analysis.changes.length") == 2, 'the page behind the panel caught up'
+    page.wait_for_function("reproStatusIndex(_reproData).analysis.changes?.length === 2", timeout=10000)  # the page behind the panel caught up
     expect(page.locator('#repro-detail .rp-accept-chip')).to_have_attribute('aria-expanded', 'true')
     panel.locator('textarea').fill('I only reworded a comment.')
     study.edit('analysis', before='# reworded again\n')
@@ -740,7 +743,7 @@ def test_a_slow_read_never_leaves_a_step_running_after_the_build(browser, study,
     else:
         page.evaluate("reproStartBuild('.', '')")
     wait_for(study.base / 'started')
-    page.wait_for_function("_reproData.status.steps.some(e => e.name === 'panel' && e.running)")
+    page.wait_for_function("_reproBuild.running && _reproData.status.steps.some(e => e.name === 'panel' && e.running)")
     read = _dashboard_repro.compute_status
     monkeypatch.setattr(_dashboard_repro, 'compute_status', lambda *args, **kwargs: (time.sleep(4), read(*args, **kwargs))[1])
     page.evaluate("""since => {
@@ -752,7 +755,7 @@ def test_a_slow_read_never_leaves_a_step_running_after_the_build(browser, study,
           card: document.querySelector('.repro-node[data-step=panel] .repro-node-label')?.textContent,
           header: document.querySelector('#header-count').textContent,
           message: document.querySelector('#repro-build-status').textContent,
-          read: (r => r.read_at > since && !(r.read_at < _reproBuild.ended?.at) && !r.steps.some(e => e.running))((_reproData.read || _reproData).status)});
+          read: (r => r.status.read_at > since && !reproOvertaken(r) && !r.status.steps.some(e => e.running))(_reproData.read || _reproData)});
         requestAnimationFrame(look);
       })();
     }""", time.time())
@@ -769,13 +772,15 @@ def test_a_slow_read_never_leaves_a_step_running_after_the_build(browser, study,
     (study.base / 'go').touch()
     assert len([f for f in frames if not f['read']]) > 30  # the read was slow, so the states before it were on show
     assert not [f for f in frames if f['running'] or 'running' in f['header'] or 'Building' in f['message']]
+    if ending == 'killed' and frames[0]['word'] == 'stale':
+        first = 'stale'  # a read during the run had already hashed what the step wrote
     assert frames[0]['word'] == first and (layout == 'tree' or first in frames[0]['card'])
     said = {'finished': 'Build complete', 'failed': 'Build failed', 'stopped': 'Build stopped'}.get(ending, '')
     assert frames[0]['message'].strip().startswith(said)
     if first == 'fresh':
         assert frames[0]['header'].strip() == frames[-1]['header'].strip() == '0/2 tasks approved'
     else:
-        assert f"{3 if ending == 'killed' else 1} {first}" in frames[0]['header']  # nothing after a killed step is known
+        assert f"{3 if first == 'unknown' else 1} {first}" in frames[0]['header']  # nothing after a killed step is known
     page.close()
 
 
@@ -802,7 +807,7 @@ def test_every_frame_after_a_build_shows_what_the_next_read_finds(browser, study
     else:
         page.evaluate('([target, only]) => reproStartBuild(target, only)', [target, 'only' if case == 'only this step' else ''])
     wait_for(study.base / 'started')
-    page.wait_for_function("name => _reproData.status.steps.some(e => e.name === name && e.running)", arg=built)
+    page.wait_for_function("name => _reproBuild.running && _reproData.status.steps.some(e => e.name === name && e.running)", arg=built)
     if case == 'later step edited':
         study.edit('analysis', after='# edited\n')
         page.wait_for_function("reproDisplayState(_reproData.status.steps.find(e => e.name === 'analysis')) === 'stale'")
@@ -813,11 +818,11 @@ def test_every_frame_after_a_build_shows_what_the_next_read_finds(browser, study
       const card = name => document.querySelector('.repro-node[data-step=' + name + '] .rp-mark').dataset.state;
       const state = name => reproDisplayState(reproStatusIndex(_reproData)[name], name === 'check');
       (function look() {
-        const status = (_reproData.read || _reproData).status;
+        const read = _reproData.read || _reproData;
         if (_reproBuild.running === false && !_reproBuild.unknown) frames_.push({
           states: ['panel', 'analysis', 'check'].map(state), cards: ['analysis', 'check'].map(card),
           header: document.querySelector('#header-count').textContent, message: document.querySelector('#repro-build-status').textContent,
-          read: status.read_at > since && !(status.read_at < _reproBuild.ended?.at) && !status.steps.some(e => e.running)});
+          read: read.status.read_at > since && !reproOvertaken(read) && !read.status.steps.some(e => e.running)});
         requestAnimationFrame(look);
       })();
     }""", time.time())
@@ -833,11 +838,188 @@ def test_every_frame_after_a_build_shows_what_the_next_read_finds(browser, study
     found = ['stale', 'stale', 'affected'] if case == 'killed' else shown
     assert len(before) > 30
     for part, states in ((before, shown), (after, found)):
-        assert all(f['states'] == states and f['cards'] == states[1:] and f['header'] == part[0]['header'] for f in part)
+        if case == 'killed' and part[0]['states'] == found:
+            states = found  # a read during the run had already hashed the half-written file
+        odd = [f for f in part if f['states'] != states or f['cards'] != states[1:] or f['header'] != part[0]['header']]
+        assert not odd, (len(odd), len(part), odd[0], odd[-1])
     assert case == 'killed' or before[0]['header'] == after[0]['header']
     if 'terminal' not in case and case != 'killed':
         assert frames[0]['message'].strip().startswith('Build complete')
     page.close()
+
+
+@pytest.mark.parametrize('where', ['page', 'terminal'])
+def test_a_second_build_does_not_bring_back_the_states_from_before_the_first(browser, study, monkeypatch, where):
+    study.task('03-extra', [('second', 'Copy the raw data', None, ['Data/raw.csv'], ['out/second.csv'])])
+    study.write('code/second.sh', 'sleep 1\ncp Data/raw.csv out/second.csv\n')
+    study.edit('panel', after=MORE)
+    page = open_page(browser, study.url, selected='analysis', layout='graph')
+    page.wait_for_function("reproStatusIndex(_reproData).second")
+    read = _dashboard_repro.compute_status
+    monkeypatch.setattr(_dashboard_repro, 'compute_status', lambda *args, **kwargs: (time.sleep(4), read(*args, **kwargs))[1])
+
+    def build(target):
+        if where == 'terminal':
+            assert study.start(target).wait(30) == 0
+        else:
+            page.evaluate("target => reproStartBuild(target, '')", target)
+    build('01-data')
+    page.wait_for_function("reproDisplayState(reproStatusIndex(_reproData).panel) === 'fresh' && !_reproBuild.running")
+    page.evaluate("""() => {
+      window.frames_ = [];
+      (function look() {
+        frames_.push(['panel', 'analysis', 'check'].map(name => reproDisplayState(reproStatusIndex(_reproData)[name], name === 'check')).join()
+          + ' ' + ['analysis', 'check'].map(name => document.querySelector('.repro-node[data-step=' + name + '] .rp-mark').dataset.state).join());
+        requestAnimationFrame(look);
+      })();
+    }""")
+    build('03-extra')
+    page.wait_for_timeout(9000)
+    assert set(page.evaluate('frames_')) == {'fresh,stale,affected stale,affected'}
+    assert page.evaluate("reproDisplayState(reproStatusIndex(_reproData).second)") == 'fresh'
+    page.close()
+
+
+BEFORE = {'panel': set(), 'analysis': {'panel'}, 'check': {'panel', 'analysis'}, 'second': {'panel'}, 'third': {'panel', 'second'}}
+CHAINS = tuple(BEFORE)  # two chains that share their first step
+
+
+class Truth(threading.Thread):
+    """Reads every state of the project over and over, straight from its files."""
+
+    def __init__(self, study):
+        super().__init__(daemon=True)
+        from _repro_acceptance import load_graph
+        from _repro_state import HashCache, compute_status
+        from _repro_store import runner_paths
+        paths, graph, cache = runner_paths(study.base, study.root), load_graph(study.root, study.base), HashCache()
+        self.paths = paths
+        self.seen, self.over = [], threading.Event()  # (from, to, states), one row per change
+        self.read = lambda: {e.step.name: display_state(e) for e in compute_status(
+            graph, paths, cache=cache, completed_locks={}, live_build=lock_holder(paths)).entries}
+
+    def run(self):
+        while not self.over.is_set():
+            began = time.time()
+            states = self.read()
+            if self.seen and self.seen[-1][2] == states:
+                self.seen[-1][1] = time.time()
+            else:
+                self.seen.append([began, time.time(), states])
+            time.sleep(.002)
+
+
+WATCH = """names => {
+  window.frames_ = [];
+  const card = name => document.querySelector('#view-reproduction .repro-node[data-step=' + name + '] .rp-mark')?.dataset.state;
+  (function look() {
+    const read = _reproData && (_reproData.read || _reproData), index = _reproData && reproStatusIndex(_reproData);
+    const frame = {states: names.map(n => reproDisplayState(index?.[n], n === 'check').replace('-', ' ')),
+      cards: names.map(card).map(s => s?.replace('-', ' ')), at: read ? reproOvertaken(read) ? _reproKnown.at : read.status.read_at || 0 : 0};
+    const key = JSON.stringify(frame);
+    if (window.last_ !== key) frames_.push(Object.assign({t: Date.now() / 1000}, frame));
+    window.last_ = key;
+    requestAnimationFrame(look);
+  })();
+}"""
+
+
+def random_actions(study, page, rng, runs):
+    """Builds from the page and a terminal that overlap reads, edits, stops and kills."""
+    def script(name, extra):
+        early, late = (round(rng.uniform(0, .5), 2) for _ in range(2))
+        study.write(f'code/{name}.sh', f'sleep {early}\n{SCRIPTS[name]}{extra}sleep {late}\n')
+
+    for turn in range(14):
+        kind = rng.choice(['page', 'page', 'terminal', 'terminal', 'script', 'input', 'output', 'stop', 'kill', 'read'])
+        target = rng.choice(['.', '01-data', '02-analysis', '03-extra', '02-analysis#analysis', '03-extra#second'])
+        if kind == 'page':
+            page.evaluate('([target, mode]) => { reproStartBuild(target, mode); }', [target, rng.choice(['', '', 'only', 'force'])])
+        elif kind == 'terminal':
+            runs.append(study.start(target, *rng.choice([(), (), ('--only',), ('--force',), ('-j', '2')])))
+        elif kind == 'script':
+            name = rng.choice(CHAINS)
+            grow = {'panel': 'echo {} >> out/panel.csv\n', 'analysis': f'echo {{}} >> {TABLE}\n', 'second': 'echo {} >> out/second.csv\n',
+                    'third': 'echo {} >> out/third.csv\n', 'check': '# {}\n'}[name].format(turn)
+            script(name, rng.choice([grow, grow, f'# {turn}\n', '', 'exit 3\n', grow + 'exit 3\n']))
+        elif kind == 'input':
+            study.write('Data/raw.csv', f'id,ret\n1,{rng.choice([2, turn])}\n')
+        elif kind == 'output':
+            study.write(rng.choice(['out/panel.csv', TABLE, 'out/second.csv']), f'by hand {turn}\n')
+        elif kind in ('stop', 'kill'):
+            job = study.root / '.repro/local/dashboard-build.json'
+            pids = [run.pid for run in runs if run.poll() is None]
+            if rng.random() < .5 and page.evaluate('!!(_reproBuild.running && _reproBuild.job?.alive)'):
+                pids = [json.loads(job.read_text())['pid']]
+            for pid in pids[:1]:
+                try:
+                    os.killpg(pid, signal.SIGTERM if kind == 'stop' else signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):  # it has just ended
+                    pass
+        else:
+            page.evaluate('() => { onReproUpdated(); }')
+        page.wait_for_timeout(rng.choice([0, 50, 300, 800, 1500]))
+
+
+@pytest.mark.parametrize('seed', range(int(os.environ.get('SUPERRA_BUILD_SEQUENCES', 3))))
+def test_in_any_sequence_of_builds_each_state_shown_is_true_since_the_last_change(browser, study, monkeypatch, seed):
+    """Each state shown holds at some moment since the page last asked, and the page has asked since any build event."""
+    rng, runs = random.Random(seed), []
+    study.task('03-extra', [('second', 'Fit the second model', None, ['out/panel.csv'], ['out/second.csv']),
+                            ('third', 'Draw the second table', None, ['out/second.csv'], ['out/third.csv'])])
+    monkeypatch.setitem(SCRIPTS, 'second', 'cp out/panel.csv out/second.csv\n')
+    monkeypatch.setitem(SCRIPTS, 'third', 'cp out/second.csv out/third.csv\n')
+    for name in ('second', 'third'):
+        study.write(f'code/{name}.sh', SCRIPTS[name])
+    study.build()
+    read = _dashboard_repro.compute_status
+
+    def slow(*args, **kwargs):
+        time.sleep(rng.choice([0, .3, 1, 3]))
+        report = read(*args, **kwargs)
+        time.sleep(rng.choice([0, .3, 1]))
+        return report
+    monkeypatch.setattr(_dashboard_repro, 'compute_status', slow)
+    page = open_page(browser, study.url, '', layout='graph', expanded=['01-data', '02-analysis', '03-extra'])
+    page.wait_for_selector('.repro-node[data-step=third]')
+    truth = Truth(study)
+    truth.start()
+    page.wait_for_timeout(300)
+    page.evaluate(WATCH, CHAINS)
+    random_actions(study, page, rng, runs)
+    for run in runs:
+        run.wait(60)
+    deadline, agreed = time.monotonic() + 60, 0
+    while agreed < 8:  # for two seconds without a build
+        shown, final = page.evaluate('frames_.at(-1).states'), truth.read()
+        idle = lock_holder(truth.paths) is None and page.evaluate('!reproBuildBusy()')
+        agreed = agreed + 1 if idle and shown == [final[name] for name in CHAINS] else 0
+        assert time.monotonic() < deadline, (seed, shown, final, idle)
+        page.wait_for_timeout(250)
+    frames, now = page.evaluate('[frames_, Date.now() / 1000]')
+    truth.over.set()
+    truth.join(10)
+    page.close()
+
+    rows = truth.seen  # a state holds from the reading before it to the reading after it
+    rows = [(rows[i - 1][1] if i else 0, rows[i + 1][0] if i + 1 < len(rows) else now, row[2]) for i, row in enumerate(rows)]
+
+    def running(states):
+        return {name for name in CHAINS if states[name] == 'running'}
+    events = [(began, running(states)) for (_, _, was), (began, _, states) in zip(rows, rows[1:]) if running(was) != running(states)]
+    for number, frame in enumerate(frames):
+        event, busy = max((e for e in events if e[0] <= frame['at']), default=(0, set()))
+        for name, shown, card in zip(CHAINS, frame['states'], frame['cards']):
+            # What a running step may be writing counts as it was when that step started.
+            since = event if busy & BEFORE[name] else frame['at']
+            assert card == shown
+            assert shown == 'unknown' or any(
+                states[name] == shown for began, ended, states in rows if ended >= since and began <= frame['t'] + .1), \
+                (seed, number, name, frame, since, [(row[0], row[1], row[2][name]) for row in rows if row[1] >= since - 2][:12])
+        assert number == 0 or frame['at'] >= frames[number - 1]['at']
+    for event, _ in events:  # the page learns of a build's step within this many seconds, however slow the reads are
+        on_show = [f for f in frames if f['t'] <= event + 4][-1]
+        assert event + 4 > now or on_show['at'] >= event, (seed, event, on_show)
 
 
 def test_a_failed_build_says_so_after_it_restored_an_input_of_a_later_step(browser, study):

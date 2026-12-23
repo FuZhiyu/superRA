@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,7 +22,7 @@ from _repro import build_graph, covers, graph_to_dict
 from _repro_layout import root_leftovers, state_dir as _repro_state_dir
 from _repro_evidence import STATUSES, declared_paths, select_steps, stamps
 from _repro_render import display_state
-from _repro_state import compute_status
+from _repro_state import compute_status, known_status
 from _repro_store import ReproStateError, lock_holder, runner_paths
 from _task_io import collect_all_tasks
 
@@ -174,6 +175,40 @@ def _repro_graph(state: WorktreeState):
         return graph
 
 
+def _moved_at(paths) -> float:
+    """When a build or an acceptance last wrote a record."""
+    times = [0.0]
+    for path in (paths.lock_file, paths.last_run_file, paths.acceptance_dir, paths.runs_dir):
+        try:
+            times.append(path.stat().st_mtime)
+            if path == paths.runs_dir:
+                times += [entry.stat().st_mtime for entry in os.scandir(path)]
+        except OSError:
+            continue  # not written yet, or replaced in between
+    return max(times)
+
+
+def _known_states(state: WorktreeState) -> dict | None:
+    """Each step's state as far as the saved hashes tell, and the moment (`at`) it holds for; reads no declared file.
+
+    A page shows this instead of a status read that began before a record last `moved`, or while another
+    `build` ran. The answer is kept until either changes. One that a record overtook is taken again.
+    """
+    paths = runner_paths(Path(state.project_root), state.task_root)
+    for _ in range(3):
+        at, holder, moved = time.time(), lock_holder(paths), _moved_at(paths)
+        if state.known and state.known["build"] == holder and moved < state.known["at"]:
+            break
+        try:
+            report, running = known_status(_repro_graph(state), paths, holder, at)
+        except ReproStateError:
+            return None
+        states = {entry.step.name: display_state(entry) for entry in report.entries}
+        state.known = {"at": at, "moved": moved, "build": holder, "states": states | dict.fromkeys(running, "running"),
+                       "started": running}
+    return state.known
+
+
 def _repro_graph_payload(state: WorktreeState) -> dict:
     graph = _repro_graph(state)
     payload = graph_to_dict(graph)
@@ -294,10 +329,11 @@ def _repro_status_payload(state: WorktreeState, run: _StatusRun | None = None) -
         # A concurrent graph refresh can replace the cache while status reads.
         run.graph = graph
     paths = runner_paths(project_root, state.task_root)
+    build = lock_holder(paths)
     build_id, left = dashboard_jobs.last_build(paths) or (None, {})  # before the states, which then are no older
     state.file_stamps = stamps(declared_paths(graph), paths)  # so a file changed from here on differs from it
     try:
-        report = compute_status(graph, paths, upstream=True, live_build=lock_holder(paths))
+        report = compute_status(graph, paths, upstream=True, live_build=build)
         report.selected = {e.step.name for e in report.entries}
         state.status_seconds = time.monotonic() - started
     except ReproStateError as exc:
@@ -305,7 +341,8 @@ def _repro_status_payload(state: WorktreeState, run: _StatusRun | None = None) -
     payload = report.to_dict()
     del payload["findings"]  # the graph payload carries them
     now = {entry.step.name: display_state(entry) for entry in report.reported}
-    payload["read_at"] = read_at  # a page can then tell whether a run ended after this
+    payload.update(read_at=read_at, build=build)  # a page can then tell whether a run started or ended after this
+    payload["known"] = _known_states(state) if _moved_at(paths) >= read_at or lock_holder(paths) != build else None
     payload["outdated_build"] = build_id if any(now.get(name) != state for name, state in left.items()) else None
     for entry, assessment in zip(payload["steps"], report.reported):
         # After a review expires, changes compare with the review. The individual
@@ -402,6 +439,8 @@ async def repro_build_state(request: Request):
     """The worktree's running build, if any, and the page's last build."""
     state = await _dashboard_state.resolve_worktree(request)
     result = await asyncio.to_thread(dashboard_jobs._build_state_sync, state)
+    known = result["known"] = await asyncio.to_thread(_known_states, state)
+    result["running"] = result["running"] or bool(known) and known["build"] is not None  # one that started in between
     result["enabled"] = _repro_actions_enabled()
     _note_build_state(state.wt_id, bool(result.get("running")))
     return result

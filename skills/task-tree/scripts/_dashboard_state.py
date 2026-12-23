@@ -96,6 +96,7 @@ class WorktreeState:
     graph_cache: tuple[float, tuple, object] | None = None
     file_stamps: dict | None = None  # the declared files as the last status read found them
     status_seconds: float = 0.0  # how long that read took
+    known: dict | None = None  # the last `_dashboard_repro._known_states`
     revision: int = 0
 
     def invalidate_tree(self) -> None:

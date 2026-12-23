@@ -107,8 +107,8 @@ def site(tmp_path_factory):
     patch, read = pytest.MonkeyPatch(), _dashboard_repro._repro_status_payload
     patch.setattr(_dashboard_repro, '_repro_status_payload', lambda *args, **kw: set_states(read(*args, **kw)))
     patch.setattr(_dashboard_repro.dashboard_jobs, '_build_state_sync', lambda state: {
-        'running': True, 'job': None, 'steps': [{'name': f'{kind}-running', 'started_at': None} for kind in ('make', 'test')],
-        'ran_at': 0, 'ended': None})
+        'running': True, 'job': None, 'ran_at': 0})
+    patch.setattr(_dashboard_repro, '_known_states', lambda state: None)
     previous = _dashboard_state.TASK_ROOT
     _dashboard_state.TASK_ROOT = root
     _dashboard_state.rebuild_tree()
