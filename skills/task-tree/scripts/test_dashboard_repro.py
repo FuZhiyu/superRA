@@ -1364,3 +1364,24 @@ class TestReproFindingsRendering:
         assert 'data-rp-action="finding" data-value="broken"' in html
         assert 'data-finding-task="broken"' in html
         assert 'class="rp-wire is-logical"' in html
+
+
+def test_the_file_check_never_lists_an_online_only_folder_or_opens_a_file(tmp_path, monkeypatch):
+    import os
+    import _online_only
+    from _repro_evidence import stamps
+    from _repro_store import runner_paths
+    folder = tmp_path / "data"
+    folder.mkdir()
+    (folder / "a.csv").write_text("1\n")
+    keys = {("data", False), ("data/*.csv", True), (str(folder / "a.csv"), False), ("gone", False)}
+    paths = runner_paths(tmp_path)
+    monkeypatch.setattr("builtins.open", lambda *a, **k: pytest.fail("opened a file"))
+    first = stamps(keys, paths)
+    assert first == stamps(keys, paths) and [key for key in keys if first[key] is None] == [("gone", False)]
+    os.utime(folder / "a.csv", (1, 1))
+    changed = stamps(keys, paths)
+    assert {key for key in keys if changed[key] != first[key]} == keys - {("gone", False)}
+    monkeypatch.setattr(_online_only, "file_flags", lambda info: _online_only.SF_DATALESS)
+    monkeypatch.setattr(os, "walk", lambda *a, **k: pytest.fail("listed a folder"))
+    assert stamps({("data", False)}, paths) == {("data", False): "online-only"}

@@ -86,13 +86,7 @@ class HashCache:
         self._peek = False  # a `peeker` view: answers without reading a byte
         self._peeked: dict[tuple, object] = {}  # a peeker's answers, by (path, glob)
         # superRA's own records and state, which every build rewrites, are never part of a dependency.
-        # The cache sits in the state folder, which is `<task root>/.repro/local` or `<project>/.superra-repro`;
-        # either way the task root's `.repro` is left out, since a branch switch can leave one beside root-level records.
-        self._own = None
-        if path is not None:
-            state = path.parent
-            in_tree = state.name == layout.LOCAL_DIRNAME and state.parent.name == layout.REPRO_DIRNAME
-            self._own = os.path.realpath(state.parent if in_tree else layout.repro_home(state.parent))
+        self._own = None if path is None else _own_records(path.parent)
         self._flush_lock = threading.Lock()
         self._read_lock = threading.Lock()  # hashing threads share the byte count and the tick
         if path is not None:
@@ -450,6 +444,43 @@ def _save_lock(path: Path):
         finally:
             if held:
                 fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def _own_records(state: Path) -> str:
+    """The real path of the project's `.repro`, from its state folder: `<task root>/.repro/local` or
+    `<project>/.superra-repro`. A branch switch can leave a `.repro` beside root-level records.
+    """
+    in_tree = state.name == layout.LOCAL_DIRNAME and state.parent.name == layout.REPRO_DIRNAME
+    return os.path.realpath(state.parent if in_tree else layout.repro_home(state.parent))
+
+
+def declared_paths(graph: Graph) -> set[tuple[str, bool]]:
+    """Every declared input, script and output, with whether it is a glob; an output's sidecar too."""
+    return {(ref.resolved, ref.glob) for step in graph.steps
+            for ref in (*step.deps, *(ref for out in step.outs for ref in (out.path, out.sidecar) if ref))}
+
+
+def stamps(declared: Iterable[tuple[str, bool]], paths: "RunnerPaths") -> dict[tuple[str, bool], object]:
+    """Size and modification time of each path, or of every file in a folder or a glob; None when absent.
+
+    Opens no file and never lists an online-only folder, so it downloads nothing.
+    """
+    skip = _own_records(paths.state_dir)
+
+    def stamp(name: str, glob: bool):
+        path = absolute(paths.project_root, name)
+        try:
+            base, pattern = glob and glob_split(path) or (path, None)
+            info = os.stat(base)
+            if not stat.S_ISDIR(info.st_mode):
+                return info.st_size, info.st_mtime_ns
+            if _online_only.file_flags(info) & SF_DATALESS:
+                return "online-only"
+            return hash(tuple(found.why if unread(found) else (str(found[0]), found[1].st_size, found[1].st_mtime_ns)
+                              for found in _tree_files(base, [], pattern, skip)))
+        except OSError:
+            return None
+    return {key: stamp(*key) for key in declared}
 
 
 def _tree_files(path: Path, unreadable: list[OSError], glob: str | None = None, skip: str | None = None):

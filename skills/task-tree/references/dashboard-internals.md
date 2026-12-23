@@ -83,12 +83,13 @@ A worktree's watcher runs while it has a client. A client registers before the w
 |---|---|---|
 | `task:<path>` | One `task.md` or `comments.yaml` changed | Swaps the sidebar row, reloads the open task |
 | `full-reload` | Tasks were added or removed, or the watcher restarted on a changed tree | Refreshes sidebar and reader in place; a deleted selection falls back to its nearest ancestor |
-| `repro-updated` | The lock, a step's run record, a task-root acceptance, settings, a declaration, or a task's title, status or `depends_on` changed; or a slow status finished | Refetches graph and status, one read at a time; events close together share a read |
+| `repro-updated` | The lock, a step's run record, a task-root acceptance, settings, a declaration, a file a step declares, or a task's title, status or `depends_on` changed; or a slow status finished | Refetches graph and status, one read at a time; events close together share a read |
 | `artifacts:<path>` | An attachment changed | Carries the new manifest |
 | `embed-channel`, `embeds` | The stream opened; an embedded file changed | Subscribes; reloads only that embed |
 | `summary-updated` | The stream opened, or the tree changed | Updates the title |
 
 - **The watcher ignores the state folder,** which status checks write.
+- **Declared files are polled,** since they can lie anywhere: every 1.5 s their sizes and times are compared with what the last status read found (`stamps`), and a change two checks agree on is sent. The check opens no file.
 - **The lock sits outside a root-layout task tree and is replaced by rename,** so the watcher rearms on it.
 - **Local tabs share one stream per worktree and asset version** through the shared worker, leaving HTTP/1.1 connections for content. Paired tabs keep their own stream, so the service worker can authenticate it.
 - **An embed subscription carries a revision.** `POST /api/embeds` replaces the list only for a newer one.

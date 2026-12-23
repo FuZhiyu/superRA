@@ -483,6 +483,25 @@ def test_p18_stop_leaves_each_step_reading_what_its_files_support(browser, study
     page.close()
 
 
+def test_an_open_page_follows_an_edit_to_a_file_outside_the_task_tree(browser, study, tmp_path_factory):
+    far = tmp_path_factory.mktemp('elsewhere')
+    (far / 'rates.csv').write_text('1\n')
+    study.write('Data/parts/one.csv', '1\n')
+    study.task('03-extra', [('extra', 'Read files from elsewhere', None, ['Data/parts', 'Data/r*.csv', str(far / 'rates.csv')], ['out/extra.csv'])])
+    study.write('code/extra.sh', f'cat Data/parts/* {far}/rates.csv > out/extra.csv\n')
+    study.build()
+    page = open_page(browser, study.url, '03-extra', selected='extra')
+    state(page, 'fresh')
+    for path in (study.base / 'code/extra.sh', far / 'rates.csv', study.base / 'Data/parts/two.csv', study.base / 'Data/raw.csv',
+                 study.base / 'out/extra.csv'):
+        before = path.read_text() if path.exists() else None
+        path.write_text((before or '') + '# 2\n')
+        state(page, 'stale')
+        path.write_text(before) if before is not None else path.unlink()
+        state(page, 'fresh')
+    page.close()
+
+
 @pytest.mark.parametrize('surface', ['live', 'export'])
 def test_p13_a_figure_and_a_table_lead_to_their_source(browser, study, surface):
     url = study.url

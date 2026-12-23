@@ -141,7 +141,7 @@ Write every message as a complete sentence, and name steps and files with links.
   - **Stopped:** each step it stopped, whether its files changed, and any step that had already failed.
   - **Nothing ran:** why, and the file a step needs when one is not on this computer.
   - **The message goes** once a step it covers has run again or changed state.
-- **The page follows every run,** also one started or stopped in a terminal.
+- **The page follows every run,** also one started or stopped in a terminal, and every edit to a file that a step declares.
 - **The keyboard follows the build:** to **Stop** while it runs, then to the message. After Accept it goes to the step's name.
 
 ## Filter Tree and Graph

@@ -94,6 +94,7 @@ class WorktreeState:
     search_index: list[dict[str, str]] | None = None
     graph_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
     graph_cache: tuple[float, tuple, object] | None = None
+    file_stamps: dict | None = None  # the declared files as the last status read found them
     revision: int = 0
 
     def invalidate_tree(self) -> None:
