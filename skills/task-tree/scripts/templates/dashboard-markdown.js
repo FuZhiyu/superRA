@@ -29,6 +29,32 @@ md.core.ruler.push('repro-fences', function(state) {
   });
 });
 
+/* The HTML of *text*, with a marker before each top-level block that holds the start of its
+   source: 60 characters, or more if other text starts alike, and no further than the first
+   blank line or list item, where the reader of a comment (`split_into_blocks`) ends a block.
+   Rendering changes the text, so a comment is anchored to this. */
+var blockSourceAttr = 'data-source-' + Math.random().toString(36).slice(2);
+function renderWithSources(text) {
+  var env = {}, lines = text.split('\n');
+  var tokens = md.parse(text, env).flatMap(function(token) {
+    if (token.level || token.nesting < 0 || !token.map) return [token];
+    var source = lines.slice(token.map[0], token.map[1]).join('\n').trim().split(/_list_open$/.test(token.type) ? '\n' : /\n\s*\n/)[0], end = 60;
+    while (end < source.length && text.indexOf(source.slice(0, end)) !== text.lastIndexOf(source.slice(0, end))) end += 60;
+    return [{type: 'html_block', content: '<span ' + blockSourceAttr + '="' + escapeAttr(source.slice(0, end)) + '"></span>'}, token];
+  });
+  return md.renderer.render(tokens, md.options, env);
+}
+/* Take the markers out again. The first of several belongs to the element that follows them. */
+function takeBlockSources(container) {
+  var sources = new Map(), source = null;
+  Array.from(container.children).forEach(function(child) {
+    if (child.hasAttribute(blockSourceAttr)) source = source === null ? child.getAttribute(blockSourceAttr) : source;
+    else { if (source) sources.set(child, source); source = null; }
+  });
+  container.querySelectorAll('[' + blockSourceAttr + ']').forEach(function(marker) { marker.remove(); });
+  return sources;
+}
+
 function encodeRepoPath(path) {
   var splitAt = path.search(/[?#]/);
   var body = splitAt === -1 ? path : path.slice(0, splitAt);
@@ -157,9 +183,11 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
      default allowlist strips scripts/iframes/event handlers/javascript: URLs;
      ADD_ATTR keeps class/style so authored HTML can use inline styles and the
      dashboard CSS tokens. <details>/<summary> are on the default allowlist. */
-  var html = DOMPurify.sanitize(md.render(text), { ADD_ATTR: ['style', 'class'] });
+  var commentable = sectionName && !window.STANDALONE;
+  var html = DOMPurify.sanitize(commentable ? renderWithSources(text) : md.render(text), { ADD_ATTR: ['style', 'class'] });
   var container = document.createElement('div');
   container.innerHTML = html;
+  var sources = commentable && takeBlockSources(container);
   /* Embed slots come only from placeEmbed below, never from authored markup. */
   container.querySelectorAll('.artifact-embed, [data-embed-state], [data-embed-file]').forEach(function(el) {
     el.classList.remove('artifact-embed');
@@ -366,7 +394,8 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
         container.insertBefore(wrapper, child);
         /* The comment "+" gutter button needs the server to persist a comment;
            in standalone mode there is no server, so omit it — no dead control. */
-        if (!window.STANDALONE) {
+        if (commentable) {
+          if (sources.has(child)) wrapper.dataset.source = sources.get(child);
           var btn = document.createElement('button');
           btn.className = 'comment-gutter-btn';
           btn.textContent = '+';

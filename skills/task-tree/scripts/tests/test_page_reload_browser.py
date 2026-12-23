@@ -3,6 +3,7 @@
 uv run --script tests/run_tests.py \
   skills/task-tree/scripts/tests/test_page_reload_browser.py
 """
+import re
 import shutil
 import socket
 import sys
@@ -283,6 +284,88 @@ def test_refresh_keeps_a_draft_below_a_collapsed_lazy_branch(browser, served):
     draft.press('Escape')
     _write_task_md(root / 'a/b/c/d/task.md', 'Edited', 'not-started', objective='Still live')
     page.wait_for_selector('#active-node p:text("Still live")')
+    page.close()
+
+
+# Each block has words in capitals of its own, all in the part that the agent sees.
+BLOCKS = r"""A plain PARAGRAPH.
+
+**Bold FORMULA** with $x_t = \frac{a}{b}$, *slanted* words and `code`.
+
+- Item with $\beta_1$ in a LIST.
+  - A nested item with $\gamma$.
+- **Second** item.
+
+1. NUMBERED with $$z^2$$ inside.
+2. Next.
+
+* INDENTED code
+  ```
+  x = 1
+  ```
+
++ A LOOSE item.
+
+  More of it with $y$.
+
+| Name | $\beta$ |
+| --- | --- |
+| a | FIRST |
+
+| Name | $\beta$ |
+| --- | --- |
+| a | SECOND |
+
+```python
+first = 1
+```
+
+```python
+y = "CODE"
+```
+
+A [LINK](https://example.org/a_b) to a page, and [the build](#step-make-it) of a step.
+
+> Quoted **QUOTE** with $q$.
+
+### A heading with $h$ and *HEADING*
+
+<table><tr><td>RAW</td></tr></table>
+
+<div>
+
+Inside a layout.
+
+</div>
+
+The LAST & "quoted" <b>one</b>.
+"""
+
+
+def test_a_comment_from_the_page_reaches_the_agent_with_its_block(browser, served):
+    from _comments import anchored_block, load_comments
+    from _task_io import parse_task
+    server, root = served
+    _write_task_md(root / 'a/task.md', 'A', 'not-started', objective='First', results=BLOCKS)
+    page, _ = open_page(browser, server.url)
+    page.evaluate("setActive('a')")
+    section = page.locator('#active-node [data-section="Results"] .rendered-md')
+    section.locator('.katex').first.wait_for(state='attached')
+    assert 'data-source-' not in section.evaluate('e => e.innerHTML')
+    blocks = section.locator('.commentable-block')
+    words = [re.findall(r'\b[A-Z]{3,}\b', text) for text in blocks.evaluate_all(
+        "all => all.map(b => { const c = b.cloneNode(true); c.querySelectorAll('.katex').forEach(k => k.remove()); return c.textContent; })")]
+    assert sorted(sum(words, [])) == sorted(re.findall(r'\b[A-Z]{3,}\b', BLOCKS))
+    for index in range(blocks.count()):
+        blocks.nth(index).locator('.comment-gutter-btn').evaluate('b => b.click()')
+        page.locator('.comment-form textarea').fill(f'on {index}')
+        page.get_by_role('button', name='Comment', exact=True).click()
+        page.wait_for_selector(f'.comment-body:text-is("on {index}")')
+    body = parse_task(root / 'a/task.md').body
+    found = {c.body: anchored_block(c, body) for c in load_comments(root / 'a')}
+    for index, expected in enumerate(words):
+        block = found[f'on {index}']
+        assert block and all(word in block for word in expected), (index, expected, block)
     page.close()
 
 

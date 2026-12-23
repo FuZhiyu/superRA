@@ -35,7 +35,7 @@ class LegacyCommentFormatError(RuntimeError):
 class CommentAnchor:
     section: str            # ## heading name
     block_index: int        # 0-indexed block within section
-    text_preview: str       # first ~60 chars for fuzzy re-anchoring
+    text_preview: str       # start of the block's Markdown source, to find it again
 
 
 @dataclass
@@ -329,17 +329,9 @@ def _reanchor(comment: Comment, sections: dict[str, str]) -> tuple[list[str], in
     blocks = split_into_blocks(section_content)
     preview = anchor.text_preview.strip()
 
-    # Check current index
-    if (
-        0 <= anchor.block_index < len(blocks)
-        and preview in blocks[anchor.block_index]
-    ):
-        comment.orphaned = False
-        return blocks, anchor.block_index
-
-    # Scan for the preview elsewhere in the section
-    for idx, block in enumerate(blocks):
-        if preview in block:
+    # The block at the saved index, else the nearest one that holds the preview.
+    for idx in sorted(range(len(blocks)), key=lambda i: abs(i - anchor.block_index)):
+        if preview in blocks[idx]:
             anchor.block_index = idx
             comment.orphaned = False
             return blocks, idx

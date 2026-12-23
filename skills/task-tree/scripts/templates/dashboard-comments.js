@@ -19,9 +19,8 @@ function showCommentForm(btn) {
 
     var section = block.getAttribute('data-section');
     var blockIndex = parseInt(block.getAttribute('data-block'), 10);
-    /* Extract text preview: first 60 chars of the block's text */
     var blockContent = block.querySelector('p, ul, ol, pre, blockquote, table, h1, h2, h3, h4, h5, h6');
-    var textPreview = blockContent ? blockContent.textContent.substring(0, 60) : '';
+    var textPreview = block.dataset.source || (blockContent ? blockContent.textContent.substring(0, 60) : '');
 
     var taskNode = block.closest('.task-node');
     var taskPath = taskNode ? taskNode.dataset.path : '';
