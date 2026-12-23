@@ -27,6 +27,7 @@ import _online_only
 from _repro import CONFIG_FILENAME, reproduction_sources
 from _repro_layout import LOCAL_DIRNAME, REPRO_DIRNAME, ROOT_STATE_DIRNAME, RUNS_DIRNAME
 from _repro_store import lock_holder, runner_paths
+from _task_io import ATTACHMENTS_DIRNAME
 
 router = APIRouter()
 
@@ -36,9 +37,10 @@ router = APIRouter()
 # read by ``lifespan`` when it creates the monitor task).
 IDLE_TIMEOUT: float = 12 * 3600.0  # a working day away from the page
 
-# How often an open page's declared files are checked, and how soon one that keeps changing may refresh
-# the page again. Neither the checks nor those refreshes may take more than this share of the time, so
-# very many files are checked less often, and a large file that keeps growing is hashed less often.
+# How often an open page's task files and declared files are checked, and how soon a declared file that
+# keeps changing may refresh the page again. Neither the checks nor those refreshes may take more than
+# this share of the time, so very many files are checked less often, and a large file that keeps
+# growing is hashed less often.
 FILE_CHECK_INTERVAL: float = 1.5  # seconds
 FILE_REPEAT_INTERVAL: float = 5.0  # seconds
 FILE_CHECK_SHARE = 0.1
@@ -123,7 +125,7 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
                     rel = task_md.parent.relative_to(state.task_root)
                 except ValueError:
                     break
-                if "attachments" not in rel.parts and rel.as_posix() not in state.task_index:
+                if "attachments" not in rel.parts and ("" if rel == Path() else rel.as_posix()) not in state.task_index:
                     structural = True
                     break
             continue
@@ -217,8 +219,50 @@ def rebuild_worktree_state(wt_id: str, refreshed: WorktreeState | None = None) -
 # ---------------------------------------------------------------------------
 
 
-async def _watch_worktree(wt: str, stop_event: asyncio.Event) -> None:
+def _signature(path: Path | str) -> tuple | None:
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return (info.st_ino, info.st_mtime_ns, info.st_size)
+
+
+def _tree_marks(state: WorktreeState) -> dict[str, tuple]:
+    """When each task file, comment file, attachment, acceptance record and the project settings last changed. Opens no file."""
+    root = str(state.task_root)
+    files = [f"{root}/{CONFIG_FILENAME}",
+             *map(str, runner_paths(Path(state.project_root), state.task_root).acceptance_dir.glob("*.json"))]
+    folders = [(root, False)]
+    while folders:  # a listing tells folders from files, which `iter_task_markdown_files` asks about one by one
+        folder, attached = folders.pop()
+        if attached and _online_only.path_online_only(folder):
+            continue  # listing it would download it
+        try:
+            with os.scandir(folder) as listing:
+                entries = {entry.name: entry for entry in listing}
+        except OSError:
+            continue
+        if not attached and folder != root and "task.md" not in entries:
+            continue
+        inside = {name for name, entry in entries.items() if entry.is_dir(follow_symlinks=False)}
+        files += [entries[name].path for name in (entries.keys() - inside if attached else ("task.md", "comments.yaml")) if name in entries]
+        folders += [(entries[name].path, attached or name == ATTACHMENTS_DIRNAME) for name in inside]
+    return {path: mark for path in files if (mark := _signature(path))}
+
+
+def _check_files(state: WorktreeState) -> tuple[list, dict, float]:
+    """The declared files that changed, the marks of the task tree, and the processor seconds both took."""
+    changed, took = _dashboard_repro._changed_files(state)
+    started = time.thread_time()
+    marks = _tree_marks(state)
+    return changed, marks, took + time.thread_time() - started
+
+
+async def _watch_worktree(wt: str, stop_event: asyncio.Event, marks: dict[str, tuple]) -> None:
     """Watch worktree *wt* and broadcast its changes until *stop_event* is set.
+
+    *marks* are those of the tree that the clients have. The system can leave a change
+    unreported, so a regular check compares them with the files.
 
     Stop it through the event. ``task.cancel()`` skips watchfiles'
     ``RustNotify.__exit__``, and the orphaned native watch keeps the event loop's
@@ -255,13 +299,6 @@ async def _watch_worktree(wt: str, stop_event: asyncio.Event) -> None:
         """Of this machine's reproduction state, only the run records: a status check rewrites the rest."""
         return (local_state not in path + os.sep or _is_run_record(Path(path))) and default_filter(change, path)
 
-    def _signature(path):
-        try:
-            stat = path.stat()
-        except OSError:
-            return None
-        return (stat.st_ino, stat.st_mtime_ns, stat.st_size)
-
     user_config = _config.user_config_path()
     user_signature = _signature(user_config)
     seen = tuple(map(_signature, _records()))
@@ -269,6 +306,7 @@ async def _watch_worktree(wt: str, stop_event: asyncio.Event) -> None:
     # read found. Each file counts by itself: a change refreshes the page at once, unless that file did
     # so less than the repeat interval ago; `announced` holds when.
     announced: dict[tuple[str, bool], float] = {}
+    reported: dict[str, tuple | None] = {}  # what the system reported since the last check, as it was then
     next_check = 0.0
     while not stop_event.is_set():
         lock_file, apart, rearm = _records()[0], _apart(), False
@@ -278,6 +316,10 @@ async def _watch_worktree(wt: str, stop_event: asyncio.Event) -> None:
         )
         try:
             async for changes in watcher:
+                now_at = {path: _signature(path) for _, path in changes}
+                changes = {(kind, path) for kind, path in changes  # a late report can name what the clients already have
+                           if reported.get(path, marks.get(path, False)) != now_at[path]}
+                reported.update(now_at)
                 now = tuple(map(_signature, _records()))
                 if now != seen:
                     changes = set(changes) | {(watchfiles.Change.modified, str(lock_file))}
@@ -288,7 +330,11 @@ async def _watch_worktree(wt: str, stop_event: asyncio.Event) -> None:
                     user_signature = current
                     changes = set(changes) | {(watchfiles.Change.modified, str(user_config))}
                 if (started := time.monotonic()) >= next_check:
-                    changed, took = await asyncio.to_thread(_dashboard_repro._changed_files, state)
+                    changed, found, took = await asyncio.to_thread(_check_files, state)
+                    missed = [path for path in marks.keys() | found.keys() if reported.get(path, marks.get(path)) != found.get(path)]
+                    changes = set(changes) | {(watchfiles.Change.modified, path) for path in missed
+                                              if _watch_filter(watchfiles.Change.modified, path)}
+                    marks, reported = found, {}
                     next_check = started + max(FILE_CHECK_INTERVAL, took / FILE_CHECK_SHARE)
                     repeat = max(FILE_REPEAT_INTERVAL, state.status_seconds / FILE_CHECK_SHARE)
                     if any(key not in announced or started - announced[key] >= repeat for key in changed):
@@ -331,6 +377,7 @@ async def _ensure_watcher(wt: str) -> None:
         if existing is not None and not existing.done():
             return
         state = _dashboard_state._worktree_cache.get(wt)
+        marks = await asyncio.to_thread(_tree_marks, state) if state is not None else {}  # before the walk, so no edit falls between
         fresh = await asyncio.to_thread(_dashboard_state._build_worktree_state, wt, state.task_root) if state is not None else None
         changed = fresh is not None and _tree_snapshot(fresh) != _tree_snapshot(state)
         if changed:
@@ -340,7 +387,7 @@ async def _ensure_watcher(wt: str) -> None:
         # by a stale signal from the prior generation.
         stop_event = asyncio.Event()
         _dashboard_state._worktree_stop_events[wt] = stop_event
-        _dashboard_state._worktree_watchers[wt] = asyncio.create_task(_watch_worktree(wt, stop_event))
+        _dashboard_state._worktree_watchers[wt] = asyncio.create_task(_watch_worktree(wt, stop_event, marks))
         if changed:
             await _dashboard_state._broadcast("full-reload", "{}", wt)
 
@@ -663,7 +710,7 @@ def _embed_version(path: Path):
 
 
 def _embed_snapshot(files):
-    versions, targets, indirect = {}, set(), set()
+    versions, targets = {}, set()
     for path in files:
         try:
             target = path.resolve()
@@ -673,10 +720,7 @@ def _embed_snapshot(files):
         versions[path] = version
         if version is not None:
             targets.add(target)
-        # A native watch cannot follow a missing file or a reassigned symlink.
-        if version is None or path != target:
-            indirect.add(path)
-    return versions, targets, indirect
+    return versions, targets
 
 
 async def _watch_embeds(state, paths, revision, stop, queue):
@@ -686,7 +730,7 @@ async def _watch_embeds(state, paths, revision, stop, queue):
     files = await asyncio.to_thread(_embed_files, state, paths)
     versions = None
     while not stop.is_set():
-        current, targets, indirect = await asyncio.to_thread(_embed_snapshot, files)
+        current, targets = await asyncio.to_thread(_embed_snapshot, files)
         if stop.is_set():
             return
         if current != versions:
@@ -709,13 +753,9 @@ async def _watch_embeds(state, paths, revision, stop, queue):
                                     debounce=150, stop_event=stop, rust_timeout=1000,
                                     yield_on_timeout=True)
         try:
-            # Catch a write between the snapshot and native registration once.
-            armed = False
+            # At every tick too: the system can leave a change unreported.
             async for changes in watcher:
-                check = files if changes or not armed else indirect
-                armed = True
-                if check and await asyncio.to_thread(
-                        lambda: any(_embed_version(p) != versions[p] for p in check)):
+                if await asyncio.to_thread(lambda: any(_embed_version(p) != versions[p] for p in files)):
                     break
         except FileNotFoundError:
             # A producer can remove an output just before registration.

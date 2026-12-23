@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -24,6 +25,7 @@ import _dashboard_render
 import _dashboard_repro
 import _dashboard_state
 import plan_dashboard
+from _repro_store import runner_paths
 from conftest import _write_task_md, _serve_tree
 from dashboard_fixtures import task_root, client, _free_port
 
@@ -254,6 +256,115 @@ class TestWatcherLifecycle:
         finally:
             self._reset()
             loop.close()
+
+    @pytest.mark.parametrize("reported", [False, True])
+    def test_a_change_that_the_system_does_not_report_still_reaches_the_page_once(self, tmp_path, monkeypatch, reported):
+        import watchfiles
+        self._reset()
+        self._seed(tmp_path, "wt-a")
+        state = _dashboard_state._worktree_cache["wt-a"]
+        root = state.task_root
+        (root / "a/empty").mkdir(parents=True)
+        _write_task_md(root / "a/task.md", "A", "not-started")
+        _dashboard_live.rebuild_worktree_state("wt-a")
+        pending = []
+
+        async def awatch(*paths, stop_event, **kwargs):
+            while not stop_event.is_set():
+                await asyncio.sleep(.05)
+                yield set(pending)
+                pending.clear()
+        monkeypatch.setattr(watchfiles, "awatch", awatch)
+        monkeypatch.setattr(_dashboard_live, "FILE_CHECK_INTERVAL", .2)
+        review = runner_paths(root.parent, root).acceptance_dir / "build.json"
+
+        def edit():
+            _write_task_md(root / "a/task.md", "Renamed", "not-started")
+
+        def comment():
+            (root / "a/comments.yaml").write_text("[]")
+
+        def fill():
+            _write_task_md(root / "a/empty/task.md", "Filled", "not-started")
+
+        def accept():
+            review.parent.mkdir(parents=True)
+            review.write_text("{}")
+
+        def change_in_place():
+            review.write_text('{"a": 1}')
+
+        def attach():
+            (root / "a/attachments/tables").mkdir(parents=True)
+            (root / "a/attachments/tables/one.csv").write_text("a\n")
+
+        def configure():
+            (root / "config.yaml").write_text("{}")
+
+        def remove():
+            shutil.rmtree(root / "a/empty")
+
+        async def events(queue, seconds):
+            found = []
+            deadline = asyncio.get_running_loop().time() + seconds
+            while (left := deadline - asyncio.get_running_loop().time()) > 0:
+                try:
+                    found.append((await asyncio.wait_for(queue.get(), left)).split("\n")[0].removeprefix("event: "))
+                except asyncio.TimeoutError:
+                    break
+            return found
+
+        async def _test():
+            queue: asyncio.Queue[str] = asyncio.Queue()
+            _dashboard_state._worktree_clients["wt-a"] = {queue}
+            await _dashboard_live._ensure_watcher("wt-a")
+            await events(queue, .5)
+            for change, path, event in [
+                (edit, "a/task.md", "task:a"), (comment, "a/comments.yaml", "task:a"), (fill, "a/empty/task.md", "full-reload"),
+                (attach, "a/attachments/tables/one.csv", "artifacts:a"),
+                (accept, None, "repro-updated"), (change_in_place, None, "repro-updated"),
+                (configure, None, "repro-updated"), (remove, "a/empty/task.md", "full-reload")]:
+                change()
+                if reported and path:
+                    pending.append((watchfiles.Change.modified, str(root / path)))
+                assert (await events(queue, 1)).count(event) == 1, change.__name__
+            pending.extend((watchfiles.Change.added, str(path)) for path in (root, root / "a", root / "a/task.md"))  # late
+            assert await events(queue, .5) == []
+            await _dashboard_live._stop_watcher("wt-a")
+
+        try:
+            asyncio.run(_test())
+        finally:
+            self._reset()
+
+    def test_an_opened_file_that_the_system_does_not_report_still_refreshes(self, tmp_path, monkeypatch):
+        import watchfiles
+        self._reset()
+        self._seed(tmp_path, "wt-a")
+        state = _dashboard_state._worktree_cache["wt-a"]
+        opened = Path(state.project_root) / "panel.csv"
+        opened.write_text("a\n")
+
+        async def awatch(*paths, stop_event, **kwargs):
+            while not stop_event.is_set():
+                await asyncio.sleep(.05)
+                yield set()
+        monkeypatch.setattr(watchfiles, "awatch", awatch)
+
+        async def _test():
+            queue: asyncio.Queue[str] = asyncio.Queue()
+            stop = asyncio.Event()
+            watch = asyncio.create_task(_dashboard_live._watch_embeds(state, ["panel.csv"], 1, stop, queue))
+            first = await asyncio.wait_for(queue.get(), 5)
+            opened.write_text("a\n1\n")
+            assert await asyncio.wait_for(queue.get(), 5) != first
+            stop.set()
+            await watch
+
+        try:
+            asyncio.run(_test())
+        finally:
+            self._reset()
 
     def test_last_disconnect_stops_watcher(self, tmp_path):
         loop = asyncio.new_event_loop()
@@ -957,8 +1068,8 @@ class TestIdleShutdownLifespan:
             task_root, port, marker = sys.argv[1], sys.argv[2], Path(sys.argv[3])
             original_watch = live._watch_worktree
 
-            async def delayed_finish(wt, stop_event):
-                await original_watch(wt, stop_event)
+            async def delayed_finish(*args):
+                await original_watch(*args)
                 marker.write_text("native watcher closed", encoding="utf-8")
                 while True:
                     try:
