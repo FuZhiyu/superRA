@@ -77,9 +77,9 @@ An affected step runs only if the files it reads really changed. When an earlier
 - **Only this step** (or task, or check) leaves earlier steps alone and uses their files as they are. If an earlier step is out of date, the result will still read affected afterwards.
 - **Run again anyway** runs the step even if it is current.
 
-**While it runs,** you can close the page or leave it; the build goes on. The page also shows a build that the agent or a terminal started. Only one build runs at a time in a project folder.
+**While it runs,** you can close the page or leave it; the build goes on. The page also shows a build that the agent or a terminal started; when that one ends, the states change and no message appears. Only one build runs at a time in a project folder.
 
-**When it ends,** the message says how many steps ran. After a failure it names the step and shows the end of its output, which is also under **Run log** on the step's page. The full text is in the folder `superRA/.repro/local/logs/`. Steps that depend on the failed one do not run. Steps that do not depend on it still do. The message disappears after any later run, or when a step it covers changes state. **Dismiss** removes it sooner.
+**When it ends,** the message says how many steps ran. After a failure it names the step and shows the end of its output. On the step's own page, that output is under **Run log** instead. The full text is in the folder `superRA/.repro/local/logs/`. Steps that depend on the failed one do not run. Steps that do not depend on it still do. The message disappears once any later run starts or a step that it covers changes state. **Dismiss** removes it sooner.
 
 ## When a file is not on this computer
 
@@ -87,7 +87,7 @@ An affected step runs only if the files it reads really changed. When an earlier
 - **If the step's own output is absent too,** it reads missing, and it still cannot be built until you get the raw file.
 - **If nothing can run,** the **Build** button in the panel is gray.
 - **superRA never downloads a file** that Dropbox, iCloud, OneDrive, Box or Google Drive keeps online only. Download it in that program, or ask the agent, which tells you the size first.
-- **A check that could not run has not passed.** The message says that it did not run.
+- **A check that could not run has not passed.** The message says that the check did not run, which file it needs, and how many earlier steps ran.
 
 ## Accept
 
@@ -115,8 +115,10 @@ Accept is refused, or not offered, in these cases:
 **Stop** ends the running script. A stopped build is not a failure.
 
 - Steps that had finished keep their new results.
-- A stopped step that had not changed any output goes back to the state it had.
-- A stopped step that had begun to change an output is stale. Its files may be half written, so it cannot be accepted. Build it again.
+- A stopped step that had not changed any output keeps its earlier result. Its state can still change from affected to stale, when the step before it had finished with a new output.
+- A stopped step that had begun to change an output is stale. Its files may be half written, so it cannot be accepted. Build it again, or put the old output back, for example from git.
+
+The message names each stopped step and the state it has now.
 
 ## The same from a terminal
 
