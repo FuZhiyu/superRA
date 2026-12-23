@@ -8,7 +8,7 @@ depends_on: []
 
 You can open the dashboard on your phone, a tablet or another computer while it runs on your own computer. This uses [Tailscale](https://tailscale.com), a service that connects your devices privately. Nothing is published on the internet.
 
-**Before you connect a device, think about restricted data.** A connected device can open the project's files, and also the inputs that steps read from other folders on your computer, such as a licensed database extract. It can switch to every other working copy of the project, write comments and run builds. If the data may be seen only on your computer, do not connect a device, and [switch this off](#/04-reference/06-settings) in each working copy.
+**Before you connect a device, think about restricted data.** A connected device can open the project's files, and also the inputs that steps read from other folders on your computer, such as a licensed database extract. It can write comments and run builds. If git keeps several working copies of the project on your computer (*worktrees*), it can switch to each of them. If the data may be seen only on your computer, do not connect a device, and [switch this off](#/04-reference/06-settings). The setting in your own settings file covers all your projects, unless a project's file says otherwise.
 
 ## Set it up once
 
@@ -34,7 +34,7 @@ Ask for "a private link to the analysis task" to open the phone on one task.
 *Graph on a phone. Drag the bar in the middle to give more room to the graph or to the page.*
 
 - **Touch and hold** a file for a quick look, or a row of the task list for its menu.
-- **To switch between working copies** of the project (*worktrees*), tap the title. The line beside the title names the copy you are in. The menu lists the others, and closes when you choose one.
+- **To switch between working copies** of the project, tap the title. The line beside the title names the copy you are in. The menu lists the others, and closes when you choose one.
 - **Build, Accept and comments work** as on the computer. The scripts run on the computer, not on the phone.
 - **Files open inside the page.** **VS Code** and opening a file in its own program work only on the computer itself.
 

@@ -28,7 +28,7 @@ Nothing has run. The old tables and figures are still there, and superRA tells y
 
 **Build** first shows which steps will run and how long they took last time. The second **Build** button starts them.
 
-- If the new outputs are identical to the old ones, the steps that only it affected become fresh without running. That happens here, because a comment changes no number.
+- If the new outputs are identical to the old ones, the affected steps after it become fresh without running, unless another step still holds them back. That happens here, because a comment changes no number.
 - If an output is different, the steps that read it become stale. Build them next, or build the whole task to run them all in order.
 
 Building a later step also runs any earlier step that it depends on and that is out of date. On a check, the button reads **Run check**.
@@ -45,7 +45,7 @@ Use **Accept** when you know that the change cannot alter the result. It saves y
 
 *The panel shows the lines that changed and asks why the result still holds.*
 
-Your reason is saved with the project. The step reads **accepted**, which tells everyone that it was not run again. The steps that only it affected are fresh. If one of its files changes later, the step is stale again.
+Your reason is saved with the project. The step reads **accepted**, which tells everyone that it was not run again. The affected steps after it become fresh, unless another step still holds them back. If one of its files changes later, the step is stale again.
 
 ## Before you edit
 

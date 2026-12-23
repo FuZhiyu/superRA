@@ -48,7 +48,7 @@ The dashboard shows two kinds of things.
 
 To find the script behind a figure, click the figure in a task's results. Its page names the step that made it. The small labels in the text are links to tasks, steps and files. Hold the mouse over a file for a quick look.
 
-**To move around,** click **▸** beside a task to show its subtasks, and **← Back** to return. In Graph, drag to move, **−** and **+** to zoom, and **Fit** to see everything. **Clear** ends a filter.
+**To move around,** click **▸** beside a task to show its subtasks. **← Back** returns to the page you had open before. In Graph, drag to move, **−** and **+** to zoom, and **Fit** to see everything. **Clear** ends a filter.
 
 ## The words beside a task and a step
 

@@ -15,7 +15,7 @@ superRA works without any settings, apart from the line that says [how to run ea
 | `superRA/config.yaml` in the project | This project, for every coauthor. It is saved in git. |
 | `~/.config/superra/config.yaml` in your home folder | All your projects, on this computer |
 
-If both files set the same thing, the project's file wins. Options that you type, such as `--local`, come before both. A setting that stands in only one of them applies too. For example, if your own file sets `r` and the project's file sets `stata`, both work. If both files have a list such as `env_deps`, only the project's list counts. Keep passwords out of both files, because commands appear in results and exports.
+A setting that is in only one of the two files applies. For example, if your own file sets `r` and the project's file sets `stata`, both work. If both files set the same thing, the project's file wins. Options that you type, such as `--local`, come before both files. If both files have a list such as `env_deps`, only the project's list counts. Keep passwords out of both files, because commands appear in results and exports.
 
 ## What you can set
 

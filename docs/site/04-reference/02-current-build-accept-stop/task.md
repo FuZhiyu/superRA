@@ -33,7 +33,7 @@ These words describe a step. The [status of its task](#/01-dashboard) is separat
 | **affected** | Nothing in it changed, but an earlier step is out of date | Deal with the step it names first |
 | **never run** | The step has never finished a run | Build |
 | **missing** | An output is not on this computer | Build, if its inputs are here |
-| **failed** | The last run stopped with an error, or the check did not hold | Read the run log, repair, build again |
+| **failed** | The last run stopped with an error, a listed output did not exist after it, or an input was edited while it was running. For a check: it did not hold. | Read the reason under the step's name and the run log. Repair what is wrong and build again. |
 | **unverified** | This computer cannot check one of its files, because an input that no step makes is absent, or because a file is online only or unreadable | Get the file |
 | **running** | A build is running it now | Wait, or Stop |
 | **unknown** | The dashboard could not read the state | Reload the page. If the word stays, ask the agent to run `superra repro status`. |
@@ -48,6 +48,9 @@ superRA keeps a record of each run: which files the step read and wrote, and for
 |---|---|
 | You replace a data file with a new version | Every step that reads it is stale |
 | You edit an output by hand | The step that wrote it is stale, and so are the steps that read it |
+| You edit an input while the step is running | The step reads failed, because superRA cannot tell which version the script read. Build it again. |
+| A script ends without an error, but a file listed under its outputs does not exist | The step reads failed. Correct the script or the list, and build again. |
+| A script ends without an error, but leaves an old copy of an output in place | The step reads fresh, because superRA does not check that the file was written again. Let the script stop with an error when it cannot write a result. |
 | You delete an output | The step that wrote it is missing, and the steps that read it are stale |
 | A raw data file is absent, but the outputs made from it are here | The step that reads it is unverified, and later steps keep their state |
 | You restore the old script after a failed run that changed no output | The step reads as it did before. If you then change something else, it reads failed until a run succeeds. |
@@ -81,7 +84,7 @@ An affected step runs only if the files it reads really changed. When an earlier
 
 The page also shows that a build is running when the agent or a terminal started it. That build has no **Stop** and no **Log** on the page. When it ends, the states change and no message appears.
 
-**When it ends,** the message says how many steps ran. After a failure it names the step and shows the end of its output. On the step's own page, that output is under **Run log** instead. The full text is in the folder `superRA/.repro/local/logs/`. Steps that depend on the failed one do not run. Steps that do not depend on it still do. The message stays until a later run starts, a step that it covers changes state, or you press **Dismiss**.
+**When it ends,** the message says how many steps ran. After a failure it names the step and shows the end of its output. If the script itself ended without an error, the message gives the reason instead, for example that an input was edited during the run. On the step's own page, that output is under **Run log** instead. The full text is in the folder `superRA/.repro/local/logs/`. Steps that depend on the failed one do not run. Steps that do not depend on it still do. The message stays until a later run starts, a step that it covers changes state, or you press **Dismiss**.
 
 ## When a file is not on this computer
 
