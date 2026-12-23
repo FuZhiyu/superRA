@@ -347,7 +347,7 @@ async function reproPollBuild() {
   var was = build.running, tracked = was && build.job?.alive && build.job;
   var poll = build.polling = {};
   try {
-    var response = await fetch(wtUrl('/api/repro/build'));
+    var response = await fetch(wtUrl('/api/repro/build'), {signal:AbortSignal.timeout(REPRO_READ_LIMIT_MS)});
     var state = response.ok && await response.json();
     if (build.polling !== poll) return;
     if (typeof state.running !== 'boolean') throw new Error('No build status');

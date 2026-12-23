@@ -623,3 +623,27 @@ def test_a_page_reads_the_states_one_at_a_time(browser, study):
     state(page, 'failed')
     assert page.evaluate('most') == 1
     page.close()
+
+
+def test_a_read_with_no_answer_is_dropped_and_the_next_one_starts(browser, study):
+    page = open_page(browser, study.url, selected='check')
+    state(page, 'passed')
+    page.evaluate("""() => {
+      REPRO_READ_LIMIT_MS = 1500;
+      const read = window.fetch;
+      window.silent = '/api/repro/status';
+      window.dropped = [];
+      window.fetch = (url, options) => {
+        if (!silent || !String(url).split('?')[0].endsWith(silent) || options?.method) return read(url, options);
+        const path = silent;
+        silent = null;
+        return new Promise((_, fail) => options.signal.addEventListener('abort', () => { dropped.push(path); fail(options.signal.reason); }));
+      };
+    }""")
+    study.edit('check', before='exit 1\n')
+    assert study.start('02-analysis#check').wait(30) == 1
+    state(page, 'failed')
+    page.evaluate("() => { silent = '/api/repro/build'; reproStartBuild('02-analysis#check', ''); }")
+    outcome(page, 'Check failed')
+    assert page.evaluate('dropped') == ['/api/repro/status', '/api/repro/build']
+    page.close()

@@ -675,12 +675,15 @@ function reproNavigate(patch, overview) {
 }
 
 /* Coalesce the graph and status requests and ignore superseded loads. */
+/* A read with no answer after this long is dropped and the next one starts. */
+var REPRO_READ_LIMIT_MS = 20000;
 async function loadReproData(force) {
   if (_reproPending && !force) return _reproPending;
   if (_reproData && !force) return _reproData;
   var seq = ++_reproLoadSeq;
   var pending = (async function() {
-    var both = await Promise.all([fetch(wtUrl('/api/repro/graph')), fetch(wtUrl('/api/repro/status'))]);
+    var limit = {signal:AbortSignal.timeout(REPRO_READ_LIMIT_MS)};
+    var both = await Promise.all([fetch(wtUrl('/api/repro/graph'), limit), fetch(wtUrl('/api/repro/status'), limit)]);
     var g = both[0], s = both[1];
     if (!g.ok || !s.ok) throw new Error('reproduction data unavailable');
     var loaded = { graph: await g.json(), status: await s.json() };
@@ -697,7 +700,10 @@ async function loadReproData(force) {
     return loaded;
   })();
   _reproPending = pending;
-  try { return await pending; } finally { if (_reproPending === pending) _reproPending = null; }
+  try { return await pending; } catch (e) {
+    if (e.name === 'TimeoutError' && seq === _reproLoadSeq) setTimeout(onReproUpdated);
+    throw e;
+  } finally { if (_reproPending === pending) _reproPending = null; }
 }
 
 /* step name -> its status entry, for the states the graph's nodes wear. */
