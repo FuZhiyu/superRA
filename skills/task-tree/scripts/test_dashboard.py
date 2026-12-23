@@ -1890,10 +1890,12 @@ class TestServerSideEscaping:
         assert "&lt;script&gt;alert(2)&lt;/script&gt;" in html
 
     def test_every_markdown_render_is_sanitized(self):
-        """The one md.render call feeds DOMPurify, which keeps authored inline styling."""
+        """The two ways to render feed one DOMPurify call, which keeps authored inline styling."""
         script = "\n".join(p.read_text("utf-8") for p in (SCRIPTS_DIR / "templates").glob("*.js"))
-        assert script.count("md.render(") == 1
-        assert "DOMPurify.sanitize(md.render(text), { ADD_ATTR: ['style', 'class'] })" in script
+        assert script.count("md.render(") == script.count(".renderer.render(") == 1
+        assert script.count("renderWithSources(") == script.count("function renderWithSources(") + 1 == 2
+        assert ("DOMPurify.sanitize(commentable ? renderWithSources(text) : md.render(text), "
+                "{ ADD_ATTR: ['style', 'class'] })") in script
 
     def test_agent_written_html_never_runs(self, adversarial_task_root, require_chromium):
         """The page sanitizes a task's raw HTML before it reaches the document."""
