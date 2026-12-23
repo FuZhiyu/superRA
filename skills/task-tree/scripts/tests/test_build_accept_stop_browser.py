@@ -678,6 +678,31 @@ def test_a_message_goes_once_a_later_run_started_or_a_state_changed(browser, stu
     page.close()
 
 
+def test_a_message_stays_for_hours_and_a_dismissed_one_stays_away(browser, study):
+    study.edit('check', before="echo 'KeyError: ret' >&2\nexit 3\n")
+    page = open_page(browser, study.url, selected='panel')
+    page.evaluate("reproStartBuild('02-analysis#check', '')")
+    outcome(page, 'Check failed')
+    local = study.root / '.repro/local'
+    for name, keys in (('dashboard-build', ['started_at']), ('dashboard-result', ['ended_at']), ('last-run', ['started_at'])):
+        path = local / f'{name}.json'
+        record = json.loads(path.read_text())
+        path.write_text(json.dumps(record | {key: record[key] - 5 * 3600 for key in keys}))
+    page.reload()
+    assert 'KeyError: ret' in outcome(page, 'Check failed')
+
+    status = page.locator('#repro-build-status')
+    status.get_by_role('button', name='Dismiss').click()
+    expect(status).to_be_hidden()
+    page.reload()
+    page.wait_for_function('typeof _reproData !== "undefined" && !!_reproData')
+    page.wait_for_timeout(2500)
+    expect(status).to_be_hidden()
+    page.evaluate("reproStartBuild('02-analysis#check', '')")
+    outcome(page, 'Check failed')
+    page.close()
+
+
 def test_a_page_reads_the_states_one_at_a_time(browser, study):
     page = open_page(browser, study.url, selected='check')
     page.wait_for_timeout(1000)

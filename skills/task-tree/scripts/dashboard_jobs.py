@@ -155,6 +155,7 @@ def _build_state_sync(state) -> dict:
     """Whether a build is running here, the page's last build, and the executing steps.
 
     The job is `outdated` once a later run started, here or elsewhere, and `ran_at` is when the last run did.
+    A result without `states` is from an older superRA, which marked no runs, so it counts as outdated too.
     """
     paths = runner_paths(Path(state.project_root), state.task_root)
     holder = lock_holder(paths)
@@ -164,11 +165,11 @@ def _build_state_sync(state) -> dict:
     running = holder is not None
     if job is not None:
         result = _read_result(paths, job)
+        unmarked = bool(result) and result.pop("states", None) is None
         if result:
-            result.pop("states", None)
             job.update(result)
         job["alive"] = _job_alive(job, holder)
-        job["outdated"] = last.get("pid") != job.get("pid") and ran_at > job.get("started_at", 0)
+        job["outdated"] = unmarked or last.get("pid") != job.get("pid") and ran_at > job.get("started_at", 0)
         running = running or job["alive"]
         tail = _log_tail(paths.logs_dir / BUILD_LOG_FILENAME, BUILD_LOG_TAIL_LINES, REPRO_LOG_TAIL_BYTES)
         if not result:
@@ -245,7 +246,7 @@ def _read_result(paths, job):
 def _run_job(job_id, state_dir, argv):
     from repro_run import main
 
-    result = {"id": job_id, "summary": "Build result unavailable. See the log.", "detail": []}
+    result = {"id": job_id, "summary": "Build result unavailable. See the log.", "detail": [], "states": {}}
     code = 0
     try:
         main(argv, build_result=result)
