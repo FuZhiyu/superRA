@@ -154,7 +154,7 @@ A shared dashboard link uses `#/<task-path>?step=<name>` with its worktree selec
 | `runner` + `script` | Expands a runner template from config; the script is added to `deps` automatically. |
 | `deps` | Files, globs, or directories the step reads. With `cmd`, list the script here. A glob (`data/raw/*.csv`, `out/**/*.parquet`) reads the files it matches: `*` stays inside one folder, a whole `**` segment spans any depth, and no wildcard matches a leading dot; quote a glob that starts with `*` or `[`, and write a literal `[` as `[[]`. A glob that matches no file reads as missing. A directory dep hashes every file in it, `.DS_Store` and build leftovers included. A glob or directory dep reads every out that matches or lies inside it, so each producing step gets an edge. |
 | `outs` | Files or directories the step writes, never globs. A directory out owns every file inside it, so a downstream `deps` entry below that directory infers the edge; no other step's out may lie inside it. |
-| `kind` | `build` (default) or `check`. A `check` step declares no `outs`. It reruns when its deps change, and whenever a build names it. |
+| `kind` | `build` (default) or `check`. A `check` step declares no `outs`. It reruns when its deps change. |
 | `params` | Flat mapping hashed into the step's definition. |
 
 Per-out sidecar tracking is a nested block item:
