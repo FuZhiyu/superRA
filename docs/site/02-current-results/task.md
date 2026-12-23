@@ -6,49 +6,58 @@ depends_on: []
 
 ## Objective
 
-Each time a step runs without an error, superRA records the exact content of the files it read and wrote. The result is **current** as long as two things hold: nothing in the step has changed since, and no earlier step that it depends on is out of date.
+A result is **current** if nothing in its step has changed since it last ran successfully or was accepted, and no earlier step is out of date.
 
 ## One edit, followed through the example study
 
-The study builds a panel of portfolio returns, compares two asset pricing models, and checks the headline result. Someone then adds a comment line to `02_analysis.py`. Within a few seconds the dashboard shows this:
+The study builds a panel of portfolio returns, compares two asset pricing models, and checks the results. Someone adds a comment line to `02_analysis.py`, and the dashboard shows this:
 
 ![The example study in Graph view: one green step, one amber step, and three white ones after it.](../01-dashboard/attachments/study-after-edit.webp)
 
-*Arrows run from the step that writes a file to the steps that read it. The amber card is the step whose script was edited.*
+*Arrows run from the step that writes a file to the steps that read it. An amber card is a stale step.*
 
 | Word | Meaning | Here |
 |---|---|---|
-| **fresh** | The outputs match the current code and data. A check reads **passed**. | The panel, which comes before the edit |
-| **stale** | Something in this step changed: its script, an input, its command or an output. | The analysis, whose script was edited |
+| **fresh** | The outputs match the current code and data. A check reads **passed**. | The panel |
+| **stale** | Something in this step changed: its script, an input, its command or an output. | The edited analysis |
 | **affected** | Nothing in this step changed, but an earlier step is out of date. | The two checks and the interactive figure |
 
-Nothing has run. The old tables and figures are still there, and superRA tells you that they may no longer match the code. You now decide what to do with the stale step. The affected steps depend on it, so leave them until then.
+The old tables and figures are still there, but may no longer match the code. Deal with the stale step first.
+
+**Who runs what:** the dashboard runs a step only when you press a button. The agent rebuilds quick steps itself and asks you before a slow one.
+
+**Before you edit a script,** ask the agent, "Which results would change if I edit `02_analysis.py`?"
 
 ## Build: run it again
 
-**Build** first shows which steps will run and how long they took last time. The second **Build** button starts them.
+**Build** first shows which steps will run and how long they took last time. The second **Build** button starts them, earlier steps that are out of date included. **The build goes on if you close the page or the browser.**
 
-- If the new outputs are identical to the old ones, the affected steps after it become fresh without running, unless another step still holds them back. That happens here, because a comment changes no number.
-- If an output is different, the steps that read it become stale. Build them next, or build the whole task to run them all in order.
+- **The new outputs are identical to the old ones:** the affected steps become fresh without running, as here, where a comment changes no number.
+- **An output is different:** the steps that read it become stale. Build them next, or build the whole task to run all in order.
 
-Building a later step also runs any earlier step that it depends on and that is out of date. On a check, the button reads **Run check**.
+| You want to | Do this |
+|---|---|
+| Try one step while an earlier script is half edited | **Only this step**, under **More** in the panel. It uses the earlier outputs as they are, and reads affected afterwards. |
+| Test a result again | **Run check**. It always runs the check itself, even when nothing has changed. |
+| End a build that takes too long | **Stop**. A step that had begun to change its files is then stale. If the agent started the build, tell the agent. |
 
-**Stop** ends a build that takes too long. A step that had already begun to change its files is then stale. Build it again. **Stop** appears only for a build that you started on the dashboard. To stop one that the agent started, tell the agent.
-
-If a script stops with an error, the step reads **failed**, and the dashboard shows the last lines that the script printed. Fix the script and build again.
+**If a script stops with an error,** its step reads **failed**. The error text is on the step's page, under **Run log**. Later steps that need its outputs did not run. Fix the script and build again.
 
 ## Accept: keep the result without running it
 
-Use **Accept** when you know that the change cannot alter the result. It saves you a run that might take hours.
+Use **Accept** when you know that the change cannot alter the result and a run would take long.
 
 <img src="../01-dashboard/attachments/accept-panel.webp" alt="The Accept panel, with the added comment line and a box for the reason." width="360">
 
 *The panel shows the lines that changed and asks why the result still holds.*
 
-Your reason is saved with the project. The step reads **accepted**, which tells everyone that it was not run again. The affected steps after it become fresh, unless another step still holds them back. If one of its files changes later, the step is stale again.
+Your reason is saved with the project. The step reads **accepted**, so everyone sees that it was not run again, and the affected steps become fresh. A later change makes it stale again.
 
-## Before you edit
+## On a coauthor's or a new computer, when data files are not there
 
-Ask the agent, "Which results would change if I edit `02_analysis.py`?" It lists the steps and how long they take. The agent rebuilds quick steps itself and asks you before a slow one.
+| Word | Meaning | What to do |
+|---|---|---|
+| **missing** | An output of this step is not on this computer. The steps that read it are stale. | Build the step, if its own inputs are here |
+| **unverified** | A raw data file that this step reads is not on this computer, so superRA cannot check the result. Later steps keep their state. | Get the file. Until then, a build does not run this step. |
 
-Other states, such as a file that is not on this computer, are in [the exact rules](#/04-reference/02-current-build-accept-stop).
+Every other case is in [the exact rules](#/04-reference/02-current-build-accept-stop).

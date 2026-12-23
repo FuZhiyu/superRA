@@ -43,7 +43,7 @@ claude plugin install superRA@superRA
 Restart Claude Code, then in a project ask:
 
 ```text
-Use superRA to onboard this project and show me the dashboard.
+Set up superRA for this project and show me the dashboard.
 ```
 
 Onboarding builds a task tree and reproduction graph for the work already there, and changes nothing outside `superRA/` until you approve. For new work, the [Quickstart](http://fuzhiyu.me/superRA/#/03-quickstart) runs one study end to end.

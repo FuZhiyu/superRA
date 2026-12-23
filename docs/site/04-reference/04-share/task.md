@@ -30,14 +30,13 @@ A coauthor who uses superRA too needs no file. The tasks, comments and states ar
 
 ## Before you send it
 
-The file contains everything in the tasks, the last lines that each script printed, and the attachments. Look through it for confidential data, subject names and unpublished results that the reader should not see.
+The file contains everything in the tasks, the last lines that each script printed, and the attachments. Open it and look for confidential data, subject names and unpublished results that the reader should not see.
 
-superRA removes the location of the project from your copy. A path inside the project starts at the project folder, an input kept elsewhere appears as the step names it, such as `${DATA}/prices.csv`, and any other path is cut to its last part. This also holds inside logs, text files and Office files. A figure, PDF, data file or zip that visibly names a folder on your computer is left out, with a note. Some traces can remain:
+superRA removes the location of the project from your copy. A path inside the project starts at the project folder, an input kept elsewhere appears as the step names it, such as `${DATA}/prices.csv`, and any other path is cut to its last part. This also holds inside logs, text files and Office files. A figure, PDF, data file or zip that visibly names a folder on your computer is left out, with a note. Your user name or a folder name can still remain in a few places. If the reader should not see them:
 
-- a path inside compressed content, such as the text of a PDF, or drawn in a picture;
-- your user name or a folder name that stands alone, as in a printed file listing;
-- a relative path that leads out of the project and names a folder, such as `../../My Lab/study/x.csv`;
-- part of a path that is broken over two lines, or that has spaces or brackets in its folder names when that folder is no longer, or never was, on this computer.
+1. **Look at the PDFs and pictures yourself.** superRA does not change text inside a PDF or drawn in a picture.
+2. **Ask the agent to search the saved file** for your user name and for the names of your folders. They can remain where a script printed them alone, as in a list of files, in a path that starts with `../` and leads out of the project, or in a path that is broken over two lines or has spaces or brackets in it.
+3. **Correct the source, not the copy.** Change what the script prints or draws, build the step again, and click **Share** again.
 
 ## From a terminal
 

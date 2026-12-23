@@ -120,7 +120,9 @@ A **cloud** marks a file that Dropbox, iCloud or a similar service keeps online 
 - **Clear filters and reveal** appears when a filter hides the card you selected.
 - **Files** hides or shows arrows by the type of file they carry.
 - **Open in Tree** opens the same page in Tree, and **Locate in graph** moves the graph to the selected card. On a phone, **Back to graph** returns from the page.
-- **A count of errors or warnings** appears above the graph when a step is defined wrongly, for example when two steps write the same file. Click it for the list, and ask the agent to repair it. Until then, neither that step nor the other steps of the same task can be built.
+- **A count such as `2 warnings` or `1 error`** appears above the graph when something needs attention. Click it for the list.
+  - **A warning** points to something to check and does not block the other steps. The most common one names a raw data file that is not on this computer: "depends on …, which no step produces and which is not on disk". If the name and folder are right, nothing is wrong with the step, and you only need to [get the file](#/04-reference/02-current-build-accept-stop).
+  - **An error** means that a step is defined wrongly, for example that two steps write the same file. Ask the agent to repair it. Until then, neither that step nor the other steps of the same task can be built.
 
 ## Marks and colors
 
@@ -130,7 +132,17 @@ A round mark belongs to a step and a square one to a check. **Status key**, abov
 
 *The Status key for the example study after the edit. The highlighted rows are the states that occur in it.*
 
-- **A card filled with color** shows its own state: green when it is current, amber when something in it changed, red when it failed. **A white card with an amber edge** has not changed itself and is affected by an earlier step.
+| Color of a card | State |
+|---|---|
+| Green | Current: **fresh**, **passed** or **accepted** |
+| Amber | **stale** |
+| White with an amber edge | **affected** |
+| Red | **failed** |
+| Gray | **missing** or **never run** |
+| Purple | **unverified**. The words **not on disk** beside it mean that a raw data file is not on this computer. |
+
+- **An orange outline** marks the card you selected. **Orange arrows** are the files that go into it and out of it; the other arrows and cards fade. **The label above the graph** names the selection, and may add how many steps and checks are highlighted, as in `2 of 5 steps and checks`.
+- **A dotted underline** below a task's counts means that you can hold the mouse there to read why those results need attention.
 - **A moving outline** marks a step that is running. **A red border** marks a card with an error.
 - **A solid line** is a file that one step writes and another reads. **A dashed line** links two tasks where one must wait for the other but reads none of its files. **Cycle** on a card means that tasks or steps wait for each other in a loop, which the agent has to remove.
 - **The time on a card** is how long its last successful run on this computer took.
@@ -138,6 +150,9 @@ A round mark belongs to a step and a square one to a check. **Status key**, abov
 
 | Beside a file | Meaning |
 |---|---|
+| A small round or square mark, such as a half-filled amber circle | The state of the step that writes the file; the half-filled circle means that this step is stale. On a raw data file or a script, it means that the file itself has changed. A file without a mark needs no attention. |
+| A circle with a line through it, or **Missing here** | The file is not on this computer |
+| The name of a step, often cut short, as in `Build the mont…` | The step that writes this input. Click the file to open its page, which names the step in full. |
 | `→ 2` | Two steps read it |
 | `final` | No step reads it |
 | `external` | No step writes it; it comes from outside the project's scripts |
@@ -150,10 +165,14 @@ A round mark belongs to a step and a square one to a check. **Status key**, abov
 |---|---|---|
 | **not-started** | Gray | Waiting |
 | **in-progress** | Blue | Being worked on |
-| **implemented** | Yellow | Done, with a review or your approval still open |
+| **implemented** | Yellow | Done, with a review or your approval still open. Tasks that depend on it can start. |
 | **revise** | Red | Sent back with comments |
 | **approved** | Green | Finished |
-| **postponed** | Blue-gray | Set aside for now |
+| **postponed** | Blue-gray | Set aside for now. Tasks that depend on it wait. |
 | **archived** | Pale gray | Dropped |
+
+**When the next task can start.** Every task it depends on must be **implemented**, **revise** or **approved**; your approval is not required. A task that is **not-started**, **in-progress** or **postponed** makes the next one wait. An **archived** task does not, but superRA warns that the next one still depends on it.
+
+**To set a task aside,** ask the agent to postpone it, or click **Open `task.md`** and write `postponed` after `status:`. To resume it, set it back to `not-started`.
 
 [Task files and statuses](#/07-utility-skills/01-task-tree) explains who sets a status, how a parent task gets its own, and what happens to tasks that wait for a postponed or archived one.
