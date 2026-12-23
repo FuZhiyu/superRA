@@ -150,18 +150,19 @@ def test_docs_pictures(study):
             [2, '#btn-find', '', 'below'],
             [3, '#btn-workspace', '', 'below'],
             [4, '#nav-tree .task-row', '02-analysis', 'corner'],
-            [5, '#active-node button, #active-node a', 'Open task.md', 'corner'],
-            [6, '#active-node p', 'The core of the study', 'margin'],
+            [5, '#active-node button, #active-node a', 'Open task.md', 'below'],
+            [6, '#active-node button, #active-node a', 'What this needs', 'below'],
+            [7, '#active-node p', 'The core of the study', 'margin'],
         ])
         save(page, 'tree-numbered')
 
         show(page, address(study, '02-analysis', **graph))
         page.evaluate(BADGES, [
-            [7, 'summary', 'Status key', 'left'],
-            [8, '.rp-task-fold[data-value="01-data"]', '', 'below'],
-            [9, f'#repro-node-{ANALYSIS}', '', 'corner'],
-            [10, '#repro-detail p, #repro-detail li, #repro-detail div', 'differs from the version', 'corner'],
-            [11, '#repro-detail button', 'Build', 'corner'],
+            [8, 'summary', 'Status key', 'left'],
+            [9, '.rp-task-fold[data-value="01-data"]', '', 'below'],
+            [10, f'#repro-node-{ANALYSIS}', '', 'corner'],
+            [11, '#repro-detail p, #repro-detail li, #repro-detail div', 'differs from the version', 'right'],
+            [12, '#repro-detail button', 'Build', 'below'],
         ])
         save(page, 'graph-numbered')
 

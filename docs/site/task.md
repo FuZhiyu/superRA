@@ -38,7 +38,8 @@ doc-page authors inherit it via `task read` of any node under this root.
   instead of being rebased.
 - Figures/screenshots: committed under docs/site/<page>/attachments/ and embedded with
   ![caption](attachments/<file>); the export base64-inlines images, so node-relative
-  paths are correct. Prefer a live mermaid diagram over a raster where a diagram suffices.
+  paths are correct. A crop of the screen uses <img src alt width=...> with its real
+  width on the screen, because Markdown images show at their pixel size. Prefer a live mermaid diagram over a raster where a diagram suffices.
 - Public-repo hygiene: all examples use placeholder or hypothetical research content —
   no personal data, real group names, real paths, or private query results.
 - Authority, not paraphrase: doc pages teach the human journey and link to the canonical

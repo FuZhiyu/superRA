@@ -48,7 +48,7 @@ outs:
 - **List every file the script reads.** superRA does not notice a change in a file that is missing from the list.
 - **List an output in one step only.** If two scripts write the same file, superRA reports an error.
 - **Paths start at the project folder,** and the script runs from there. A `cd` or `setwd` to a folder on your own computer would break the step for a coauthor.
-- **Steps connect by themselves.** If another step writes `data/returns.dta`, superRA draws the arrow and runs that step first.
+- **Steps connect by themselves.** If another step writes `data/returns.dta`, superRA draws the arrow and runs that step first when it is out of date.
 
 A new step reads **never run** until you build it. If you already have the result and trust it, ask the agent to accept it with your reason.
 
@@ -67,7 +67,7 @@ reproduction:
 
 For another language, add a line with the command that you would type yourself. A step can also give its whole command as `cmd: ...` in place of `runner` and `script`; then list the script under `deps`.
 
-superRA relies on the program to report whether the script failed. R, Python and Julia do so by themselves when a script stops with an error.
+superRA relies on the program to report whether the script failed. R, Python and Julia do so by themselves when a script stops with an error. An error that the script catches and passes over does not count.
 
 ### Stata
 
@@ -100,11 +100,11 @@ Only `runner` and `script` differ:
 | Julia | `julia` | `code/table4.jl` |
 
 - **Python:** `python3` uses the Python you have installed. If the project has its own environment, name it, as in `.venv/bin/python {script}`.
-- **Julia:** `--project=.` uses the packages listed in the project folder. Files read with `include` are found without listing them.
+- **Julia:** `--project=.` uses the packages listed in the project folder. Files read with `include` are found without listing them when the path is written out in the script.
 
 ## A check
 
-A check tests a result and writes no file. It passes when its script ends normally and fails when the script stops with an error, for example through `assert` in Stata or `stopifnot` in R. Declare it like a step, with `kind: check` and without `outs`:
+A check tests a result and writes no file. It passes when its script ends without an error and fails when the script stops with an error, for example through `assert` in Stata or `stopifnot` in R. Declare it like a step, with `kind: check` and without `outs`:
 
 ```yaml
 name: check-table4

@@ -53,7 +53,7 @@ The full list is in the [task-file rules](skills/task-tree/references/task-file-
 | `... dashboard --port 8900` | Uses this port number |
 | `... dashboard stop` | Stops it |
 
-- **To change how a running dashboard was started,** stop it first and open it again.
+- **To change how a running dashboard was started,** stop it first and open it again. Only `--local` also works on a running dashboard.
 - **To update superRA,** use the [commands in the README](README.md#claude-code). After that, opening the dashboard replaces the older one if that is safe. If not, the older one stays, and one line tells you to run `superra dashboard stop` and open the dashboard again.
 - **To use an editor based on VS Code,** set `SUPERRA_EDITOR` in your terminal's settings, for example to `cursor`. The **VS Code** button then opens that editor.
 - **One dashboard serves all working copies** of a repository. Each browser tab shows one of them.

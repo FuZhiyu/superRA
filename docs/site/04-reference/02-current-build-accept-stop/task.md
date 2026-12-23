@@ -10,17 +10,16 @@ depends_on: []
 
 ## When a result is current
 
-A step is current when all of these are the same as in its last successful run:
+A step is current when both of these hold:
 
-- its script and every other input it lists,
-- its command and settings,
-- its outputs.
+- **Nothing in the step has changed since its last successful run.** This covers its script and every other input it lists, its command and settings, and its outputs.
+- **No earlier step that it depends on is out of date.**
 
-superRA compares the **content** of the files. Opening, copying or syncing a file changes nothing. Any changed character counts, even in a comment. If you undo a change exactly, the step is current again.
+superRA compares the **content** of the files. Opening, copying or syncing a file changes nothing. Any changed character counts, even in a comment. When a step writes a PDF, superRA first removes the dates inside it, so an identical figure counts as identical. If you undo a change exactly, it no longer counts as a change.
 
-**Only listed files count.** If a script reads a file that the step does not list, superRA does not notice when that file changes. The same holds for a new version of Stata or of a package. For Julia, scripts brought in with `include` are found automatically. In other languages, list the helper files.
+**Only listed files count.** If a script reads a file that the step does not list, superRA does not notice when that file changes. The same holds for a new version of Stata or of a package. For Julia, scripts brought in with `include` are found automatically when the path is written out in the script. In other languages, list the helper files.
 
-A result that you accept also counts as current.
+A result that you accept takes the place of a successful run in these two rules.
 
 A step's state is separate from the task's status. An approved task can hold a stale step, because a file can change after the approval.
 
@@ -28,18 +27,20 @@ A step's state is separate from the task's status. An approved task can hold a s
 
 | State | Meaning | What you can do |
 |---|---|---|
-| **fresh** | Current. For a check, the word is **passed**. | Nothing is needed |
+| **fresh** | Current, as defined above. For a check, the word is **passed**. | Nothing is needed |
 | **accepted** | Someone kept the result with a reason, without running it | Run it if you doubt the reason |
-| **stale** | Its script, an input, its command or an output changed | Build or Accept |
+| **stale** | Its script, an input, its command or an output changed | Build, or Accept unless a stopped run changed an output |
 | **affected** | Nothing in it changed, but an earlier step is out of date | Deal with the step it names first |
 | **never run** | The step is new | Build |
-| **missing** | An output is not on this computer | Build |
+| **missing** | An output is not on this computer | Build, if its inputs are here |
 | **failed** | The last run stopped with an error, or the check did not hold | Read the run log, repair, build again |
-| **unverified** | This computer cannot check one of its files, because the file is absent, online only, or unreadable | Get the file |
+| **unverified** | This computer cannot check one of its files, because an input that no step makes is absent, or because a file is online only or unreadable | Get the file |
 | **running** | A build is running it now | Wait, or Stop |
 | **unknown** | The dashboard could not read the state | Reload the page. If the word stays, ask the agent to run `superra repro status`. |
 
 ## What an event does
+
+When a step is out of date for any of these reasons, the steps that come after it are affected.
 
 | What happened | What you see |
 |---|---|
@@ -47,11 +48,12 @@ A step's state is separate from the task's status. An approved task can hold a s
 | You edit an output by hand | The step that wrote it is stale, and so are the steps that read it |
 | You delete an output | The step that wrote it is missing, and the steps that read it are stale |
 | A raw data file is absent, but the outputs made from it are here | The step that reads it is unverified, and later steps keep their state |
-| You restore the old script after a failed run | The step is fresh again. If you then change something else, it reads failed until a run succeeds. |
-| A coauthor changes a script and builds, and you pull the script, the outputs and the record | The step is fresh for you too |
-| You open the project on a new computer | Steps whose files are all in git are current. Steps with an output kept outside git read missing. |
+| You restore the old script after a failed run that changed no output | The step reads as it did before. If you then change something else, it reads failed until a run succeeds. |
+| You restore the old script after a failed run that changed an output | The step still reads failed. Build it again. |
+| A coauthor changes a script and builds, and you pull the script, the outputs and the record | The step is fresh for you too, if your copies of its other inputs are the same |
+| You open the project on a new computer | Steps whose files are all in git read as they did when they were last saved there. Steps with an output kept outside git read missing. Steps that lack only a raw data file read unverified. |
 
-The record is the file `superRA/.repro/lock.json`, which is saved in git with the project. This is how your coauthors see the same states as you.
+The record is the file `superRA/.repro/lock.json`, which is saved in git with the project. This is how your coauthors see the same states as you, as long as their copies of the files are the same. A failed run is noted only on the computer where it ran; elsewhere the step reads stale.
 
 ## Build
 
@@ -59,14 +61,14 @@ The record is the file `superRA/.repro/lock.json`, which is saved in git with th
 
 | You build | What runs |
 |---|---|
-| A step | Any earlier step that is out of date, then this one if it needs to run |
+| A step | Any earlier step that it depends on and that is out of date, then this one if it still needs to run |
 | A task | The same, for all steps of the task and its subtasks |
-| A result that is already current or accepted | Nothing |
+| A result that is already current or accepted | Nothing, unless you pick **Run again anyway** under **More** |
 | A check, with **Run check** | Earlier steps that are out of date, then always the check itself |
 
-A later step runs only if the files it reads really changed. When an earlier step writes the same content as before, the build passes over the steps after it. On another computer, the same script can write a file with small technical differences, for example because a package has another version. The later steps then run as well.
+An affected step runs only if the files it reads really changed. When an earlier step writes the same content as before, the build passes over the steps after it. On another computer, the same script can write a file with small technical differences, for example because a package has another version. The later steps then run as well.
 
-![The Build panel on a stale step: the step that will run, the expected time, the Build button, and More.](../../01-dashboard/attachments/build-panel.webp)
+<img src="../../01-dashboard/attachments/build-panel.webp" alt="The Build panel on a stale step: the step that will run, the expected time, the Build button, and More." width="360">
 
 *The Build panel on the edited step of the example study.*
 
@@ -75,7 +77,7 @@ A later step runs only if the files it reads really changed. When an earlier ste
 - **Only this step** (or task, or check) leaves earlier steps alone and uses their files as they are. If an earlier step is out of date, the result will still read affected afterwards.
 - **Run again anyway** runs the step even if it is current.
 
-**While it runs,** you can close the page or leave it; the build goes on. The page also shows a build that the agent or a terminal started. Only one build runs at a time.
+**While it runs,** you can close the page or leave it; the build goes on. The page also shows a build that the agent or a terminal started. Only one build runs at a time in a project folder.
 
 **When it ends,** the message says how many steps ran. After a failure it names the step and shows the end of its output, which is also under **Run log** on the step's page. The full text is in the folder `superRA/.repro/local/logs/`. Steps that depend on the failed one do not run. Steps that do not depend on it still do. The message disappears after any later run, or when a step it covers changes state. **Dismiss** removes it sooner.
 
@@ -89,9 +91,9 @@ A later step runs only if the files it reads really changed. When an earlier ste
 
 ## Accept
 
-Accept a result when you have read the change and know that it cannot alter the result, or when you have already run the same code yourself, for example in an open Stata session. **Accept** is offered on a stale step. Its panel lists every changed file, shows the changed lines when it can, and requires a reason.
+Accept a result when you have read the change and know that it cannot alter the result, or when you have already run the same code yourself, for example in an open Stata session. **Accept** is offered on a stale step, but not after a stopped run that had begun to change an output. Its panel lists every changed file, shows the changed lines when it can, and requires a reason.
 
-- **Nothing runs.** The step reads **accepted**, and steps that were affected only by it are current again.
+- **Nothing runs.** The step reads **accepted**, and steps that were affected only by it are current again. If an earlier step is out of date, the accepted step reads affected until you build or accept that one too.
 - **The reason is saved in the project,** under `superRA/.repro/acceptance/`, and shown on the step's page.
 - **It lasts until a file, the command or an output changes again.** The step is then stale.
 - **If a file changes while the panel is open,** nothing is accepted. The panel lists the changes again and keeps your reason.
@@ -103,6 +105,7 @@ Accept is refused, or not offered, in these cases:
 |---|---|
 | affected | **Go to its cause**, and build or accept that step |
 | failed | Repair the script and build |
+| missing an input or an output | Get the input if it is absent, then build |
 | stopped after it began to change an output | Build |
 | a check that has never run | Run the check |
 | a step that has never run | Build, or ask the agent to accept outputs that you already have |

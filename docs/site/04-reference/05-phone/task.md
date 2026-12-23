@@ -23,16 +23,16 @@ Ask for "a private link to the analysis task" to open the phone on one task.
 
 ## What it looks like
 
-![Tree on a phone: the task with its buttons, and a plus sign beside each paragraph.](../../01-dashboard/attachments/phone-tree.webp)
+<img src="../../01-dashboard/attachments/phone-tree.webp" alt="Tree on a phone: the task with its buttons, and a plus sign beside each paragraph." width="390">
 
 *Tree on a phone. **☰** opens the task list. The **+** signs for comments are always visible.*
 
-![Graph on a phone: the graph above and the page of the edited step below.](../../01-dashboard/attachments/phone-graph.webp)
+<img src="../../01-dashboard/attachments/phone-graph.webp" alt="Graph on a phone: the graph above and the page of the edited step below." width="390">
 
 *Graph on a phone. Drag the bar in the middle to give more room to the graph or to the page.*
 
 - **Touch and hold** a file for a quick look, or a row of the task list for its menu.
-- **Build, Accept and comments work** as on the computer, and scripts run on the computer.
+- **Build, Accept and comments work** as on the computer. The scripts run on the computer, not on the phone.
 - **Files open inside the page.** **VS Code** and opening a file in its own program work only on the computer itself.
 
 ## Who can open it

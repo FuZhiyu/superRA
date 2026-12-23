@@ -59,7 +59,7 @@ Click an entry in the bar to change it, or its **×** to remove it. Two differen
 | **Open `task.md`** | Opens the task's file in the program you use for such files. In a copy published on GitHub, the button is **GitHub** and opens the file there. |
 | **Share** | Saves this task and its subtasks as [one web page](#/04-reference/04-share) |
 | **What this needs**, **What this affects** | Filter the project to the work before or after this task |
-| **▶ Build** | Brings the task's results up to date |
+| **▶ Build** | Brings the task's results up to date, including earlier steps in other tasks that they depend on |
 | **Dependencies** | Lists the tasks and files on either side |
 | A section's heading | Folds or unfolds the section |
 | **Reproduction** | A small graph of the task's own steps, with their inputs and outputs. **−**, **+** and **Fit** change its size. **Enlarge** opens it over the page, and Escape closes it. |
@@ -67,7 +67,7 @@ Click an entry in the bar to change it, or its **×** to remove it. Two differen
 | **YAML declaration** | Shows the lines in the task file that define the step |
 | **Subtasks** | Lists the tasks inside this one |
 
-**Comments.** Move the mouse over a paragraph, table or figure and click **+**. **Comment** or Ctrl-Enter (Cmd-Enter on a Mac) saves it, and Escape cancels. A saved comment can be edited, or marked **Resolve** once dealt with. **Delete** removes it at once, without a further question. The number beside a section's heading counts its open comments. It is saved in the project beside the task, with the name git uses for you. If the paragraph is rewritten, the comment stays at the same place in the section.
+**Comments.** Move the mouse over a paragraph, table or figure and click **+**. **Comment** or Ctrl-Enter (Cmd-Enter on a Mac) saves it, and Escape cancels. A saved comment can be edited, or marked **Resolve** once dealt with. **Delete** removes it at once, without a further question. The number beside a section's heading counts its open comments. Comments are saved in the project beside the task, with the name git uses for you. If the paragraph is rewritten, the comment stays at the same place in the section.
 
 **Links in the text.** A small label with an icon stands for a task, step or file, and shows its current state. Click it to open the page. Hold the mouse over a file for a quick look.
 
@@ -79,8 +79,8 @@ It names the task, the state and the reason for that state, then lists the comma
 
 | Control | What it does |
 |---|---|
-| **▶ Build**, or **▶ Run check** | [Runs the step](#/04-reference/02-current-build-accept-stop), after any earlier step that needs it |
-| **Accept** | Keeps a stale result without running it |
+| **▶ Build**, or **▶ Run check** | [Runs the step](#/04-reference/02-current-build-accept-stop) if it is out of date, after any earlier step that needs it. A check always runs. |
+| **Accept** | Keeps a stale result without running it. The button is absent when [Accept is not allowed](#/04-reference/02-current-build-accept-stop). |
 | **Go to its cause** | On an affected step, opens the earlier step that is out of date |
 | **View declaration** | Shows the lines that define the step |
 | **Copy command** | Copies the command, to run it yourself |
@@ -97,7 +97,6 @@ Click a file, or a figure or table in a task's results. The page shows a preview
 - **PDF files** have arrows for the pages. LaTeX tables appear as tables. Pictures, code, Markdown, notebooks and web pages also have a preview.
 - **Open file** opens it in the program you use for that kind of file. When you open the dashboard from another device, the button shows the file in the page instead.
 - **Technical details** holds the fingerprints superRA compares.
-
 - **Download** saves a copy of an attachment. **Retry** loads a preview again after it failed.
 
 A **cloud** marks a file that Dropbox, iCloud or a similar service keeps online only. superRA never downloads it.
@@ -119,11 +118,11 @@ A **cloud** marks a file that Dropbox, iCloud or a similar service keeps online 
 
 A round mark belongs to a step and a square one to a check. **Status key**, above the graph, shows them all with the number of steps in each state.
 
-![The Status key: a table of the marks, what each word means and what to do about it.](../../01-dashboard/attachments/status-key.webp)
+<img src="../../01-dashboard/attachments/status-key.webp" alt="The Status key: a table of the marks, what each word means and what to do about it." width="560">
 
 *The Status key for the example study after the edit. The highlighted rows are the states that occur in it.*
 
-- **A filled card** changed itself. **A white card with an amber edge** is affected by an earlier step.
+- **A card filled with color** shows its own state: green when it is current, amber when something in it changed, red when it failed. **A white card with an amber edge** has not changed itself and is affected by an earlier step.
 - **A moving outline** marks a step that is running. **A red border** marks a card with an error.
 - **A solid line** is a file that one step writes and another reads. **A dashed line** links two tasks where one must wait for the other but reads none of its files. **Cycle** on a card means that tasks or steps wait for each other in a loop, which the agent has to remove.
 - **The time on a card** is how long the last run on this computer took.
