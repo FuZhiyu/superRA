@@ -316,8 +316,10 @@ function worktreeLabel(wt) {
    id). Lets a refresh-on-open re-fetch skip the innerHTML rebuild when nothing
    changed, so reopening the dropdown never flickers the native popup. */
 var _wtSignature = '';
-/* The picker may be open. Safari does not focus a select on click. */
+/* The picker may be open: a press or a key opens it. */
 var _wtPicking = false;
+/* The last list the server gave. */
+var _wtData = null;
 
 function populateWorktreeSelector(data) {
   var selector = document.getElementById('worktree-selector');
@@ -326,17 +328,24 @@ function populateWorktreeSelector(data) {
 
   var current = document.getElementById('header-worktree');
 
+  /* The active worktree = the URL's ?wt=, defaulting to the launch worktree when
+     the URL names none. Match the option whose token equals that id. A page whose
+     worktree left the list keeps it as a choice that is not available, so the
+     others stay in reach. */
+  var activeId = ACTIVE_WT || _launchWtId;
+  var worktrees = data && data.worktrees || [];
+  if (worktrees.length && !worktrees.some(function(wt) { return (wt.wt_id || '') === activeId; })) {
+    worktrees = [{ wt_id: activeId, gone: true }].concat(worktrees);
+  }
+
   /* Hide if single worktree or no data */
-  if (!data || !data.worktrees || data.worktrees.length <= 1) {
+  if (worktrees.length <= 1) {
     selector.style.display = 'none';
     if (current) current.hidden = true;
     _wtSignature = '';
     return;
   }
 
-  /* The active worktree = the URL's ?wt=, defaulting to the launch worktree when
-     the URL names none. Match the option whose token equals that id. */
-  var activeId = ACTIVE_WT || _launchWtId;
   if (current) {
     current.textContent = '⎇ ' + (_wtTabLabels[activeId] || activeId);
     current.hidden = false;
@@ -345,15 +354,15 @@ function populateWorktreeSelector(data) {
   /* Rewriting the options under an open picker loses the choice being made.
      Leaving the selector fetches the list again. */
   var active = activeId === data.launch_wt_id ? '' : activeId;
-  if ((_wtPicking || document.activeElement === select) &&
+  if (_wtPicking &&
       Array.from(select.options).some(function(opt) { return opt.value === active; })) {
     select.value = active;
     return;
   }
 
   /* Skip the rebuild when the option set and selection are unchanged. */
-  var signature = activeId + '|' + data.worktrees.map(function(wt) {
-    return (wt.wt_id || '') + ':' + (wt.branch || '') + ':' + (wt.plan_title || '') + ':' + (wt.is_agent ? 1 : 0);
+  var signature = activeId + '|' + worktrees.map(function(wt) {
+    return (wt.wt_id || '') + ':' + (wt.branch || '') + ':' + (wt.plan_title || '') + ':' + (wt.is_agent ? 1 : 0) + (wt.gone ? 1 : 0);
   }).join('|');
   if (signature === _wtSignature && select.options.length) {
     selector.style.display = 'flex';
@@ -363,13 +372,14 @@ function populateWorktreeSelector(data) {
 
   /* Build options */
   select.innerHTML = '';
-  data.worktrees.forEach(function(wt) {
+  worktrees.forEach(function(wt) {
     var opt = document.createElement('option');
     /* Value is the ?wt= token. The launch worktree carries '' so selecting it
        navigates to a clean `/` (handled in switchWorktree). */
     var token = (wt.wt_id === data.launch_wt_id) ? '' : (wt.wt_id || '');
     opt.value = token;
-    var label = worktreeLabel(wt);
+    var label = wt.gone ? 'Not available: ' + (_wtTabLabels[activeId] || activeId) : worktreeLabel(wt);
+    opt.disabled = !!wt.gone;
     if (wt.plan_title) label += ' — ' + wt.plan_title;
     if (wt.is_agent) label = '[agent] ' + label;
     opt.textContent = label;
@@ -412,6 +422,7 @@ function fetchWorktrees() {
     .then(function(r) { return r.ok ? r.json() : null; })
     .then(function(data) {
       if (!data) return;
+      _wtData = data;
       _launchWtId = data.launch_wt_id || '';
       /* Index each worktree's project root and resolved task root by its ?wt=
          token so PROJECT_ROOT / RESOLVED_ROOT / ROOT_PREFIX can follow the
@@ -419,7 +430,6 @@ function fetchWorktrees() {
          even a different basename). */
       _wtProjectRoots = {};
       _wtResolvedRoots = {};
-      _wtTabLabels = {};
       data.worktrees.forEach(function(wt) {
         _wtProjectRoots[wt.wt_id || ''] = wt.path;
         _wtResolvedRoots[wt.wt_id || ''] = wt.plan_root || '';
@@ -458,7 +468,7 @@ function switchWorktree(token) {
   var toggle = document.getElementById('project-toggle');
   if (toggle && toggle.offsetWidth) {
     toggle.setAttribute('aria-expanded', 'false');
-    document.getElementById('worktree-select').blur();
+    toggle.focus({ preventScroll: true });
   }
   var hash = location.hash || '';
   var search = token ? ('?wt=' + encodeURIComponent(token)) : '';
@@ -489,6 +499,7 @@ async function applyWorktree(wtId, path, artifactPath) {
   _reproWorktrees[ACTIVE_WT]={projectMap:_projectMap,file:_reproFile,fileOverview:_fileOverview,nav:JSON.parse(JSON.stringify(_reproNav)),viewport:Object.assign({},_reproViewport),entered:_reproEntered,view:currentView,phoneReader:_reproPhoneReader,inspectorClosed:_reproInspectorClosed,notice:_reproNotice,filters:JSON.parse(JSON.stringify(_workspaceFilters))};
   stopEmbedWatch();
   ACTIVE_WT = wtId || '';
+  populateWorktreeSelector(_wtData);
   reproCloseFloats(false);
   _reproExplainCache = {};
   reproBuildSession();
@@ -558,7 +569,9 @@ function initWorktreeSelectorRefresh() {
   if (!select) return;
   function done() { _wtPicking = false; }
   select.addEventListener('pointerenter', fetchWorktrees);
+  select.addEventListener('focus', fetchWorktrees);
   select.addEventListener('pointerdown', function() { _wtPicking = true; });
+  select.addEventListener('keydown', function(e) { if (e.key !== 'Tab') _wtPicking = true; });
   select.addEventListener('change', done);
   select.addEventListener('blur', function() { done(); fetchWorktrees(); });
   document.addEventListener('pointerdown', function(e) { if (e.target !== select) done(); });
