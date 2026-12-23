@@ -120,7 +120,7 @@ A **cloud** marks a file that Dropbox, iCloud or a similar service keeps online 
 - **Clear filters and reveal** appears when a filter hides the card you selected.
 - **Files** hides or shows arrows by the type of file they carry.
 - **Open in Tree** opens the same page in Tree, and **Locate in graph** moves the graph to the selected card. On a phone, **Back to graph** returns from the page.
-- **A count of errors or warnings** appears above the graph when a step is defined wrongly, for example when two steps write the same file. Click it for the list, and ask the agent to repair it. Steps with an error cannot be built.
+- **A count of errors or warnings** appears above the graph when a step is defined wrongly, for example when two steps write the same file. Click it for the list, and ask the agent to repair it. Until then, neither that step nor the other steps of the same task can be built.
 
 ## Marks and colors
 
@@ -133,7 +133,7 @@ A round mark belongs to a step and a square one to a check. **Status key**, abov
 - **A card filled with color** shows its own state: green when it is current, amber when something in it changed, red when it failed. **A white card with an amber edge** has not changed itself and is affected by an earlier step.
 - **A moving outline** marks a step that is running. **A red border** marks a card with an error.
 - **A solid line** is a file that one step writes and another reads. **A dashed line** links two tasks where one must wait for the other but reads none of its files. **Cycle** on a card means that tasks or steps wait for each other in a loop, which the agent has to remove.
-- **The time on a card** is how long the last run on this computer took.
+- **The time on a card** is how long its last successful run on this computer took.
 - **Three kinds of card:** a large white frame is a task, a card with a colored left edge is a step, and a card with round corners is a check.
 
 | Beside a file | Meaning |
@@ -142,8 +142,8 @@ A round mark belongs to a step and a square one to a check. **Status key**, abov
 | `final` | No step reads it |
 | `external` | No step writes it; it comes from outside the project's scripts |
 | `script` | It is code |
-| **changed** | It differs from the version of the last run |
-| **new input** | The step did not read it in the last run |
+| **changed** | It differs from the version of the last successful run |
+| **new input** | The step did not read it in its last successful run |
 | **no saved run**, **no saved version** | superRA has nothing to compare it with |
 
 | Task status | Color | Meaning |
