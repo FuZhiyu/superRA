@@ -40,14 +40,14 @@ sys.path.insert(0, str(Path(__file__).parent))
 import build_plan  # noqa: E402
 from _repro import Graph, Out, Step, step_errors  # noqa: E402
 from _repro_acceptance import (  # noqa: E402
-    ChangedWhileRunning, capture_receipt, check_sources, current_state, mutation_lock, supersede,
+    capture_receipt, check_sources, current_state, mutation_lock, supersede,
 )
 from _repro_builds import platform_name  # noqa: E402
 from _repro_records import ATTEMPT_KEYS, output_digests, outputs_changed_by_run, run_failure, settled_run  # noqa: E402
 from _repro_scope import boundary_inputs, record_verified_inputs  # noqa: E402
 from _repro_render import DISPLAY_STATES, display_state  # noqa: E402
 from _repro_normalize import CleanerFailed, Outcome, clean, out_files, step_cleaners, step_env  # noqa: E402
-from _repro_store import atomic_json  # noqa: E402
+from _repro_store import RunRefused, atomic_json  # noqa: E402
 from _repro_state import (  # noqa: E402
     OUTPUT_CAP,
     TOML_AVAILABLE,
@@ -285,7 +285,7 @@ def _run_step(build: Build, step: Step, entry) -> str:
         else:
             attempt["duration"] = previous["duration"]
         write_run_record(paths, step.name, {"ended_at": time.time(), **attempt, "outcome": "failed", "error": str(exc),
-                                            **({"changed_files": exc.files} if isinstance(exc, ChangedWhileRunning) else {})})
+                                            **({"error_files": exc.files} if isinstance(exc, RunRefused) else {})})
         supersede(paths, step.name)  # a failed step owes a rerun
         failed_log.unlink(missing_ok=True)
         raise
@@ -522,7 +522,7 @@ def _attempt(build: Build, step: Step) -> tuple[str, str]:
         return "skipped", "build interrupted"
     except StepStopped:
         return "stopped", _stop_note(build, step)
-    except ChangedWhileRunning as exc:
+    except RunRefused as exc:
         return "failed", str(exc)
     except (StepFailed, ReproStateError, OSError) as exc:
         return "failed", f"{type(exc).__name__}: {exc}"

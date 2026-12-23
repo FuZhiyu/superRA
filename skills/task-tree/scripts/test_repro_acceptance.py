@@ -469,6 +469,19 @@ def test_a_dependency_rewritten_while_its_step_runs_fails_the_step(project, caps
     assert entry.reason.endswith(f'last run failed: {said}')
 
 
+def test_a_step_that_wrote_no_output_and_a_declaration_edited_meanwhile_are_named_in_plain_words(project, capsys):
+    def said(text, files):
+        assert project.run('build', '01-a') == 1
+        assert f'✗ build-a  failed\n  {text}\n' in capsys.readouterr().out
+        assert project.status().entry('build-a').failure == {'text': text, 'files': files}
+
+    project.write('Code/a.sh', 'rm -f output/a.txt\n')
+    said('${OUT}/a.txt is missing although the step ended normally.', ['${OUT}/a.txt'])
+    task = project.task_root / '01-a/task.md'
+    project.write('Code/a.sh', f"mkdir -p output\necho hello > output/a.txt\nsed -i.bak 's/Code.a.sh/.\\/&/' '{task}'\n")
+    said('The declaration or configuration of build-a changed during the build. Build it again.', [])
+
+
 def test_a_slow_accept_reports_progress_on_stderr_only(project, capsys):
     _edit_sources(project)
     project.paths.cache_file.unlink()
