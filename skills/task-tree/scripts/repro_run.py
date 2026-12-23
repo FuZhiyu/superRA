@@ -625,17 +625,18 @@ def _states(build: Build) -> dict[str, str]:
     return {name: display_state(report.entry(name)) for name in build.names}
 
 
-def _behind(build: Build) -> list[str]:
-    """With `--only`: the earlier steps outside the build that keep its results from being current."""
-    if not build.only:
+def _behind(build: Build, names: list[str]) -> list[str]:
+    """The earlier steps that keep the results of *names* from being current."""
+    if not names:
         return []
     report = compute_status(build.graph, build.paths, targets=build.targets, upstream=True, cache=build.cache)
-    return build_plan.behind(build.graph, build.names, {e.step.name: e.to_dict() for e in report.entries})
+    return build_plan.behind(build.graph, names, {e.step.name: e.to_dict() for e in report.entries})
 
 
 def _waits_on(build: Build, behind: list[str]) -> str:
     return (f"The result still reads affected, because an earlier step is not current: "
-            f"{capped_join(behind, build.command('status', '--json'))}. Build without --only to include it.")
+            f"{capped_join(behind, build.command('status', '--json'))}."
+            + (" Build without --only to include it." if build.only else ""))
 
 
 def _nothing_ran(cannot: list[dict]) -> str:
@@ -682,7 +683,7 @@ def _print_plan(build: Build, report: StatusReport, gate: str | None) -> int:
         print((f"{_MARKS['blocked']} {name}  blocked" if outcome == "blocked"
                else f"{_MARKS['failed']} {name}  cannot run")
               + "".join(f"\n  {line}" for line in detail.splitlines()))
-    behind = _behind(build)
+    behind = _behind(build, build.names if build.only else [])
     run, maybe = ([name for name in build.names if name in group] for group in (plan.run, plan.maybe))
     if run or maybe:
         print(format_cost(run, build.paths, maybe))
@@ -767,7 +768,11 @@ def run_build(
         f"{counts[k]} {k}" for k in ("executed", "unchanged", "unverified", "blocked", "failed", "stopped", "skipped")
         if counts.get(k))
     report_rows = _outcome_rows(build, report)
-    behind = _behind(build) if counts.keys() <= {"executed", "unchanged", "unverified"} else []
+    checks = build_plan.named_checks(graph, build.targets)
+    if build.only and counts.keys() <= {"executed", "unchanged", "unverified"}:
+        behind = _behind(build, names)
+    else:  # a check that ran although an earlier step could not
+        behind = _behind(build, [name for name in checks if counts.get("blocked") and build.outcomes[name][0] == "executed"])
     if interrupted:
         print("Build stopped. Steps that had finished keep their results.", file=sys.stderr)
     elif not counts.get("executed") and not any(row["ran"] for row in report_rows["failed"]):
@@ -783,7 +788,6 @@ def run_build(
             if outcome == "failed" or (outcome == "blocked" and message):
                 detail.append(f"{name}  {outcome}")
                 detail.extend("  " + line for line in message.splitlines())
-        checks = build_plan.named_checks(graph, build.targets)
         states = _states(build)
         for row in report_rows["stopped"]:
             row["state"] = states[row["name"]]

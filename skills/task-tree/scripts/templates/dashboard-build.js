@@ -434,7 +434,7 @@ function reproBuildOutcomeHTML(job) {
     return done(failure() + (asked && first.name !== target ? ' ' + notRun : later ? ' ' + reproCount(later, 'later step') + ' did not run.' : ''),
       log && log.checkVisibility() ? '' : output() + cannot, true);  // that step's own page shows the output below
   }
-  if (asked) return done(job.checked ? 'Check passed.' + (ran > 1 ? ' ' + reproCount(ran - 1, 'earlier step') + ' ran first.' : '')
+  if (asked) return done(job.checked ? 'Check passed' + (behind.length ? ' on the files as they are.' : '.') + (ran > 1 ? ' ' + reproCount(ran - 1, 'earlier step') + ' ran first.' : '')
     : notRun + (ran ? ' ' + reproCount(ran, 'earlier step') + ' ran.' : ''), cannot + reproBehindHTML(behind, 'It'));
   if (!ran) return done('Nothing ran.' + (short ? '' : behind.length ? ' Nothing you asked for has changed.' : ' Every step was already current.'), cannot + reproBehindHTML(behind, 'It'));
   return done((short ? '' : 'Build complete. ') + reproCount(ran, 'step') + ' ran'

@@ -304,6 +304,17 @@ def test_only_names_the_earlier_step_and_never_calls_an_affected_result_current(
     assert project.run_times() == before
 
 
+def test_a_check_that_ran_although_an_earlier_step_could_not_names_that_step(project, capsys):
+    assert project.run("build", *CHAIN) == 0
+    for name in ("Code/a.sh", "output/a.txt"):
+        (project.root / name).unlink()
+    capsys.readouterr()
+    assert project.run("build", "02-b#check-b") == 1
+    out = capsys.readouterr().out
+    assert "check-b  executed" in out
+    assert "The result still reads affected, because an earlier step is not current: build-a, build-b.\n" in out
+
+
 def test_the_only_plan_compares_a_saved_input_behind_a_sidecar(project, capsys):
     """The sidecar still matches, so only the comparison `--only` makes finds the changed bytes."""
     from _repro_state import compute_status

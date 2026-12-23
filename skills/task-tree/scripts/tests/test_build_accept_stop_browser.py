@@ -328,6 +328,19 @@ def test_a_check_that_could_not_run_is_not_said_to_have_passed(browser, study):
     page.close()
 
 
+def test_a_check_that_passed_on_files_that_are_not_current_says_so(browser, study):
+    (study.base / 'Data/raw.csv').unlink()
+    (study.base / 'out/panel.csv').unlink()
+    page = open_page(browser, study.url, selected='check')
+    page.evaluate("reproStartBuild('02-analysis#check', '')")
+    assert outcome(page, 'Check passed') == (
+        'Check passed on the files as they are. Step: Build the panel did not run. It needs raw.csv, which is not on this machine. '
+        'Step: Estimate the models did not run. It needs panel.csv, which is not on this machine. '
+        'It still reads affected, because an earlier step is not current: Step: Build the panel, Step: Estimate the models.')
+    state(page, 'affected')
+    page.close()
+
+
 def test_an_open_page_follows_a_run_from_the_command_line(browser, study):
     """The script reads two files it does not declare, so each run changes nothing a build records but how it ended."""
     study.edit('panel', after='if test -e slow; then printf half > out/panel.csv; touch started; sleep 60; fi\n')

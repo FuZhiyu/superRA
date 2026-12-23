@@ -136,7 +136,7 @@ Write every message as a complete sentence, and name steps and files with links.
   - A result cannot be accepted after a failed run, or after a run stopped once it had changed an output. The refusal says so.
 - **Stop is not a failure.** A stopped step keeps its earlier result when its outputs are untouched, and reads **stale** when they changed.
 - **The banner says what happened** when a build ends.
-  - **Passed or complete:** only when everything asked for ran or was current. Otherwise name the check or step that did not run, and why.
+  - **Passed or complete:** only when everything asked for ran or was current. Otherwise name the check or step that did not run, and why. A check can pass while an earlier step could not run: say that it passed on the files as they are, and name that step.
   - **Failed:** the step, and the end of its output. When the command itself ended normally, the reason instead, such as an input that changed while the step was running or an output it did not write. On that step's own page the output is under **Run log**, so the banner is one sentence.
   - **Stopped:** each step it stopped, whether its files changed, its state now, and any step that had already failed.
   - **Nothing ran:** why, and the file a step needs when one is not on this computer.
