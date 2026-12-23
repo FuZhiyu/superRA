@@ -1141,7 +1141,7 @@ function renderTaskGraph(owner, data) {
     details.locate = async function(name) {
       // A live refresh can leave the previous card on screen until both
       // payloads arrive. Never focus a step that moved or disappeared.
-      if (!_reproData && _reproPending) await _reproPending.catch(() => {});
+      if (_reproPending) await _reproPending.catch(() => {});
       if (!details.isConnected || view.data !== _reproData ||
           workspaceStepIndex()?.byName[name]?.task !== path) return;
       details.open = true;
@@ -1322,13 +1322,6 @@ customElements.define('task-graph-view', class extends HTMLElement {
     return same.find(b => b.tabIndex >= 0) || same[0];  // a task's title, not the header row around it
   }
   act(action, value, id) {
-    if (this.data !== _reproData) {
-      // A refresh is loading. Act on the last press once it has redrawn the graph, so the press is not lost.
-      var loading = _reproPending, press = this.press = {};
-      var again = () => { if (this.isConnected && this.press === press) this.act(action, value, id); };
-      if (loading) loading.then(again, () => { if (_reproData || _reproPending !== loading) again(); });
-      return;
-    }
     var button = this.control(action, value, id), c = this.canvas;
     if (!button) return;
     if (action === 'select') this.select(value === this.selected ? '' : value);

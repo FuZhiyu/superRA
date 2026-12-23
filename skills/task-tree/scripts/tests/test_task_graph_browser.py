@@ -244,7 +244,7 @@ def test_simultaneous_graphs(browser, site):
     page.close()
 
 
-def test_a_press_during_a_refresh_waits_for_it(browser, site):
+def test_a_press_during_a_refresh_acts_at_once_and_survives_it(browser, site):
     page = browser.new_page(viewport={'width': 1400, 'height': 900})
     visit(page, site['url'], 'graph')
     local = page.locator('.task-graph')
@@ -259,7 +259,6 @@ def test_a_press_during_a_refresh_waits_for_it(browser, site):
         held.clear()
         page.evaluate('onReproUpdated(false)')
         control.press('Enter')
-        page.wait_for_function('!_reproData')
         for _ in range(200):
             if held:
                 return held[0]
@@ -267,9 +266,10 @@ def test_a_press_during_a_refresh_waits_for_it(browser, site):
         raise AssertionError('the refresh never asked for the graph')
 
     route = press_while_loading(fold)
-    assert fold.get_attribute('aria-expanded') == 'false'
+    assert fold.get_attribute('aria-expanded') == 'true'
     route.continue_()
-    local.locator('[data-step=child]').wait_for()
+    page.wait_for_function('!_reproPending')
+    assert local.locator('[data-step=child]').count() == 1
     assert local.locator('.rp-task-fold').get_attribute('aria-expanded') == 'true'
     page.evaluate('document.querySelector("task-graph-view").draw()')
     assert local.locator('.rp-task-fold:focus').count() == 1, 'a redraw keeps keyboard focus'
@@ -281,24 +281,23 @@ def test_a_press_during_a_refresh_waits_for_it(browser, site):
     kept = [e for e in graph['step_edges'] if (e['from'], e['to']) != ('count', 'record')]
     assert len(kept) < len(graph['step_edges'])
     route.fulfill(response=response, json={**graph, 'step_edges': kept})
-    local.locator('.rp-wire[aria-pressed=true]').wait_for()
+    page.wait_for_function('!_reproPending')
+    assert local.locator('.rp-wire[aria-pressed=true]').count() == 1
     assert pressed.get_attribute('aria-pressed') == 'true'
     folded = 'v => document.querySelector(".task-graph .rp-task-fold")?.getAttribute("aria-expanded") === v && !_reproPending'
-    # Pressing again while waiting does not undo the first press.
     page.wait_for_function(folded, arg='true')
-    route = press_while_loading(fold)
-    fold.press('Enter')
-    route.continue_()
+    press_while_loading(fold).continue_()
     page.wait_for_function(folded, arg='false')
-    # A failed load hands the press to the newer one.
-    press_while_loading(fold)
+    # A failed load that a newer one replaced takes nothing away.
+    route = press_while_loading(fold)
+    held.clear()
     page.evaluate('onReproUpdated(false)')
     for _ in range(200):
-        if len(held) == 2:
+        if held:
             break
         page.wait_for_timeout(20)
-    held[0].abort()
-    held[1].continue_()
+    route.abort()
+    held[0].continue_()
     page.wait_for_function(folded, arg='true')
     title = local.locator('.rp-task-title').first
     title.focus()
