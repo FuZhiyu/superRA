@@ -341,6 +341,47 @@ def test_a_check_that_passed_on_files_that_are_not_current_says_so(browser, stud
     page.close()
 
 
+def test_the_panel_refuses_what_the_build_would_refuse_and_names_the_wrong_definition(browser, study):
+    """A wrong definition in one task: its own steps and those that need them cannot be built, other tasks can."""
+    study.write('Data/other.csv', 'id\n1\n')
+    study.write('code/other.sh', 'cp Data/other.csv out/other.csv\n')
+    study.task('03-other', [('other', 'Copy the other file', None, ['Data/other.csv'], ['out/other.csv'])])
+    study.write('code/late.sh', 'cat out/broken.csv\n')
+    study.task('04-late', [('late', 'Read what the wrong step writes', 'check', ['out/broken.csv'], [])])
+    task = study.root / '02-analysis/task.md'
+    task.write_text(task.read_text().replace('steps:\n', 'steps:\n- name: broken\n  outs: [out/broken.csv]\n', 1))
+    for path, target, wrong in [('02-analysis', '02-analysis', True), ('02-analysis', '02-analysis#check', True),
+                                ('04-late', '04-late', True), ('03-other', '03-other', False)]:
+        result = {}
+        try:
+            repro_run.main(['--task-root', str(study.root), 'build', target, '--dry-run'], build_result=result)
+        except SystemExit:
+            pass
+        assert ('error' in result.get('summary', '')) is wrong, (target, result)
+        page = open_page(browser, study.url, path, **({'selected': 'check'} if '#' in target else {}))
+        page.evaluate('''target => { const chip = document.createElement('button'); chip.className = 'rp-build-chip';
+            chip.dataset.value = target; document.body.append(chip); reproOpenBuildMenu(chip); }''', target)
+        lists = plan(page)
+        button = page.locator('#rp-build-menu [data-rp-action=build]')
+        if wrong:
+            assert 'Will run' not in lists and 'May run, if the files they read change' not in lists, lists
+            expect(button).to_be_disabled()
+            shown = words(page.locator('.rp-plan'))
+            assert 'until' in shown and all(line.partition(': ')[2] in shown for line in result['detail']) and "'broken'" in shown, shown
+            page.evaluate("reproSetBuildMode(document.querySelector('#rp-build-menu [data-mode=only]'))")
+            plan(page)
+            expect(button).to_be_disabled()
+        else:
+            assert lists['Will run'] == ['other']
+            expect(button).to_be_enabled()
+        page.close()
+    page = open_page(browser, study.url, '03-other', layout='graph')
+    count = page.locator('.rp-diagnostics summary')
+    expect(count).to_have_text(re.compile('^1 error'))
+    expect(count).not_to_contain_text('blocked')
+    page.close()
+
+
 def test_an_open_page_follows_a_run_from_the_command_line(browser, study):
     """The script reads two files it does not declare, so each run changes nothing a build records but how it ended."""
     study.edit('panel', after='if test -e slow; then printf half > out/panel.csv; touch started; sleep 60; fi\n')

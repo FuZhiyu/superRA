@@ -38,7 +38,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 import build_plan  # noqa: E402
-from _repro import Graph, Out, Step, step_errors  # noqa: E402
+from _repro import Graph, Out, Step  # noqa: E402
 from _repro_acceptance import (  # noqa: E402
     capture_receipt, check_sources, current_state, mutation_lock, supersede,
 )
@@ -1230,15 +1230,12 @@ def main(argv: list[str] | None = None, *, build_result: dict | None = None) -> 
             sys.exit(1)
 
     if args.command == "build":
-        tasks = {"" if t in (".", "./") else t.partition("#")[0].removeprefix("./").rstrip("/")
-                 for t in args.targets}
+        errors, notes = build_plan.refusals(graph, args.targets, args.only)
+        _refuse(errors, build_result)
         try:
             names, requested, unknown = build_plan.selection(graph, args.targets, args.only)
         except ReproStateError as exc:
-            _refuse(step_errors(graph, [], tasks)[0], build_result)
             _build_error(exc, build_result)
-        errors, notes = step_errors(graph, names, tasks)
-        _refuse(errors, build_result)
         for note in notes:
             print(f"Warning: {note}", file=sys.stderr)
         if unknown:

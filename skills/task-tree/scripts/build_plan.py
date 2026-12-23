@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 from graphlib import CycleError, TopologicalSorter
 
+from _repro import step_errors
 from _repro_evidence import BLOCKING, select_steps, step_nodes
 from _repro_render import capped_join, repro_command
 from _task_dependencies import dependency_order
@@ -24,6 +25,16 @@ def selection(graph, targets, only):
     requested, unknown = select_steps(graph, targets)
     names = requested if only else select_steps(graph, targets, include_ancestors=True)[0]
     return names, requested, unknown
+
+
+def refusals(graph, targets, only):
+    """The definition errors that keep a build of *targets* from starting, and notes on inputs it cannot vouch for."""
+    tasks = {"" if t in (".", "./") else t.partition("#")[0].removeprefix("./").rstrip("/") for t in targets}
+    try:
+        names = selection(graph, targets, only)[0]
+    except ReproStateError:
+        names = []
+    return step_errors(graph, names, tasks)
 
 
 def named_checks(graph, targets):
@@ -149,8 +160,15 @@ def _needs(name, rows, entries, planned=frozenset()):
             "after": None if files else next((p for names in writers.values() for p in names), None)}
 
 
+def _refused(graph, target, only=False):
+    errors, _ = refusals(graph, [target], only)
+    return errors and {"run": [], "maybe": [], "errors": [{"task_path": f.task_path, "message": f.message} for f in errors]}
+
+
 def estimates(graph, steps, target):
     """What building *target* with its earlier steps, and forcing it, would do, from one status snapshot. Opens no file."""
+    if errors := _refused(graph, target):
+        return {"": errors, "force": errors}
     entries = {row["name"]: row for row in steps}
     names, requested, unknown = selection(graph, [target], False)
     if unknown or not requested or not set(names) <= entries.keys():
@@ -162,6 +180,8 @@ def estimates(graph, steps, target):
 def only_estimate(graph, report, steps, target):
     """What building *target* alone would do. *report* is the status of the target by itself, as `build --only` takes it,
     since saved inputs are compared only there; *steps* is a snapshot of every step."""
+    if errors := _refused(graph, target, only=True):
+        return errors
     entries = {entry.step.name: entry.to_dict() for entry in report.entries}
     names = list(entries)
     missing = missing_saved_inputs(report.boundary_inputs)

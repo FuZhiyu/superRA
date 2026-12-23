@@ -125,7 +125,7 @@ Show **Offline copy** once in the shared header of an export, shortened to **Off
 
 Write every message as a complete sentence, and name steps and files with links. An offline copy has none of these controls.
 
-- **Build does one thing:** it brings the chosen result up to date, running earlier steps first. Its panel says which steps will run, which may run, and the longest the build should take.
+- **Build does one thing:** it brings the chosen result up to date, running earlier steps first. Its panel says which steps will run, which may run, and the longest the build should take. If a wrong definition would stop the build, it says so instead, names the definition and grays the button.
   - The time is an estimate from the last runs. A step with no recorded time is named.
   - **More** holds **Only this step** (**Only this task** on a task) and **Run again anyway**.
   - An affected result is never called current. When only earlier steps are out of date, say so and link to them.

@@ -74,6 +74,8 @@ function reproBehindHTML(names, lead) {
 function reproPlanHTML(plan, noun) {
   if (!plan) return '<p>The list of steps could not be worked out. You can still start the build.</p>';
   function name(row) { return reproStepLink(row.name) + (row.duration != null ? ' <span class="repro-hint rp-plan-each">' + reproDuration(row.duration) + '</span>' : ''); }
+  if (plan.errors) return '<p>' + (noun === 'check' ? 'This check cannot run' : 'This cannot be built') + ' until ' + (plan.errors.length === 1 ? 'this error is' : 'these errors are') + ' corrected.</p>'
+    + reproPlanList('Errors in the definitions', plan.errors, function(row) { return reproTaskLink(row.task_path) + ' ' + escapeHtml(row.message); });
   var any = plan.run.length + plan.maybe.length, behind = plan.behind || [];
   return (any ? '' : plan.cannot.length ? '<p>Nothing will run.</p>' : behind.length ? '<p>Nothing will run, because nothing here has changed.</p>'
     : '<p>Nothing will run. ' + (noun === 'check' ? 'This check' : 'This result') + ' is already current.</p>')

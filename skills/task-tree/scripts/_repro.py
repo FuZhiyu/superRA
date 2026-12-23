@@ -1273,6 +1273,8 @@ def step_errors(graph: Graph, names, tasks=()) -> tuple[list[Finding], list[str]
                     errors.append(Finding(task_path=step.task_path, category=CATEGORY, severity="error",
                         message=f"step {step.name!r} reads {dep.logical}, which task {task_path or '(root)'} "
                                 "declares in a step that failed to register"))
+                    errors += [f for f in graph.findings if f.severity == "error" and f.category == CATEGORY
+                               and f.task_path == task_path and f not in errors]  # why it failed
     return errors, notes
 
 
