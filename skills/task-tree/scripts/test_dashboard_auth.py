@@ -41,7 +41,8 @@ def pair(client, dashboard):
 
 
 @pytest.mark.parametrize("path", ["/", "/files/test", "/api/worktrees", "/export", "/events",
-                                  "/api/artifact-frame", "/api/data-preview", "/api/repro/build"])
+                                  "/api/artifact-frame", "/api/data-preview", "/api/repro/build",
+                                  "/api/task/01-data/approval"])
 def test_project_requires_paired_owner(client, dashboard, path):
     assert client.get(path).status_code == 401
     pair(client, dashboard)

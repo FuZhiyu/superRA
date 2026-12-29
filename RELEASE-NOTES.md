@@ -17,6 +17,9 @@
 - **Accept a result from the dashboard.** **Accept** sits beside **Build** on a stale step, lists every file that changed and asks for a reason. It writes the same record as `superra repro accept`. An affected step links to its cause instead.
 - **superRA warns about code that a step loads and does not list,** since a later change to that file would go unnoticed. It reads Python imports, R `source`, Stata `do`, `run` and `include`, and shell `source`. The step's page, `superra task check` and the agent's feedback after an edit name the file and the line to add. List the file under `deps`, or under the new key `ignored_deps` if it cannot change the result. The warning changes no state. **Upgrade all coauthors before using `ignored_deps` or `may_skip`,** because older versions reject unknown keys.
 - **A figure leads to its source.** Clicking a figure or table in a task opens its page, with what it needs one click away.
+- **The agent sees dashboard comments by itself.** It receives each open comment with your next message, once per session, whichever worktree it works in, and again after an edit, in Claude Code and Codex. You no longer have to tell it to look.
+- **Approve a task on the dashboard.** **✓ Approve** on the page of an implemented task asks once and names results that are not current; **Undo approval** takes it back. An open `[BLOCKING]` finding prevents it, there and with `superra task update` or `superra task status cascade`. The agent hears of it with your next message and commits the changed file.
+- **An approved task says who checked it:** the researcher, a separate reviewer or the agent only. The task file keeps it as `approved_by`, and `superra task update` and `superra task status cascade` set it with `--approved-by`. Tasks approved earlier show no note. Older versions can read these files, but do not keep the record right: rewriting a file drops it, and changing a status can leave the earlier name in place. Upgrade all coauthors together.
 
 ### Changed
 
@@ -70,6 +73,7 @@
 - **An export says when it left an image out.** An image over the export's size limits showed as a broken picture.
 - **An edit to a parent task survives a status update.** The hook could overwrite text saved in a parent `task.md` while it was recomputing that parent's status.
 - **A `task.md` that is not valid UTF-8 no longer crashes the hook.** The other files in the same call are still checked.
+- **An open page keeps up when a task and the tasks above it change together.** It could go on showing the earlier status, and it folded the task list.
 - **On Linux, a new task appears in an open dashboard at once.** The page could miss a `task.md` written right after its folder, until another file changed.
 
 ### Removed

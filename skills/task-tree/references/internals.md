@@ -16,7 +16,7 @@ Load when changing the task-tree scripts, hooks or record formats, or when migra
 | Concern | Owner |
 |---|---|
 | Parse, write and walk task files; move rewrites | `_task_io.py` |
-| Status values, rollup, the approval rule | `_task_status.py` |
+| Status values, rollup, the approval rule, who can check | `_task_status.py` |
 | Finding shape, `OUTPUT_CAP`, tree validation | `_task_validate.py`; `task_check.py` is the command |
 | Dependency composition, readiness, cycles | `_task_dependencies.py` (pure); `_task_snapshot.py` adapts it to files and step states |
 | User and project settings, the YAML subset | `_config.py` |
@@ -30,6 +30,7 @@ Load when changing the task-tree scripts, hooks or record formats, or when migra
 | Evidence behind `explain` | `_repro_provenance.py` |
 | Which steps a build runs | `build_plan.py`, shared by the runner and the dashboard estimate |
 | Task comments on disk | `_comments.py` |
+| Approve and Undo on the dashboard, and what the agent hears of them | `_approval.py` |
 | Changed-file detection; which checkout a path belongs to | `_edit_detect.py`; `_checkout_scope.py` |
 | Finding the installed scripts | `wrapper_resolver.py`, which renders both `superRA/superra` and `hooks/task-hook` |
 
@@ -64,22 +65,23 @@ The manifests `hooks/hooks.json` (Claude Code) and `hooks/hooks-codex.json` sele
 
 | Event | Entry | Can block |
 |---|---|---|
-| PreToolUse | `guard-task-approval`: `status: approved` beside a `[BLOCKING]` note | Yes |
+| PreToolUse | `guard-task-approval`: `status: approved` beside a `[BLOCKING]` note, or with an old or second `approved_by` | Yes |
 | PreToolUse | `guard-task-cycles`: an edit that adds a [task-level cycle](task-file-contract.md#effective-dependencies) | Yes |
 | PreToolUse | `ensure-communicate`: a main-thread Markdown edit before `communicate` is loaded | Yes |
 | UserPromptSubmit, PreToolUse:Bash | `task-hook`: seeds the edit baseline | No |
+| UserPromptSubmit | `task-hook`: shows approvals changed on the dashboard (`_approval_notice`) and open comments (`_comment_notice`) new to the session | No |
 | PostToolUse | `task-hook` → `task_hook.py`: reconcile, checks and reminders | No |
 
 **Gates** share payload parsing, responses and edit reconstruction in `hooks/gate_common.py`.
 
 - **Cycle gate** — covers `Edit`, `Write` and `apply_patch`, is off during an unfinished merge, rebase, cherry-pick or revert, and passes whatever it cannot reconstruct. A loop that lands is a `task check` warning, repeated once per session to a task inside it.
-- **Approval gate** — also covers Bash, and refuses an approval it cannot reconstruct when the file on disk holds a blocker.
+- **Approval gate** — also covers Bash, and refuses an approval it cannot reconstruct when the file on disk holds a blocker or, for Bash, an `approved_by` from an earlier approval.
 
 **`task_hook.py`** always exits 0. One call runs in this order:
 
 1. **Detect.** `_edit_detect.detect` compares the watched files with the session's baseline, so an edit through any tool counts. It never infers a change from the command text.
 2. **Structural Bash.** A command that names a task root and moves, copies, removes or makes a path reconciles the whole tree. A same-parent rename first gets the `depends_on` and Markdown-link rewrites of `task move`; tracked source files stay unrewritten. A cross-parent move or a delete only warns.
-3. **Process each changed file** (`_process_paths`) — Markdown reminder and render check, rollup and validation, then the reproduction reminders and the unlisted-code warnings.
+3. **Process each changed file** (`_process_paths`) — Markdown reminder and render check, removal of an `approved_by` that no longer counts, there and on the parents, rollup and validation, then the reproduction reminders and the unlisted-code warnings.
 4. **Detect again** when the hook wrote a task file, discarding the result, so its own writes never read as an edit.
 
 Invariants across those phases:
@@ -89,6 +91,9 @@ Invariants across those phases:
 - **Detection stops at the session's own repository,** any worktree included. A file the tool call names, or a structural Bash command, is reconciled wherever it is.
 - **Conflicted trees are read-only.** During an unfinished merge, rebase, cherry-pick or revert, or with conflict markers in the edited file, the hook validates without writing.
 - **State** — `hook-baseline/<session>.json`, `hook-markers/<session>/<digest>` and `slow-calls.log` in the [state folder](#layout). A payload without a session ID uses an hourly key. The `implemented` coverage reminder is keyed to the task, and clears when the task leaves that status.
+- **Comments** — the notice reads the task roots of the session anchor and the payload `cwd`, and marks each comment by its text and its last reopening, those past the cap included. The marks are kept in the state folder and in the git folder, which all worktrees share, so a comment is told once per repository. It quotes what a person wrote under the author's name, never as the hook's own instruction. A comments file that is not JSON (the hook has no `pyyaml`), cannot be opened or is online only is named instead.
+- **Size** — approvals and comments of one message share `NOTICE_CAP`, and the newest that fit are shown.
+- **Approvals** — the dashboard logs each change in `approvals.json` in the state folder, with the status in the last commit. A change is told only while the task has the status it set and no commit has touched the status since. An open session is compared with the status it knew, a new one (no baseline yet, so the notice runs before the baseline is seeded) with the last commit. An agent's edit or `superra task update` that sets another status drops the task's log (`forget`), and nothing is told during an unfinished merge or rebase.
 - **Time budget** — a call past `TIME_BUDGET_SECONDS` skips validation and reminders and names the commands that run them. Rollup and the second detection still run.
 - **Payload** — feedback goes only in `hookSpecificOutput.additionalContext`. Codex rejects a top-level copy, and needs `{}` where Claude Code gets silence.
 - **A new check** caps its output with `_capped`, takes its graph from `_hook_graph` so no `shell:` command runs, and, when the budget can skip it, has an entry in `_SKIPPED_COMMANDS`.

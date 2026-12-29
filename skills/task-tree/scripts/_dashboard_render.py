@@ -169,7 +169,7 @@ def _render_summary(root_task: Task | None) -> str:
 # can call any other; a value set at load is ready only for the files after it.
 _CLIENT_SCRIPTS = tuple(f"dashboard-{part}.js" for part in (
     "build", "tables", "stream", "markdown", "find", "repro", "graph", "reader",
-    "files", "tree", "live", "comments",
+    "files", "tree", "live", "comments", "approval",
 )) + ("dashboard.js",)
 
 

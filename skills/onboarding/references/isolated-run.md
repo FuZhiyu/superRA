@@ -19,7 +19,7 @@ A worktree is a second folder holding the same git project on its own branch. Th
 - **Edit code only to make it run:** a hard-coded path, a missing package, a moved input. Commit each fix in the worktree with its reason and task. A fix that would change what a script computes: stop and ask.
 - **Compare each rebuilt output with its original** in the project folder: identical bytes first (`cmp`), then values within a tolerance you state for tables and data, and figures through their plotted data.
 - **Record the verdict per task:**
-  - **Match** — `approved`; `## Results` adds which build reproduced it and whether bytes or values matched.
+  - **Match** — `approved` with `approved_by: agent`; `## Results` adds which build reproduced it and whether bytes or values matched.
   - **Failure or divergence** — `revise`; `## Review Notes` states what failed or differed, by how much, and the fixes tried.
   - Either way, `## Results` keeps presenting the current results.
 - **Commit** the task files and `superRA/.repro/lock.json` in the worktree.

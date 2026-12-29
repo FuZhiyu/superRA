@@ -42,12 +42,12 @@ Two severities, graded by effect on this task's result:
 
 ## Verdict
 
-- **APPROVE** — no blocking findings. Set `status: approved`.
+- **APPROVE** — no blocking findings. Set `status: approved` and `approved_by: reviewer` (`agent` when you also did the work). On a task that is already approved, `approved_by: researcher` stays.
 - **REVISE** — any blocking finding. Set `status: revise`. Advisory alone never REVISE.
 
 ## How You Write a Review
 
-No findings: set `status: approved`, write no `## Review Notes`.
+No findings: write no `## Review Notes`.
 
 **First review.** `## Review Notes`: tier + focuses, then numbered findings — severity, markdown-link citation ([file.py:42](file.py#L42)), problem, fix. A finding that depends on an earlier blocking fix: say so on that item. Findings only — never what you verified as correct. Structure the review per `superRA:communicate`.
 
@@ -59,7 +59,7 @@ No findings: set `status: approved`, write no `## Review Notes`.
 
 ## Self-Check
 
-Before commit: every material finding is written down in `## Review Notes`, and advisory findings also appear in your return at APPROVE; current issues only, blocking first; edits only in assigned task files — the `status:` field and this protocol's sections.
+Before commit: every material finding is written down in `## Review Notes`, and advisory findings also appear in your return at APPROVE; current issues only, blocking first; edits only in assigned task files — the `status:` and `approved_by:` fields and this protocol's sections.
 
 ## Commit
 

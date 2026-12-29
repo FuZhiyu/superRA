@@ -134,6 +134,57 @@ write_task revise '> [BLOCKING] Fix it.'
 out=$(run_hook Bash "$(python3 -c 'import json,sys; print(json.dumps({"command":"sed -i \"\" \"s/Test./Tested./\" " + sys.argv[1]}))' "$task")")
 expect 'Bash mutation without approval flip passes' allow "$out"
 
+# `approved_by` must say who checked the task this time.
+write_record() {
+  write_task "$1" '> [ADVISORY] Consider it.'
+  python3 - "$task" "$2" <<'PY'
+import sys
+from pathlib import Path
+file = Path(sys.argv[1])
+file.write_text(file.read_text().replace('depends_on:', f'approved_by: {sys.argv[2]}\ndepends_on:', 1))
+PY
+}
+edit_task() {
+  run_hook Edit "$(python3 -c 'import json,sys; print(json.dumps({"file_path":sys.argv[1],"old_string":sys.argv[2],"new_string":sys.argv[3]}))' "$task" "$1" "$2")"
+}
+
+write_record implemented researcher
+out=$(edit_task 'status: implemented' 'status: approved')
+expect 'Approval that revives an old record is denied' deny "$out"
+case "$out" in *'left over from an earlier approval. Remove that line'*) printf 'PASS  %s\n' 'The denial names the way out' ;; *) printf 'FAIL  %s\n' 'The denial names the way out'; exit 1 ;; esac
+out=$(edit_task 'status: implemented' $'status: approved\napproved_by: agent')
+expect 'Approval that adds a second record is denied' deny "$out"
+out=$(edit_task $'status: implemented\napproved_by: researcher' $'status: approved\napproved_by: agent')
+expect 'Approval that replaces the old record passes' allow "$out"
+out=$(edit_task $'\napproved_by: researcher' '')
+expect 'Removing the old record passes' allow "$out"
+out=$(edit_task 'Test.' 'Tested.')
+expect 'Another edit beside an old record passes' allow "$out"
+out=$(run_hook Bash "$(python3 -c 'import json,sys; print(json.dumps({"command":"sed -i \"\" \"s/status: implemented/status: approved/\" " + sys.argv[1]}))' "$task")")
+expect 'Bash approval that revives an old record is denied' deny "$out"
+patch=$(printf '%s\n' '*** Begin Patch' '*** Update File: superRA/alpha/task.md' '@@' '-status: implemented' '+status: approved' '*** End Patch')
+out=$(run_hook apply_patch "$(python3 -c 'import json,sys; print(json.dumps({"command":sys.argv[1]}))' "$patch")")
+expect 'apply_patch that revives an old record is denied' deny "$out"
+
+write_record approved researcher
+out=$(edit_task 'Test.' 'Tested.')
+expect 'Another edit of an approved task passes' allow "$out"
+out=$(edit_task 'status: approved' $'status: approved\napproved_by: agent')
+expect 'A second record on an approved task is denied' deny "$out"
+write_record approved $'agent\napproved_by: researcher'
+out=$(edit_task 'Test.' 'Tested.')
+expect 'Another edit beside two records passes' allow "$out"
+
+write_record $'approved\n=======\nstatus: revise\n>>>>>>> side' researcher
+python3 - "$task" <<'PY'
+import sys
+from pathlib import Path
+file = Path(sys.argv[1])
+file.write_text(file.read_text().replace('status: approved', '<<<<<<< HEAD\nstatus: approved', 1))
+PY
+out=$(edit_task $'<<<<<<< HEAD\nstatus: approved\n=======\nstatus: revise\n>>>>>>> side' 'status: approved')
+expect 'Settling a merge conflict on the approval passes' allow "$out"
+
 codex_command=$(python3 - "$REPO_ROOT/hooks/hooks-codex.json" <<'PY'
 import json, sys
 groups = json.load(open(sys.argv[1]))["hooks"]["PreToolUse"]

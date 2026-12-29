@@ -24,12 +24,12 @@ superra task create 01-data/03-filter \
 
 ```bash
 superra task status propagate
-superra task status cascade 01-data --status approved
+superra task status cascade 01-data --status approved --approved-by researcher
 superra task status fix
 ```
 
-- `status propagate` — flips stale branch statuses to their computed rollup.
-- `status cascade` — sets all descendant leaves to the given status (`approved`, `not-started`, `archived`, `postponed`).
+- `status propagate` — flips stale branch statuses to their computed rollup, and removes each `approved_by` that no longer counts.
+- `status cascade` — sets all descendant leaves to the given status (`approved`, `not-started`, `archived`, `postponed`). `--approved-by` records [who checked](task-file-contract.md#task-anatomy) and keeps a stronger check. An open `[BLOCKING]` finding on a task that would get a new approval or check refuses the whole call.
 - `status fix` — rewrites branch frontmatter `status` in place to match `compute_status()` from children, leaving leaves untouched.
 
 ## Append a result programmatically
@@ -193,13 +193,13 @@ A missing out, a failed run, an upstream step, and a check that passed elsewhere
 
 ## Comments
 
-Researchers pin comments to `task.md` blocks via the dashboard. `superra task read <path>` already shows unresolved comments with their anchored blocks (`using-superra/SKILL.md §Task Interface`), so use these only for the standalone read/resolve loop:
+Researchers pin comments to `task.md` blocks via the dashboard. `superra task read <path>` already shows unresolved comments with their anchored blocks (`using-superra/SKILL.md §Task Interface`), so use these only to list comments on their own:
 
 ```bash
 superra task comment list <task>           # unresolved comments on a task, each with its full anchored block
 superra task comment list <task> --all     # include resolved comments
 superra task comment tree                  # unresolved-comment counts across the whole tree
-superra task comment resolve <task> <id>   # toggle a comment's resolved state
+superra task comment resolve <task> <id>   # toggle a comment's resolved state, when the researcher asks
 ```
 
-A comment stays **unresolved** until toggled; `resolve` flips it both ways. A comment whose anchored block was edited or moved away renders `[ORPHANED]` with the stored preview. `--json` on `list` / `tree` for scripted consumption.
+**Only the researcher marks a comment as resolved.** Say in your reply what you did about it. A comment whose anchored block was edited or moved away renders `[ORPHANED]` with the stored preview. `--json` on `list` / `tree` for scripted consumption.

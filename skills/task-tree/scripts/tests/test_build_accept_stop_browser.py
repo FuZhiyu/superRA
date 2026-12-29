@@ -115,6 +115,8 @@ def study(tmp_path, monkeypatch):
     project.build()
     monkeypatch.setattr(_dashboard_repro.dashboard_jobs, '_login_env', lambda root: dict(os.environ, PWD=str(root)))
     monkeypatch.setattr(_dashboard_state, 'TASK_ROOT', project.root)
+    _dashboard_state._worktree_cache.clear()  # it is keyed by folder name, which tests share
+    _dashboard_state._worktree_locks.clear()
     _dashboard_state.rebuild_tree()
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))

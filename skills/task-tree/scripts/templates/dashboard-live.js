@@ -232,7 +232,7 @@ var _activeCommentEdit = null; /* { textarea: el, ... } — at most one open edi
 /* ── htmx SSE pre-message: the single dispatch point for task:<path> edits ──
    htmx owns the declarative `sse-swap="task:<path>"` swap of the body-free
    sidebar row. We hook sseBeforeMessage (not sseMessage) because the row swap is
-   `hx-swap="outerHTML"`: htmx fires sseMessage on the *old* element AFTER it has
+   `hx-swap="outerHTML settle:0ms"`: htmx fires sseMessage on the *old* element AFTER it has
    been detached by the swap, so a body-level sseMessage listener never sees it.
    sseBeforeMessage fires on the still-attached row, before the swap, and bubbles
    to body — so it's the reliable place to react.
