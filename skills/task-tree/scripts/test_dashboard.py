@@ -1541,17 +1541,18 @@ class TestSidebarStatePreservation:
 
     def test_saved_ancestor_leaves_a_folded_branch_folded(self, tmp_path):
         root = _nested_tree(tmp_path)
-        with _live_page(root, "#/a/b/c") as page:
-            page.wait_for_selector("#task-a-b-c-d > .task-row")
+        with _live_page(root, "#/a/b/c/d/e") as page:
+            page.wait_for_selector("#task-a-b-c-d-e-f > .task-row")
             page.wait_for_function("_sseSource && _sseSource.readyState === 1")
-            page.locator("#task-a-b > .task-row > .task-toggle").click()
+            page.locator("#task-a-b-c-d > .task-row > .task-toggle").click()
             _write_task_md(root / "a/task.md", "Saved", "in-progress", objective="Text.")
             page.wait_for_function("pathTitles['a'] === 'Saved'")
             page.wait_for_timeout(300)
-            assert page.locator("#task-a-b > .task-row").is_visible()
-            assert not page.locator("#task-a-b-c > .task-row").is_visible()
-            page.locator("#task-a-b > .task-row > .task-toggle").click()
-            page.wait_for_selector("#task-a-b-c-d > .task-row")
+            assert page.locator("#task-a-b-c-d > .task-row").is_visible()
+            assert not page.locator("#task-a-b-c-d-e > .task-row").is_visible()
+            # Unfolding it shows the branches that were open below.
+            page.locator("#task-a-b-c-d > .task-row > .task-toggle").click()
+            page.wait_for_selector("#task-a-b-c-d-e-f > .task-row")
 
     def test_saved_task_leaves_filtered_subtasks_hidden(self, tmp_path):
         root = _nested_tree(tmp_path)
@@ -1642,6 +1643,97 @@ class TestSidebarStatePreservation:
             assert not page.evaluate(in_view)
             toggle.click()
             assert page.evaluate(in_view)
+
+    # Whether the active row, or the open file's, is inside the sidebar's view.
+    IN_VIEW = """() => { const nav = document.getElementById('nav-tree'), box = nav.getBoundingClientRect(),
+        row = nav.querySelector('.attachment-file-row.nav-active') || nav.querySelector('.task-row.nav-active');
+        const r = row && row.getBoundingClientRect();
+        return !!r && r.height > 0 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1; }"""
+    # Sidebar rows arrive late, as over a remote connection.
+    SLOW_ROWS = """() => { const load = window.fetch; window._rowLoads = 0; window.fetch = async (url, options) => {
+        if (/^\\/nav/.test(String(url))) { _rowLoads++; await new Promise(done => setTimeout(done, 150)); }
+        return load(url, options); }; }"""
+
+    @staticmethod
+    def _tall_tree(tmp_path):
+        root = _nested_tree(tmp_path)
+        for name in (*(f"0{i:02}" for i in range(30)), *(f"z{i:02}" for i in range(30))):
+            (root / name).mkdir()
+            _write_task_md(root / name / "task.md", f"Leaf {name}", "not-started", objective="Text.")
+        return root
+
+    @pytest.mark.parametrize("action", ["switch to Tree", "show the sidebar", "clear a filter", "open a task"])
+    def test_row_shown_during_an_update_is_in_view_after_it(self, tmp_path, action):
+        root = self._tall_tree(tmp_path)
+        with _live_page(root, "#/a/b/c/d/e", viewport={"width": 1200, "height": 520}) as page:
+            page.wait_for_selector("#task-a-b-c-d-e-f > .task-row")
+            page.wait_for_function("_sseSource && _sseSource.readyState === 1 && SEARCH_INDEX.length")
+            page.wait_for_timeout(300)
+            before, act = {
+                "switch to Tree": ("showView('reproduction')", "showView('workspace')"),
+                "show the sidebar": ("toggleNavigationPane()", "toggleNavigationPane()"),
+                "clear a filter": ("_workspaceFilters.scope.in = ['a']; applyWorkspaceFilters(true)", "clearWorkspaceFilters()"),
+                "open a task": ("setActive('000')", "setActive('x/b/c/d/e')"),
+            }[action]
+            page.evaluate(before)
+            page.wait_for_timeout(300)
+            page.evaluate("document.getElementById('nav-tree').scrollTop = 0")
+            page.evaluate(self.SLOW_ROWS)
+            (root / "00-new").mkdir()
+            _write_task_md(root / "00-new/task.md", "New", "not-started", objective="Text.")
+            page.wait_for_function("_rowLoads")
+            page.evaluate(act)
+            page.wait_for_selector("#task-00-new > .task-row", state="attached")
+            page.wait_for_timeout(1800)
+            assert page.evaluate(self.IN_VIEW)
+
+    def test_link_opened_after_a_change_shows_its_row(self, tmp_path):
+        """The server sends an update to a page that loads after the tree changed,
+        so the rows are replaced while the page opens the branches to the task."""
+        root = self._tall_tree(tmp_path)
+        with _live_page(root, "#/", viewport={"width": 1200, "height": 520}) as page:
+            page.wait_for_function("_sseSource && _sseSource.readyState === 1")
+            url, browser = page.url.split("#")[0], page.context.browser
+            page.close()
+            for i in range(3):
+                time.sleep(1.5)
+                _write_task_md(root / "005/task.md", f"Changed {i}", "approved", objective="Text.")
+                page = browser.new_page(viewport={"width": 1200, "height": 520})
+                page.add_init_script(f"({self.SLOW_ROWS})()")
+                page.goto(url + "#/a/b/c/d/e", wait_until="domcontentloaded")
+                page.wait_for_timeout(3000)
+                assert page.evaluate(self.IN_VIEW), i
+                assert page.locator("#task-a-b-c-d-e > .task-row.nav-active").count() == 1
+                page.close()
+
+    def test_scrolling_during_an_update_is_kept(self, tmp_path):
+        root = self._tall_tree(tmp_path)
+        with _live_page(root, "#/a/b/c/d/e", viewport={"width": 1200, "height": 520}) as page:
+            page.wait_for_selector("#task-a-b-c-d-e-f > .task-row")
+            page.wait_for_function("_sseSource && _sseSource.readyState === 1")
+            page.wait_for_timeout(300)
+            page.evaluate(self.SLOW_ROWS)
+            box = page.locator("#nav-tree").bounding_box()
+            page.mouse.move(box["x"] + 60, box["y"] + 200)
+            _write_task_md(root / "a/task.md", "Saved", "in-progress", objective="Text.")
+            page.wait_for_function("_rowLoads")
+            page.mouse.wheel(0, 600)
+            page.wait_for_timeout(1800)
+            assert page.locator("#task-a-b-c-d-e-f > .task-row").count()
+            assert not page.evaluate(self.IN_VIEW)
+
+    def test_clicked_file_stays_in_view_in_a_long_attachment_list(self, tmp_path):
+        root = self._tall_tree(tmp_path)
+        (root / "a/attachments").mkdir()
+        for i in range(40):
+            (root / f"a/attachments/n{i:02}.md").write_text("Note.")
+        with _live_page(root, "#/a", viewport={"width": 1200, "height": 520}) as page:
+            page.locator("#task-a > .attachment-branch > .attachment-branch-toggle").click()
+            for name in ("n30", "n10"):
+                page.locator(f"#task-a .attachment-file-row[data-artifact-path='attachments/{name}.md']").click()
+                page.wait_for_selector(f".attachment-file-row.nav-active[data-artifact-path='attachments/{name}.md']")
+                page.wait_for_timeout(300)
+                assert page.evaluate(self.IN_VIEW), name
 
     def test_late_sidebar_response_leaves_the_tab_title_alone(self, tmp_path):
         with _live_page(_nested_tree(tmp_path), "#/") as page:

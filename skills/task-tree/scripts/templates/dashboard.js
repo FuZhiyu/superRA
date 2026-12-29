@@ -758,6 +758,7 @@ document.addEventListener('DOMContentLoaded', async function() {
   initReaderHistory();
   initSidebarChrome();    /* pin/resize/drawer chrome — pure presentation */
   initSidebarEvents();
+  initSidebarHold();
   initTreeKeyboard();      /* roving-tabindex keyboard nav on #nav-tree */
   await loadNavTree();
   initRouter();
