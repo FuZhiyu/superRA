@@ -19,7 +19,9 @@ from _repro_evidence import (
 )
 from _repro_layout import absolute
 from _repro_provenance import check_elsewhere_reason
-from _repro_records import apply_acceptance, outputs_changed_by_run, read_ledger, run_failure, settled_run
+from _repro_records import (
+    apply_acceptance, lock_digest, outputs_changed_by_run, read_ledger, run_failure, settled_run,
+)
 from _repro_render import (
     DOWNLOAD_NOTES, STALE_RULE, capped, capped_join, format_size, format_status, render_dag,
     repro_command, unread_file_lines, unverified_boundary,
@@ -58,6 +60,7 @@ class StepStatus:
     unavailable: list[dict] = field(default_factory=list)  # per input not on this machine: node, why, producers
     last_outcome: str | None = None  # how the last run ended: success, failed or stopped
     failure: dict | None = None  # `run_failure` of a failed step
+    unwritten: list[str] = field(default_factory=list)  # the outs the last finished run did not write, which make it stale
     incomplete: bool = False  # a stopped run had started to change the outputs, so nothing may be built on them
     unsure: bool = False  # assessed through `HashCache.known`: a file it did not read could change the state
 
@@ -81,6 +84,7 @@ class StepStatus:
             "last_run": self.last_run,
             "last_outcome": self.last_outcome,
             "failure": self.failure,
+            "unwritten": self.unwritten,
             "incomplete": self.incomplete,
             "running": self.running,
             "started_at": self.started_at,
@@ -358,6 +362,8 @@ def _classify(
         if record["outcome"] == "stopped" and changed and result.status not in ("fresh", "unverified"):
             result.incomplete = True
             result.reason += f"; the last run was stopped after it started to change {_plural(changed[0], len(changed) - 1)}"
+    if not live and record.get("outcome") != "failed":
+        _judge_unwritten(result, step, entry, record)
 
     # Restoring inputs can clear an ordinary failure. A forced failure must be
     # retried even with unchanged bytes: it invalidates the cached success. A
@@ -375,6 +381,21 @@ def _classify(
         result.reason = f"{result.reason}; last run failed{cause}"
     result.files = _file_rows(step, paths, cache, outputs, externals, outcomes)
     return result
+
+
+def _judge_unwritten(result: StepStatus, step: Step, entry: LockEntry | None, record: dict) -> None:
+    """Hold against the step what its last finished run did not write, unless its files match a different successful build."""
+    unwritten = [out.path.logical for out in step.outs
+                 if not out.may_skip and out.path.logical in record.get("unwritten", ())]
+    if not unwritten or result.status == "missing" and entry is not None:
+        return
+    if result.status in ("fresh", "unverified") and record.get("repeats") != lock_digest(entry):
+        return
+    result.unwritten = unwritten
+    text = (f"the last run {'' if record['outcome'] == 'success' else 'that finished '}did not write "
+            + _plural(", ".join(unwritten[:OUTPUT_CAP]), len(unwritten) - OUTPUT_CAP))
+    result.reason = f"{result.reason}; {text}" if result.status == "stale" else text
+    result.status = "stale"
 
 
 def _compare(

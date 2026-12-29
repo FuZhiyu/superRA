@@ -19,12 +19,12 @@ The study builds a panel of portfolio returns, compares two asset pricing models
 | Word | Meaning | Here |
 |---|---|---|
 | **fresh** | The outputs match the current code and data. A check reads **passed**. | The panel |
-| **stale** | Something in this step changed: its script, an input, its command or an output. | The edited analysis |
+| **stale** | Something in this step changed: its script, an input, its command or an output. Or its last run did not write an output. | The edited analysis |
 | **affected** | Nothing in this step changed, but an earlier step is out of date. | The two checks and the interactive figure |
 
 The old tables and figures are still there, but may no longer match the code. Deal with the stale step first.
 
-**superRA watches only the files that a step lists.** If your script uses a second file, such as `helpers.py`, ask the agent to list it. Otherwise a later change in it goes unnoticed. Only Julia files read with `include` are found without listing them.
+**superRA watches only the files that a step lists.** If your script loads another script that is not listed, such as `helpers.py`, the step's page shows a warning; ask the agent to list it. Otherwise a later change in it goes unnoticed. An unlisted data file gives no warning. Only Julia files read with `include` are found without listing them.
 
 **Who runs what:** the dashboard runs a step only when you press a button. The agent rebuilds quick steps itself and asks you before a slow one.
 
@@ -44,6 +44,8 @@ The old tables and figures are still there, but may no longer match the code. De
 | End a build that takes too long | **Stop**. A step that had begun to change its files is then stale. If the agent started the build, tell the agent. |
 
 **If a script stops with an error,** its step reads **failed**. The error text is on the step's page, under **Run log**. Later steps that need its outputs did not run. Fix the script and build again.
+
+**If a script ends without an error but does not write one of its outputs,** its step reads **stale**, because the file on disk is an old one. The step's page names the file and lists what you can do.
 
 ## Accept: keep the result without running it
 

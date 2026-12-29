@@ -206,6 +206,18 @@ console.log(JSON.stringify([reproFiles()[edge.via].members,members.filter(f=>f.r
         assert [o["path"]["logical"] for o in merge["outs"]] == ["${OUT}/panel.csv"]
         assert [s["kind"] for s in body["steps"]] == ["build", "check", "build"]
 
+    def test_graph_names_the_code_a_step_does_not_list(self, repro_tree):
+        code = repro_tree.parent / "code"
+        (code / "merge.sh").write_text(". code/tools.sh\n")
+        (code / "tools.sh").write_text("x=1\n")
+        with _repro_client(repro_tree) as c:
+            graph = c.get("/api/repro/graph").json()
+        found = {s["name"]: s["unlisted"] for s in graph["steps"] if "unlisted" in s}
+        assert found == {"check-ingest": [{"path": "code/check.sh", "loaded_by": ""}],
+                         "merge-panel": [{"path": "code/tools.sh", "loaded_by": "code/merge.sh"}]}
+        offline = TestReproExportSnapshot()._fragments(_dashboard_export.render_standalone_html(repro_tree))
+        assert offline["/api/repro/graph"] == graph
+
     def test_status_route_serves_the_runner_contract(self, repro_tree):
         with _repro_client(repro_tree) as c:
             c.get("/api/repro/graph")
@@ -604,6 +616,23 @@ class TestReproBuildRoutes:
             assert entry["status"] == "fresh" and entry["acceptance"]["reason"] == "Only a comment."
             assert "nothing to accept" in self._preview(c)["refusal"]
 
+    def test_the_preview_names_an_output_the_last_run_did_not_write(self, tree):
+        self._stale(tree)
+        (tree.parent / "code/fetch.sh").write_text("echo nothing\n")
+        import repro_run
+        with pytest.raises(SystemExit) as done:
+            repro_run.main(["--root", str(tree), "build", "01-ingest#fetch-crsp"])
+        assert done.value.code == 1
+        with self._client(tree) as c:
+            entry = {e["name"]: e for e in c.get("/api/repro/status").json()["steps"]}["fetch-crsp"]
+            assert (entry["status"], entry["unwritten"]) == ("stale", ["${OUT}/crsp.csv"])
+            preview = self._preview(c)
+            assert preview["unwritten"] == ["${OUT}/crsp.csv"]
+            assert c.post("/api/repro/accept", json={"target": "01-ingest#fetch-crsp", "reason": "The file is right.",
+                                                     "seen": preview["seen"]}).status_code == 200
+            entry = {e["name"]: e for e in c.get("/api/repro/status").json()["steps"]}["fetch-crsp"]
+            assert (entry["status"], entry["unwritten"]) == ("fresh", [])
+
     def test_the_preview_lists_every_change_the_acceptance_covers(self, tree):
         self._stale(tree)
         out = tree.parent / "build/crsp.csv"
@@ -831,7 +860,7 @@ class TestReproBuildRoutes:
     @pytest.mark.skipif(_NODE is None, reason="node not available")
     def test_the_plan_is_told_in_sentences(self):
         defs = _extract_js_defs(["reproDuration", "formatArtifactBytes", "REPRO_PLAN_CAP", "reproPlanList",
-                                 "reproNeeds", "reproPlanTime", "reproBehindHTML", "reproPlanHTML"])
+                                 "reproRowFiles", "reproNeeds", "reproPlanTime", "reproBehindHTML", "reproPlanHTML"])
         script = defs + r"""
 function reproStepLink(n){return n;} function reproFileLink(f){return f;}
 console.log(JSON.stringify(JSON.parse(require('fs').readFileSync(0,'utf8')).map(function(p){

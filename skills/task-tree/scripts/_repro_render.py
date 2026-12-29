@@ -151,6 +151,13 @@ def repro_command(verb: str, targets: Iterable[str], *flags: str) -> str:
     return " ".join(["superra repro", verb, *(shlex.quote(t) for t in (list(targets) or ["."])), *flags])
 
 
+def unwritten_exits(target: str) -> str:
+    """The four ways out for a step whose last run left an output as it was."""
+    return ("Correct the script, or take the file off the step's `outs`. If the file is right as it is, accept it: "
+            f"`superra repro accept {shlex.quote(target)} --reason '…'`. If the command skips an unchanged file on purpose, "
+            "add `may_skip: true` to that output.")
+
+
 def unverified_boundary(report: StatusReport) -> list[str]:
     """The first `unverified` producer on each path back from the selection."""
     by_name = report.by_name
@@ -241,6 +248,10 @@ def format_status(report: StatusReport) -> str:
     if errors:
         lines.append("")
         lines.append(f"{len(errors)} graph error(s); run `superra task check`.")
+    unwritten = [f"{e.step.task_path or '.'}#{e.step.name}" for e in report.entries if e.unwritten]
+    if unwritten:
+        lines.append("A run that does not write every output leaves its step stale. "
+                     + unwritten_exits(unwritten[0] if len(unwritten) == 1 else "<step>"))
     stale = {e.step.name for e in entries if e.status != "fresh"}
     pointed = [t for t in (report.targets or ["."]) if stale & set(select_steps(report.graph, [t])[0])]
     if pointed:

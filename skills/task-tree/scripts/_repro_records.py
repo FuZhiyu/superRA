@@ -139,8 +139,10 @@ def write_record(paths, name, value):
         atomic_json(path, value)
 
 
+# The outs a run that ended normally left as they were, and the `lock_digest` of the build whose inputs it ran on again.
+UNWRITTEN_KEYS = ('unwritten', 'repeats')
 # What a run record keeps only until its run ends in success.
-ATTEMPT_KEYS = ('previous', 'outputs_before')
+ATTEMPT_KEYS = ('previous', 'outputs_before', *UNWRITTEN_KEYS)
 
 
 def settled_run(record):
@@ -208,6 +210,10 @@ def current_state(graph, step, paths, cache, *, entry):
 
 def receipt_path(paths, name):
     return paths.state_dir / 'baselines' / f'{name}.json'
+
+
+def keep_receipt(paths, name, receipt):
+    atomic_json(receipt_path(paths, name), receipt)
 
 
 def read_receipt(paths, name):
@@ -301,7 +307,7 @@ def apply_acceptance(entry, graph, paths, cache, lock_entry, record, state):
     if not invalid:
         if step_errors(graph, [step.name])[0]:
             return
-        entry.status, entry.acceptance, entry.incomplete = 'fresh', record, False
+        entry.status, entry.acceptance, entry.incomplete, entry.unwritten = 'fresh', record, False, []
         entry.reason = entry.reason if entry.running else 'reviewed baseline'
         if unknown:
             entry.status = 'unverified'

@@ -689,6 +689,54 @@ def test_an_input_edited_during_the_run_is_named_as_the_reason(browser, study):
     page.close()
 
 
+def test_an_output_the_run_did_not_write_is_named_with_the_ways_out(browser, study):
+    study.write('code/analysis.sh', f'cp code/fig.png {FIGURE}\n')
+    page = open_page(browser, study.url, selected='analysis')
+    page.evaluate("reproStartBuild('02-analysis', '')")
+    assert re.sub(r' (?=[,.])', '', outcome(page, 'Build not complete')) == (  # a file's state mark can add a space
+        'Build not complete. 1 later step did not run. Step: Estimate the models ended without an error but did not write table.csv, '
+        'so it now reads stale. Its page lists four ways out.')
+    state(page, 'stale')
+    detail = page.locator('#repro-detail')
+    expect(detail.locator('.repro-status-line li').first).to_have_text('The last run did not write table.csv.')
+    expect(detail.locator('[data-unwritten-exits] li')).to_have_count(4)
+    expect(detail.locator('[data-outputs]')).to_contain_text('not written')
+    page.evaluate("revealReproStep('check')")
+    state(page, 'affected')
+    expect(detail.locator('.repro-status-line')).to_contain_text('Estimate the models')
+    page.evaluate("revealReproStep('analysis')")
+    state(page, 'stale')
+    detail.locator('.rp-accept-chip').click()
+    panel = page.locator('#rp-build-menu')
+    page.wait_for_function("!!document.querySelector('#rp-build-menu').dataset.seen")
+    assert re.search(r'The last run did not write table\.csv ?\.', words(panel))
+    panel.locator('textarea').fill('The table does not depend on the change.')
+    panel.get_by_role('button', name='Accept', exact=True).click()
+    state(page, 'accepted')
+    expect(detail.locator('[data-unwritten-exits]')).to_have_count(0)
+    page.close()
+
+
+@pytest.mark.parametrize('entry', ['deps', 'ignored_deps'])
+def test_code_a_step_does_not_list_is_named_until_it_is_listed_or_ignored(browser, study, entry):
+    study.write('code/helpers.sh', 'x=1\n')
+    study.edit('analysis', before='. code/helpers.sh\n')
+    study.build()
+    page = open_page(browser, study.url, selected='analysis')
+    state(page, 'fresh')
+    section = page.locator('#repro-detail [data-unlisted]')
+    assert words(section).lower() == (
+        'code this step does not list 1 superra does not notice a change in this file. add the line to the step’s deps, or to '
+        'ignored_deps if the file cannot change the result. - code/helpers.sh loaded by code/analysis.sh')
+    task = study.root / '02-analysis/task.md'
+    declared = '  deps:\n  - out/panel.csv\n'
+    assert declared in task.read_text()
+    task.write_text(task.read_text().replace(declared, declared + ('' if entry == 'deps' else '  ignored_deps:\n') + '  - code/helpers.sh\n'))
+    expect(section).to_have_count(0, timeout=15000)
+    state(page, 'stale' if entry == 'deps' else 'fresh')
+    page.close()
+
+
 @pytest.mark.parametrize('surface', ['live', 'export'])
 def test_p13_a_figure_and_a_table_lead_to_their_source(browser, study, surface):
     url = study.url

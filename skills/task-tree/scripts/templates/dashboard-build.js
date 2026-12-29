@@ -52,10 +52,13 @@ function reproPlanList(title, rows, line) {
   return '<h4>' + title + '</h4><ul>' + items.slice(0, REPRO_PLAN_CAP).join('') + '</ul>'
     + (items.length > REPRO_PLAN_CAP ? '<details><summary>' + (items.length - REPRO_PLAN_CAP) + ' more</summary><ul>' + items.slice(REPRO_PLAN_CAP).join('') + '</ul></details>' : '');
 }
+function reproRowFiles(row) {
+  var more = row.file_count - row.files.length;
+  return row.files.map(function(f) { return reproFileLink(f, null, null, null, {noTag:true}); }).join(', ') + (more ? ' and ' + more + ' more' : '');
+}
 function reproNeeds(row) {
-  var files = row.files || [], more = row.file_count - files.length;
-  if (!files.length) return row.after ? ' waits for ' + reproStepLink(row.after) + '.' : ' needs a file that is not on this machine.';
-  return ' needs ' + files.map(function(f) { return reproFileLink(f, null, null, null, {noTag:true}); }).join(', ') + (more ? ' and ' + more + ' more' : '')
+  if (!row.files?.length) return row.after ? ' waits for ' + reproStepLink(row.after) + '.' : ' needs a file that is not on this machine.';
+  return ' needs ' + reproRowFiles(row)
     + (row.bytes != null ? ' (' + formatArtifactBytes(row.bytes) + ')' : '') + ', which ' + (row.file_count > 1 ? 'are' : 'is') + ' not on this machine.';
 }
 function reproPlanTime(rows) {
@@ -211,7 +214,7 @@ async function reproLoadAccept(panel) {
     await onReproUpdated(true);  // the states behind the panel, and on its chips, may be older than the files it read
     if (!_reproData) throw new Error('The project could not be read. Try again.');
     if (!panel.isConnected || wt !== ACTIVE_WT) return;
-    changes.innerHTML = reproAcceptChanges(preview.changes, name) + reproBehindHTML(preview.behind.map(function(b) { return b.name; }), 'This step will');
+    changes.innerHTML = reproAcceptChanges(preview.changes, name, preview.unwritten) + reproBehindHTML(preview.behind.map(function(b) { return b.name; }), 'This step will');
     panel.dataset.seen = preview.seen;
     reproAcceptReady(panel);
   } catch (e) {
@@ -221,10 +224,11 @@ async function reproLoadAccept(panel) {
   }
   reproPlacePanel(panel);
 }
-/* Every changed input, output and definition, each with its changed lines where those can be compared. */
-function reproAcceptChanges(rows, name) {
-  if (!rows.length) return '<p>No file and no definition differs from the saved run.</p>';
-  var entry = Object.assign({}, workspaceStepIndex().byName[name], {review_changed: rows[0].accepted, files: rows.map(function(row) {
+/* Every changed input, output and definition, each with its changed lines where those can be compared, and
+   the outputs the last run left as they were. */
+function reproAcceptChanges(rows, name, unwritten) {
+  if (!rows.length && !unwritten.length) return '<p>No file and no definition differs from the saved run.</p>';
+  var entry = Object.assign({}, workspaceStepIndex().byName[name], {review_changed: rows[0]?.accepted, unwritten: unwritten, files: rows.map(function(row) {
     return {node: reproChangeNode(row), role: row.kind === 'output' ? 'output' : 'dependency', outcome: 'changed'};
   })});
   var items = rows.map(function(row) {
@@ -232,6 +236,7 @@ function reproAcceptChanges(rows, name) {
     return '<li>' + reproPartsHTML(reproChangeParts(row, entry)) + (diff ? '<details open><summary>Changed lines</summary><pre class="repro-log">' + escapeHtml(diff) + '</pre></details>'
       : row.kind === 'dependency' && row.change === 'changed' ? ' Its changed lines cannot be shown.' : '') + '</li>';
   });
+  if (unwritten.length) items.push('<li>' + reproPartsHTML(reproUnwrittenParts(entry)) + '</li>');
   return '<ul class="rp-causes">' + Array.from(new Set(items)).join('') + '</ul>'
     + (rows.some(function(row) { return row.diff; }) ? '<p class="repro-hint">A line that starts with + was added. A line that starts with - was removed.</p>' : '');
 }
@@ -425,17 +430,21 @@ function reproBuildOutcomeHTML(job) {
   var short = (counts.blocked || 0) + (counts.unverified || 0), behind = job.behind || [];
   var unable = asked && job.cannot.find(function(row) { return row.name === target; });
   var notRun = 'The check did not run.' + (unable ? ' It' + reproNeeds(unable) : '');
+  var missed = lines(job.unwritten || [], counts.unwritten || 0, function(row) {
+    return reproStepLink(row.name) + ' ended without an error but did not write ' + reproRowFiles(row) + ', so it now reads <strong>stale</strong>. Its page lists four ways out.';
+  });
   var cannot = lines(job.cannot.filter(function(row) { return row !== unable; }), short - (unable ? 1 : 0), function(row) { return reproStepLink(row.name) + ' did not run. It' + reproNeeds(row); });
   if (job.interrupted) return done('Build stopped.' + (ran ? ' ' + reproCount(ran, 'step') + ' had finished and kept ' + (ran === 1 ? 'its result.' : 'their results.') : '')
     + (asked && !job.checked && !job.stopped.length && !failed.length ? ' ' + notRun : ''),
     lines(job.stopped, counts.stopped || 0, function(row) {
       return reproStepLink(row.name) + (row.changed ? ' had started to change its files' : ' had not changed any of its files') + ' and now reads <strong>' + escapeHtml(row.state) + '</strong>.';
-    }) + (first ? line(failure()) + output() : ''), first);
+    }) + missed + (first ? line(failure()) + output() : ''), first);
   if (first) {
     var log = document.querySelector('#repro-detail[data-step="' + CSS.escape(first.name) + '"] [data-run-log]');
     return done(failure() + (asked && first.name !== target ? ' ' + notRun : later ? ' ' + reproCount(later, 'later step') + ' did not run.' : ''),
-      log && log.checkVisibility() ? '' : output() + cannot, true);  // that step's own page shows the output below
+      missed + (log && log.checkVisibility() ? '' : output() + cannot), true);  // that step's own page shows the output below
   }
+  if (missed) return done((asked ? notRun : 'Build not complete.') + (later && !asked ? ' ' + reproCount(later, 'later step') + ' did not run.' : ''), missed + cannot);
   if (asked) return done(job.checked ? 'Check passed' + (behind.length ? ' on the files as they are.' : '.') + (ran > 1 ? ' ' + reproCount(ran - 1, 'earlier step') + ' ran first.' : '')
     : notRun + (ran ? ' ' + reproCount(ran, 'earlier step') + ' ran.' : ''), cannot + reproBehindHTML(behind, 'It'));
   if (!ran) return done('Nothing ran.' + (short ? '' : behind.length ? ' Nothing you asked for has changed.' : ' Every step was already current.'), cannot + reproBehindHTML(behind, 'It'));
@@ -630,7 +639,7 @@ function reproRenderExplain(card, result) {
     body = (result.groups||[]).map(function(group) {
       return '<section><h4>' + escapeHtml(group.hint || group.cause) + '</h4><ul>' + group.rows.map(row=>reproExplainRow(row,hash<0)).join('') + '</ul></section>';
     }).join('');
-    var bare = (result.steps || []).filter(s=>s.status!=='fresh' && (!s.rows.length || s.status==='failed'));
+    var bare = (result.steps || []).filter(s=>s.status!=='fresh' && (!s.rows.length || s.status==='failed' || s.unwritten?.length));
     if (hash < 0 && bare.length) body += '<section><h4>Step status</h4><ul>' + bare.map(function(s) { return '<li>' + reproStepLink(s.name) + ' <span class="repro-hint">' + escapeHtml(reproChannels(statuses[s.name]||s).label) + '</span>' + reproCausesHTML(statuses[s.name]||s,true,statuses) + '</li>'; }).join('') + '</ul></section>';
     if (result.errors?.length) body += '<section><h4>Graph errors</h4><ul>' + result.errors.map(f=>'<li>'+escapeHtml(f.message)+'</li>').join('') + '</ul></section>';
     if (!body) body = '<p class="repro-hint">No further file differences recorded.</p>';

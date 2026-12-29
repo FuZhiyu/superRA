@@ -41,7 +41,8 @@ CATEGORY = "reproduction"
 STEP_KINDS = ("build", "check")
 
 SECTION_KEYS = ("steps",)
-STEP_KEYS = ("name", "title", "description", "cmd", "runner", "script", "deps", "outs", "kind", "params")
+STEP_KEYS = ("name", "title", "description", "cmd", "runner", "script", "deps", "ignored_deps", "outs", "kind", "params")
+OUT_KEYS = ("path", "sidecar", "may_skip")
 RETIRED_KEYS = ("tier",)
 RETIRED_KEY_WARNING = "{key!r} is retired and ignored; remove the key and name task targets instead"
 CONFIG_KEYS = ("vars", "runners", "env_deps", "normalize")
@@ -299,6 +300,7 @@ class Out:
 
     path: PathRef
     sidecar: PathRef | None = None
+    may_skip: bool = False  # a run may leave it as it was; outside the build signature
 
     @property
     def node(self) -> Node:
@@ -325,6 +327,7 @@ class Step:
     script: PathRef | None = None
     declared_deps: list[PathRef] = field(default_factory=list)
     deps: list[PathRef] = field(default_factory=list)
+    ignored_deps: list[PathRef] = field(default_factory=list)  # loaded code that cannot change the result; outside the build signature
     outs: list[Out] = field(default_factory=list)
     params: dict = field(default_factory=dict)
     dependency_origins: dict[str, list[dict]] = field(default_factory=dict)
@@ -483,6 +486,10 @@ def graph_to_dict(graph: Graph) -> dict:
         data = {**step.to_dict(), "title": step.title, "description": step.description}
         if step.details_index is not None:
             data["details_index"] = step.details_index
+        if step.ignored_deps:
+            data["ignored_deps"] = [d.to_dict() for d in step.ignored_deps]
+        if may_skip := [o.path.logical for o in step.outs if o.may_skip]:
+            data["may_skip"] = may_skip
         return data
 
     dependencies = graph.dependencies.to_dict() if graph.dependencies else None
@@ -918,12 +925,13 @@ def _build_step(
             raise _StepError(f"step {name!r} 'params' must be a flat mapping")
         step.params = params
 
-    for entry in _step_path_entries(raw.get("deps"), name, "deps"):
-        if not isinstance(entry, str):
-            raise _StepError(f"step {name!r} 'deps' entries must be paths")
-        ref, unknown = _path_ref(entry, variables)
-        unknown_vars += unknown
-        step.declared_deps.append(ref)
+    for key, refs in (("deps", step.declared_deps), ("ignored_deps", step.ignored_deps)):
+        for entry in _step_path_entries(raw.get(key), name, key):
+            if not isinstance(entry, str):
+                raise _StepError(f"step {name!r} '{key}' entries must be paths")
+            ref, unknown = _path_ref(entry, variables)
+            unknown_vars += unknown
+            refs.append(ref)
 
     outs_raw = _step_path_entries(raw.get("outs"), name, "outs")
     if kind == "check" and outs_raw:
@@ -937,18 +945,20 @@ def _build_step(
             unknown_vars += unknown
             step.outs.append(Out(path=ref))
             continue
-        if not isinstance(entry, dict) or set(entry) - {"path", "sidecar"} or "path" not in entry:
+        if not isinstance(entry, dict) or set(entry) - set(OUT_KEYS) or "path" not in entry:
             raise _StepError(
                 f"step {name!r} 'outs' entries are a path, or 'path:' with an "
-                f"optional 'sidecar:'"
+                f"optional 'sidecar:' or 'may_skip:'"
             )
+        if not isinstance(entry.get("may_skip", False), bool):
+            raise _StepError(f"step {name!r} 'may_skip' of {entry['path']} must be true or false")
         ref, unknown = _path_ref(str(entry["path"]), variables)
         unknown_vars += unknown
         sidecar = None
         if entry.get("sidecar") is not None:
             sidecar, unknown = _path_ref(str(entry["sidecar"]), variables)
             unknown_vars += unknown
-        step.outs.append(Out(path=ref, sidecar=sidecar))
+        step.outs.append(Out(path=ref, sidecar=sidecar, may_skip=entry.get("may_skip", False)))
     for ref in [step.script] + [r for out in step.outs for r in (out.path, out.sidecar)]:
         if ref is not None and ("*" in ref.logical or "?" in ref.logical):
             raise _StepError(f"step {name!r} names {ref.logical}; only 'deps' entries take a glob")

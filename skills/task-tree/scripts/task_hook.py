@@ -294,6 +294,7 @@ _SKIPPED_COMMANDS = {
     "validation": "superra task check",
     "implemented-coverage reminders": "superra task check",
     "reproduction reminders": "superra repro status .",
+    "unlisted-code warnings": "superra task check --category reproduction",
 }
 
 
@@ -551,6 +552,52 @@ def _reproduction_reminder(data: dict, file_paths: list[Path]) -> list[str]:
     ]
 
 
+def _unlisted_code_warnings(data: dict, file_paths: list[Path]) -> list[str]:
+    """Warn about the project code that a step uses and does not list, once per session while the list is the same.
+
+    Looks at the steps of an edited task and the steps that list an edited code file. A code file that no step
+    lists is looked for in what every step loads. Fails open.
+    """
+    edited: dict[Path, list[Path]] = {}
+    for file_path in file_paths:
+        task_root = _repro_task_root_for_file(file_path)
+        if task_root is not None:
+            edited.setdefault(task_root, []).append(file_path)
+    session = _repro_session_key(data)
+    lines: list[str] = []
+    for task_root, paths in edited.items():
+        try:
+            from _repro import _norm
+            from _repro_loads import is_code, unlisted_code, warn
+            base, code, tasks = task_root.parent.resolve(), set(), set()
+            for path in paths:
+                if path.name != "task.md":
+                    if is_code(path.name) and path.resolve().is_relative_to(base):
+                        code.add(_norm(path.resolve().relative_to(base).as_posix()))
+                elif (match := _task_path_from_file_path(path)) and _declares_steps(*match):
+                    tasks.add(match[1])
+            if not code and not tasks:
+                continue
+            graph = _hook_graph(task_root)
+            steps, unowned = {step.name for step in graph.steps if step.task_path in tasks}, set()
+            for rel in code:
+                owners = _hook_inputs(task_root, graph).owners(rel)
+                steps.update(owners)
+                unowned.update([] if owners else [rel])
+            if not graph.steps:
+                continue
+            found = unlisted_code(graph, base, None if unowned else steps)
+            messages = [f.message for f in warn([f for f in found if f.step in steps or f.path in unowned])]
+        except Exception:
+            continue
+        for message in messages:
+            if not _mentioned(task_root.parent, session, message):
+                _record_mention(task_root.parent, session, message)
+                lines.append(f"Reproduction: {message}.")
+    return _capped(lines, "{n} more step(s) use code that they do not list; run "
+                          "`superra task check --category reproduction --all` to see them.")
+
+
 def _clear_repro_markers(project_root: Path, resolved_paths: set[str]) -> None:
     """Remove reminder markers for resolved_paths, across every session key."""
     base = _repro_state_dir(project_root) / REPRO_MARKER_SUBDIR
@@ -573,6 +620,12 @@ def _clear_repro_markers(project_root: Path, resolved_paths: set[str]) -> None:
                     pass
 
 
+def _declares_steps(task_root: Path, task_path: str) -> bool:
+    import _repro
+    import _task_io
+    return bool(_repro.reproduction_sources(_task_io.parse_task(task_root / task_path / "task.md", task_root).body))
+
+
 def _clear_reproduction_markers_for_task(task_root: Path, task_path: str) -> None:
     """Clear reminder markers for files this task's steps name.
 
@@ -583,13 +636,9 @@ def _clear_reproduction_markers_for_task(task_root: Path, task_path: str) -> Non
     Best-effort: any problem reading the task or building the graph is
     silence, never a block.
     """
-    task_dir = task_root if task_path == "" else task_root / task_path
     _ensure_scripts_on_path()
     try:
-        import _task_io as task_io
-        import _repro
-        task = task_io.parse_task(task_dir / "task.md", task_root)
-        if not _repro.reproduction_sources(task.body):
+        if not _declares_steps(task_root, task_path):
             return
         graph = _hook_graph(task_root)
     except Exception:
@@ -1333,6 +1382,9 @@ def _process_paths(data: dict, file_paths: list[Path]) -> list[str]:
     if not _over_budget("reproduction reminders"):
         with _phase("repro"):
             feedback.extend(_reproduction_reminder(data, file_paths))
+    if not _over_budget("unlisted-code warnings"):
+        with _phase("unlisted-code"):
+            feedback.extend(_unlisted_code_warnings(data, file_paths))
     return feedback
 
 

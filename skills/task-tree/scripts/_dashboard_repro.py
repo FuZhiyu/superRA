@@ -20,6 +20,7 @@ import dashboard_jobs
 from dashboard_jobs import REPRO_LOG_TAIL_BYTES, _log_tail
 from _repro import build_graph, covers, graph_to_dict
 from _repro_layout import root_leftovers, state_dir as _repro_state_dir
+from _repro_loads import unlisted_code
 from _repro_evidence import STATUSES, declared_paths, select_steps, stamps
 from _repro_render import display_state
 from _repro_state import compute_status, known_status
@@ -223,6 +224,12 @@ def _repro_graph_payload(state: WorktreeState) -> dict:
                 if out.path.logical != dep.logical
             }
     payload["file_matches"] = {key: paths for key, paths in matches.items() if paths}
+    unlisted: dict[str, list[dict]] = {}
+    for found in unlisted_code(graph, Path(state.project_root)):
+        unlisted.setdefault(found.step, []).append({"path": found.path, "loaded_by": found.loaders[0] if found.loaders else ""})
+    for record in payload["steps"]:
+        if record["name"] in unlisted:
+            record["unlisted"] = unlisted[record["name"]]
     # Inherited defaults can include private values from unrelated projects.
     payload.pop("config", None)
     return payload
@@ -529,7 +536,8 @@ async def repro_accept_preview(request: Request):
         explained = await asyncio.to_thread(_repro_explain_sync, state, body.get("target"), True)
     except HTTPException:
         explained = {"steps": []}  # the list stands without its line-by-line differences
-    return {"seen": review_token(result), "behind": result["behind"], "changes": _with_diffs(changes, explained["steps"])}
+    return {"seen": review_token(result), "behind": result["behind"], "changes": _with_diffs(changes, explained["steps"]),
+            "unwritten": [name for row in result["steps"] for name in row["unwritten"]]}
 
 
 def _with_diffs(changes: list[dict], explained: list[dict]) -> list[dict]:

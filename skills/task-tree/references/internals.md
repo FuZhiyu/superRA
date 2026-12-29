@@ -23,6 +23,7 @@ Load when changing the task-tree scripts, hooks or record formats, or when migra
 | Step declarations and the reproduction graph | `_repro.py` |
 | Hashes, node identities, target selection | `_repro_evidence.py` |
 | Step freshness | `_repro_state.py` |
+| Code that a step loads and does not list | `_repro_loads.py`, for `task check`, the hook and the dashboard |
 | Record locations; the move between them; paths, locks and atomic writes | `_repro_layout.py`; `_repro_migrate.py`; `_repro_store.py` |
 | Acceptance and receipts | `_repro_records.py` (read, write, validate), `_repro_acceptance.py` (capture, review, revoke, impact) |
 | Saved inputs outside a build, build guards | `_repro_scope.py` |
@@ -78,7 +79,7 @@ The manifests `hooks/hooks.json` (Claude Code) and `hooks/hooks-codex.json` sele
 
 1. **Detect.** `_edit_detect.detect` compares the watched files with the session's baseline, so an edit through any tool counts. It never infers a change from the command text.
 2. **Structural Bash.** A command that names a task root and moves, copies, removes or makes a path reconciles the whole tree. A same-parent rename first gets the `depends_on` and Markdown-link rewrites of `task move`; tracked source files stay unrewritten. A cross-parent move or a delete only warns.
-3. **Process each changed file** (`_process_paths`) — Markdown reminder and render check, rollup and validation, then the reproduction reminders.
+3. **Process each changed file** (`_process_paths`) — Markdown reminder and render check, rollup and validation, then the reproduction reminders and the unlisted-code warnings.
 4. **Detect again** when the hook wrote a task file, discarding the result, so its own writes never read as an edit.
 
 Invariants across those phases:
@@ -205,5 +206,8 @@ One file per step, sealed by its `id`. A record whose `id` does not match, after
 - **One rule decides freshness.** A build checks each step with `compute_status` as it starts, with the whole selection as `scope`, the rule `status` reports. `build_plan.plan` applies it to one status, for the dry run and the dashboard's Build panel.
 - **`fresh`, a valid acceptance included, and `unverified` skip unless forced.** Any other step first needs every input on disk, not online-only.
 - **Success is recorded last:** verify the outs, capture the receipt, then write the lock entry. A dependency that changed during the run fails the step. Running supersedes the step's acceptance. A stop with the outs untouched restores the earlier run record and acceptance.
+- **An unwritten out lives only in the run record,** `runs/<step>.json` in the state folder. The lock entry and the receipt stay those of the last complete run, so the state is local to the checkout.
+  - `unwritten` — the logical paths. `_file_marks` compares each file's times, size and inode before the command and right after it, ahead of the cleaners.
+  - `repeats` — the digest of the lock entry with the same inputs, else null. Restoring the inputs of the last complete run makes the step `fresh` again only when this run did not repeat it.
 - **Two locks** — `mutation_lock` excludes other processes that build, accept, revoke, normalize or migrate; `RECORD_LOCK` serializes record writes among one build's threads.
 - **Parallel hashing names only files the serial code will hash** (`HashCache.warm`), so it adds no reads for a never-built step.

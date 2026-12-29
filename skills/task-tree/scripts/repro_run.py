@@ -43,9 +43,12 @@ from _repro_acceptance import (  # noqa: E402
     capture_receipt, check_sources, current_state, mutation_lock, supersede,
 )
 from _repro_builds import platform_name  # noqa: E402
-from _repro_records import ATTEMPT_KEYS, output_digests, outputs_changed_by_run, run_failure, settled_run  # noqa: E402
+from _repro_evidence import _tree_files  # noqa: E402
+from _repro_records import (  # noqa: E402
+    ATTEMPT_KEYS, UNWRITTEN_KEYS, keep_receipt, lock_digest, output_digests, outputs_changed_by_run, run_failure, settled_run,
+)
 from _repro_scope import boundary_inputs, record_verified_inputs  # noqa: E402
-from _repro_render import DISPLAY_STATES, display_state  # noqa: E402
+from _repro_render import DISPLAY_STATES, display_state, unwritten_exits  # noqa: E402
 from _repro_normalize import CleanerFailed, Outcome, clean, out_files, step_cleaners, step_env  # noqa: E402
 from _repro_store import RunRefused, atomic_json  # noqa: E402
 from _repro_state import (  # noqa: E402
@@ -166,7 +169,7 @@ def _missing_inputs(build: Build, step: Step) -> str | None:
 
 
 def _run_step(build: Build, step: Step, entry) -> str:
-    """Execute one step; returns the outcome (`executed` / `unchanged` / `unverified`)."""
+    """Execute one step; returns the outcome (`executed` / `unwritten` / `unchanged` / `unverified`)."""
     graph, paths = build.graph, build.paths
     check_sources(graph)
     forced = step.name in build.forced
@@ -182,9 +185,10 @@ def _run_step(build: Build, step: Step, entry) -> str:
     blocked = _missing_inputs(build, step)
     if blocked:
         raise Blocked("" if step.name in build.gated else blocked)  # the gate already listed a gated step's files
-    # A rerun an acceptance or an unverified saved input required stays owed
+    # A rerun an acceptance, an unverified saved input or an unwritten output required stays owed
     # if it fails, like a forced one: restored bytes must not read as fresh.
-    must_retry = forced or bool(entry.acceptance_invalid) or any(c.kind == "boundary" for c in entry.changes)
+    must_retry = (forced or bool(entry.acceptance_invalid or entry.unwritten)
+                  or any(c.kind == "boundary" for c in entry.changes))
     recorded = read_run_record(paths, step.name)
     previous = settled_run(recorded)
     files_before = _file_marks(paths.project_root, step)
@@ -193,6 +197,7 @@ def _run_step(build: Build, step: Step, entry) -> str:
     attempt = {"forced": must_retry, "pid": os.getpid(), "log": paths.log_ref(step.name)}
     if previous.get("duration") is not None:
         attempt["duration"] = previous["duration"]
+    attempt.update((key, previous[key]) for key in UNWRITTEN_KEYS if key in previous)  # stands until a run ends normally
     try:
         log_path = paths.log_file(step.name)
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -239,6 +244,7 @@ def _run_step(build: Build, step: Step, entry) -> str:
                     build.running.pop(step.name, None)
         if step.name in build.stopped:
             raise StepStopped
+        files_after = _file_marks(paths.project_root, step)  # before a cleaner or a sidecar writes anything
         attempt.update(exit_code=returncode, ended_at=time.time())
         if returncode == 0:
             attempt["duration"] = attempt["ended_at"] - started
@@ -275,6 +281,9 @@ def _run_step(build: Build, step: Step, entry) -> str:
 
         check_sources(graph)
         receipt = capture_receipt(graph, step, paths, before, build.cache)
+        unwritten = _unwritten(step, files_before, files_after)
+        if not unwritten:
+            keep_receipt(paths, step.name, receipt)
     except StepStopped:
         _record_stop(paths, step, recorded, previous, attempt, failed_log,
                      changed=_file_marks(paths.project_root, step) != files_before)
@@ -290,6 +299,17 @@ def _run_step(build: Build, step: Step, entry) -> str:
         supersede(paths, step.name)  # a failed step owes a rerun
         failed_log.unlink(missing_ok=True)
         raise
+    attempt = {key: value for key, value in attempt.items() if key not in ATTEMPT_KEYS}
+    if unwritten:
+        # No success to record: an unwritten file may be the result of other inputs. The saved build stands, with this against it.
+        prior = read_lock(paths.lock_file).get(step.name)
+        repeats = prior and current_state(graph, step, paths, build.cache, entry=prior)["deps"] == prior.depends_on
+        build.cache.flush()
+        supersede(paths, step.name)
+        write_run_record(paths, step.name, {**attempt, "outcome": "success", "unwritten": unwritten,
+                                            "repeats": lock_digest(prior) if repeats else None})
+        failed_log.unlink(missing_ok=True)
+        return "unwritten"
     deps, products = state_nodes(graph, step)
     entry = LockEntry(depends_on=receipt["state"]["deps"], produces=receipt["state"]["products"],
                       built_on={"platform": platform_name()},
@@ -299,26 +319,34 @@ def _run_step(build: Build, step: Step, entry) -> str:
     supersede(paths, step.name)  # an acceptance stands until a run replaces the result it covers
     write_lock_entry(paths, step.name, entry)
     build.completed[step.name] = entry
-    write_run_record(paths, step.name, {**{key: value for key, value in attempt.items() if key not in ATTEMPT_KEYS},
-                                        "outcome": "success"})
+    write_run_record(paths, step.name, {**attempt, "outcome": "success"})
     failed_log.unlink(missing_ok=True)
     return "executed"
 
 
-def _file_marks(project_root: Path, step: Step) -> dict[str, tuple | None]:
-    """Which files the step's outs hold and when each was last written, without reading them."""
+def _file_marks(project_root: Path, step: Step) -> dict[tuple[str | None, str], object]:
+    """When each file of the step's outs was last written, as (out, file), then each out's own path and sidecar.
+
+    Reads no file. `st_ctime` also moves for a copy that keeps the old date, and a link counts with its target.
+    """
     marks = {}
     for out in step.outs:
-        marks[out.path.logical] = _mtime(absolute(project_root, out.path.resolved))
-        if out.sidecar is not None:
-            marks[out.sidecar.logical] = _mtime(absolute(project_root, out.sidecar.resolved))
-    for name, path in step_out_files(project_root, step):
+        path = absolute(project_root, out.path.resolved)
+        for ref in filter(None, (out.path, out.sidecar)):
+            marks[None, ref.logical] = _mtime(absolute(project_root, ref.resolved))
         try:
-            info = path.stat()
+            for file in [path] if path.is_file() else [found[0] for found in _tree_files(path, []) if not unread(found)]:
+                marks[out.path.logical, str(file)] = tuple(
+                    (info.st_mtime_ns, info.st_ctime_ns, info.st_size, info.st_ino) for info in (file.lstat(), file.stat()))
         except OSError:
-            continue
-        marks[f"{name}::file"] = (info.st_mtime_ns, info.st_size, info.st_ino)
+            continue  # it changed while this looked
     return marks
+
+
+def _unwritten(step: Step, before: dict, after: dict) -> list[str]:
+    """The outs of which the run wrote no file, by the marks from before and after it; one that may be skipped is none."""
+    written = {out for (out, file), mark in after.items() if before.get((out, file)) != mark}
+    return [out.path.logical for out in step.outs if not out.may_skip and out.path.logical not in written]
 
 
 def _record_stop(paths: RunnerPaths, step: Step, recorded: dict, previous: dict, attempt: dict, failed_log: Path,
@@ -437,7 +465,7 @@ def _schedule(build: Build, n_workers: int) -> None:
                 for name in list(pending):
                     states = [build.outcomes.get(parent, ("",))[0] for parent in parents[name]]
                     culprit = next((p for p, state in zip(parents[name], states)
-                                    if state in ("failed", "stopped", "skipped") or p in build.unusable), None)
+                                    if state in ("failed", "stopped", "skipped", "unwritten") or p in build.unusable), None)
                     if culprit is not None:
                         build.outcomes[name] = ("skipped", f"ancestor {culprit} did not complete")
                         pending.remove(name)
@@ -519,7 +547,8 @@ def _attempt(build: Build, step: Step) -> tuple[str, str]:
             outcome = _run_step(build, step, entry)
         except Blocked as exc:
             return _cannot_start(build, entry, str(exc))
-        return outcome, "\n".join(build.notes.get(step.name, ()))
+        notes = build.notes.get(step.name, [])
+        return outcome, "\n".join([*(_unwritten_note(build, step) if outcome == "unwritten" else ()), *notes])
     except NotStarted:
         return "skipped", "build interrupted"
     except StepStopped:
@@ -537,7 +566,13 @@ def _stop_note(build: Build, step: Step) -> str:
     return "its outputs are as they were before the build"
 
 
-_MARKS = {"executed": "✓", "unchanged": "·", "unverified": "?", "blocked": "⊘", "failed": "✗",
+def _unwritten_note(build: Build, step: Step) -> list[str]:
+    files = read_run_record(build.paths, step.name)["unwritten"]
+    return [f"The command ended without an error but did not write {capped_join(files, build.command('status', '--json'))}, "
+            "so the step reads stale and later steps do not run.", unwritten_exits(build.target(step))]
+
+
+_MARKS = {"executed": "✓", "unwritten": "◐", "unchanged": "·", "unverified": "?", "blocked": "⊘", "failed": "✗",
           "stopped": "-", "skipped": "-"}
 
 
@@ -598,8 +633,9 @@ def _gate(build: Build, will_run: list[str], report: StatusReport) -> str | None
 
 
 def _outcome_rows(build: Build, report: StatusReport | None) -> dict:
-    """The steps a final message names: those that failed, were stopped, or could not run, each with what explains it."""
-    rows = {"failed": [], "stopped": [], "cannot": []}
+    """The steps a final message names: those that failed, were stopped, left an output unwritten or could not run, each
+    with what explains it."""
+    rows = {"failed": [], "stopped": [], "unwritten": [], "cannot": []}
     for name, (outcome, message) in build.outcomes.items():
         if outcome in ("blocked", "unverified") or name in build.unusable:
             before = report and report.entry(name)
@@ -610,6 +646,9 @@ def _outcome_rows(build: Build, report: StatusReport | None) -> dict:
             run = read_run_record(build.paths, name)
             rows["failed"].append({"name": name, "error": message, "ran": run.get("exit_code") is not None,
                                    "failure": run_failure(run)})
+        elif outcome == "unwritten":
+            files = read_run_record(build.paths, name).get("unwritten", [])
+            rows["unwritten"].append({"name": name, "files": files[:3], "file_count": len(files)})
         elif outcome == "stopped":
             run = settled_run(read_run_record(build.paths, name))
             changed = run.get("outcome") == "stopped" and bool(
@@ -711,7 +750,7 @@ def run_build(
     only: bool = False,
     build_result: dict | None = None,
 ) -> int:
-    """Run every stale selected step; 0 when none failed or was blocked, else 1.
+    """Run every stale selected step; 0 when none failed, was blocked or left an output unwritten, else 1.
 
     *requested* is the steps the targets select themselves (default: *names*);
     the rest are added producers, run only when their state calls for it.
@@ -765,7 +804,7 @@ def run_build(
     for outcome, _ in build.outcomes.values():
         counts[outcome] = counts.get(outcome, 0) + 1
     summary = f"{len(names)} step(s): " + ", ".join(
-        f"{counts[k]} {k}" for k in ("executed", "unchanged", "unverified", "blocked", "failed", "stopped", "skipped")
+        f"{counts[k]} {k}" for k in ("executed", "unwritten", "unchanged", "unverified", "blocked", "failed", "stopped", "skipped")
         if counts.get(k))
     report_rows = _outcome_rows(build, report)
     checks = build_plan.named_checks(graph, build.targets)
@@ -775,7 +814,7 @@ def run_build(
         behind = _behind(build, [name for name in checks if counts.get("blocked") and build.outcomes[name][0] == "executed"])
     if interrupted:
         print("Build stopped. Steps that had finished keep their results.", file=sys.stderr)
-    elif not counts.get("executed") and not any(row["ran"] for row in report_rows["failed"]):
+    elif not counts.get("executed") and not counts.get("unwritten") and not any(row["ran"] for row in report_rows["failed"]):
         print(_nothing_ran(report_rows["cannot"]) if report_rows["cannot"]
               else "Nothing ran: every step is already current." if not behind
               else "Nothing ran: the steps you named have not changed.")
@@ -785,7 +824,7 @@ def run_build(
     if build_result is not None:
         detail = gate.splitlines() if gate else []
         for name, (outcome, message) in build.outcomes.items():
-            if outcome == "failed" or (outcome == "blocked" and message):
+            if outcome in ("failed", "unwritten") or (outcome == "blocked" and message):
                 detail.append(f"{name}  {outcome}")
                 detail.extend("  " + line for line in message.splitlines())
         states = _states(build)
@@ -798,7 +837,7 @@ def run_build(
     if paths.lock_file.is_file() and legacy:
         print(f"{paths.ref(paths.lock_file)} now holds the build records; {', '.join(legacy)} no longer read. "
               f"Remove with `git rm {' '.join(legacy)}`.")
-    return 1 if interrupted or counts.get("blocked") or counts.get("failed") or counts.get("skipped") else 0
+    return 1 if interrupted or any(counts.get(k) for k in ("unwritten", "blocked", "failed", "skipped")) else 0
 
 
 # ---------------------------------------------------------------------------
@@ -844,7 +883,8 @@ def format_accept(result: dict, behind: list = ()) -> str:
         lines.append(f"  reason: {result['reason']}")
     width = max((len(row["step"]) for row in rows), default=0)
     for row in rows:
-        changes = ", ".join(f"{c['kind']} {c['node']}" for c in row["changes"])
+        changes = ", ".join([f"{c['kind']} {c['node']}" for c in row["changes"]]
+                            + [f"output {name} not written by the last run" for name in row["unwritten"]])
         if row["record"] is None:
             changes = "already fresh; its evidence stays as it is"
         lines.append(f"  {row['step']:<{width}}  {changes or 'unchanged since the recorded baseline'}")

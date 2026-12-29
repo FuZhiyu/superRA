@@ -15,17 +15,19 @@
 - **Embed a PDF in task text** with the Markdown link title `"embed"`, as in `[Monthly estimates](attachments/estimates.pdf "embed")`. The dashboard keeps the source link and shows one page below the paragraph, with page controls only for a multi-page document. See [Inline PDFs](docs/dashboard-cards.md#inline-pdfs).
 - **Embedded files refresh in place.** Saving an embedded figure, PDF, table or HTML attachment updates that item on the open page. Other embeds, the scroll position and the current PDF page stay put.
 - **Accept a result from the dashboard.** **Accept** sits beside **Build** on a stale step, lists every file that changed and asks for a reason. It writes the same record as `superra repro accept`. An affected step links to its cause instead.
+- **superRA warns about code that a step loads and does not list,** since a later change to that file would go unnoticed. It reads Python imports, R `source`, Stata `do`, `run` and `include`, and shell `source`. The step's page, `superra task check` and the agent's feedback after an edit name the file and the line to add. List the file under `deps`, or under the new key `ignored_deps` if it cannot change the result. The warning changes no state. **Upgrade all coauthors before using `ignored_deps` or `may_skip`,** because older versions reject unknown keys.
 - **A figure leads to its source.** Clicking a figure or table in a task opens its page, with what it needs one click away.
 
 ### Changed
 
 - **The documentation starts with three short pages:** what superRA is for, [the dashboard on one page](docs/site/01-dashboard/task.md), and [which results are current](docs/site/02-current-results/task.md). A [reference](docs/site/04-reference/task.md) covers every control, the exact rules for Build, Accept and Stop, adding a Stata, R, Python or Julia script, sharing with a coauthor, phones and settings. The other pages have new numbers, so old bookmarks such as `#/03-utility-skills/01-task-tree` no longer open.
 - **Stopping a build no longer marks its steps failed.** A stopped step keeps its earlier result when its outputs are untouched, and reads `stale` when they changed. A result left by a stop that changed an output cannot be accepted.
+- **A step reads `stale` when its last run did not write one of its outputs.** Until now the old file passed as `fresh`. Later steps do not run on it. [Four ways out](docs/site/04-reference/02-current-build-accept-stop/task.md): correct the script, take the file off `outs`, accept the result with a reason, or add `may_skip: true` to that output for a program such as `latexmk` that skips an unchanged file. The rule applies from each step's next run, so the upgrade itself changes no state.
 - **Run check always runs the check,** also when it has passed or was accepted. `superra repro build <task>#<check>` does the same.
 - **Build says what it will do and what it did.**
   - Its panel lists the steps that will run, those that may run, and the longest it should take, going by the last runs. **Only this step** and **Run again anyway** are under **More**.
   - If a wrong definition would stop the build, its panel names the definition before you start.
-  - After a failure it names the step and shows the end of its output, or names the input that was edited while the step was running or the output it did not write. A build that ran nothing says so and names the file it needs.
+  - After a failure it names the step and shows the end of its output, or names the input that was edited while the step was running or the output that does not exist. A build that ran nothing says so and names the file it needs.
   - With **Only this step** or `--only`, and after a check that passed while an earlier step could not run, it names the earlier steps that are still out of date. `superra repro build --dry-run` does the same.
   - A stopped or failed run no longer replaces the recorded run time.
 - **Switch worktrees from a phone.** The header names the worktree you are in; tap it to choose another. The list no longer changes while you are choosing, and a page on a removed worktree still offers the others.
