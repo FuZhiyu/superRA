@@ -136,7 +136,7 @@ test -f skills/theory-modeling/references/integration.md
 python3 - <<'PY'
 from pathlib import Path
 
-# (ii) Every real skill under skills/ has a corresponding .agents/skills/ symlink.
+# (ii) Every real skill under skills/ has a corresponding .agents/skills/ symlink, and no link outlives its skill.
 skills_root = Path("skills")
 agents_root = Path(".agents/skills")
 canonical = {p.parent.name for p in skills_root.glob("*/SKILL.md")}
@@ -144,6 +144,9 @@ exposed = {p.name for p in agents_root.iterdir() if p.is_symlink() or p.is_dir()
 missing = canonical - exposed
 if missing:
     raise SystemExit(f".agents/skills/ missing symlinks for: {sorted(missing)}")
+leftover = exposed - canonical
+if leftover:
+    raise SystemExit(f".agents/skills/ links to removed skills: {sorted(leftover)}")
 PY
 
 section "Optional local CLIs"
