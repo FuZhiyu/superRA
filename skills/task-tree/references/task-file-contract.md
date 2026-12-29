@@ -206,7 +206,8 @@ reproduction:
 - **An `env_deps` file** that changes invalidates every step.
 - **A Julia `.jl` dep** expands to every file it reaches through a statically resolvable `include`, so a helper edit invalidates its consumers without being listed. Each included file keeps the path as written, below the project root or a `${VAR}` directory. An `include` that does not resolve, or reaches a file outside both, is reported for hand declaration.
 - **An out the last run did not write** makes the step `stale` though the command succeeded, and later steps in that build are skipped. Four exits: a corrected script and a new run; removing the out from `outs`; `may_skip: true` on it, for a command that skips an unchanged file on purpose; an acceptance, for a file that is right as it is.
-  - Written in that run counts, whatever the content or date: the same bytes again, `cp -p`. One file written inside a directory out is enough.
+  - Written in that run counts, whatever the content or date: the same bytes again, `cp -p`. One file written inside a directory out is enough, as is a directory left empty.
+  - Restoring the inputs of the last complete run clears it only when no run on those inputs left the out unwritten.
 - **Identical output stops the cascade.** A rerun that regenerates its outs byte for byte, after the `normalize` cleaners, leaves its descendants fresh. Steps run with `SOURCE_DATE_EPOCH=315532800` unless the environment sets it, so tools that honor it stamp a fixed date.
 - **A failed forced rerun** stays `failed` until a successful retry, which the next build attempts even with unchanged inputs.
 - **A stopped or killed run** keeps the step's earlier evidence when its outs are untouched. Once an out changed, the step reads `stale` until it is rebuilt or the earlier out is restored.
@@ -237,7 +238,8 @@ Findings come back in the `Finding` shape shared with `task check`, under the `r
 
 **Unlisted code** — an advisory `[WARNING]` that changes no state, one per step, when its command or script loads a project code file that no `deps` entry covers. Clear it with the lines it prints, under `deps` or `ignored_deps`.
 
-- Covers Python imports, R `source`, Stata `do`/`run`/`include`, and shell `source`, followed through the files they load.
+- Covers Python imports, R `source`, Stata `do`/`run`/`include`, and shell `source`, followed through the files they load. A Python import inside a function counts only in a script that the command names.
+- Not covered: a path built at run time, a notebook's code, and a script that a shell script starts as a program.
 - Silent for a path the text does not give, such as one built at run time, and for a name that matches no project file.
 
 **Unregistered results artifact** — an advisory `[WARNING]` that never blocks, one per file, when a task's `## Results` links a file on disk that looks generated (a data or exhibit extension, or a `.tex` inside a directory some step writes into) and that no active step declares as an out and no step reads as a dep. Silent for a tree with no step declarations or `reproduction:` config, for prose and source links, and for scratch paths.

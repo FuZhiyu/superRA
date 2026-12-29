@@ -225,8 +225,8 @@ def _repro_graph_payload(state: WorktreeState) -> dict:
             }
     payload["file_matches"] = {key: paths for key, paths in matches.items() if paths}
     unlisted: dict[str, list[dict]] = {}
-    for found in unlisted_code(graph, Path(state.project_root)):
-        unlisted.setdefault(found.step, []).append({"path": found.path, "loaded_by": found.loaders[0] if found.loaders else ""})
+    for found in unlisted_code(graph, Path(state.project_root), state.task_root):
+        unlisted.setdefault(found.step, []).append({"path": found.path, "loaded_by": found.loader or ""})
     for record in payload["steps"]:
         if record["name"] in unlisted:
             record["unlisted"] = unlisted[record["name"]]

@@ -220,7 +220,7 @@ def run_checks(
             project_root = task_root.resolve().parent
             findings.extend(check_external_globs(graph, project_root))
             findings.extend(check_results_coverage(graph, root, project_root))
-            findings.extend(warn(unlisted_code(graph, project_root)))
+            findings.extend(warn(unlisted_code(graph, project_root, task_root)))
         if category is None or category == "links":
             findings.extend(check_step_links(task_root, graph))
 

@@ -20,7 +20,7 @@ superRA compares the **content** of the files. Opening, copying or syncing a fil
 
 **Only listed files count.** If a script reads a file that the step does not list, superRA does not notice when that file changes. A new version of Stata or of a package is not noticed either. [Add your own script](#/04-reference/03-add-a-script) shows how to list a file.
 
-- **Unlisted code gives a warning.** If a script loads another script that the step does not list, the step's page names both files and shows the line to add. superRA looks for Python `import`, R `source`, Stata `do`, `run` and `include`, and `source` in a shell script, also in the scripts that are loaded. It sees only a path that can be read from the text of the script. The warning does not change the step's state.
+- **Unlisted code gives a warning.** If a script loads another script that the step does not list, the step's page names both files and shows the line to add. superRA looks for Python `import`, R `source`, Stata `do`, `run` and `include`, and `source` in a shell script, also in the scripts that are loaded. It sees only a path that can be read from the text of the script. A Python `import` inside a function counts only in a script that the step's command names, because in a loaded file the function may never run. superRA does not look inside a notebook, or at a script that a shell script starts as a program: list such files yourself. The warning does not change the step's state.
 - **An unlisted data file gives no warning.**
 - **Julia needs no list for** `include`. superRA watches the files that a script reads this way, if the path is written out in the script.
 
@@ -66,7 +66,9 @@ superRA keeps a record of each run: which files the step read and wrote, and for
 
 A script can end without an error and still not write one of its files, for example because it passed over an error. The file on disk is then from an earlier run and may be wrong. The step reads **stale**, its page names the file, and the steps after it do not run on the old file: they read **affected**.
 
-**Written is enough; the content can be the same.** A script that writes the same numbers again has written the file, and so has one that copies a file with its old date. A folder counts as written when the run wrote at least one file in it.
+**Written is enough; the content can be the same.** A script that writes the same numbers again has written the file, and so has one that copies a file with its old date. A folder counts as written when the run wrote at least one file in it, or when no file is left in it.
+
+**Undoing your last edit can make the step fresh again,** but not if a run with the earlier files left the output unwritten too.
 
 There are four ways out:
 

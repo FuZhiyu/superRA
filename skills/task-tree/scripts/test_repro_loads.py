@@ -35,7 +35,10 @@ def declare(root, script="code/a.py", *, cmd=None, more="", config="", listed=()
 def found(root):
     graph = build_graph(root / "superRA", project_root=root)
     assert not [f for f in graph.findings if f.severity == "error"]
-    return {u.path: u.loaders for u in unlisted_code(graph, root)}
+    (root / "superRA/.repro/local").mkdir(parents=True, exist_ok=True)
+    unlisted = unlisted_code(graph, root, root / "superRA")
+    assert unlisted_code(graph, root, root / "superRA") == unlisted  # from what the first one kept
+    return {u.path: u.loader for u in unlisted}
 
 
 def names(root):
@@ -59,7 +62,9 @@ LOADS = {
                     "sys.path.insert(0, str(HERE.parent / 'shared'))\nimport helpers\n", {"shared/helpers.py": "x"}, ["shared/helpers.py"]),
     "py-sys-path-os": ("code/a.py", "import os, sys\nsys.path.append(os.path.join(os.path.dirname(__file__), '..', 'shared'))\n"
                        "import helpers\n", {"shared/helpers.py": "x"}, ["shared/helpers.py"]),
-    "py-src": ("code/a.py", "from mypkg.io import read\n", {"src/mypkg/__init__.py": "", "src/mypkg/io.py": "x"}, ["src/mypkg/io.py"]),
+    "py-semicolon": ("code/a.py", "import os; import helpers\n", {"code/helpers.py": "x"}, ["code/helpers.py"]),
+    "py-not-type-checking": ("code/a.py", "from typing import TYPE_CHECKING\nif not TYPE_CHECKING:\n    import helpers\nelse:\n    import no\n",
+                             {"code/helpers.py": "x", "code/no.py": "x"}, ["code/helpers.py"]),
     "r-source": ("code/a.R", 'source("code/helpers.R")\n', {"code/helpers.R": "x"}, ["code/helpers.R"]),
     "r-beside": ("code/a.R", "source('helpers.R', local = TRUE)\n", {"code/helpers.R": "x"}, ["code/helpers.R"]),
     "r-here": ("code/a.R", 'source(here::here("code", "helpers.R"))\n', {"code/helpers.R": "x"}, ["code/helpers.R"]),
@@ -70,12 +75,16 @@ LOADS = {
     "do-do": ("code/a.do", "clear all\ndo code/helpers\n", {"code/helpers.do": "x"}, ["code/helpers.do"]),
     "do-run": ("code/a.do", 'quietly run "code/my helpers.do" 2000\n', {"code/my helpers.do": "x"}, ["code/my helpers.do"]),
     "do-include": ("code/a.do", "capture noisily include `\"code/helpers.do\"'\n", {"code/helpers.do": "x"}, ["code/helpers.do"]),
+    "do-cap-n": ("code/a.do", "cap n do code/helpers.do\n", {"code/helpers.do": "x"}, ["code/helpers.do"]),
+    "do-after-a-comment": ("code/a.do", 'use "data/*.dta"\n/* old */ do code/helpers.do /* new */\n', {"code/helpers.do": "x"}, ["code/helpers.do"]),
     "do-global": ("code/a.do", 'global code "code"\nlocal f = "helpers"\ndo "$code/`f\'.do"\ndo ${code}/more.do\n',
                   {"code/helpers.do": "x", "code/more.do": "x"}, ["code/helpers.do", "code/more.do"]),
     "do-pwd": ("code/a.do", "global root \"`c(pwd)'\"\ndo \"$root/code/helpers.do\"\n", {"code/helpers.do": "x"}, ["code/helpers.do"]),
     "do-delimit": ("code/a.do", "#delimit ;\ndo\n  code/helpers.do ;\n#delimit cr\n", {"code/helpers.do": "x"}, ["code/helpers.do"]),
     "sh-source": ("code/a.sh", "set -e\nsource code/helpers.sh\n. code/more.sh\n", {"code/helpers.sh": "x", "code/more.sh": "x"},
                   ["code/helpers.sh", "code/more.sh"]),
+    "sh-after-a-text": ("code/a.sh", "echo \"it's\"; source code/helpers.sh # don't\ncat <<'END' > note\nit's\nEND\n. code/more.sh\n",
+                        {"code/helpers.sh": "x", "code/more.sh": "x"}, ["code/helpers.sh", "code/more.sh"]),
     "sh-dirname": ("code/a.sh", '. "$(dirname "$0")/helpers.sh"\n', {"code/helpers.sh": "x"}, ["code/helpers.sh"]),
     "sh-script-dir": ("code/a.sh", 'DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n[ -f x ] && source "$DIR/../lib/helpers.sh"\n',
                       {"lib/helpers.sh": "x"}, ["lib/helpers.sh"]),
@@ -95,6 +104,12 @@ def test_a_loaded_file_is_named(tmp_path, case):
 SILENT = {
     "py-installed": ("code/a.py", "import pandas\nfrom sklearn.linear_model import Lasso\n", {".venv/lib/site-packages/pandas.py": "x"}),
     "py-installed-in-project": ("code/a.py", "import sys\nsys.path.insert(0, 'venv/lib')\nimport helpers\n", {"venv/lib/helpers.py": "x"}),
+    "py-installed-beside-project-code": ("code/a.py", "import arch\nfrom mypkg.io import read\n",
+                                         {"arch/__init__.py": "x", "src/mypkg/__init__.py": "", "src/mypkg/io.py": "x"}),
+    "py-environment": ("code/a.py", "import sys\nsys.path.insert(0, 'env/lib')\nimport helpers\n",
+                       {"env/pyvenv.cfg": "", "env/lib/helpers.py": "x"}),
+    "sh-environment": ("code/a.sh", "source env/bin/activate\n. .venv-paper/bin/activate\n",
+                       {"env/pyvenv.cfg": "", "env/bin/activate": "x", ".venv-paper/pyvenv.cfg": "", ".venv-paper/bin/activate": "x"}),
     "py-standard-library": ("code/a.py", "import json, statistics\nfrom random import choice\n",
                             {"code/json.py": "x", "statistics.py": "x", "src/random.py": "x"}),
     "py-no-such-file": ("code/a.py", "import helpers\nfrom . import nothing\n", {"other/helpers.py": "x"}),
@@ -103,11 +118,18 @@ SILENT = {
     "py-type-checking": ("code/a.py", "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import helpers\n", {"code/helpers.py": "x"}),
     "py-empty-init": ("code/a.py", "import lib\n", {"code/lib/__init__.py": ""}),
     "r-comment": ("code/a.R", '# source("code/helpers.R")\n', {"code/helpers.R": "x"}),
+    "r-in-a-text": ("code/a.R", "message(\"see source('code/helpers.R')\")\nx <- 'source(\"code/helpers.R\")'\n", {"code/helpers.R": "x"}),
+    "qmd-not-run": ("code/a.qmd", '```{r, eval = FALSE}\nsource("code/helpers.R")\n```\n\n```{r}\n#| eval: false\nsource("code/helpers.R")\n```\n',
+                    {"code/helpers.R": "x"}),
     "r-url": ("code/a.R", 'source("https://example.org/helpers.R")\nlibrary(helpers)\n', {"helpers.R": "x"}),
     "r-unknown": ("code/a.R", 'source(paste0(Sys.getenv("X"), "helpers.R"))\nfor (f in fs) source(f)\ndata$source("code/helpers.R")\n',
                   {"code/helpers.R": "x", "helpers.R": "x"}),
     "do-comment": ("code/a.do", "* do code/helpers.do\n// do code/helpers.do\n/* \ndo code/helpers.do\n*/\n", {"code/helpers.do": "x"}),
+    "do-nested-comment": ("code/a.do", "/* old /* older */\ndo code/helpers.do\n*/\nlocal x = 1/* old\ndo code/helpers.do\n*/\n",
+                          {"code/helpers.do": "x"}),
     "do-unknown": ("code/a.do", 'do "$nowhere/helpers.do"\ndo "`1\'.do"\nssc install helpers\n', {"helpers.do": "x", "code/helpers.do": "x"}),
+    "sh-in-a-text": ("code/a.sh", 'cat <<EOF > note\nsource code/helpers.sh\nEOF\necho "next; source code/helpers.sh"\necho "\n. code/helpers.sh\n"\n',
+                     {"code/helpers.sh": "x"}),
     "sh-unknown": ("code/a.sh", 'source "$HOMEWARD/helpers.sh"\n. ~/.profile\n# source code/helpers.sh\necho source code/helpers.sh\n',
                    {"code/helpers.sh": "x", "helpers.sh": "x"}),
 }
@@ -121,12 +143,94 @@ def test_no_false_alarm(tmp_path, case):
     assert names(tmp_path) == []
 
 
+COMMANDS = {
+    "semicolon": ("python3 code/a.py; echo done", {"code/a.py": "import b\n", "code/b.py": "x"}, ["code/a.py", "code/b.py"]),
+    "module": ("uv run python -m lib.run --fast", {"lib/__init__.py": "x", "lib/run.py": "from lib import b\n", "lib/b.py": "x"},
+               ["lib/__init__.py", "lib/b.py", "lib/run.py"]),
+    "package": ("python3 -m lib", {"lib/__init__.py": "", "lib/__main__.py": "import c\n", "c.py": "x"}, ["c.py", "lib/__main__.py"]),
+    "installed-module": ("python3 -m pytest -m slow", {"slow.py": "x"}, []),
+    "python-path": ("PYTHONPATH=src:$X python3 code/a.py", {"code/a.py": "import b\n", "src/b.py": "x"}, ["code/a.py", "src/b.py"]),
+    "other-folder": ("cd lib && python3 a.py", {"a.py": "import b\n", "b.py": "x", "lib/a.py": "x"}, []),
+    "written": ("echo x > code/a.py", {"code/a.py": "import b\n", "code/b.py": "x"}, []),
+    "two-scripts": ("python3 code/a.py && python3 lib/c.py", {"code/a.py": "import d\n", "lib/c.py": "x", "lib/d.py": "x"},
+                    ["code/a.py", "lib/c.py"]),  # `d` is not where Python looks for the first
+}
+
+
+@pytest.mark.parametrize("case", COMMANDS.values(), ids=COMMANDS)
+def test_the_command_says_what_runs_and_where_python_looks(tmp_path, case):
+    cmd, files, expected = case
+    lay(tmp_path, files)
+    declare(tmp_path, cmd=cmd)
+    assert names(tmp_path) == expected
+
+
+def test_a_file_is_read_again_only_after_it_changed(tmp_path, monkeypatch):
+    lay(tmp_path, {"code/a.py": "import b\n", "code/b.py": "def f(): pass\nif f:\n    import c\n", "code/c.py": "x", "code/d.py": "x"})
+    declare(tmp_path)
+    assert names(tmp_path) == ["code/b.py", "code/c.py"]
+    with monkeypatch.context() as patch:
+        patch.setattr("_repro_loads._python_quick", None)
+        patch.setattr("_repro_loads._python_imports", None)
+        assert names(tmp_path) == ["code/b.py", "code/c.py"]
+    lay(tmp_path, {"code/b.py": "import d\n"})
+    assert names(tmp_path) == ["code/b.py", "code/d.py"]
+    monkeypatch.setattr("_repro_loads._VERSION", 0)  # another version of superRA reads for itself
+    monkeypatch.setattr("_repro_loads._python_quick", lambda text: [[], {}, []])
+    assert names(tmp_path) == []
+
+
+IN_BLOCKS = """\
+class K:
+    import d
+try:
+    import e
+except ImportError:
+    pass
+def f():
+    text = '''
+unindented
+'''
+    import never1
+async def g(
+    x,
+):
+    if x:
+        import never2; import never3
+if __name__ == "__main__":
+    import never4
+"""
+
+
+@pytest.mark.parametrize("listed", [(), ("code/b.py",), ('"code/[bn]*.py"',)])
+def test_an_import_inside_a_function_counts_only_in_a_script_of_the_command(tmp_path, listed):
+    """In a file that is only loaded, the function may never be called."""
+    lay(tmp_path, {"code/a.py": "def main():\n    import b\nmain()\n", "code/b.py": IN_BLOCKS,
+                   **{f"code/{name}.py": "import z\n" for name in ("never1", "never2", "never3", "never4")},
+                   "code/d.py": "x", "code/e.py": "x", "code/z.py": "x"})
+    declare(tmp_path, listed=listed)
+    assert names(tmp_path) == ["code/b.py"][len(listed):] + ["code/d.py", "code/e.py"]
+
+
+def test_listed_python_code_is_read_where_the_command_looks(tmp_path):
+    lay(tmp_path, {"code/a.py": "x = 1\n", "lib/u.py": "import v\n", "lib/v.py": "x"})
+    declare(tmp_path, listed=["lib/u.py"])
+    assert names(tmp_path) == []  # `v` may be an installed package
+    lay(tmp_path, {"code/a.py": "import sys\n# sys.path.append('no')\nsys.path.append('lib')\n"})
+    assert found(tmp_path) == {"lib/v.py": "lib/u.py"}
+    lay(tmp_path, {"run.sh": "python3 lib/u.py\n"})
+    declare(tmp_path, "run.sh", listed=["lib/u.py"])
+    assert found(tmp_path) == {"lib/v.py": "lib/u.py"}  # the command names no script, so this may be one
+    lay(tmp_path, {"lib/__init__.py": ""})
+    assert names(tmp_path) == []
+
+
 def test_a_file_that_a_loaded_file_loads_is_followed_to_its_loader(tmp_path):
     lay(tmp_path, {"code/a.R": 'source("code/b.R")\n', "code/b.R": 'source("code/c.R")\nsource("code/a.R")\n', "code/c.R": "x"})
     declare(tmp_path, "code/a.R")
-    assert found(tmp_path) == {"code/b.R": ("code/a.R",), "code/c.R": ("code/b.R", "code/a.R")}
+    assert found(tmp_path) == {"code/b.R": "code/a.R", "code/c.R": "code/b.R"}
     declare(tmp_path, "code/a.R", listed=["code/b.R"])
-    assert found(tmp_path) == {"code/c.R": ("code/b.R", "code/a.R")}
+    assert found(tmp_path) == {"code/c.R": "code/b.R"}
 
 
 @pytest.mark.parametrize("entry", ["code/lib", "code/lib/*.py", '"code/**/*.py"'])
@@ -164,7 +268,7 @@ def test_neither_the_warning_nor_the_decision_changes_the_build_signature(tmp_pa
 def test_a_script_that_the_command_runs_is_named(tmp_path):
     lay(tmp_path, {"code/a.sh": "source code/b.sh\n", "code/b.sh": "x"})
     declare(tmp_path, cmd="bash code/a.sh && cat code/no.sh")
-    assert found(tmp_path) == {"code/a.sh": (), "code/b.sh": ("code/a.sh",)}
+    assert found(tmp_path) == {"code/a.sh": None, "code/b.sh": "code/a.sh"}
 
 
 def test_a_file_the_step_writes_itself_is_not_named(tmp_path):
@@ -241,7 +345,7 @@ def edit(root, path, text=None, session="s1"):
                           capture_output=True, cwd=root, env={"PATH": "/usr/bin:/bin", "CLAUDE_PROJECT_DIR": str(root)})
     assert done.returncode == 0 and not done.stderr, done.stderr
     context = json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"] if done.stdout.strip() else ""
-    return [line for line in context.splitlines() if "not list" in line]
+    return [line for line in context.splitlines() if "not list" in line or "shows every step" in line]
 
 
 @pytest.fixture
@@ -266,11 +370,25 @@ def test_the_hook_warns_after_an_edit_of_the_step_and_of_the_unlisted_file(proje
     assert edit(project, "code/c.py", "x = 2\n", session="s3") == []
 
 
-def test_the_hook_caps_its_warnings(project):
-    from _task_validate import OUTPUT_CAP
+def test_the_hook_stays_short_however_many_steps_one_edit_touches(project):
+    from task_hook import REPRO_REMINDER_CAP, UNLISTED_FILE_CAP
     task = (project / "superRA/01-a/task.md").read_text()
-    for n in range(OUTPUT_CAP + 2):
-        lay(project, {f"superRA/{n + 2:02}-x/task.md": task.replace("name: make", f"name: make-{n}").replace("out.csv", f"out{n}.csv")})
-    lines = edit(project, "code/a.py", "import b\n")
-    assert len(lines) == OUTPUT_CAP + 1
-    assert "3 more step(s)" in lines[-1] and "superra task check --category reproduction --all" in lines[-1]
+    lay(project, {f"code/a_rather_long_module_name_{n}.py": "x" for n in range(12)})
+    imports = "".join(f"import a_rather_long_module_name_{n}\n" for n in range(12))
+    sizes = []
+    for steps in (12, 40):
+        for n in range(steps):
+            lay(project, {f"superRA/{n + 2:02}-x/task.md": task.replace("name: make", f"name: make-{n}").replace("out.csv", f"out{n}.csv")})
+        lines = edit(project, "code/a.py", imports, session=f"s{steps}")
+        assert len(lines) == REPRO_REMINDER_CAP + 1
+        assert all(line.count('"- ') == UNLISTED_FILE_CAP and line.endswith(", and 9 more.") for line in lines[:-1])
+        assert f"{steps + 1 - REPRO_REMINDER_CAP} more step(s)" in lines[-1]
+        assert "superra task check --category reproduction --all" in lines[-1]
+        sizes.append(sum(map(len, lines)))
+    assert max(sizes) < 3000
+
+
+def test_the_hook_names_the_command_for_the_files_it_leaves_out(project):
+    lay(project, {f"code/m{n}.py": "x" for n in range(5)})
+    line, rest = edit(project, "code/a.py", "".join(f"import m{n}\n" for n in range(5)))
+    assert line.endswith(", and 2 more.") and rest.endswith("`superra task check --category reproduction --all` shows every step.")

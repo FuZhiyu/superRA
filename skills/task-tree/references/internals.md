@@ -164,7 +164,7 @@ Each step's last successful build, one line per step entry, so that two branches
 
 - **Freshness reads `spec`, `deps` and `outs`.** `sizes` can only make an online-only file read changed, never matching.
 - **A build drops entries of steps no longer declared,** but none while any task's declaration fails to register.
-- **Hash cache** — `hashes.json` in the state folder maps an absolute path to `[size, mtime_ns, sha256]`. Status, builds and acceptance share it, so a rewrite that keeps both size and mtime goes unseen.
+- **Hash cache** — `hashes.json` in the state folder maps an absolute path to `[size, mtime_ns, sha256]`. Status, builds and acceptance share it, so a rewrite that keeps both size and mtime goes unseen. `loads.json` beside it keeps what each code file loads by the same rule, until `_repro_loads.py` itself changes.
 
 ### Acceptance records
 
@@ -208,6 +208,6 @@ One file per step, sealed by its `id`. A record whose `id` does not match, after
 - **Success is recorded last:** verify the outs, capture the receipt, then write the lock entry. A dependency that changed during the run fails the step. Running supersedes the step's acceptance. A stop with the outs untouched restores the earlier run record and acceptance.
 - **An unwritten out lives only in the run record,** `runs/<step>.json` in the state folder. The lock entry and the receipt stay those of the last complete run, so the state is local to the checkout.
   - `unwritten` — the logical paths. `_file_marks` compares each file's times, size and inode before the command and right after it, ahead of the cleaners.
-  - `repeats` — the digest of the lock entry with the same inputs, else null. Restoring the inputs of the last complete run makes the step `fresh` again only when this run did not repeat it.
+  - `owed` — those of them that restoring the inputs of the last complete run does not clear, because a run on these inputs, or a failed forced one, speaks against that run. `lock` is the digest of its lock entry. The rule stands above `UNWRITTEN_KEYS` in `_repro_records.py`.
 - **Two locks** — `mutation_lock` excludes other processes that build, accept, revoke, normalize or migrate; `RECORD_LOCK` serializes record writes among one build's threads.
 - **Parallel hashing names only files the serial code will hash** (`HashCache.warm`), so it adds no reads for a never-built step.

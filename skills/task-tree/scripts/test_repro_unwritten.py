@@ -100,6 +100,9 @@ def test_a_folder_is_written_when_one_of_its_files_is(tmp_path):
     project.write("Code/gen.sh", "rm output/parts/b.txt\n")  # a deletion writes no file
     assert project.run("build", ".") == 1
     assert project.status().entry("z-gen").unwritten == ["${OUT}/parts"]
+    project.write("Code/gen.sh", "rm -rf output/parts/*\n")  # an empty folder holds no old result
+    assert project.run("build", ".") == 0 and project.states()["z-gen"] == "fresh"
+    assert project.run("build", ".", "--force") == 0
 
 
 def test_a_sidecar_written_again_does_not_stand_for_its_output(project):
@@ -135,6 +138,22 @@ def test_a_first_run_over_an_old_file_is_stale_until_it_is_accepted(project, cap
     assert (entry.status, entry.unwritten, entry.acceptance["reason"]) == ("fresh", [], "Checked by hand")
     assert project.run("revoke", "01-a") == 0
     assert project.states("01-a") == {"build-a": "stale"}
+
+
+def test_a_file_deleted_after_such_a_run_reads_missing(project, capsys):
+    project.write("output/a.txt", "from an earlier version\n")
+    a = project.read("Code/a.sh")
+    project.write("Code/a.sh", "exit 0\n")
+    assert project.run("build", "01-a") == 1
+    (project.root / "output/a.txt").unlink()
+    entry = project.status("01-a").entry("build-a")
+    assert (entry.status, entry.reason, entry.unwritten) == ("missing", f"output {A} is missing", [])
+    capsys.readouterr()
+    project.run("status", "01-a")
+    assert "⊘ build-a  missing" in capsys.readouterr().out
+    assert project.run("accept", "01-a", "--reason", "x") == 1
+    project.write("Code/a.sh", a)
+    assert project.run("build", "01-a") == 0 and project.states("01-a") == {"build-a": "fresh"}
 
 
 def test_an_output_missing_after_the_run_is_still_a_failure(project):
@@ -210,13 +229,47 @@ def test_restoring_the_files_of_the_saved_build_makes_the_step_current(project):
     assert project.states(*CHAIN) == {"build-a": "fresh", "build-b": "fresh", "check-b": "fresh"}
 
 
+@pytest.mark.parametrize("forced, status", [("[ -e skip ] || cat output/a.txt output/a.txt > output/b.txt\n", "stale"),
+                                            ("[ ! -e skip ] || exit 3\ncat output/a.txt output/a.txt > output/b.txt\n", "failed")],
+                         ids=["unwritten", "failed"])
+def test_undoing_an_edit_does_not_clear_what_a_repeated_run_showed(project, forced, status):
+    project.write("Code/b.sh", forced)
+    assert project.run("build", *CHAIN) == 0
+    project.write("skip", "")
+    assert project.run("build", "02-b#build-b", "--force") == 1 and project.states(*CHAIN)["build-b"] == status
+    for text in ("exit 0\n", "echo again\n"):  # runs on other inputs that write nothing either
+        project.write("Code/b.sh", text)
+        assert project.run("build", "02-b#build-b") == 1
+    project.write("Code/b.sh", forced)
+    entry = project.status(*CHAIN).entry("build-b")
+    assert (entry.status, entry.unwritten) == ("stale", [B])
+    (project.root / "skip").unlink()
+    assert project.run("build", *CHAIN) == 0 and project.states(*CHAIN)["build-b"] == "fresh"
+
+
+@pytest.mark.parametrize("dep", ["data/*.csv", "data"])
+def test_a_new_producer_of_an_input_does_not_clear_what_a_repeated_run_showed(project, dep):
+    a = "      - Code/a.sh\n"
+    project.write("superRA/01-a/task.md", TASK_A.replace(a, f'{a}      - "{dep}"\n'))
+    project.write("Code/a.sh", "[ -e skip ] || cat data/*.csv > output/a.txt\n")
+    project.write("data/x.csv", "x\n")
+    assert project.run("build", "01-a") == 0
+    project.write("superRA/03-u/task.md", TASK_X.replace("build-x", "make-x").replace("sh Code/x.sh", "echo x > data/x.csv")
+                  .replace("${OUT}/x.txt", "data/x.csv").replace("    deps:\n      - Code/x.sh\n", ""))
+    assert project.run("build", "03-u") == 0 and project.states("01-a")["build-a"] == "fresh"
+    project.write("skip", "")
+    assert project.run("build", "01-a#build-a", "--force") == 1
+    entry = project.status("01-a").entry("build-a")
+    assert (entry.status, entry.unwritten) == ("stale", [A])
+
+
 def test_a_later_successful_build_from_another_computer_settles_it(project):
     """The run record is local. The lock a merge brings in names a build that did write the file."""
     lazy(project)
     project.run("build", "02-b#build-b", "--force")
     assert project.states(*CHAIN)["build-b"] == "stale"
     record = read_run_record(project.paths, "build-b")
-    write_run_record(project.paths, "build-b", {**record, "repeats": "the digest of the entry it replaced"})
+    write_run_record(project.paths, "build-b", {**record, "lock": "the digest of the entry it replaced"})
     assert project.states(*CHAIN)["build-b"] == "fresh"
 
 
@@ -262,5 +315,5 @@ def test_acceptance_ends_with_the_next_change(project):
 def test_a_record_from_before_this_rule_keeps_its_state(project):
     assert project.run("build", *CHAIN) == 0
     for name in ("build-a", "build-b", "check-b"):
-        assert not {"unwritten", "repeats"} & read_run_record(project.paths, name).keys()
+        assert not {"unwritten", "owed", "lock"} & read_run_record(project.paths, name).keys()
     assert set(project.states(*CHAIN).values()) == {"fresh"}

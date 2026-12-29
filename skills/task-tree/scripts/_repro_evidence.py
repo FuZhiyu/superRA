@@ -161,6 +161,25 @@ class HashCache:
             return self._peek if os.access(path, os.R_OK) else Unread("unreadable")
         return self._store(path, info, self._digest(path)) if value is _MISS else value
 
+    def derived(self, path: Path, by: object, part: str, make):
+        """What *make* finds in a file's text, kept as the entry's *part* while the file's size and time and *by* stay the same.
+
+        *by* is the version of *make*. None for a file that is absent or cannot be read here.
+        """
+        try:
+            info = path.stat()
+            kept = self._known(path, info)
+            if kept is None or unread(kept):
+                return None
+            if kept is _MISS or kept.get("by") != by:
+                kept = {"by": by}
+            if part not in kept:
+                text = path.read_bytes().decode("utf-8", "replace").replace("\r\n", "\n")
+                kept = self._store(path, info, {**kept, part: make(text)})
+            return kept[part]
+        except OSError:
+            return None
+
     def peeker(self) -> "HashCache":
         """A view that answers what hashing would find without reading a byte, and stores nothing.
 

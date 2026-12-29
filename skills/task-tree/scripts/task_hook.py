@@ -428,6 +428,7 @@ def _hook_inputs(task_root: Path, graph) -> _HookInputs:
 
 # More reminders than this in one call (a checkout, a merge) collapse to one line.
 REPRO_REMINDER_CAP = 5
+UNLISTED_FILE_CAP = 3
 
 
 def _repro_message(graph, project_root: Path, rel: str, owners: list[str]) -> str:
@@ -556,7 +557,8 @@ def _unlisted_code_warnings(data: dict, file_paths: list[Path]) -> list[str]:
     """Warn about the project code that a step uses and does not list, once per session while the list is the same.
 
     Looks at the steps of an edited task and the steps that list an edited code file. A code file that no step
-    lists is looked for in what every step loads. Fails open.
+    lists is looked for in what every step loads. Names `UNLISTED_FILE_CAP` files for each of `REPRO_REMINDER_CAP`
+    steps, since one edit can touch many. Fails open.
     """
     edited: dict[Path, list[Path]] = {}
     for file_path in file_paths:
@@ -586,16 +588,21 @@ def _unlisted_code_warnings(data: dict, file_paths: list[Path]) -> list[str]:
                 unowned.update([] if owners else [rel])
             if not graph.steps:
                 continue
-            found = unlisted_code(graph, base, None if unowned else steps)
-            messages = [f.message for f in warn([f for f in found if f.step in steps or f.path in unowned])]
+            found = unlisted_code(graph, base, task_root, None if unowned else steps)
+            found = [f for f in found if f.step in steps or f.path in unowned]
+            messages = [f.message for f in warn(found, UNLISTED_FILE_CAP, "")]
         except Exception:
             continue
         for message in messages:
             if not _mentioned(task_root.parent, session, message):
                 _record_mention(task_root.parent, session, message)
                 lines.append(f"Reproduction: {message}.")
-    return _capped(lines, "{n} more step(s) use code that they do not list; run "
-                          "`superra task check --category reproduction --all` to see them.")
+    rest = len(lines) - REPRO_REMINDER_CAP
+    shown = lines[:REPRO_REMINDER_CAP]
+    if rest > 0 or any(line.endswith(" more.") for line in shown):
+        shown.append((f"{rest} more step(s) use code that they do not list. " if rest > 0 else "")
+                     + "`superra task check --category reproduction --all` shows every step.")
+    return shown
 
 
 def _clear_repro_markers(project_root: Path, resolved_paths: set[str]) -> None:

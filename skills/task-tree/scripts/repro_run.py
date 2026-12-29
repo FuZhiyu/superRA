@@ -43,9 +43,10 @@ from _repro_acceptance import (  # noqa: E402
     capture_receipt, check_sources, current_state, mutation_lock, supersede,
 )
 from _repro_builds import platform_name  # noqa: E402
-from _repro_evidence import _tree_files  # noqa: E402
+from _repro_evidence import _changed_nodes, _tree_files, step_nodes  # noqa: E402
 from _repro_records import (  # noqa: E402
-    ATTEMPT_KEYS, UNWRITTEN_KEYS, keep_receipt, lock_digest, output_digests, outputs_changed_by_run, run_failure, settled_run,
+    ATTEMPT_KEYS, UNWRITTEN_KEYS, keep_receipt, output_digests, outputs_changed_by_run, owed_outs, run_failure, settled_run,
+    unwritten_verdict,
 )
 from _repro_scope import boundary_inputs, record_verified_inputs  # noqa: E402
 from _repro_render import DISPLAY_STATES, display_state, unwritten_exits  # noqa: E402
@@ -185,12 +186,13 @@ def _run_step(build: Build, step: Step, entry) -> str:
     blocked = _missing_inputs(build, step)
     if blocked:
         raise Blocked("" if step.name in build.gated else blocked)  # the gate already listed a gated step's files
-    # A rerun an acceptance, an unverified saved input or an unwritten output required stays owed
-    # if it fails, like a forced one: restored bytes must not read as fresh.
-    must_retry = (forced or bool(entry.acceptance_invalid or entry.unwritten)
-                  or any(c.kind == "boundary" for c in entry.changes))
     recorded = read_run_record(paths, step.name)
     previous = settled_run(recorded)
+    # A rerun an acceptance, an unverified saved input or an output held against the saved build required stays owed
+    # if it fails, like a forced one: restored bytes must not read as fresh.
+    must_retry = (forced or bool(entry.acceptance_invalid)
+                  or bool(owed_outs(step, previous, read_lock(paths.lock_file).get(step.name)))
+                  or any(c.kind == "boundary" for c in entry.changes))
     files_before = _file_marks(paths.project_root, step)
     failed_log = paths.log_file(step.name).with_suffix(".log.failed")  # kept until this run has a result of its own
     # An estimate comes from the last run that finished, so a failed or stopped run keeps its duration.
@@ -303,11 +305,12 @@ def _run_step(build: Build, step: Step, entry) -> str:
     if unwritten:
         # No success to record: an unwritten file may be the result of other inputs. The saved build stands, with this against it.
         prior = read_lock(paths.lock_file).get(step.name)
-        repeats = prior and current_state(graph, step, paths, build.cache, entry=prior)["deps"] == prior.depends_on
+        inputs, _ = step_nodes(step, graph.outputs.nodes)
+        same_inputs = prior is not None and not _changed_nodes(step, prior, paths, build.cache, inputs, [], graph.external_paths)
         build.cache.flush()
         supersede(paths, step.name)
-        write_run_record(paths, step.name, {**attempt, "outcome": "success", "unwritten": unwritten,
-                                            "repeats": lock_digest(prior) if repeats else None})
+        write_run_record(paths, step.name, {
+            **attempt, "outcome": "success", **unwritten_verdict(step, unwritten, previous, prior, same_inputs)})
         failed_log.unlink(missing_ok=True)
         return "unwritten"
     deps, products = state_nodes(graph, step)
@@ -344,9 +347,13 @@ def _file_marks(project_root: Path, step: Step) -> dict[tuple[str | None, str], 
 
 
 def _unwritten(step: Step, before: dict, after: dict) -> list[str]:
-    """The outs of which the run wrote no file, by the marks from before and after it; one that may be skipped is none."""
+    """The outs that hold files of which the run wrote none, by the marks from before and after it.
+
+    One that may be skipped is none of them, nor is a folder the run left empty: it holds no old result.
+    """
+    held = {out for out, _ in after if out}
     written = {out for (out, file), mark in after.items() if before.get((out, file)) != mark}
-    return [out.path.logical for out in step.outs if not out.may_skip and out.path.logical not in written]
+    return [out.path.logical for out in step.outs if not out.may_skip and out.path.logical in held - written]
 
 
 def _record_stop(paths: RunnerPaths, step: Step, recorded: dict, previous: dict, attempt: dict, failed_log: Path,

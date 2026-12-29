@@ -139,10 +139,31 @@ def write_record(paths, name, value):
         atomic_json(path, value)
 
 
-# The outs a run that ended normally left as they were, and the `lock_digest` of the build whose inputs it ran on again.
-UNWRITTEN_KEYS = ('unwritten', 'repeats')
+# A verdict against a step, that a run did not write an out or failed, ends in one of three ways: a run writes the out, the
+# result is accepted, or the declaration changes. The saved build outlives a verdict on other inputs, so undoing an edit
+# brings its `fresh` back. It does not outlive a verdict on its own inputs, or a failed run that had to succeed: files that
+# match it again do not clear those. The record of a run that ended normally keeps them apart: `unwritten` is every out it
+# left as it was, and `owed` those of them held against the saved build whose digest is `lock`.
+UNWRITTEN_KEYS = ('unwritten', 'owed', 'lock')
 # What a run record keeps only until its run ends in success.
 ATTEMPT_KEYS = ('previous', 'outputs_before', *UNWRITTEN_KEYS)
+
+
+def unwritten_verdict(step, unwritten, previous, entry, same_inputs):
+    """What the record of a run keeps for the outs it left *unwritten*, given the *previous* record and the saved build."""
+    if previous.get('outcome') == 'failed' and previous.get('forced'):
+        owed = [out.path.logical for out in step.outs]
+    else:
+        owed = owed_outs(step, previous, entry)
+    return {'unwritten': unwritten, 'owed': [name for name in unwritten if same_inputs or name in owed],
+            'lock': lock_digest(entry)}
+
+
+def owed_outs(step, record, entry):
+    """The outs a run did not write that are held against this saved build."""
+    if not record.get('owed') or record.get('lock') != lock_digest(entry):
+        return []
+    return [out.path.logical for out in step.outs if not out.may_skip and out.path.logical in record['owed']]
 
 
 def settled_run(record):
