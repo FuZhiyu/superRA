@@ -7,13 +7,14 @@ body sections and can be resolved/toggled by agents and humans.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from _task_io import _SECTION_ALIASES, parse_body_sections
+from _task_io import _SECTION_ALIASES, ATTACHMENTS_DIRNAME, parse_body_sections
 
 
 # ---------------------------------------------------------------------------
@@ -167,6 +168,19 @@ def split_into_blocks(section_content: str) -> list[str]:
 # Core sidecar I/O
 # ---------------------------------------------------------------------------
 
+def commented_tasks(task_root: Path) -> list[Path]:
+    """Task folders with a ``comments.yaml``, from one directory walk that opens no file."""
+    found = []
+    for parent, dirnames, filenames in os.walk(task_root):
+        if "task.md" not in filenames and Path(parent) != task_root:
+            dirnames.clear()  # not a task, so nothing below it is one
+            continue
+        dirnames[:] = sorted(d for d in dirnames if d != ATTACHMENTS_DIRNAME)
+        if "comments.yaml" in filenames:
+            found.append(Path(parent))
+    return found
+
+
 def load_comments(task_dir: Path) -> list[Comment]:
     """Read ``comments.yaml`` from *task_dir*; [] if absent.
 
@@ -204,16 +218,19 @@ def load_comments(task_dir: Path) -> list[Comment]:
 
 def save_comments(task_dir: Path, comments: list[Comment]) -> None:
     """Write *comments* to ``comments.yaml`` in *task_dir* as JSON, which is also
-    valid YAML.
+    valid YAML. The replace is atomic, because the dashboard and the hook read the
+    file at any moment.
     """
     import json
 
     path = task_dir / "comments.yaml"
     data = [_comment_to_dict(c) for c in comments]
-    path.write_text(
+    tmp = path.with_suffix(".yaml.tmp")
+    tmp.write_text(
         json.dumps(data, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
+    os.replace(tmp, path)
 
 
 # ---------------------------------------------------------------------------

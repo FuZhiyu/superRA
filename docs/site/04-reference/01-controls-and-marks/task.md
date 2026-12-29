@@ -73,6 +73,8 @@ Click an entry in the bar to change it, or its **×** to remove it. A task that 
 
 **Comments.** Move the mouse over a paragraph, table or figure and click **+**. **Comment** or Ctrl-Enter (Cmd-Enter on a Mac) saves it, and Escape cancels. **Edit** changes a saved comment. **Resolve** marks it as dealt with; it stays under its paragraph, and **Unresolve** opens it again. **Delete** removes it at once, without a further question. The number beside a section's heading counts its open comments. Comments are saved in the project beside the task, with the name git uses for you. If the paragraph is rewritten, the comment stays at the same place in the section.
 
+**The agent receives your comments with your next message,** whatever that message is about. It is told the task, the start of the paragraph, the author and the text. Until you send a message, it does nothing about them. In one session it receives each open comment once, and again if you change the text. Resolved comments are left out. If more than ten are new, it receives the ten newest, the number of the others, and the command that lists them. If git keeps several working copies of the project (*worktrees*), write the comment in the copy where the agent works.
+
 **Links in the text.** A small label with an icon stands for a task, step or file, and shows its current state. Click it to open the page. Hold the mouse over a file for a quick look.
 
 **Files shown inside the text.** The agent can place a PDF, a table or an interactive page in the text itself. **Expand** enlarges it, and **Open in new tab** and **Download** do what they say.

@@ -37,7 +37,7 @@ Ask the agent to "open the dashboard". It opens in your browser and updates itse
 | 4 | Read a task | Click its row. **▸** shows its subtasks. |
 | 5 | Edit the task yourself, or send it to a coauthor | **Open `task.md`**; **Share**, described below |
 | 6 | See only the work a task depends on, or the work that depends on it | **What this needs** and **What this affects** |
-| 7 | Ask for a change to a paragraph | Move the mouse over it and click **+**. Then tell the agent to look, because nobody is notified. Click **Resolve** when it is done. |
+| 7 | Ask for a change to a paragraph | Move the mouse over it and click **+**. The agent sees your comment with the next message that you send it. Click **Resolve** when it is done. |
 | 8 | Look up a mark or color | **Status key**, or the [reference](#/04-reference/01-controls-and-marks) |
 | 9 | Show the steps inside a task | The arrow at the right of the task's card |
 | 10 | See what a step reads and writes | Click its card, then click a file to look inside it |

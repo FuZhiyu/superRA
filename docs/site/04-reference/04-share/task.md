@@ -26,7 +26,7 @@ The file cannot send anything back. Your coauthor replies as usual, by email or 
 - give the message to the agent: "My coauthor sent these comments. Add each one to the task it is about", or
 - open your own dashboard and enter them with **+**.
 
-A coauthor who uses superRA too needs no file. The tasks, comments and states are saved in the project's git repository. Your coauthor sees them after you commit and push and they pull. The states match if data kept outside git is the same on both computers. Use the same superRA version.
+A coauthor who uses superRA too needs no file. The tasks, comments and states are saved in the project's git repository. Your coauthor sees them after you commit and push and they pull, and so does your coauthor's agent. The states match if data kept outside git is the same on both computers. Use the same superRA version.
 
 ## Before you send it
 

@@ -16,6 +16,7 @@
 - **Embedded files refresh in place.** Saving an embedded figure, PDF, table or HTML attachment updates that item on the open page. Other embeds, the scroll position and the current PDF page stay put.
 - **Accept a result from the dashboard.** **Accept** sits beside **Build** on a stale step, lists every file that changed and asks for a reason. It writes the same record as `superra repro accept`. An affected step links to its cause instead.
 - **A figure leads to its source.** Clicking a figure or table in a task opens its page, with what it needs one click away.
+- **The agent sees dashboard comments by itself.** It receives each open comment with your next message, once per session and again after an edit, in Claude Code and Codex. You no longer have to tell it to look.
 
 ### Changed
 

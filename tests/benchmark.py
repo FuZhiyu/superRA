@@ -102,6 +102,8 @@ def command_rows(project: Path, leaf: str) -> dict[str, str]:
                            "tool_name": tool, "tool_input": tool_input, "tool_response": {}})
 
     hook = ["sh", str(REPO / "hooks/run-hook.cmd"), "task-hook"]
+    message = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "benchmark", "cwd": str(project)})
+    rows["hook, user message (CPU s)"] = f"{cpu_seconds(hook, project, message):.2f}"
     rows["hook, shell command (CPU s)"] = f"{cpu_seconds(hook, project, event('Bash', command='ls')):.2f}"
     rows["hook, task.md edit (CPU s)"] = "{:.2f}".format(cpu_seconds(
         hook, project, event("Edit", file_path=str(task)), lambda run: task.write_text(f"{original}\nEdit {run}\n")))

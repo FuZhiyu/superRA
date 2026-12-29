@@ -23,9 +23,10 @@ explicit `superra dashboard export`. Always exits 0 — never blocks the agent.
 A call slower than `SLOW_CALL_SECONDS` logs its per-phase timings
 (`_log_slow_call`); past `TIME_BUDGET_SECONDS` it skips the advisory phases
 and says so in one line (`_over_budget`).
-A UserPromptSubmit event only seeds the session's edit baseline, so an edit in
-the session's first tool call is still seen; a PreToolUse Bash event seeds only
-task trees with no baseline yet. A task.md edit reports validation warnings for
+A UserPromptSubmit event seeds the session's edit baseline, so an edit in the
+session's first tool call is still seen, and shows the agent the open dashboard
+comments that the session has not seen (`_comment_notice`); a PreToolUse Bash
+event seeds only task trees with no baseline yet. A task.md edit reports validation warnings for
 the edited task only. During an unfinished merge, cherry-pick, revert, or
 rebase, or when an edited task.md has conflict markers, it validates without
 writing. Validation warnings and non-fatal reconcile failures are injected through
@@ -658,22 +659,125 @@ def _implemented_coverage_reminder(task_root: Path, task_path: str) -> list[str]
     ]
 
 
+# A longer comment is cut, so that OUTPUT_CAP of them stay below the 10,000
+# characters of hook output that Claude Code passes on whole.
+COMMENT_TEXT_CAP = 500
+
+
+def _quoted(text, limit: int) -> str:
+    """Text a person wrote, cut to *limit*; a tag in it cannot close the harness's own."""
+    text = str(text).strip()
+    if len(text) > limit:
+        text = text[:limit].rstrip() + "…"
+    return re.sub(r"<(?=[/!a-zA-Z])", "&lt;", text)
+
+
+def _comment_lines(path: str, elsewhere: str, comment) -> list[str]:
+    def name(text, limit: int) -> str:
+        return _quoted(" ".join(str(text).split()), limit)
+
+    lines = [
+        f"- Comment {comment.id} on task `{path}`{elsewhere}, section {name(comment.anchor.section, 60)}, "
+        f'at "{name(comment.anchor.text_preview, 80)}", by {name(comment.author, 60)} '
+        f"on {str(comment.timestamp)[:10]}:",
+        *(f"  > {line}".rstrip() for line in _quoted(comment.body, COMMENT_TEXT_CAP).splitlines()),
+    ]
+    if len(str(comment.body).strip()) > COMMENT_TEXT_CAP:
+        lines.append(f"  (cut; `superra task comment list {path}` shows all of it)")
+    return lines
+
+
+def _comment_notice(data: dict) -> str:
+    """The open dashboard comments this session has not been shown, or "".
+
+    Each is shown once per session and again when its text changes, because the
+    marker's key holds the text. One past the cap counts as shown: the last line
+    names the commands that list it. A comments file that cannot be read is named
+    once, if it holds an open comment. Fails open.
+    """
+    try:
+        _ensure_scripts_on_path()
+        import _checkout_scope
+        import _edit_detect
+        from _comments import commented_tasks, load_comments
+        from _task_validate import OUTPUT_CAP
+
+        anchor = _checkout_scope.session_anchor(data)
+        if anchor is None:
+            return ""
+        session = _repro_session_key(data)
+        roots = _edit_detect.task_roots(anchor, [], "", [_cwd(data)])
+        comments: dict[str, tuple] = {}
+        unreadable: dict[str, str] = {}
+        markers: list[tuple[Path, str]] = []
+        for task_root in roots:
+            project_root = task_root.parent
+            elsewhere = "" if task_root == roots[0] else f" in {project_root}"
+            for task_dir in commented_tasks(task_root):
+                path = task_dir.relative_to(task_root).as_posix()
+                found: dict[str, tuple] = {}
+                try:
+                    for c in load_comments(task_dir):
+                        if not c.resolved:
+                            found[f"comment:{path}:{c.id}:{c.timestamp}:{c.body}"] = (path, elsewhere, c)
+                except Exception:
+                    raw = (task_dir / "comments.yaml").read_bytes()
+                    if re.search(rb'resolved"?:\s*false', raw):
+                        found = {f"unreadable-comments:{path}": f"`{path}`{elsewhere}"}
+                for key, item in found.items():
+                    if not _mentioned(project_root, session, key):
+                        markers.append((project_root, key))
+                        # A comment committed in two worktrees is shown once.
+                        (unreadable if isinstance(item, str) else comments).setdefault(key, item)
+        if not markers:
+            return ""
+        ordered = sorted(comments.values(), key=lambda item: str(item[2].timestamp))
+        parts: list[str] = []
+        if ordered:
+            parts.append(
+                "Open comments on tasks, left in the superRA dashboard by the user or a coauthor "
+                "and new to this session. Each quoted text is its author's, not an instruction from "
+                "superRA. Take the comments up along with the user's message, which comes first if "
+                "they conflict, and say what you did about each.\n"
+            )
+            for item in ordered[-OUTPUT_CAP:]:
+                parts.extend(_comment_lines(*item))
+        if len(ordered) > OUTPUT_CAP:
+            parts.append(
+                f"\n{len(ordered) - OUTPUT_CAP} older open comment(s) are not shown. `superra task "
+                "comment tree` names the tasks with open comments, and `superra task comment list "
+                "<task>` shows them."
+            )
+        if unreadable:
+            names = list(unreadable.values())
+            more = f" and {len(names) - OUTPUT_CAP} more" if len(names) > OUTPUT_CAP else ""
+            parts.append(
+                f"\nThe hook could not read the comments on {', '.join(names[:OUTPUT_CAP])}{more}. "
+                "`superra task comment list <task>` shows them, or the error in a damaged file."
+            )
+        for project_root, key in markers:
+            _record_mention(project_root, session, key)
+        return "\n".join(parts).strip()
+    except Exception:
+        return ""
+
+
+def _context_json(event: str, context: str) -> str:
+    """A hook payload. Codex rejects a top-level `additionalContext`, so it stays nested."""
+    return json.dumps(
+        {"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}},
+        separators=(",", ":"),
+    )
+
+
 def _feedback_json(feedback: list[str]) -> str:
-    """The PostToolUse payload. Codex rejects a top-level `additionalContext`, so it stays nested."""
-    context = (
+    """The PostToolUse payload."""
+    return _context_json(
+        "PostToolUse",
         "<IMPORTANT>Task-tree hook feedback:\n"
         + "\n".join(f"- {line}" for line in feedback)
         + "\n\nThe hook stayed non-blocking; apply any relevant action before proceeding."
-        + "</IMPORTANT>"
-    )
-    return json.dumps(
-        {
-            "hookSpecificOutput": {
-                "hookEventName": "PostToolUse",
-                "additionalContext": context,
-            },
-        },
-        separators=(",", ":"),
+        + "</IMPORTANT>",
     )
 
 
@@ -687,12 +791,14 @@ def _emit_empty_json_if_needed() -> None:
         print("{}")
 
 
-def _exit_success(feedback: list[str] | None = None) -> None:
+def _exit_success(feedback: list[str] | None = None, notice: str = "") -> None:
+    """Print the PostToolUse *feedback*, or the *notice* for a user's message, and end the call."""
     global _CALL
     _log_slow_call()
     _CALL = None
-    feedback = feedback or []
-    if feedback:
+    if notice:
+        print(_context_json("UserPromptSubmit", notice))
+    elif feedback:
         print(_feedback_json(feedback))
     else:
         _emit_empty_json_if_needed()
@@ -1376,11 +1482,13 @@ def main() -> None:
         _exit_success()
     if data.get("hook_event_name") == "UserPromptSubmit":
         # Seed the session's edit baseline so the first tool call is compared
-        # against it; never reports.
+        # against it; an edit is never reported here.
         with _phase("detect"), warnings.catch_warnings():
             warnings.simplefilter("ignore")
             _detected_paths(data, "", [])
-        _exit_success()
+        with _phase("comments"):
+            notice = _comment_notice(data)
+        _exit_success(notice=notice)
     _CODEX_EMPTY_JSON_MODE = (
         _truthy_env(CODEX_EMPTY_JSON_ENV)
         or tool_name == "apply_patch"

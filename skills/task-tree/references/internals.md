@@ -67,6 +67,7 @@ The manifests `hooks/hooks.json` (Claude Code) and `hooks/hooks-codex.json` sele
 | PreToolUse | `guard-task-cycles`: an edit that adds a [task-level cycle](task-file-contract.md#effective-dependencies) | Yes |
 | PreToolUse | `ensure-communicate`: a main-thread Markdown edit before `communicate` is loaded | Yes |
 | UserPromptSubmit, PreToolUse:Bash | `task-hook`: seeds the edit baseline | No |
+| UserPromptSubmit | `task-hook`: shows open comments new to the session (`_comment_notice`) | No |
 | PostToolUse | `task-hook` → `task_hook.py`: reconcile, checks and reminders | No |
 
 **Gates** share payload parsing, responses and edit reconstruction in `hooks/gate_common.py`.
@@ -88,6 +89,7 @@ Invariants across those phases:
 - **Detection stops at the session's own repository,** any worktree included. A file the tool call names, or a structural Bash command, is reconciled wherever it is.
 - **Conflicted trees are read-only.** During an unfinished merge, rebase, cherry-pick or revert, or with conflict markers in the edited file, the hook validates without writing.
 - **State** — `hook-baseline/<session>.json`, `hook-markers/<session>/<digest>` and `slow-calls.log` in the [state folder](#layout). A payload without a session ID uses an hourly key. The `implemented` coverage reminder is keyed to the task, and clears when the task leaves that status.
+- **Comments** — the notice reads the task roots of the session anchor and the payload `cwd`, and marks each comment by its text, those past the cap included. It quotes what a person wrote under the author's name, never as the hook's own instruction. The hook has no `pyyaml`, so it names a comments file that is not JSON instead of reading it.
 - **Time budget** — a call past `TIME_BUDGET_SECONDS` skips validation and reminders and names the commands that run them. Rollup and the second detection still run.
 - **Payload** — feedback goes only in `hookSpecificOutput.additionalContext`. Codex rejects a top-level copy, and needs `{}` where Claude Code gets silence.
 - **A new check** caps its output with `_capped`, takes its graph from `_hook_graph` so no `shell:` command runs, and, when the budget can skip it, has an entry in `_SKIPPED_COMMANDS`.
