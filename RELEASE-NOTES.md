@@ -57,6 +57,7 @@
 
 ### Fixed
 
+- **Sibling tasks are listed in one order.** The dashboard sidebar could change order after the reproduction graph loaded, and `superra task tree --json` could disagree with `superra task tree`. All now follow `depends_on`, then folder name. A file that one task reads from another no longer moves either task.
 - **The dashboard snapshot workflow works outside the superRA repository.** `superra dashboard artifact setup` now installs a GitHub workflow that runs the project's own `superRA/superra`. Run the setup command again to replace an older copy.
 - **`superra dashboard --root X export` exports X.** A `--root` before `export` or `stop` was ignored, and the command used the tree it found itself.
 - **A page follows the worktree you switched to.** New tasks, edited files and builds from a terminal did not show there until you reloaded the page.

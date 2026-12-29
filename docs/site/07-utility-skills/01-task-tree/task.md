@@ -40,7 +40,7 @@ my-project/
         └── 03-writeup/task.md
 ```
 
-- **`depends_on` decides order.** It names the sibling tasks that must finish first; number prefixes such as `01-` only set display order.
+- **`depends_on` decides order,** both of the work and in every listing. It names the sibling tasks that must finish first; number prefixes such as `01-` only break ties.
 - **A parent's status is computed from its children,** never set by hand.
 
 ### The task file holds the goal you agree on and the results the agent writes

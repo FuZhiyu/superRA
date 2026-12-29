@@ -197,18 +197,20 @@ class TestWatcherLifecycle:
             self._reset()
             loop.close()
 
-    def test_watcher_start_ignores_child_order(self, tmp_path):
-        """Building the reproduction graph reorders cached children in place;
-        a page load after that is still not told to reload."""
+    def test_building_the_graph_keeps_the_sidebar_order(self, tmp_path):
+        """A file edge moves no task, so a page load after a graph build is not
+        told to reload."""
         loop = asyncio.new_event_loop()
         self._reset()
         self._seed(tmp_path, "wt-a")
         root = _dashboard_state._worktree_cache["wt-a"].task_root
-        for name in ("a", "b"):
+        for name, dep, out in (("a", "[mid]", "end"), ("b", "[]", "mid")):
             (root / name).mkdir()
-            _write_task_md(root / name / "task.md", name.upper(), "not-started")
-        _dashboard_live.rebuild_worktree_state("wt-a")
-        _dashboard_state._worktree_cache["wt-a"].root_task.children.reverse()
+            _write_task_md(root / name / "task.md", name.upper(), "not-started", reproduction=(
+                f"steps:\n  - name: {name}\n    cmd: echo\n    deps: {dep}\n    outs: [{out}]\n"))
+        state = _dashboard_live.rebuild_worktree_state("wt-a")
+        assert _dashboard_repro._repro_graph(state).task_edges == [("b", "a")]
+        assert [child.path for child in state.root_task.children] == ["a", "b"]
 
         async def _test():
             queue: asyncio.Queue[str] = asyncio.Queue()

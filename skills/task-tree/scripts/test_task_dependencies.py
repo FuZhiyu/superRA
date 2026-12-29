@@ -389,13 +389,18 @@ def test_order_uses_parent_order_and_cycle_witnesses_use_name_order():
     assert cycle_path([("x", "x")]) == ["x", "x"]
 
 
-def test_siblings_sort_in_ready_waves_before_unresolved_cycles(tmp_path):
+def test_only_depends_on_orders_siblings(tmp_path):
     root = tmp_path / "superRA"
-    task(root, "z")
-    task(root, "d", steps=[("producer", [], ["input"])])
-    task(root, "a", steps=[("consumer", ["input"], ["result"])])
-    # A loop between tasks can coexist with acyclic step edges.
-    task(root, "b", steps=[("b1", [], ["left"]), ("b2", ["right"], ["end"])])
-    task(root, "c", steps=[("c1", ["left"], ["right"])])
-    children = graph(root).dependencies.tasks[""].children
-    assert [child.path for child in children] == ["d", "z", "a", "b", "c"]
+    task(root, "01-b", deps=["02-a"])
+    task(root, "02-a")
+    task(root, "03-reader", steps=[("read", ["input"], ["result"])])
+    task(root, "04-writer", steps=[("write", [], ["input"])])
+    expected = ["02-a", "01-b", "03-reader", "04-writer"]
+
+    built = graph(root)
+    assert built.task_edges == [("02-a", "01-b"), ("04-writer", "03-reader")]
+    assert [child.path for child in built.dependencies.tasks[""].children] == expected
+    listing = json.loads(run(root, "task", "tree", "--json").stdout)
+    assert [child["path"] for child in listing["children"]] == expected
+    text = run(root, "task", "tree").stdout
+    assert re.findall(r"(\d\d-\w+):", text) == expected

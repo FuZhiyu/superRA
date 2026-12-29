@@ -54,7 +54,6 @@ import sys
 import time
 import warnings
 from contextlib import contextmanager
-from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -365,19 +364,12 @@ def _tree(task_root: Path):
     return _shared(task_root, "tree", lambda: _task_io.walk_tree(task_root))
 
 
-def _tree_copy(task_root: Path):
-    """A copy for one graph build, which reorders the children it is given."""
-    def copy(task):
-        return replace(task, children=[copy(child) for child in task.children])
-    return copy(_tree(task_root))
-
-
 def _hook_graph(task_root: Path):
     """The reproduction graph for matching edits: literal and `env:` variables
     resolve; a `shell:` resolver never runs and its paths match nothing."""
     import _repro
     return _shared(task_root, "hook", lambda: _repro.build_graph(
-        task_root, project_root=task_root.parent, root=_tree_copy(task_root), shell_runner=_no_shell
+        task_root, project_root=task_root.parent, root=_tree(task_root), shell_runner=_no_shell
     ))
 
 
@@ -823,7 +815,7 @@ def _reconcile(
             validation_warnings = task_validate.validate_tree(_tree(task_root))
             from _repro import build_graph
             graph = _shared(task_root, "literal", lambda: build_graph(
-                task_root, root=_tree_copy(task_root), resolve_vars=False
+                task_root, root=_tree(task_root), resolve_vars=False
             ))
             findings = [f for f in graph.findings
                         if f.severity == "error" or f.category == "dependency"]

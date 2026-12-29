@@ -18,6 +18,7 @@ from fastapi import HTTPException, Request
 from _task_io import (
     TASK_ROOT_DIRNAME,
     Task,
+    _topological_sort,
     _walk_children,
     has_symlink_task_component,
     is_opaque_task_path,
@@ -160,8 +161,9 @@ def rebuild_state_task(state: WorktreeState, task_path: str) -> tuple[Task | Non
     """Re-parse one task.md within *state* and update its index.
 
     Returns ``(updated_task, children_changed)``: the task is ``None`` when its file
-    is gone, and *children_changed* means child directories came or went, so the
-    caller must broadcast a full reload instead of one task's fragment.
+    is gone, and *children_changed* means child directories came or went, or the
+    task moved among its siblings, so the caller must broadcast a full reload
+    instead of one task's fragment.
     """
     task_dir = state.task_root / task_path if task_path else state.task_root
     if (
@@ -205,8 +207,8 @@ def rebuild_state_task(state: WorktreeState, task_path: str) -> tuple[Task | Non
     elif existing:
         updated.children = existing.children
 
-    _replace_node_in_tree(state, updated)
-    return updated, children_changed
+    moved = _replace_node_in_tree(state, updated)
+    return updated, children_changed or moved
 
 
 def rebuild_task(task_path: str) -> tuple[Task | None, bool]:
@@ -225,18 +227,20 @@ def _remove_from_index(index: dict[str, Task], task_path: str) -> None:
             _remove_from_index(index, child.path)
 
 
-def _replace_node_in_tree(state: WorktreeState, replacement: Task) -> None:
+def _replace_node_in_tree(state: WorktreeState, replacement: Task) -> bool:
+    """Put *replacement* in the tree; True when its `depends_on` reorders its siblings."""
+    moved = False
     state.task_index[replacement.path] = replacement
     if replacement.is_root:
         state.root_task = replacement
     else:
         parent = state.task_index.get(replacement.path.rpartition("/")[0])
         if parent is not None:
-            for i, child in enumerate(parent.children):
-                if child.path == replacement.path:
-                    parent.children[i] = replacement
-                    break
+            siblings = [replacement if c.path == replacement.path else c for c in parent.children]
+            parent.children = _topological_sort(siblings)
+            moved = parent.children != siblings
     state.invalidate_tree()
+    return moved
 
 
 def _find_task(state: WorktreeState, path: str) -> Task | None:
