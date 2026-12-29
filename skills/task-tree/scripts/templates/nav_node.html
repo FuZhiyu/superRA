@@ -27,7 +27,7 @@
      {% if task.parse_error %}data-parse-error="true"{% endif %}
      id="task-{{ path_id }}"
      sse-swap="task:{{ task.path }}"
-     hx-swap="outerHTML">
+     hx-swap="outerHTML settle:0ms">
 
   {#- Navigation row (always visible) -#}
   <div class="task-row" role="treeitem" tabindex="-1"

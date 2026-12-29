@@ -68,6 +68,7 @@
 - **An export says when it left an image out.** An image over the export's size limits showed as a broken picture.
 - **An edit to a parent task survives a status update.** The hook could overwrite text saved in a parent `task.md` while it was recomputing that parent's status.
 - **A `task.md` that is not valid UTF-8 no longer crashes the hook.** The other files in the same call are still checked.
+- **An open page keeps up when a task and the tasks above it change together.** It could go on showing the earlier status, and it folded the task list.
 - **On Linux, a new task appears in an open dashboard at once.** The page could miss a `task.md` written right after its folder, until another file changed.
 
 ### Removed
