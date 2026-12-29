@@ -383,3 +383,60 @@ Answer for case {i}.
         page.locator(".ro-trigger").click()
         expect(row).to_be_focused()
         expect(page.locator(".ro-closed")).to_have_count(78)
+
+
+@pytest.mark.parametrize("reader", [_export_page, _live_page])
+def test_mid_section_paragraph_survives_reflow_or_edit(task_root, reader):
+    task = task_root / "01-first/task.md"
+    paragraphs = "\n\n".join(f"Case {n}. " + "Earlier returns affect the estimate. " * 8 for n in range(40))
+    _write_task_md(task, "Estimates", "approved", objective="Compare.",
+                   results="### Discussion\n\n" + paragraphs)
+    with reader(task_root, "#/01-first") as page:
+        page.set_viewport_size({"width": 1450, "height": 770})
+        loaded(page)
+        page.evaluate("document.fonts.ready")
+        paragraph = page.locator(".rendered-md p", has_text="Case 25.")
+        paragraph.evaluate("el => el.scrollIntoView({block:'center'})")
+        expect(page.locator(".ro-link", has_text="Discussion")).to_have_attribute("aria-current", "location")
+        offset = "el => el.getBoundingClientRect().top - el.closest('#task-preview').getBoundingClientRect().top"
+        before = paragraph.evaluate(offset)
+        if reader is _live_page:
+            task.write_text(task.read_text().replace("Case 3.", "New evidence.\n\n" * 25 + "Case 3."))
+            expect(page.locator(".rendered-md p", has_text="New evidence.")).to_have_count(25, timeout=12000)
+        else:
+            page.set_viewport_size({"width": 360, "height": 710})
+            page.wait_for_function("document.getElementById('task-preview').clientWidth === innerWidth")
+        expect(paragraph).to_be_in_viewport()
+        assert abs(paragraph.evaluate(offset) - before) < POSITION_TOLERANCE_PX
+
+
+@pytest.mark.parametrize("reader", [_export_page, _live_page])
+def test_search_reveals_a_display_equation(task_root, reader):
+    _write_task_md(task_root / "01-first/task.md", "Portfolio", "approved", objective="Estimate.",
+                   results=r"""### Diagnostics
+<!-- superra:fold -->
+
+#### Risk
+<!-- superra:fold -->
+
+$$
+\operatorname{volatility}(r_t) = \sigma
+$$
+
+### Other checks
+<!-- superra:fold -->
+
+Compare the two samples.
+""")
+    with reader(task_root, "#/01-first") as page:
+        loaded(page)
+        equation = page.locator(".rendered-md section", has=page.locator(".katex-display"))
+        expect(equation).to_be_attached()
+        expect(equation).to_be_hidden()
+        page.keyboard.press("/")
+        page.locator("#search-palette-input").fill("volatility")
+        expect(page.locator(".search-result-snippet mark")).to_have_text("volatility")
+        page.keyboard.press("Enter")
+        expect(equation).to_be_visible()
+        expect(equation).to_be_focused()
+        assert page.locator(".ro-closed").all_text_contents() == ["Other checks"]

@@ -164,21 +164,38 @@ function initTaskOutline() {
     }
   }
 
-  function headingPosition({title}) {
-    return {el:title, offset:title.getBoundingClientRect().top - pane.getBoundingClientRect().top};
+  /* Once the heading is offscreen, anchor the block being read. Sample
+     just above and below the middle too, for the gap between paragraphs. */
+  function readingPosition({title, body}) {
+    const box = pane.getBoundingClientRect();
+    let el = title;
+    if (!landing && title.getBoundingClientRect().bottom < box.top) {
+      const column = host.getBoundingClientRect();
+      const x = column.left + column.width / 2, y = (bar.getBoundingClientRect().bottom + box.bottom) / 2;
+      for (const dy of [0, -12, 12]) {
+        const block = document.elementsFromPoint(x, y + dy).find(e =>
+          e.classList.contains('commentable-block') && body.contains(e));
+        if (block) { el = block; break; }
+      }
+    }
+    return {el, offset:el.getBoundingClientRect().top - box.top};
   }
 
-  /* A live edit can move an entire section. Reuse its fold key to keep
-     the heading at the same offset, even if earlier text grew or shrank. */
+  /* Live replacement discards the nodes. Match the heading by its fold
+     key, and the paragraph by the same source anchor used for comments. */
   function savePlace() {
     if (!current || mode === 'none' || !pane.scrollTop) return;
-    const key = current.key;
-    const {offset} = headingPosition(current);
+    const {key, title} = current;
+    const {el, offset} = readingPosition(current);
+    const {section, block, source} = el.dataset;
+    const headingOffset = title.getBoundingClientRect().top - pane.getBoundingClientRect().top;
     const selected = landing?.entry === current;
     return () => {
       const entry = entries.find(e => e.key === key);
       if (!entry || entry.title.closest('[hidden], [inert]')) return;
-      restoreReaderAnchor({el:entry.title, offset});
+      const match = source && commentBlock(entry.body, {section, block_index:block, text_preview:source});
+      if (match && !match.closest('[hidden], [inert]')) restoreReaderAnchor({el:match, offset});
+      else restoreReaderAnchor({el:entry.title, offset:headingOffset});
       if (selected) landing = {entry, top:pane.scrollTop};
     };
   }
@@ -246,12 +263,14 @@ function initTaskOutline() {
   function find(query) {
     if (!query || !card) return;
     const contains = text => text.toLowerCase().replace(/\s+/g, ' ').includes(query);
-    for (const block of card.querySelectorAll('.section-label, .commentable-block')) {
+    /* Display math renders as a standalone section without a comment wrapper. */
+    const targets = '.section-label, .commentable-block, :is(.rendered-md, .ro-body) > section';
+    for (const block of card.querySelectorAll(targets)) {
       if (block.matches('.section-label')) {
         if (contains(block.textContent)) return jump(entries.find(e => e.title.contains(block)));
         continue;
       }
-      const text = block.querySelector(':scope > :not(.comment-gutter-btn)');
+      const text = block.matches('section') ? block : block.querySelector(':scope > :not(.comment-gutter-btn)');
       if (!text || text.matches('pre') || !contains(text.textContent)) continue;
       const entry = entries.find(e => e.title === text);
       return jump(entry, text);
@@ -282,7 +301,12 @@ function initTaskOutline() {
       list.scrollTop += (r.top + r.bottom - b.top - b.bottom) / 2;
   }
   function select(entry) {
-    passage = entry && pane.scrollTop ? headingPosition(entry) : null;
+    /* During a reflow the same block can straddle the viewport center.
+       Only pick another block once the reader has moved away from it. */
+    if (!entry || !pane.scrollTop) passage = null;
+    else if (current !== entry || !passage ||
+             Math.abs(passage.el.getBoundingClientRect().top - pane.getBoundingClientRect().top - passage.offset) > 1)
+      passage = readingPosition(entry);
     if (current === entry) return;
     current?.row.removeAttribute('aria-current');
     current = entry;
@@ -367,10 +391,7 @@ function initTaskOutline() {
     } else if (focus) trigger.focus({preventScroll:true});
   }
   function keepPlace(change) {
-    /* A just-selected heading may sit below an empty margin hit by
-       readerAnchor(), or under the floating panel. Keep that heading. */
-    let anchor = readerAnchor();
-    if (current && (landing || tray.contains(anchor.el))) anchor = headingPosition(current);
+    const anchor = current && pane.scrollTop ? readingPosition(current) : readerAnchor();
     change();
     restoreReaderAnchor(anchor);
     if (landing) landing.top = pane.scrollTop;
