@@ -1077,7 +1077,7 @@ function loadAttachmentBranches(nodes) {
    ordinary Markdown heading fragments without putting document IDs into the app. */
 function revealArtifactAnchor(body, anchor, focus) {
   var target = Array.from(body.querySelectorAll('h1,h2,h3,h4,h5,h6')).find(function(h) {
-    var slug = h.textContent.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-');
+    var slug = headingSlug(h.textContent);
     return h.id === anchor || slug === anchor.toLowerCase();
   });
   /* Source links use #L42 or #L42C3. Place a marker in the existing text

@@ -65,13 +65,16 @@ Click an entry in the bar to change it, or its **×** to remove it. A task that 
 | **What this needs**, **What this affects** | Filter the project to the work before or after this task |
 | **▶ Build** | Brings the task's results up to date, including earlier steps in other tasks that they depend on |
 | **Dependencies** | Lists the tasks and files on either side |
-| A section's heading | Folds or unfolds the section |
+| A heading in the text | Folds or unfolds the section. Each nested section remembers its own setting in this tab. |
+| **Contents** | Lists the headings in this task, including those inside folded sections. The highlighted row follows your place. Select a row to open the path to it. The up arrow returns to the title. |
 | **Reproduction** | A small graph of the task's own steps, with their inputs and outputs. **−**, **+** and **Fit** change its size. **Enlarge** opens it over the page, and Escape closes it. After a click on a step in it, **Show step card** leads to the step in the text, and **Clear** ends the selection. |
 | **Command**, on a step in the text | Shows what superRA types to run it. **Show in graph** finds the step in the small graph. |
 | **YAML declaration** | Shows the lines in the task file that define the step |
 | **Subtasks** | Lists the tasks inside this one |
 
-**Comments.** Move the mouse over a paragraph, table or figure and click **+**. **Comment** or Ctrl-Enter (Cmd-Enter on a Mac) saves it, and Escape cancels. **Edit** changes a saved comment. **Resolve** marks it as dealt with; it stays under its paragraph, and **Unresolve** opens it again. **Delete** removes it at once, without a further question. The number beside a section's heading counts its open comments. Comments are saved in the project beside the task, with the name git uses for you. If the paragraph is rewritten, the comment stays at the same place in the section.
+**Move around a long task.** On a wide page, **Unpin** lets Contents float over the text. **Pin** keeps it beside the text. On a smaller screen, open **Contents** above the task. It closes when you choose a heading. Use ↑ and ↓ to move, Home and End to reach the first and last headings, Enter to jump and Escape to close.
+
+**Comments.** Move the mouse over a paragraph, table or figure and click **+**. **Comment** or Ctrl-Enter (Cmd-Enter on a Mac) saves it, and Escape cancels. **Edit** changes a saved comment. **Resolve** marks it as dealt with; it stays under its paragraph, and **Unresolve** opens it again. **Delete** removes it at once, without a further question. The number beside a section's heading counts its open comments. Click the number on a folded subsection to read the first one. Comments are saved in the project beside the task, with the name git uses for you. If the paragraph is rewritten, the comment stays at the same place in the section.
 
 **Links in the text.** A small label with an icon stands for a task, step or file, and shows its current state. Click it to open the page. Hold the mouse over a file for a quick look.
 

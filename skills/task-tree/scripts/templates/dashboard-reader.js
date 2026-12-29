@@ -434,9 +434,9 @@ async function reproOpenDeclaration() {
   var step=workspaceStepIndex().byName[selected], owner=document.querySelector('#active-node .active-node-body');
   var section=owner&&step&&stepSection(owner,step);
   if(!section)return;
-  revealCardSection(section,path);
   var card=document.getElementById('step-'+selected);
   var source=card?card.parentElement.nextElementSibling:section.querySelector('.repro-source');
+  taskOutline?.reveal(source || section.querySelector('.section-toggle'));
   if(source)source.open=true;
   if(card)card.classList.add('is-selected');
   (source||section).scrollIntoView({block:'start'});
@@ -444,22 +444,22 @@ async function reproOpenDeclaration() {
 function reproRevealOwner(path){
   var expanded=new Set(_reproNav.expanded||[]);var p=path;expanded.add(p);while(p){p=parentPath(p);expanded.add(p);}_reproNav.expanded=Array.from(expanded);
 }
-function reproFollowTask(path){
-  if(currentView!=='reproduction')return setActive(path);
+function reproFollowTask(path, anchor){
+  if(currentView!=='reproduction')return setActive(path, '', anchor);
   reproRevealOwner(parentPath(path)||'');
-  var loading=reproSelectTask(path);
+  var loading=reproSelectTask(path, anchor);
   drawReproView(document.getElementById('view-reproduction'),_reproData);
   reproBringSelectionIntoView();
   return loading;
 }
-function reproSelectTask(path){
+function reproSelectTask(path, anchor){
   var leaving=leaveFileNeighborhood();
   if(leaving){
     reproRevealOwner(parentPath(path)||'');
     if(currentView==='reproduction'&&_reproReaderClosed)reproSetReader(true);
   }
   _reproNav.selected='';_reproSelected='';_reproFile='';_reproInspectorClosed=false;
-  var loading=setActive(path);renderReproDetail('');reproReaderControls();
+  var loading=setActive(path, '', anchor);renderReproDetail('');reproReaderControls();
   if(leaving&&currentView==='reproduction')drawReproView(document.getElementById('view-reproduction'),_reproData);
   _reproNotice='';
   document.querySelectorAll('#view-reproduction .rp-task').forEach(function(n){
@@ -1364,8 +1364,8 @@ async function showStepCard(step) {
   if (!owner || owner._wt !== ACTIVE_WT || owner.dataset.path !== step.task) return;
   var section = stepSection(owner, step);
   if (!section) return;
-  revealCardSection(section, step.task);
   var card = document.getElementById('step-' + step.name);
+  taskOutline?.reveal(card || section.querySelector('.section-toggle'));
   if (card) card.querySelector('.repro-step-name').focus({preventScroll:true});
   (card || section).scrollIntoView({block:'center'});
 }

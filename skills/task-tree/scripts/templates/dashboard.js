@@ -162,28 +162,6 @@ function recapForCollapse(el) {
   el.style.maxHeight = '';
 }
 
-/* ── Section expand/collapse (inside task body) ── */
-function toggleSection(toggleEl, event) {
-  event.stopPropagation();
-  var content = toggleEl.nextElementSibling;
-  var icon = toggleEl.querySelector('.section-icon');
-  var preview = toggleEl.querySelector('.section-preview');
-
-  scheduleEmbedWatch();
-  var wasOpen = content.classList.contains('open');
-
-  if (wasOpen) {
-    /* Collapse */
-    icon.classList.remove('expanded');
-    recapForCollapse(content);
-    if (preview) preview.style.display = '';
-  } else {
-    var taskNode = toggleEl.closest('.task-node');
-    revealCardSection(toggleEl.parentElement, taskNode ? taskNode.dataset.path : '');
-    if (taskNode) loadComments(taskNode.dataset.path);
-  }
-}
-
 /* ════════════════════════════════════════════════════════════════════════
    activePath hash router — the single source of truth for navigation.
    ──────────────────────────────────────────────────────────────────────
@@ -284,7 +262,7 @@ function setActive(path, artifactPath, anchor) {
   activePath = path;
   activeArtifactPath = artifactPath || '';
   if (restoring) anchor = readerParams(location.hash).get('anchor');
-  activeArtifactAnchor = activeArtifactPath ? anchor || '' : '';
+  activeArtifactAnchor = anchor || '';
 
   if (!restoring) {
     var hash = reproHash();
@@ -311,6 +289,12 @@ function setActive(path, artifactPath, anchor) {
      overlay and close the narrow-screen drawer. */
   onNavigationChrome();
   renderWorkspaceFilterBar();
+  if (anchor && !activeArtifactPath && taskOutline) {
+    var token = loadActiveNode._token;
+    loading.then(function() {
+      if (token === loadActiveNode._token) taskOutline.link(anchor);
+    });
+  }
   return loading;
 }
 
@@ -377,7 +361,12 @@ document.addEventListener('click',function(e){
   if(!link||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
   var href=link.getAttribute('href');if(!href||!href.startsWith('#/'))return;
   e.preventDefault();var parts=href.slice(2).split('?'),params=new URLSearchParams(parts.slice(1).join('?'));
-  if(params.has('step'))revealReproStep(params.get('step'),parts[0]);else reproFollowTask(parts[0]);
+  if (params.has('step')) revealReproStep(params.get('step'), parts[0]);
+  else if (params.has('anchor')) {
+    if (parts[0] === activePath && !activeArtifactPath && !_reproSelected && !_reproFile)
+      taskOutline?.link(params.get('anchor'));
+    else reproFollowTask(parts[0], params.get('anchor'));
+  } else reproFollowTask(parts[0]);
 });
 
 /* Leave a draft attached to its original paragraph. Once the last editor
@@ -398,13 +387,7 @@ function deferForComment(card) {
   return true;
 }
 
-/* Active-node card: the focused detail view for the current task. Fetch the
-   body-only /node/<path> partial and wrap it in a `.task-node[data-path]` so
-   the existing section + comment pipeline (toggleSection, loadComments,
-   updateSectionBadges, the comment forms) works byte-for-byte as in the old
-   tree body — every one of those walks up to `.task-node[data-path]`. The
-   breadcrumb already shows the path, so the card header is just title + status.
-   Sections default to EXPANDED here (this is the detail view, not a tree row). */
+/* The task card owns the original Markdown blocks and their comment anchors. */
 async function loadActiveNode(path) {
   var region = document.getElementById('active-node');
   if (!region) return;
@@ -451,16 +434,11 @@ async function loadActiveNode(path) {
     var status = navRowStatus(path);
     var pane = document.getElementById('task-preview');
     var top = pane.scrollTop;
-    var folded = new Set();
-    if (card) {
-      if (card._source === body && card._title === title && card._status === status) {
-        loadComments(path);
-        return;
-      }
-      card.querySelectorAll(':scope > [data-section]').forEach(function(section) {
-        if (!section.querySelector(':scope > .section-content.open')) folded.add(section.dataset.section);
-      });
+    if (card && card._source === body && card._title === title && card._status === status) {
+      loadComments(path);
+      return;
     }
+    var restorePlace = card && taskOutline?.savePlace();
     /* With the local-open route the button hands task.md to whatever application
        this machine uses for markdown.  An export without a repository, or a live
        page on another machine, has nothing to open it with, and the card already
@@ -534,13 +512,13 @@ async function loadActiveNode(path) {
     if (taskNode) {
       Object.assign(taskNode, {_wt:ACTIVE_WT, _source:body, _title:title, _status:status});
       taskNode.querySelectorAll(':scope > [data-section]').forEach(function(wrapper) {
-        if (folded.has(wrapper.dataset.section)) return;
-        /* A live replacement must have its final height before restoring scroll. */
-        if (card) wrapper.querySelector('.section-content').classList.add('uncapped');
-        revealCardSection(wrapper, path);
+        renderCardSection(wrapper, path);
       });
       renderTaskGraph(taskNode, _reproData);
+      taskOutline?.mount(taskNode);
+      taskNode.querySelectorAll('.rendered-md').forEach(hydrateEmbeds);
       if (card) pane.scrollTop = top;
+      restorePlace?.();
       loadComments(path);
     }
 
@@ -575,32 +553,17 @@ function shareSubtree(path) {
   document.body.removeChild(a);
 }
 
-/* Open one section in the active-node card: mirror toggleSection's expand
-   branch (open + uncap + lazy-render the x-markdown payload) without the toggle
-   event, since the card opens sections programmatically rather than on click. */
-function revealCardSection(wrapper, taskPath) {
-  var content = wrapper.querySelector(':scope > .section-content');
-  var toggle = wrapper.querySelector(':scope > .section-toggle');
-  if (!content) return;
-  var icon = toggle ? toggle.querySelector('.section-icon') : null;
-  var preview = toggle ? toggle.querySelector('.section-preview') : null;
-  var sectionName = wrapper.getAttribute('data-section') || '';
-
-  content.classList.add('open');
-  if (icon) icon.classList.add('expanded');
-  uncapAfterTransition(content);
-  if (preview) preview.style.display = 'none';
-
-  var renderedMd = content.querySelector('.rendered-md');
-  if (renderedMd && !renderedMd.dataset.rendered) {
-    var tmpl = renderedMd.querySelector('script[type="text/x-markdown"]');
-    if (tmpl) {
-      renderedMd.innerHTML = renderMarkdown(tmpl.textContent, sectionName, taskPath);
-      renderedMd.dataset.rendered = 'true';
-      hydrateEmbeds(renderedMd);
-    }
-    if (sectionName === REPRO_SECTION || wrapper.hasAttribute('data-repro-start')) renderReproCards(renderedMd, taskPath);
-  }
+/* Render even a closed major section so its headings are destinations.
+   The outline groups blocks only after source anchors have been assigned. */
+function renderCardSection(wrapper, taskPath) {
+  var renderedMd = wrapper.querySelector('.rendered-md');
+  var tmpl = renderedMd.querySelector('script[type="text/x-markdown"]');
+  if (!tmpl) return;
+  var section = wrapper.dataset.section;
+  renderedMd.innerHTML = renderMarkdown(tmpl.textContent, section, taskPath);
+  renderedMd.dataset.rendered = 'true';
+  if (section === REPRO_SECTION || wrapper.hasAttribute('data-repro-start')) renderReproCards(renderedMd, taskPath);
+  if (window.DOC_MODE) wrapper.querySelector('.section-content').classList.add('open', 'uncapped');
 }
 
 /* Status of a task from its sidebar row, when that row is in the DOM (the
