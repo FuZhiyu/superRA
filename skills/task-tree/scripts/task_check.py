@@ -14,7 +14,8 @@ Checks:
    _repro.build_graph and _repro.check_external_globs. Never-built steps are runner state, not a
    finding, so a fresh clone still checks clean. Plus an advisory warning per
    generated-looking file a task's ## Results links that no step produces or
-   reads; see _repro_signals.check_results_coverage.
+   reads; see _repro_signals.check_results_coverage. And one per step
+   that uses project code it does not list; see _repro_loads.
 
 Exit code 0 if clean, 1 if issues found.
 """
@@ -28,6 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from _repro import build_graph, check_external_globs
+from _repro_loads import unlisted_code, warn
 from _repro_signals import check_results_coverage
 from _step_links import check_step_links
 from _task_io import (
@@ -218,6 +220,7 @@ def run_checks(
             project_root = task_root.resolve().parent
             findings.extend(check_external_globs(graph, project_root))
             findings.extend(check_results_coverage(graph, root, project_root))
+            findings.extend(warn(unlisted_code(graph, project_root, task_root)))
         if category is None or category == "links":
             findings.extend(check_step_links(task_root, graph))
 

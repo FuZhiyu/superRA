@@ -153,20 +153,25 @@ A shared dashboard link uses `#/<task-path>?step=<name>` with its worktree selec
 | `cmd` | Shell string, run from the project root. Mutually exclusive with `runner`. |
 | `runner` + `script` | Expands a runner template from config; the script is added to `deps` automatically. |
 | `deps` | Files, globs, or directories the step reads. With `cmd`, list the script here. A glob (`data/raw/*.csv`, `out/**/*.parquet`) reads the files it matches: `*` stays inside one folder, a whole `**` segment spans any depth, and no wildcard matches a leading dot; quote a glob that starts with `*` or `[`, and write a literal `[` as `[[]`. A glob that matches no file reads as missing. A directory dep hashes every file in it, `.DS_Store` and build leftovers included. A glob or directory dep reads every out that matches or lies inside it, so each producing step gets an edge. |
+| `ignored_deps` | Files, globs, or directories of code that the step loads and that cannot change its result. Each clears its unlisted-code warning, for the code it alone loads too. Excluded from the build signature. |
 | `outs` | Files or directories the step writes, never globs. A directory out owns every file inside it, so a downstream `deps` entry below that directory infers the edge; no other step's out may lie inside it. |
 | `kind` | `build` (default) or `check`. A `check` step declares no `outs`. It reruns when its deps change. |
 | `params` | Flat mapping hashed into the step's definition. |
 
-Per-out sidecar tracking is a nested block item:
+Per-out options go in a nested block item:
 
 ```yaml
 outs:
   - "${OUT}/intermediate.arrow"
   - path: "${OUT}/very_large.arrow"
     sidecar: "${OUT}/very_large.arrow.sha256"
+  - path: paper/paper.pdf
+    may_skip: true
 ```
 
-Within the selected producer chain, the runner hashes the sidecar instead of the out, so a hand-edit of the out goes unnoticed until the sidecar is rewritten. A saved input and an accepted output are hashed by their actual bytes.
+**`may_skip: true`** exempts the out from [the written rule](#what-invalidates-a-step), as for a PDF from `latexmk`. Excluded from the build signature.
+
+**`sidecar`** — within the selected producer chain, the runner hashes the sidecar instead of the out, so a hand-edit of the out goes unnoticed until the sidecar is rewritten. A saved input and an accepted output are hashed by their actual bytes.
 
 ### Project config
 
@@ -200,6 +205,9 @@ reproduction:
 - **An external input** is hashed like any dep: a redelivered extract restales its consumers.
 - **An `env_deps` file** that changes invalidates every step.
 - **A Julia `.jl` dep** expands to every file it reaches through a statically resolvable `include`, so a helper edit invalidates its consumers without being listed. Each included file keeps the path as written, below the project root or a `${VAR}` directory. An `include` that does not resolve, or reaches a file outside both, is reported for hand declaration.
+- **An out the last run did not write** makes the step `stale` though the command succeeded, and later steps in that build are skipped. Four exits: a corrected script and a new run; removing the out from `outs`; `may_skip: true` on it, for a command that skips an unchanged file on purpose; an acceptance, for a file that is right as it is.
+  - Written in that run counts, whatever the content or date: the same bytes again, `cp -p`. One file written inside a directory out is enough, as is a directory left empty.
+  - Restoring the inputs of the last complete run clears it only when no run on those inputs left the out unwritten.
 - **Identical output stops the cascade.** A rerun that regenerates its outs byte for byte, after the `normalize` cleaners, leaves its descendants fresh. Steps run with `SOURCE_DATE_EPOCH=315532800` unless the environment sets it, so tools that honor it stamp a fixed date.
 - **A failed forced rerun** stays `failed` until a successful retry, which the next build attempts even with unchanged inputs.
 - **A stopped or killed run** keeps the step's earlier evidence when its outs are untouched. Once an out changed, the step reads `stale` until it is rebuilt or the earlier out is restored.
@@ -222,11 +230,17 @@ Findings come back in the `Finding` shape shared with `task check`, under the `r
 
 - **Text** — prose outside the fence in `## Reproduction`, a `repro` fence without a single step mapping, or YAML outside the subset.
 - **Names and outs:** a missing or non-slug `name`; a duplicate active step name; two active steps declaring the same out; one step's out inside another step's directory out.
-- **Step shape:** a step that declares neither `cmd` nor `runner` + `script`; a `kind` other than `build` or `check`; a `check` step with outs; a `deps` or `outs` value that is not a list; an `outs` entry that is neither a path nor `path:` with an optional `sidecar:`; a `*` or `?` in `outs`, `sidecar`, or `script`; a `params` value that is not a flat mapping.
+- **Step shape:** a step that declares neither `cmd` nor `runner` + `script`; a `kind` other than `build` or `check`; a `check` step with outs; a `deps`, `ignored_deps`, or `outs` value that is not a list; an `outs` entry that is neither a path nor `path:` with an optional `sidecar:` or `may_skip:`; a `may_skip` other than `true` or `false`; a `*` or `?` in `outs`, `sidecar`, or `script`; a `params` value that is not a flat mapping.
 - **Dependencies:** step cycles, unresolved logical prerequisites, or incomplete task parsing.
 - **Keys and config:** an unknown section, step, or `reproduction:` key; a `runner` the config does not define; a runner template without `{script}`; an unknown `${VAR}`.
 
 **`[WARNING]`** — a dep that neither exists on disk nor is produced by a step; a declared dep that is a folder on disk and lies in no step's out (name the files or a glob); a glob no step produces that matches no file; an archived or postponed prerequisite; a task-level cycle; an `include` that could not be resolved or lies outside the project root and every `${VAR}` directory; a retired key, which is ignored: `tier:` in a section or step, `env_probe` or `code_roots` under `reproduction:`.
+
+**Unlisted code** — an advisory `[WARNING]` that changes no state, one per step, when its command or script loads a project code file that no `deps` entry covers. Clear it with the lines it prints, under `deps` or `ignored_deps`.
+
+- Covers Python imports, R `source`, Stata `do`/`run`/`include`, and shell `source`, followed through the files they load. A Python import inside a function counts only in a script that the command names.
+- Follows a Python import only where superRA can tell that Python looks: the script's folder, `PYTHONPATH`, `sys.path`, a `.pth` file of the environment, and for a `pytest` command the folder of a `conftest.py` and `pythonpath`.
+- Not covered: a path the text does not give, such as one built at run time; a name that matches no project file; a notebook's code; a script that a shell script starts as a program.
 
 **Unregistered results artifact** — an advisory `[WARNING]` that never blocks, one per file, when a task's `## Results` links a file on disk that looks generated (a data or exhibit extension, or a `.tex` inside a directory some step writes into) and that no active step declares as an out and no step reads as a dep. Silent for a tree with no step declarations or `reproduction:` config, for prose and source links, and for scratch paths.
 

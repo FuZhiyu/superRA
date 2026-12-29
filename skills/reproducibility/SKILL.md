@@ -12,7 +12,7 @@ Every retained result reruns from committed code through a graph of declared ste
 - **A step runs one command** with inputs (`deps`) and any outputs (`outs`). Place new [build and check declarations](../task-tree/references/task-file-contract.md#reproduction-section) beside the method in `## Details`.
   - **Producer** — a step whose `outs` include another step's `deps`.
   - **External input** — a dep no step produces: a licensed data extract, a frozen upstream artifact, a hand-curated file. The researcher agrees which inputs are external.
-- **A step is `fresh` when its deps, definition (command and `params`), and outs still match the hashes recorded at its last successful run** in the committed `superRA/.repro/lock.json`. A step accepted with `superra repro accept` is also `fresh`, without rerunning.
+- **A step is `fresh` when its deps, definition (command and `params`), and outs still match the hashes recorded at its last successful run** in the committed `superRA/.repro/lock.json`. A step accepted with `superra repro accept` is also `fresh`, without rerunning. A step whose last run [did not write an out](../task-tree/references/task-file-contract.md#what-invalidates-a-step) is `stale`.
   - **Words `status` prints for the same states** (`--json` keeps the state): `passed` — a `fresh` check; `accepted` — `fresh` by acceptance; `affected` — `stale` only because a producer is `stale`, `missing`, or `failed`; `never run` — `missing` and never built.
   - Any byte change makes a step stale, even an edited comment that cannot move the result. The stale rule, not the hash, decides whether it needs a rerun.
 - **A step is `unverified` when this machine cannot check one of its files without downloading or obtaining it:** online-only and not yet hashed here, unreadable, or an absent external input. `build` never runs it and uses its outputs as they are.
@@ -34,7 +34,7 @@ Every command acts on the steps its targets select:
 
 | Command | Does |
 |---|---|
-| `superra task check` | Validates step declarations and checks for cycles. |
+| `superra task check` | Validates step declarations, checks for cycles, and names code that a step loads and does not list. |
 | `superra repro status <targets>` | Each selected step's state, the producers behind them that are not `fresh`, and `outside readers`: how many steps in other tasks read its outs. |
 | `superra repro build <targets>` | Runs the `stale`, `missing`, and `failed` steps among the targets and their producers. A check named as `task#step` always runs. `--dry-run` lists what would run and how long each step last took. |
 | `superra repro explain <target>` | For each changed hash, what changed and the command to run next. |

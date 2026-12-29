@@ -97,7 +97,7 @@ A worktree's watcher runs while it has a client. A client registers before the w
 
 ## Reproduction Status and Builds
 
-**Payloads.** `/api/repro/graph` holds declarations, edges, `file_matches` and all findings; `/api/repro/status` holds step states and log tails. Each fact travels once, and the client derives task edges from `step_edges`. Neither route creates runner state.
+**Payloads.** `/api/repro/graph` holds declarations, edges, `file_matches`, each step's `unlisted` code and all findings; `/api/repro/status` holds step states and log tails. Each fact travels once, and the client derives task edges from `step_edges`. Neither route creates runner state.
 
 **Status is one computation per worktree.** `_repro_status_within_budget` shares it between requests.
 

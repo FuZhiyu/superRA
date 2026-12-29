@@ -1124,7 +1124,7 @@ function reproBindViewport(container,camera) {
 var REPRO_KEY = [
   [['fresh'], 'The outputs match the current code and data.', 'Nothing'],
   [['passed'], 'The check held on the current files.', 'Nothing'],
-  [['stale'], 'This step or check changed itself: its script, inputs, command or outputs.', 'Build, or accept with a reason'],
+  [['stale'], 'This step or check changed itself: its script, inputs, command or outputs. Or its last run did not write an output.', 'Build, or accept with a reason'],
   [['affected'], 'Nothing here changed, but an earlier step is out of date. This may turn out current.', 'Go to the step it names'],
   [['failed'], 'The script stopped with an error, or the check did not hold.', 'Read the log'],
   [['accepted'], 'Kept with a reason, not run on the current files.', 'Run it if in doubt'],

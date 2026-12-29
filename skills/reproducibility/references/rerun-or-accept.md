@@ -23,6 +23,8 @@ Classify the step from the graph:
 
 **Exception: a change that cannot move a result.** When the diff proves it — a comment, whitespace, a logging line, a docstring, a helper the consumer never calls — accept on your own with the reason recorded, and report that you did. The proof is the diff, not the file list or the commit message.
 
+**The last run did not write an out:** the same run would skip it again. Read the script and its log, then take one of [the four exits](../../task-tree/references/task-file-contract.md#what-invalidates-a-step).
+
 **Record the rule's acceptances before you build.** While a producer stays stale by the rule, build with `--only`, or the default build reruns it.
 
 ## Accept

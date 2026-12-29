@@ -61,7 +61,7 @@ def _changed(files):
 
 
 def capture_receipt(graph, step, paths, before, cache):
-    """What a successful run read and wrote. Refuses when a dependency or saved input changed since *before*."""
+    """What a run that ended normally read and holds. Refuses when a dependency or saved input changed since *before*."""
     state = current_state(graph, step, paths, cache, entry=None)
     if state['deps'] != before['deps']:
         _changed(name for name in state['deps'].keys() | before['deps'].keys()
@@ -89,7 +89,6 @@ def capture_receipt(graph, step, paths, before, cache):
     receipt['boundary_inputs'] = boundary
     receipt['execution_scope'] = sorted(scope)
     receipt['id'] = identity(receipt)
-    atomic_json(receipt_path(paths, step.name), receipt)
     return receipt
 
 
@@ -222,7 +221,7 @@ def preview(graph, paths, targets, reason, reviews, cache=None, progress=None):
         record = None if unchanged else portable_record(
             {'lock': lock_digest(entry), 'state': state, 'boundary_inputs': boundary,
              'reason': reason, 'reviews': coverage})
-        rows.append({'step': name, 'changes': changes, 'record': record,
+        rows.append({'step': name, 'changes': changes, 'unwritten': local.unwritten, 'record': record,
                      'baseline_details': inspect_baseline(step, paths, entry, previous_record, state)})
     paths.settled()
     return {'steps': rows, 'reason': reason, 'ready': bool(reason.strip())}
