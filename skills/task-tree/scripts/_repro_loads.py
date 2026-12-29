@@ -19,6 +19,7 @@ import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
+from _online_only import path_online_only
 from _repro import _call_args, _portable_roots, _strip_comment_naive, glob_match, is_glob
 from _repro_evidence import HashCache
 from _repro_signals import CATEGORY
@@ -99,6 +100,7 @@ class _Scan:
         self._ids: dict[str, tuple[int, int] | None] = {}
         self._globs: dict[tuple[str, str], bool] = {}
         self._declared: dict[str, str] = {}
+        self._environments: dict[str | None, list[str]] = {}
 
     def is_file(self, path: str) -> bool:
         found = self._files.get(path)
@@ -153,26 +155,27 @@ class _Scan:
             self._globs[key] = glob_match(pattern, name)
         return self._globs[key]
 
-    def module(self, folder: str, module: str, names: tuple[str, ...]) -> list[str]:
-        """The files that importing *names* from *module* in *folder* runs; none when they are not there."""
+    def module(self, folder: str, module: str, names: tuple[str, ...]) -> list[str] | None:
+        """The files that importing *names* from *module* in *folder* runs; None when the module is not there."""
         key = folder, module, names
         if key not in self._modules:
             self._modules[key] = self._module(folder, module.split(".") if module else [], names)
         return self._modules[key]
 
-    def _module(self, folder: str, parts: list[str], names: tuple[str, ...]) -> list[str]:
-        files = []
+    def _module(self, folder: str, parts: list[str], names: tuple[str, ...]) -> list[str] | None:
+        files, there = [], False
         for part in parts:
             package = os.path.join(folder, part, "__init__.py")
             if self.is_file(package):
                 files += [package] if os.path.getsize(package) else []
+                there = True
             elif self.is_file(module := os.path.join(folder, part + ".py")):
                 return [*files, module]
             folder = os.path.join(folder, part)
         for name in names:
             files += [f for f in (os.path.join(folder, name + ".py"), os.path.join(folder, name, "__init__.py"))
                       if self.is_file(f) and os.path.getsize(f)][:1]
-        return files
+        return files if files or there else None
 
     def step(self, step) -> list[Unlisted]:
         listed = _Paths(self, [*(d.resolved for d in step.deps), *(o.path.resolved for o in step.outs)])
@@ -211,50 +214,170 @@ class _Scan:
                 if known or use(path, loader):
                     stack.append((path, reader.loads(path)))
 
-        named, python_path = self._command(step)
-        starts = {path for path, _ in named}
-        readers: dict[str, _Reader] = {}  # scripts that Python runs from one folder look in the same places
-        for path, folder in named:
-            key = folder if path.endswith(".py") else path
+        named, listed_search = self._command(step)
+        readers: dict[object, _Reader] = {}  # scripts for which Python looks in the same places share one
+        for path, search in named.items():
+            key = search if path.endswith(".py") else path
             if key not in readers:
-                readers[key] = _Reader(self, starts, [folder, *python_path])
+                readers[key] = _Reader(self, named, search, os.path.dirname(path))
             follow(readers[key], path)
 
         # The other code that the step lists is loaded, or run in a way the command does not show.
         seen = {path for reader in readers.values() for path in reader.seen}
-        search = list(dict.fromkeys(folder for path, start in named if path.endswith(".py") for folder in readers[start].search))
+        found_in = tuple(folder for key, reader in readers.items() if isinstance(key, tuple) for folder in reader.search)
         for dep in step.deps:
             path = os.path.normpath(os.path.join(self.root, dep.resolved))
             if dep.glob or not is_code(path) or path in seen or not self.is_file(path) or not self.name(path):
                 continue
-            folder = os.path.dirname(path)
-            alone = [] if self.is_file(os.path.join(folder, "__init__.py")) else [folder]
-            follow(_Reader(self, starts, search or [*alone, *python_path], folder, seen), path)
+            follow(_Reader(self, named, listed_search(path, found_in), os.path.dirname(path), seen), path)
         return [Unlisted(step.name, step.task_path, self.name(path), loader and self.name(loader))
                 for path, loader in found.items()]
 
-    def _command(self, step) -> tuple[list[tuple[str, str]], list[str]]:
-        """The code files a step's command names, each with the folder where Python would first look, and its `PYTHONPATH`."""
+    def _command(self, step):
+        """The code files a step's command names, each with the folders where Python looks for what it imports, and a
+        function that gives these folders for other code that the step lists, from those found for the named files."""
         words = _words(step.cmd)
-        named = [(step.script.resolved, None)] if step.script else []
-        python_path, python = [], False
+        script = step.script.resolved if step.script else None
+        named: list[tuple] = []  # (path, its first folder or None for pytest's, its environment)
+        python_path, tested = [], []
+        environment = default = None if "--script" in words else ".venv"  # `uv run --script` makes one of its own
+        python = pytest = tests = cwd = False
         for i, word in enumerate(words):
+            tool, before = posixpath.basename(word), words[i - 1] if i else ""
+            path = os.path.normpath(os.path.join(self.root, word.partition("::")[0] if pytest else word))
             if word == "cd":
                 break  # what follows is not named from the project root
-            if word.startswith("PYTHONPATH="):
+            if word[:1] in (";", "&", "|", "(", ")"):
+                python = pytest = False
+                environment = default
+            elif word.startswith("PYTHONPATH="):
                 python_path += [os.path.normpath(os.path.join(self.root, folder))
                                 for folder in word.partition("=")[2].split(":") if folder and "$" not in folder]
-            elif step.runner is None and i and words[i - 1] == "-m" and python:
-                named += [(file, self.root) for name in (word, word + ".__main__") for file in self.module(self.root, name, ())]
-            elif step.runner is None and is_code(word) and not (i and words[i - 1].startswith(">")):
-                named.append((word, None))
-            python = posixpath.basename(word).startswith("python") or python and word.startswith("-")
-        paths = {}
-        for word, folder in named:
-            path = os.path.normpath(os.path.join(self.root, word))
-            if self.is_file(path) and self.name(path):
-                paths.setdefault(path, folder or os.path.dirname(path))
-        return list(paths.items()), python_path
+            elif tool in ("pytest", "py.test") or re.fullmatch(r"python[\d.]*", tool):
+                python, pytest = tool.startswith("python"), not tool.startswith("python")
+                tests, cwd = tests or pytest, cwd or pytest and before == "-m"
+                if "/" in word:
+                    environment = posixpath.dirname(posixpath.dirname(word))
+                continue
+            elif script is None and python and before == "-m":
+                named += [(file, self.root, environment) for name in (word, word + ".__main__")
+                          for file in self.module(self.root, name, ()) or ()]
+            elif (path == os.path.normpath(os.path.join(self.root, script)) if script
+                  else is_code(path) and not before.startswith(">")):
+                named.append((path, None if pytest else os.path.dirname(path), environment))
+            if pytest and not word.startswith("-") and (path + "/").startswith(self.root + "/") and os.path.exists(path):
+                tested.append(os.path.dirname(path) if self.is_file(path) else path)
+            python = python and word.startswith("-")
+        if script and not named:
+            path = os.path.normpath(os.path.join(self.root, script))
+            named.append((path, os.path.dirname(path), environment))
+
+        beside = self._pytest(tested, " ".join(words), [self.root] if cwd else []) if tests else None
+        always = [*python_path, *(folder for prefix in dict.fromkeys((*(prefix for *_, prefix in named), environment))
+                                  for folder in self.environment(prefix))]
+
+        def search(path: str, found_in: tuple[str, ...]) -> tuple[str, ...]:
+            folder = os.path.dirname(path)
+            if beside:
+                first = beside(folder, bool(re.fullmatch(_TEST_FILE, os.path.basename(path))))
+            else:
+                first = [] if found_in or self.is_file(os.path.join(folder, "__init__.py")) else [folder]
+            return tuple(dict.fromkeys((*first, *found_in, *always)))
+
+        paths: dict[str, tuple[str, ...]] = {}
+        for path, first, prefix in named:
+            if path not in paths and self.is_file(path) and self.name(path):
+                folders = beside(os.path.dirname(path), True) if first is None else [first]
+                paths[path] = tuple(dict.fromkeys((*folders, *python_path, *self.environment(prefix))))
+        return paths, search
+
+    def environment(self, prefix: str | None) -> list[str]:
+        """Where the Python of the environment in *prefix* finds the project's own packages: what its `.pth` files add.
+
+        Its installed packages go first, as for Python, so that a name found there is not taken for project code.
+        """
+        if prefix not in self._environments:
+            folders: list[str] = []
+            base = Path(self.root, prefix or "")
+            files = [] if prefix is None or path_online_only(base) else sorted(base.glob("lib/python*/site-packages/*.pth"))
+            root = os.path.realpath(self.root)
+            for file in files:
+                for line in self.parsed(str(file), _pth_folders):
+                    folder = os.path.normpath(os.path.join(file.parent, line))
+                    real = os.path.realpath(folder)
+                    if (real + "/").startswith(root + "/"):
+                        folder = self.root + real[len(root):]  # the project may have had another name at the installation
+                    if self.name(folder + "/_"):
+                        folders += [str(file.parent), folder]
+            self._environments[prefix] = list(dict.fromkeys(folders))
+        return self._environments[prefix]
+
+    def _pytest(self, tested: list[str], command: str, always: list[str]):
+        """A function that gives the folders where a file that pytest runs finds what it imports: its own if it is a test,
+        that of each `conftest.py` above it, `pythonpath` from the settings for the *tested* folders, and *always*."""
+        top = os.path.commonpath(tested) if tested else self.root
+        settings, project = None, None
+        folder = top
+        while settings is None:
+            for name in _PYTEST_FILES:
+                file = os.path.join(folder, name)
+                if settings is None and self.is_file(file):
+                    read = self.parsed(file, _pytest_settings)
+                    if read or name.strip(".") in ("pytest.ini", "pytest.toml"):
+                        settings = folder, *(read or (False, []))
+                    elif name == "pyproject.toml":
+                        project = project or folder
+            if folder == self.root:
+                settings = settings or (project or folder, False, [])
+            folder = os.path.dirname(folder)
+        last, importlib, added = settings
+        importlib = importlib or bool(re.search(_PYTEST_IMPORTLIB, command))
+        added = [os.path.normpath(os.path.join(last, path)) for path in added]
+        common = [] if importlib else [folder for path in tested for folder in self._conftests(path, last)]
+
+        def beside(folder: str, test: bool) -> list[str]:
+            own = [self._import_folder(folder), *self._conftests(folder, last)] if test and not importlib else []
+            return [*own, *common, *added, *always]
+        return beside
+
+    def _conftests(self, folder: str, last: str) -> list[str]:
+        """The folder pytest adds for each `conftest.py` from *folder* up to *last*."""
+        folders = []
+        while True:
+            if self.is_file(os.path.join(folder, "conftest.py")):
+                folders.append(self._import_folder(folder))
+            if folder == last or not folder.startswith(self.root + "/"):
+                return folders
+            folder = os.path.dirname(folder)
+
+    def _import_folder(self, folder: str) -> str:
+        """The first folder from here up that is not a package, which pytest adds."""
+        while self.is_file(os.path.join(folder, "__init__.py")):
+            folder = os.path.dirname(folder)
+        return folder
+
+
+_TEST_FILE = r"test_.*\.py|.*_test\.py|conftest\.py"
+_PYTEST_FILES = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
+_PYTEST_SECTION = r"(?ms)^\[(?:tool\.pytest(?:\.ini_options)?|pytest|tool:pytest)\][^\n]*\n(.*?)(?=^\[|\Z)"
+_PYTEST_PATHS = r"(?m)^pythonpath[ \t]*=[ \t]*(\[[^\]]*\]|[^\n]*(?:\n[ \t]+[^\n]+)*)"
+_PYTEST_IMPORTLIB = r"import-mode[= ]+importlib"
+
+
+def _pytest_settings(text: str) -> list:
+    """Whether pytest's settings in a file import tests without adding folders, and their `pythonpath`; nothing without any."""
+    section = re.search(_PYTEST_SECTION, text)
+    if not section:
+        return []
+    found = re.search(_PYTEST_PATHS, re.sub(r"(?m)(?:^|[ \t])#.*", "", section[1]))
+    value = found[1].strip() if found else ""
+    paths = re.findall(r"[\"']([^\"'\n]*)[\"']", value) if value.startswith("[") else value.strip("\"'").split()
+    return [bool(re.search(_PYTEST_IMPORTLIB, section[1])), paths]
+
+
+def _pth_folders(text: str) -> list[str]:
+    """The folders a `.pth` file lists; a line that starts with `import` is code."""
+    return [line.strip() for line in text.splitlines() if line.strip() and not line.startswith(("#", "import ", "import\t"))]
 
 
 def _words(command: str) -> list[str]:
@@ -309,9 +432,8 @@ class _Paths:
 class _Reader:
     """Reads the files one entry point leads to, in the order they run, so a variable set in one is known in the next."""
 
-    def __init__(self, scan: _Scan, named: set[str], search: list[str], entry_dir: str | None = None, seen: set[str] | None = None):
-        self.scan, self.root, self.named, self.search = scan, scan.root, named, tuple(search)
-        self.entry_dir = entry_dir or search[0]
+    def __init__(self, scan: _Scan, named, search: tuple[str, ...], entry_dir: str, seen: set[str] | None = None):
+        self.scan, self.root, self.named, self.search, self.entry_dir = scan, scan.root, named, search, entry_dir
         self.seen = set() if seen is None else seen
         self.values: dict[str, object] = {}
 
@@ -378,7 +500,7 @@ class _Reader:
                 folders = self.search
             for folder in folders:
                 files = self.scan.module(folder, module, tuple(names))
-                if files:
+                if files is not None:
                     yield from ((file, plain) for file in files if self.scan.name(file))
                     break
 
@@ -467,14 +589,14 @@ def _on_loading(text: str, at: int) -> bool:
         start = text.rfind("\n", 0, start - 1) + 1
 
 
-def _python_imports(text: str) -> list:
-    """The same imports from the syntax tree, bar those only a type checker runs."""
+def _python_imports(text: str) -> list | None:
+    """The same imports from the syntax tree, bar those only a type checker runs; None when this Python cannot parse it."""
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             stack: list = [(ast.parse(text), True)]
     except (SyntaxError, ValueError, RecursionError):
-        return []
+        return None
     imports = []
     while stack:
         node, loading = stack.pop()
@@ -667,7 +789,9 @@ _SHELL_PLACES = (
     (r"\$\(\s*pwd\s*\)|\$PWD\b|\$\{PWD\}|\$\(\s*git rev-parse --show-toplevel\s*\)", "@ROOT@"),
     (r'\$\(\s*cd\s+(?:--\s+)?"?([^"()$]*?)"?\s*(?:>\s*/dev/null\s*)?(?:2>&1\s*)?(?:&&|;)\s*pwd(?:\s+-P)?\s*\)', r"\1"),
 )
-_SHELL_HEREDOC = r"(?ms)(?<!<)<<-?[ \t]*(['\"]?)([A-Za-z_]\w*)\1([^\n]*)\n.*?(?:^[ \t]*\2[ \t]*$|\Z)"
+_SHELL_HEREDOC = (  # after arithmetic, where `<<` is a shift
+    r"(?ms)\(\((?:[^()\n]|\([^()\n]*\))*\)\)|"
+    r"(?<!<)<<-?[ \t]*(['\"]?)([A-Za-z_]\w*)\1([^\n]*)\n.*?(?:^[ \t]*\2[ \t]*$|\Z)")
 _SHELL_TOKEN = (
     r"(?m)\\.|'[^']*'|\"(?:\\[\s\S]|[^\"\\])*\"|(?<!\S)#[^\n]*|"
     r"(?:^|[;&|(){}!]|\b(?:then|do|else|if|elif|while|until)\b)[ \t]*(?:(?:export|readonly|local|declare(?:[ \t]+-\w+)*)[ \t]+)?"
@@ -677,7 +801,7 @@ _SHELL_TOKEN = (
 def _shell_events(text: str) -> list:
     for pattern, place in _SHELL_PLACES:
         text = re.sub(pattern, place, text)
-    text = re.sub(_SHELL_HEREDOC, r"\3", text)
+    text = re.sub(_SHELL_HEREDOC, lambda match: match[0] if match[3] is None else match[3], text)
     return [("set" if match[1] else "load", match[1] or "", match[2]) for match in re.finditer(_SHELL_TOKEN, text) if match[2]]
 
 

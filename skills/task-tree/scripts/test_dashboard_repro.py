@@ -217,6 +217,14 @@ console.log(JSON.stringify([reproFiles()[edge.via].members,members.filter(f=>f.r
                          "merge-panel": [{"path": "code/tools.sh", "loaded_by": "code/merge.sh"}]}
         offline = TestReproExportSnapshot()._fragments(_dashboard_export.render_standalone_html(repro_tree))
         assert offline["/api/repro/graph"] == graph
+        kept = repro_tree / ".repro/local/loads.json"  # what each file loads, as another version may write it
+        kept.parent.mkdir(parents=True)
+        with _repro_client(repro_tree) as c:
+            c.get("/api/repro/graph")
+        entries = json.loads(kept.read_text())
+        kept.write_text(json.dumps({path: [*entry[:2], "other"] for path, entry in entries.items()}))
+        with _repro_client(repro_tree) as c:
+            assert entries and c.get("/api/repro/graph").json() == graph
 
     def test_status_route_serves_the_runner_contract(self, repro_tree):
         with _repro_client(repro_tree) as c:

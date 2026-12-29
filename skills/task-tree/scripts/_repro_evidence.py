@@ -164,18 +164,21 @@ class HashCache:
     def derived(self, path: Path, by: object, part: str, make):
         """What *make* finds in a file's text, kept as the entry's *part* while the file's size and time and *by* stay the same.
 
-        *by* is the version of *make*. None for a file that is absent or cannot be read here.
+        *by* is the version of *make*. None for a file that is absent or cannot be read here, and when *make* gives
+        None, which is not kept. An entry that is no mapping, as another version may write, counts as none.
         """
         try:
             info = path.stat()
             kept = self._known(path, info)
-            if kept is None or unread(kept):
+            if not stat.S_ISREG(info.st_mode) or unread(kept):
                 return None
-            if kept is _MISS or kept.get("by") != by:
+            if not isinstance(kept, dict) or kept.get("by") != by:
                 kept = {"by": by}
             if part not in kept:
-                text = path.read_bytes().decode("utf-8", "replace").replace("\r\n", "\n")
-                kept = self._store(path, info, {**kept, part: make(text)})
+                found = make(path.read_bytes().decode("utf-8", "replace").replace("\r\n", "\n"))
+                if found is None:
+                    return None
+                kept = self._store(path, info, {**kept, part: found})
             return kept[part]
         except OSError:
             return None

@@ -85,6 +85,7 @@ LOADS = {
                   ["code/helpers.sh", "code/more.sh"]),
     "sh-after-a-text": ("code/a.sh", "echo \"it's\"; source code/helpers.sh # don't\ncat <<'END' > note\nit's\nEND\n. code/more.sh\n",
                         {"code/helpers.sh": "x", "code/more.sh": "x"}, ["code/helpers.sh", "code/more.sh"]),
+    "sh-shift": ("code/a.sh", "n=$((1 << n))\n(( m = (n+1) << k ))\nsource code/helpers.sh\n", {"code/helpers.sh": "x"}, ["code/helpers.sh"]),
     "sh-dirname": ("code/a.sh", '. "$(dirname "$0")/helpers.sh"\n', {"code/helpers.sh": "x"}, ["code/helpers.sh"]),
     "sh-script-dir": ("code/a.sh", 'DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n[ -f x ] && source "$DIR/../lib/helpers.sh"\n',
                       {"lib/helpers.sh": "x"}, ["lib/helpers.sh"]),
@@ -128,6 +129,8 @@ SILENT = {
     "do-nested-comment": ("code/a.do", "/* old /* older */\ndo code/helpers.do\n*/\nlocal x = 1/* old\ndo code/helpers.do\n*/\n",
                           {"code/helpers.do": "x"}),
     "do-unknown": ("code/a.do", 'do "$nowhere/helpers.do"\ndo "`1\'.do"\nssc install helpers\n', {"helpers.do": "x", "code/helpers.do": "x"}),
+    "sh-after-a-shift": ("code/a.sh", "n=$((1 << n))\nif (( (n+1) << k > 3 )); then . code/no.sh; fi\ncat <<n\nsource code/helpers.sh\nn\n",
+                         {"code/helpers.sh": "x"}),
     "sh-in-a-text": ("code/a.sh", 'cat <<EOF > note\nsource code/helpers.sh\nEOF\necho "next; source code/helpers.sh"\necho "\n. code/helpers.sh\n"\n',
                      {"code/helpers.sh": "x"}),
     "sh-unknown": ("code/a.sh", 'source "$HOMEWARD/helpers.sh"\n. ~/.profile\n# source code/helpers.sh\necho source code/helpers.sh\n',
@@ -163,6 +166,94 @@ def test_the_command_says_what_runs_and_where_python_looks(tmp_path, case):
     lay(tmp_path, files)
     declare(tmp_path, cmd=cmd)
     assert names(tmp_path) == expected
+
+
+PTH = "lib/python3.12/site-packages/__editable__.mypkg-0.1.pth"
+OWN = {"code/a.py": "from mypkg.core import N\nimport arch\n", "src/mypkg/__init__.py": "", "src/mypkg/core.py": "N = 1\n",
+       "src/arch.py": "x", "arch.py": "x"}
+CORE = ["src/arch.py", "src/mypkg/core.py"]
+
+
+@pytest.mark.parametrize("cmd, prefix, line, expected", [
+    (".venv/bin/python code/a.py", ".venv", "{root}/src\n", CORE),
+    ("env-paper/bin/python3 code/a.py", "env-paper", "# x\nimport os; os.x\n../../../../src\n", CORE),
+    ("uv run python code/a.py", ".venv", "{root}/src\n", CORE),
+    ("python3 code/a.py", ".venv", "{root}/src\n", CORE),
+    (".venv/bin/python code/a.py", "env-paper", "{root}/src\n", []),
+    ("env-paper/bin/python code/a.py", ".venv", "{root}/src\n", []),
+    ("uv run --script code/a.py", ".venv", "{root}/src\n", []),
+    (".venv/bin/python code/a.py", ".venv", "{root}/gone\n/usr/lib\nimport x\n", []),
+])
+def test_a_package_of_the_project_is_found_through_the_environment(tmp_path, cmd, prefix, line, expected):
+    """As `pip install -e .` leaves it: a `.pth` file names the folder."""
+    lay(tmp_path, {**OWN, f"{prefix}/pyvenv.cfg": "", f"{prefix}/{PTH}": line.format(root=tmp_path)})
+    declare(tmp_path, cmd=cmd, listed=["code/a.py"])
+    assert names(tmp_path) == expected
+
+
+def test_an_installed_package_goes_before_one_of_the_project(tmp_path):
+    lay(tmp_path, {**OWN, ".venv/pyvenv.cfg": "", f".venv/{PTH}": f"{tmp_path}/src\n",
+                   ".venv/lib/python3.12/site-packages/arch/__init__.py": ""})
+    declare(tmp_path)
+    assert names(tmp_path) == ["src/mypkg/core.py"]
+
+
+TESTS = {"tests/test_x.py": "import helpers\n", "helpers.py": "x", "src/helpers.py": "x"}
+PYTEST = {
+    "conftest": ("pytest tests/test_x.py", {"conftest.py": ""}, ["helpers.py"]),
+    "node-id": ("uv run pytest -q tests/test_x.py::test_a", {"conftest.py": ""}, ["helpers.py"]),
+    "folder": ("pytest tests", {"conftest.py": ""}, ["helpers.py"]),
+    "no-argument": ("pytest && echo done", {"conftest.py": ""}, ["helpers.py"]),
+    "no-sign": ("pytest tests/test_x.py", {}, []),
+    "module": ("python3 -m pytest tests/test_x.py", {}, ["helpers.py"]),
+    "above-the-settings": ("pytest tests/test_x.py", {"conftest.py": "", "tests/pytest.ini": ""}, []),
+    "importlib": ("pytest --import-mode=importlib tests/test_x.py", {"conftest.py": ""}, []),
+    "importlib-setting": ("pytest tests", {"conftest.py": "", "pytest.ini": "[pytest]\naddopts = --import-mode=importlib\n"}, []),
+    "pyproject": ("pytest tests", {"pyproject.toml": '[tool.pytest.ini_options]\npythonpath = [\n  "src",  # own\n]\n[tool.x]\n'},
+                  ["src/helpers.py"]),
+    "ini": ("pytest tests/test_x.py", {"pytest.ini": "[pytest]\npythonpath = lib src\n"}, ["src/helpers.py"]),
+    "setup-cfg": ("pytest", {"setup.cfg": "[tool:pytest]\npythonpath =\n    src\naddopts = -q\n"}, ["src/helpers.py"]),
+    "other-settings": ("pytest", {"pyproject.toml": '[tool.x]\npythonpath = ["src"]\n'}, []),
+    "not-pytest": ("python3 tests/test_x.py", {"conftest.py": "", "pytest.ini": "[pytest]\npythonpath = src\n"}, []),
+}
+
+
+@pytest.mark.parametrize("case", PYTEST.values(), ids=PYTEST)
+def test_pytest_looks_beside_a_conftest_and_in_its_python_path(tmp_path, case):
+    cmd, files, expected = case
+    lay(tmp_path, {**TESTS, **files})
+    declare(tmp_path, cmd=cmd, listed=["tests/test_x.py"])
+    assert names(tmp_path) == expected
+
+
+def test_pytest_looks_above_a_package_of_tests(tmp_path):
+    lay(tmp_path, {"tests/__init__.py": "", "tests/test_x.py": "from tests.tools import x\nimport arch\n", "tests/tools.py": "x",
+                   "tests/arch.py": "x"})
+    declare(tmp_path, cmd="pytest tests/test_x.py", listed=["tests/test_x.py"])
+    assert names(tmp_path) == ["tests/tools.py"]
+
+
+@pytest.mark.parametrize("entry", ["text", None, 3, ["a", "b"], {"loads": 1}, {}])
+def test_an_entry_of_another_shape_counts_as_none(tmp_path, entry):
+    lay(tmp_path, {"code/a.py": "import b\n", "code/b.py": "x"})
+    declare(tmp_path)
+    assert names(tmp_path) == ["code/b.py"]
+    kept = tmp_path / "superRA/.repro/local/loads.json"
+    kept.write_text(json.dumps({path: [size, mtime, entry] for path, (size, mtime, _) in json.loads(kept.read_text()).items()}))
+    assert names(tmp_path) == ["code/b.py"]
+
+
+def test_a_file_that_this_python_cannot_parse_is_not_kept_as_loading_nothing(tmp_path, monkeypatch):
+    import ast
+    lay(tmp_path, {"code/a.py": "import b\n", "code/b.py": "x"})
+    declare(tmp_path)
+
+    def older(*args, **kwargs):
+        raise SyntaxError
+    with monkeypatch.context() as patch:
+        patch.setattr(ast, "parse", older)
+        assert names(tmp_path) == []
+    assert names(tmp_path) == ["code/b.py"]
 
 
 def test_a_file_is_read_again_only_after_it_changed(tmp_path, monkeypatch):

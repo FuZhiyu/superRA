@@ -239,8 +239,8 @@ Findings come back in the `Finding` shape shared with `task check`, under the `r
 **Unlisted code** — an advisory `[WARNING]` that changes no state, one per step, when its command or script loads a project code file that no `deps` entry covers. Clear it with the lines it prints, under `deps` or `ignored_deps`.
 
 - Covers Python imports, R `source`, Stata `do`/`run`/`include`, and shell `source`, followed through the files they load. A Python import inside a function counts only in a script that the command names.
-- Not covered: a path built at run time, a notebook's code, and a script that a shell script starts as a program.
-- Silent for a path the text does not give, such as one built at run time, and for a name that matches no project file.
+- Follows a Python import only where superRA can tell that Python looks: the script's folder, `PYTHONPATH`, `sys.path`, a `.pth` file of the environment, and for a `pytest` command the folder of a `conftest.py` and `pythonpath`.
+- Not covered: a path the text does not give, such as one built at run time; a name that matches no project file; a notebook's code; a script that a shell script starts as a program.
 
 **Unregistered results artifact** — an advisory `[WARNING]` that never blocks, one per file, when a task's `## Results` links a file on disk that looks generated (a data or exhibit extension, or a `.tex` inside a directory some step writes into) and that no active step declares as an out and no step reads as a dep. Silent for a tree with no step declarations or `reproduction:` config, for prose and source links, and for scratch paths.
 
