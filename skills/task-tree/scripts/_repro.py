@@ -1217,7 +1217,6 @@ def build_graph(
     graph.dependencies = compose(tree, declared.steps, declared.step_edges, step_labels=labels)
     graph.findings.extend(Finding(**f) for f in graph.dependencies.findings)
     graph.task_edges = [(e["from"], e["to"]) for e in graph.dependencies.edges]
-    graph.dependencies.order_tree()
     return graph
 
 

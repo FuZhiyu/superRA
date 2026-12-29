@@ -331,16 +331,12 @@ async def _ensure_watcher(wt: str) -> None:
 
 
 def _tree_snapshot(state: WorktreeState | None) -> tuple:
-    """Everything a page renders from *state*'s tree, comparable across rebuilds.
-
-    Children compare as a set, because building the reproduction graph reorders
-    them in place.
-    """
+    """Everything a page renders from *state*'s tree, comparable across rebuilds."""
     if state is None:
         return ()
     return tuple(
         (path, t.title, t.status, tuple(t.depends_on), t.body, t.parse_error,
-         tuple(sorted(c.path for c in t.children)))
+         tuple(c.path for c in t.children))
         for path, t in sorted(state.task_index.items())
     )
 
