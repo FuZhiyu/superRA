@@ -1605,7 +1605,7 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
   transition: background 0.12s ease;
 }
 .section-toggle:hover { background: var(--bg-hover); }
-.section-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.section-toggle:focus-visible, .reader-meta:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .section-icon {
   font-size: var(--fs-micro);
   color: var(--text-mute);

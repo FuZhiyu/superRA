@@ -6,6 +6,7 @@ import re
 VALID_STATUSES = ("not-started", "in-progress", "implemented", "revise", "approved", "archived", "postponed")
 # Who checked an approved leaf task, from the weakest check to the strongest.
 APPROVERS = ("agent", "reviewer", "researcher")
+APPROVER_SEPARATOR = ", "  # between the values of several `approved_by` lines, which count as none
 
 
 def invalid_status_message(status: str) -> str:
@@ -14,6 +15,8 @@ def invalid_status_message(status: str) -> str:
 
 
 def invalid_approver_message(value: str) -> str:
+    if APPROVER_SEPARATOR in value:
+        return f"more than one approved_by ({value}), so none counts; keep one line, with who checked"
     return f"invalid approved_by {value!r}; expected one of {list(APPROVERS)}"
 
 
@@ -34,6 +37,11 @@ def blocking_findings(review_notes: str) -> list[str]:
 
 def approval_blocked(status: str, review_notes: str) -> bool:
     return status == "approved" and has_blocking_notes(review_notes)
+
+
+def stronger_check(first: str, second: str) -> str:
+    """The stronger of two `approved_by` values, either of which may be ""."""
+    return max(first, second, key=("", *APPROVERS).index)
 
 
 def branch_status(children: set[str]) -> str:

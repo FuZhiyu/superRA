@@ -44,7 +44,10 @@ function approvalShow(path, now) {
   paintTaskStatus(path);
   var card = document.querySelector('#active-node .active-node-body');
   if (card && card.dataset.path === path) Object.assign(card, { _status: now.status, _by: now.approved_by });
-  returnFocus(document.querySelector('#active-node .task-approval button'));
+  // Not to the button that takes this change back: one Enter too many would press it.
+  var line = document.querySelector('#active-node .reader-meta');
+  if (line) line.tabIndex = -1;
+  returnFocus(line);
 }
 function approvalURL(path) { return '/api/task/' + path.split('/').map(encodeURIComponent).join('/') + '/approval'; }
 

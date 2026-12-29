@@ -356,7 +356,7 @@ async def change_approval(path: str, request: Request):
     body = await _dashboard_access._same_origin_json(request, _dashboard_access._is_trusted_authority)
     target = await _approval_target(path, request)
     action, seen = body.get("action"), body.get("seen")
-    if action not in _approval.AFTER:
+    if not isinstance(action, str) or action not in _approval.AFTER:
         raise HTTPException(status_code=400, detail="Expected the action approve or undo")
     try:
         return await asyncio.to_thread(_approval.change, *target, action, seen if isinstance(seen, str) else "")

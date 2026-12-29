@@ -42,7 +42,7 @@ Two severities, graded by effect on this task's result:
 
 ## Verdict
 
-- **APPROVE** — no blocking findings. Set `status: approved` and, on the next line, `approved_by: reviewer` (`agent` when you also did the work). An existing `approved_by: researcher` stays.
+- **APPROVE** — no blocking findings. Set `status: approved` and `approved_by: reviewer` (`agent` when you also did the work). On a task that is already approved, `approved_by: researcher` stays.
 - **REVISE** — any blocking finding. Set `status: revise`. Advisory alone never REVISE.
 
 ## How You Write a Review

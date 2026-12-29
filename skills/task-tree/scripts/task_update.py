@@ -6,12 +6,14 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+from _approval import drop_leftover, forget
 from _task_snapshot import preflight, print_edit_notes
 from _task_dependencies import within
 from _task_io import (
     collect_all_tasks,
     compute_status,
     iter_child_task_dirs,
+    iter_task_markdown_files,
     parse_task,
     propagate_parent_status,
     resolve_path,
@@ -19,7 +21,7 @@ from _task_io import (
     walk_tree,
     write_task,
 )
-from _task_status import APPROVERS, approval_blocked, blocking_findings
+from _task_status import APPROVERS, approval_blocked, blocking_findings, stronger_check
 from _task_validate import OUTPUT_CAP
 
 # Statuses with clear recursive semantics, allowed with --cascade.
@@ -49,6 +51,11 @@ def _collect_descendant_leaves(task_dir: Path, task_root: Path) -> list[Path]:
     for child in root.children:
         _walk(child)
     return leaves
+
+
+def _adds_check(task, approved_by: str | None) -> bool:
+    """Whether *approved_by* is a stronger check than the task has. A weaker one never replaces it."""
+    return stronger_check(task.checked_by, approved_by or "") != task.checked_by
 
 
 def _refuse_blocked(tasks: list) -> None:
@@ -152,16 +159,16 @@ def update_task(
         # Skip archived descendants unless cascading 'archived' itself.
         leaves = [leaf for leaf in leaves if leaf.status != "archived" or status == "archived"]
         if status == "approved":
-            _refuse_blocked([leaf for leaf in leaves if leaf.status != status])
+            _refuse_blocked([leaf for leaf in leaves
+                             if leaf.status != status or _adds_check(leaf, approved_by)])
         n_updated = n_unnamed = 0
         for leaf in leaves:
             before = (leaf.status, leaf.checked_by)
-            # A cascade covers tasks that nobody named one by one, so the record of a
-            # stronger check stays.
-            leaf.approved_by = max(leaf.checked_by, approved_by or "", key=("", *APPROVERS).index)
+            leaf.approved_by = stronger_check(leaf.checked_by, approved_by or "")
             leaf.status = status
             if (leaf.status, leaf.checked_by) != before:
                 write_task(leaf)
+                forget(task_root, leaf.dir_path.resolve().relative_to(task_root.resolve()).as_posix())
                 n_updated += 1
                 n_unnamed += status == "approved" and not leaf.checked_by
         print(f"Cascaded status={status!r} to {n_updated} descendant leaf(s).")
@@ -174,20 +181,23 @@ def update_task(
     # --- Normal (non-cascade) update -----------------------------------------
     changed = False
 
+    if status == "approved" != task.status or _adds_check(task, approved_by):
+        _refuse_blocked([task])
     if status is not None and status != task.status:
-        if status == "approved":
-            _refuse_blocked([task])
         task.status = status
         changed = True
-    if approved_by and approved_by != task.checked_by:
+    if _adds_check(task, approved_by):
         task.approved_by = approved_by
         changed = True
+    elif approved_by and approved_by != task.checked_by:
+        print(f"Kept `approved_by: {task.checked_by}`, a stronger check than {approved_by}.")
     if title is not None and title != task.title:
         task.title = title
         changed = True
 
     if changed:
         write_task(task)
+        forget(task_root, task_path)
         print(f"Updated {task_md}")
         if status == "approved" and not is_branch and not task.checked_by:
             print(_UNNAMED_NOTE)
@@ -223,6 +233,7 @@ def fix_status_consistency(task_root: Path) -> int:
                 print(f"  fix: {task.path}: status {task.status!r} -> {rolled_up!r} (rolled up from children)")
                 task.status = rolled_up
                 changed = True
+            changed = changed or bool(task.approved_by)
 
         if changed:
             write_task(task)
@@ -235,11 +246,20 @@ def propagate_all(task_root: Path) -> int:
     """Walk the entire tree bottom-up, recomputing all parent statuses.
 
     Processes branch tasks deepest-first so that by the time a parent is
-    processed, all its children already have correct statuses.
+    processed, all its children already have correct statuses. Also removes each
+    `approved_by` that no longer counts, which a merge can leave behind.
 
     Returns the number of tasks updated.
     """
     from _task_io import _walk_children
+
+    updated: set[Path] = set()
+    for task_md in iter_task_markdown_files(task_root):
+        try:
+            if drop_leftover(task_md, task_root):
+                updated.add(task_md)
+        except (OSError, ValueError):
+            continue  # `superra task check` names it
 
     root = walk_tree(task_root)
     all_tasks = collect_all_tasks(root)
@@ -251,8 +271,6 @@ def propagate_all(task_root: Path) -> int:
     branches = [t for t in all_tasks if not t.is_leaf]
     # Sort deepest first so children are correct before parents
     branches.sort(key=lambda t: t.path.count("/"), reverse=True)
-
-    total_updated = 0
 
     for task in branches:
         # Re-read from disk (children may have been updated in earlier iterations)
@@ -272,9 +290,9 @@ def propagate_all(task_root: Path) -> int:
 
         if changed:
             write_task(fresh)
-            total_updated += 1
+            updated.add(task_md)
 
-    return total_updated
+    return len(updated)
 
 
 if __name__ == "__main__":

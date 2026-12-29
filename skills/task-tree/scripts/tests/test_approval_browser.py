@@ -75,14 +75,41 @@ def test_approve_takes_two_clicks_and_undo_one(browser, study, width):  # noqa: 
     shows(page, 'Undo approval')
     assert head(study) == ['status: approved', 'approved_by: researcher']
     assert status(page) == '02-analysis approved checked by the researcher'
-    assert page.evaluate('document.activeElement.textContent') == 'Undo approval'
+    on_status = "document.activeElement === document.querySelector('#active-node .reader-meta')"
+    assert page.evaluate(on_status)
     page.wait_for_timeout(2500)  # the live update brings the same
     assert status(page) == '02-analysis approved checked by the researcher' and buttons(page) == ['Undo approval']
-    assert page.evaluate('document.activeElement.textContent') == 'Undo approval'
+    assert page.evaluate(on_status)
     page.locator('#active-node').get_by_role('button', name='Undo approval').click()
     shows(page, '✓ Approve')
     assert head(study) == ['status: implemented'] and status(page) == '02-analysis implemented'
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.close()
+
+
+@pytest.mark.parametrize('theme', ['light', 'dark'])
+def test_too_many_presses_of_enter_do_not_undo_the_approval(browser, study, theme):  # noqa: F811
+    mark(study, '02-analysis', 'implemented')
+    page = open_page(browser, study.url)
+    page.evaluate('theme => document.documentElement.dataset.theme = theme', theme)
+    page.locator('#active-node .rp-accept-chip').focus()
+    page.keyboard.press('Enter')
+    page.wait_for_selector('#rp-build-menu .rp-panel-actions')
+    page.locator('#rp-build-menu').get_by_role('button', name='Approve', exact=True).focus()
+    for _ in range(6):
+        page.keyboard.press('Enter')
+        page.wait_for_timeout(60)
+    shows(page, 'Undo approval')
+    page.keyboard.press('Enter')
+    page.wait_for_timeout(500)
+    assert head(study) == ['status: approved', 'approved_by: researcher']
+    assert [change['action'] for change in _approval._read_log(study.root)['02-analysis']] == ['approve']
+    line = page.evaluate("""() => { const s = getComputedStyle(document.activeElement), probe = document.createElement('i');
+        probe.style.color = 'var(--accent)'; document.body.append(probe);
+        return [document.activeElement.className, s.outlineStyle, s.outlineColor === getComputedStyle(probe).color]; }""")
+    assert line == ['reader-meta', 'solid', True]
+    page.keyboard.press('Tab')
+    assert page.evaluate("!!document.activeElement.closest('#active-node')")
     page.close()
 
 

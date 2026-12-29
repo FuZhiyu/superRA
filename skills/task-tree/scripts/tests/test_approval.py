@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -106,6 +107,20 @@ def test_the_check_names_a_record_that_cannot_count(root):
         "01-data/01-raw: " + found["01-data/01-raw"]]
 
 
+@pytest.mark.parametrize("first, second", [("researcher", "agent"), ("agent", "agent"), ("", "reviewer")])
+def test_two_records_count_as_none_and_are_named(root, first, second):
+    write(root, "02-analysis", "approved", second)
+    file = root / "02-analysis" / "task.md"
+    file.write_text(text(root, "02-analysis").replace("status: approved", f"status: approved\napproved_by: {first}"))
+    tree = _task_io.walk_tree(root)
+    assert tree.children[1].checked_by == ""
+    problem = f"more than one approved_by ({first}, {second}), so none counts; keep one line, with who checked"
+    assert [f.message for f in task_check.check_status_validity(tree, root)] == [problem]
+    assert f"02-analysis: {problem}" in validate_tree(tree)
+    approve(root, "02-analysis")
+    assert head(root, "02-analysis") == ["status: approved", "approved_by: researcher"]
+
+
 @pytest.mark.parametrize("roll_up", [propagate_all, fix_status_consistency,
                                      lambda root: _task_io.propagate_parent_status(root, "01-data/01-raw")])
 def test_a_parent_never_gets_a_record(root, roll_up):
@@ -116,6 +131,16 @@ def test_a_parent_never_gets_a_record(root, roll_up):
     assert head(root, "01-data") == ["status: approved"]
     write(root, "01-data", "approved", "researcher")
     assert _task_io.walk_tree(root).children[0].checked_by == ""
+    roll_up(root)
+    assert head(root, "01-data") == ["status: approved"]  # also where its status does not change
+
+
+def test_propagate_removes_what_a_merge_left_behind(root):
+    propagate_all(root)
+    write(root, "02-analysis", "implemented", "researcher")
+    assert propagate_all(root) == 1
+    assert head(root, "02-analysis") == ["status: implemented"]
+    assert propagate_all(root) == 0
 
 
 # --- superra task update, superra task status cascade ---
@@ -133,6 +158,16 @@ def test_update_without_a_name_says_so(root, capsys):
     update_task(root, "02-analysis", status="approved")
     assert head(root, "02-analysis") == ["status: approved"]
     assert "Add `--approved-by researcher|reviewer|agent`." in capsys.readouterr().out
+
+
+def test_update_keeps_a_stronger_check(root, capsys):
+    write(root, "02-analysis", "approved", "researcher")
+    update_task(root, "02-analysis", status="approved", approved_by="agent", title="The analysis")
+    assert head(root, "02-analysis") == ["status: approved", "approved_by: researcher"]
+    assert "Kept `approved_by: researcher`, a stronger check than agent." in capsys.readouterr().out
+    update_task(root, "02-analysis", status="revise")
+    update_task(root, "02-analysis", status="approved", approved_by="agent")
+    assert head(root, "02-analysis") == ["status: approved", "approved_by: agent"]
 
 
 @pytest.mark.parametrize("path, options, problem", [
@@ -155,6 +190,17 @@ def test_update_and_cascade_refuse_an_open_blocking_finding(root, capsys):
             update_task(root, path, status="approved", cascade=cascade, approved_by="agent")
         assert "01-data/02-panel: The sample stops in 2019." in capsys.readouterr().err
     assert {path: text(root, path) for path in before} == before
+
+
+@pytest.mark.parametrize("path, options", [
+    ("01-data/02-panel", {}), ("01-data/02-panel", {"status": "approved"}), ("01-data", {"status": "approved", "cascade": True}),
+])
+def test_an_approved_task_with_an_open_finding_gets_no_new_check(root, capsys, path, options):
+    write(root, "01-data/02-panel", "approved", "agent", body=BODY + BLOCKING)
+    before = text(root, "01-data/02-panel")
+    with pytest.raises(SystemExit):
+        update_task(root, path, approved_by="researcher", **options)
+    assert "The sample stops in 2019." in capsys.readouterr().err and text(root, "01-data/02-panel") == before
 
 
 @pytest.mark.parametrize("by, records", [
@@ -288,13 +334,33 @@ def test_the_page_reads_approves_and_undoes(client, root):  # noqa: F811
     assert (answer.status_code, answer.json()["detail"]) == (409, "There is no approval to undo. This task is now implemented.")
 
 
+@pytest.mark.parametrize("action", ["archive", ["approve"], {"approve": 1}, None, 1])
+def test_a_malformed_action_is_refused(client, root, action):  # noqa: F811
+    answer = client.post("/api/task/02-analysis/approval", json={"action": action})
+    assert (answer.status_code, answer.json()["detail"]) == (400, "Expected the action approve or undo")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may write everywhere")
+@pytest.mark.parametrize("name, mode", [("task.md", 0o444), ("", 0o555)])
+def test_a_read_only_task_is_left_alone(client, root, name, mode):  # noqa: F811
+    url, locked = "/api/task/02-analysis/approval", root / "02-analysis" / name
+    seen, before = client.get(url).json()["seen"], locked.stat().st_mode
+    locked.chmod(mode)
+    try:
+        answer = client.post(url, json={"action": "approve", "seen": seen})
+    finally:
+        locked.chmod(before)
+    assert (answer.status_code, answer.json()["detail"]) == (
+        409, "This task file or its folder is read-only, so nothing was saved. Make it writable, then try again.")
+    assert head(root, "02-analysis") == ["status: implemented"] and not log_file(root).exists()
+
+
 def test_only_the_page_itself_can_approve(client, root, monkeypatch):  # noqa: F811
     url = "/api/task/02-analysis/approval"
     body = {"action": "approve", "seen": client.get(url).json()["seen"]}
     assert client.post(url, json=body, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
     assert client.post(url, json=body, headers={"Host": "attacker.example"}).status_code == 403
     assert client.post(url, content=json.dumps(body), headers={"Content-Type": "text/plain"}).status_code == 415
-    assert client.post(url, json={"action": "archive"}).status_code == 400
     assert client.post("/api/task/09-none/approval", json=body).status_code == 404
     monkeypatch.setattr(_dashboard_state, "DOC_MODE", True)
     assert client.get(url).status_code == client.post(url, json=body).status_code == 403
@@ -319,15 +385,20 @@ class Session:
         self.env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
         if git:
             self.git("init", "-q")
-            self.commit()
+            self.commit_before()
 
-    def git(self, *args):
-        subprocess.run(["git", "-C", str(self.base), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
-                       check=True, capture_output=True)
+    def git(self, *args, fails=False, **env):
+        run = subprocess.run(["git", "-C", str(self.base), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                             capture_output=True, env={**self.env, "GIT_EDITOR": "true", **env})
+        assert bool(run.returncode) == fails, run.stderr
 
-    def commit(self):
+    def commit(self, **env):
         self.git("add", "-A")
-        self.git("commit", "-qm", "x")
+        self.git("commit", "-qm", "x", **env)
+
+    def commit_before(self):
+        """A commit from before the user's clicks."""
+        self.commit(GIT_COMMITTER_DATE="2026-01-01T12:00:00")
 
     def call(self, session, **data):
         result = subprocess.run(
@@ -339,6 +410,9 @@ class Session:
 
     def message(self, session="s1"):
         return self.call(session, hook_event_name="UserPromptSubmit", prompt="go on")
+
+    def bash(self, command, session="s1"):
+        return self.call(session, hook_event_name="PostToolUse", tool_name="Bash", tool_input={"command": command})
 
     def edit(self, path, old, new, session="s1"):
         file = self.root / path / "task.md"
@@ -352,6 +426,16 @@ def agent(root):
     return Session(root)
 
 
+def dashboard(root, path, *actions):
+    """The user's clicks, a minute ago: git keeps the time of a commit only to the second."""
+    for action in actions:
+        _approval.change(root, path, action, _approval.read_state(root, path)["seen"])
+    log = json.loads(log_file(root).read_text())
+    for change in log[path]:
+        change["time"] = (datetime.fromisoformat(change["time"]) - timedelta(minutes=1)).isoformat()
+    log_file(root).write_text(json.dumps(log))
+
+
 def test_the_agent_hears_of_an_approval_once_and_which_files_to_commit(root, agent):
     assert agent.message() == ""
     approve(root, "02-analysis")
@@ -361,7 +445,8 @@ def test_the_agent_hears_of_an_approval_once_and_which_files_to_commit(root, age
         "Include the changed files in your next commit: `superRA/02-analysis/task.md`, `superRA/task.md`.")
     assert agent.message() == ""
     _approval.change(root, "02-analysis", "undo")
-    assert "- `02-analysis`: approval undone by the user, so the task is `implemented` again" in agent.message()
+    assert ("- `02-analysis`: approval undone by the user, so the task is `implemented` again. "
+            "Approve it again only when the user asks for it.") in agent.message()
     assert agent.message() == ""
 
 
@@ -383,12 +468,215 @@ def test_a_new_session_hears_only_of_what_is_not_committed(root, agent):
     assert agent.message("s3") == ""
 
 
-def test_an_open_session_hears_of_an_approval_that_was_committed_with_other_work(root, agent):
+def test_a_committed_approval_is_no_news_in_an_open_session_either(root, agent):
     agent.message()
     approve(root, "02-analysis")
     agent.commit()
-    text = agent.message()
-    assert "approved by the user" in text and "commit" not in text
+    assert agent.message() == ""
+
+
+# An old change must not pass for a new one, nor the agent's change for the user's.
+
+
+@pytest.mark.parametrize("actions, now", [(["approve"], ["approved", "researcher"]), (["approve", "undo"], ["implemented"])])
+def test_other_edits_of_a_task_do_not_make_a_committed_change_news(root, agent, actions, now):
+    dashboard(root, "02-analysis", *actions)
+    agent.commit()
+    write(root, "02-analysis", *now, body=BODY + "\nThe agent added this.\n")
+    assert agent.message("s1") == agent.message("s2") == ""
+
+
+def test_an_undo_is_not_the_cause_of_what_the_agent_did_later(root, agent):
+    dashboard(root, "02-analysis", "approve", "undo")
+    agent.commit()
+    write(root, "02-analysis", "in-progress")
+    agent.commit()
+    write(root, "02-analysis", "implemented")
+    assert agent.message() == ""
+
+
+@pytest.mark.parametrize("edits_reach", ["the hook", "a commit"])
+def test_a_task_that_the_agent_reopened_was_not_undone_by_the_user(root, agent, edits_reach):
+    """The user undoes an approval, approves in chat after all, and the agent reopens the task later."""
+    write(root, "02-analysis", "approved", "researcher")
+    agent.commit_before()
+    dashboard(root, "02-analysis", "undo")
+    if edits_reach == "the hook":
+        agent.edit("02-analysis", "status: implemented", "status: approved\napproved_by: researcher")
+    else:
+        agent.commit()
+        write(root, "02-analysis", "approved", "researcher")
+        agent.commit()
+    write(root, "02-analysis", "implemented")
+    assert agent.message("s2") == ""
+
+
+def test_a_status_set_by_command_is_not_the_users(root, agent):
+    write(root, "01-data/01-raw", "approved", "researcher")
+    write(root, "02-analysis", "approved", "researcher")
+    agent.commit_before()
+    for path, parent, options in (("02-analysis", "02-analysis", {}), ("01-data/01-raw", "01-data", {"cascade": True})):
+        dashboard(root, path, "undo")
+        update_task(root, parent, status="approved", approved_by="researcher", **options)
+        write(root, path, "implemented")
+    assert agent.message() == ""
+
+
+def test_an_approval_stays_news_when_only_the_text_is_committed(root, agent):
+    dashboard(root, "02-analysis", "approve")
+    approved = text(root, "02-analysis")
+    write(root, "02-analysis", "implemented", body=BODY + "\nMore.\n")
+    agent.commit()
+    (root / "02-analysis" / "task.md").write_text(approved + "\nMore.\n")
+    assert "`02-analysis`: approved by the user" in agent.message()
+
+
+def test_only_files_with_another_status_are_to_be_committed(root, agent):
+    agent.message()
+    write(root, "", "in-progress", body=BODY + "\nSomebody is writing here.\n")
+    write(root, "01-data", "implemented", body=BODY + "\nAnd here.\n")
+    approve(root, "01-data/01-raw")
+    assert agent.message().endswith("next commit: `superRA/01-data/01-raw/task.md`, `superRA/task.md`.")
+
+
+def test_a_file_with_somebody_elses_text_is_not_to_be_committed(root, agent):
+    """The task above gets its committed status back, so only the text that is being written differs."""
+    write(root, "02-analysis/01-only", "implemented")
+    propagate_all(root)
+    agent.commit_before()
+    agent.message()
+    file = root / "02-analysis" / "task.md"
+    file.write_text(file.read_text() + "\nSomebody is writing here.\n")
+    approve(root, "02-analysis/01-only")
+    assert "`superRA/02-analysis/task.md`" in agent.message()
+    _approval.change(root, "02-analysis/01-only", "undo")
+    message = agent.message()
+    assert "approval undone" in message and "commit" not in message
+
+
+@pytest.mark.parametrize("now", [["revise"], ["approved", "agent"], ["approved"]])
+def test_an_approval_that_somebody_changed_since_is_no_news(root, agent, now):
+    dashboard(root, "02-analysis", "approve")
+    write(root, "02-analysis", *now)
+    assert agent.message() == ""
+
+
+def test_an_entry_of_an_earlier_version_silences_no_other(root, agent):
+    dashboard(root, "01-data/01-raw", "approve")
+    dashboard(root, "02-analysis", "approve")
+    log = json.loads(log_file(root).read_text())
+    del log["01-data/01-raw"][0]["title"], log["01-data/01-raw"][0]["committed"]
+    log_file(root).write_text(json.dumps(log))
+    message = agent.message()
+    assert "`02-analysis`: approved by the user" in message and "01-raw" not in message
+
+
+def test_an_approval_is_told_when_its_file_is_on_this_computer_again(root, monkeypatch):
+    """Opening a file that is stored online only would download it while the message waits."""
+    dashboard(root, "02-analysis", "approve")
+    news = lambda: _approval.news(root, lambda key: False, lambda key: False, True, lambda: False)  # noqa: E731
+    monkeypatch.setattr(_approval, "path_online_only", lambda path: Path(path) == root / "02-analysis" / "task.md")
+    monkeypatch.setattr(_approval, "read_state", lambda *a: pytest.fail("opened"))
+    assert news() == ([], [])
+    monkeypatch.undo()
+    items, keys = news()
+    assert [item["path"] for item in items] == ["02-analysis"] and len(keys) == 1
+
+
+def test_a_stashed_approval_is_told_once_it_is_back(root, agent):
+    dashboard(root, "02-analysis", "approve")
+    agent.git("stash")
+    assert agent.message("s1") == ""
+    agent.git("stash", "pop")
+    assert "approved by the user" in agent.message("s2")
+
+
+def test_another_branch_has_its_own_approvals(root, agent):
+    """The user approved and undid it on one branch. On the other the agent approved it, then reopens it."""
+    agent.git("switch", "-qc", "other")
+    write(root, "02-analysis", "approved", "agent")
+    agent.commit_before()
+    agent.git("switch", "-q", "-")
+    dashboard(root, "02-analysis", "approve", "undo")
+    agent.git("switch", "-q", "other")
+    write(root, "02-analysis", "implemented")
+    assert agent.message() == ""
+
+
+def test_an_undo_on_one_branch_is_not_the_cause_on_another(root, agent):
+    """Both branches start from the approved task. The user's undo is committed on one of them."""
+    write(root, "02-analysis", "approved", "researcher")
+    agent.commit_before()
+    agent.git("branch", "other")
+    dashboard(root, "02-analysis", "undo")
+    agent.commit()
+    agent.git("switch", "-q", "other")
+    write(root, "02-analysis", "implemented")
+    assert agent.message() == ""
+
+
+def test_an_uncommitted_approval_moves_to_another_branch(root, agent):
+    dashboard(root, "02-analysis", "approve")
+    agent.git("switch", "-qc", "other")
+    assert "approved by the user" in agent.message()
+
+
+@pytest.mark.parametrize("operation, finish", [
+    (["merge", "--no-ff", "side"], ["commit", "-qm", "merged"]), (["cherry-pick", "side"], ["cherry-pick", "--continue"]),
+    (["rebase", "start"], ["rebase", "--continue"]),
+])
+def test_an_unfinished_merge_or_rebase_brings_no_news(root, agent, operation, finish):
+    """The approval comes in with a commit. The message comes while another file still has a conflict."""
+    notes = root.parent / "notes.txt"
+    notes.write_text("old\n")
+    agent.commit()
+    main = "start"
+    agent.git("switch", "-qc", main)
+    agent.git("switch", "-qc", "side")
+    dashboard(root, "02-analysis", "approve")
+    notes.write_text("side\n")
+    agent.commit()
+    agent.git("switch", "-q", main)
+    notes.write_text("main\n")
+    agent.commit()
+    if operation[0] == "rebase":
+        agent.git("switch", "-q", "side")
+    agent.git(*operation, fails=True)
+    assert head(root, "02-analysis") == ["status: approved", "approved_by: researcher"]
+    assert agent.message("s1") == ""
+    notes.write_text("both\n")
+    agent.git("add", "-A")
+    agent.git(*finish)
+    assert agent.message("s1") == agent.message("s2") == ""
+
+
+def test_an_approval_that_git_sets_aside_during_a_rebase_is_told_afterwards(root, agent):
+    notes = root.parent / "notes.txt"
+    for branch, words in (("start", "old"), ("side", "side"), ("start", "main")):
+        agent.git("switch", "-q", *([] if words == "main" else ["-c"]), branch)
+        notes.write_text(words)
+        agent.commit()
+    agent.git("switch", "-q", "side")
+    agent.message()
+    dashboard(root, "02-analysis", "approve")
+    agent.git("rebase", "-q", "--autostash", "start", fails=True)
+    assert head(root, "02-analysis") == ["status: implemented"] and agent.message() == ""
+    notes.write_text("both")
+    agent.git("add", "notes.txt")
+    agent.git("rebase", "--continue")
+    assert "approved by the user" in agent.message() and agent.message() == ""
+
+
+@pytest.mark.parametrize("title", ["02-analysis", "Another task"])
+def test_another_task_in_the_same_folder_was_not_approved(root, agent, title):
+    write(root, "02-analysis", "approved", "researcher")
+    agent.commit_before()
+    dashboard(root, "02-analysis", "undo")
+    (root / "02-analysis").rename(root / "04-analysis")
+    write(root, "02-analysis", "implemented")
+    file = root / "02-analysis" / "task.md"
+    file.write_text(file.read_text().replace('"02-analysis"', f'"{title}"'))
+    assert bool(agent.message()) == (title == "02-analysis")
 
 
 @pytest.mark.parametrize("ignored", [False, True])
@@ -437,7 +725,21 @@ def test_many_approvals_and_long_comments_fit_in_one_message(root, agent):
     text = agent.message()
     assert text.count("approved by the user") == 10 and "- and 2 earlier change(s)" in text
     assert "and 4 more, which `git status` lists" in text and text.count("- Comment ") == 10
+    assert "2 older open comment(s) are not shown." in text
     assert len(text) < 10_000  # what Claude Code passes on whole
+
+
+def test_long_task_names_do_not_push_the_message_over_its_size(root, agent):
+    parent = "/".join(["06-" + "n" * 100] * 6)
+    for n in range(1, 7):
+        write(root, "/".join(parent.split("/")[:n]))
+    for n in range(12):
+        write(root, f"{parent}/{n:02d}")
+        add_comment(root / parent / f"{n:02d}", "Objective", 0, "<b>" * 40, "<i>\n" * 300, author="<u>" * 40)
+        approve(root, f"{parent}/{n:02d}")
+    text = agent.message()
+    assert "approved by the user" in text and "- Comment " in text and "older open comment(s) are not shown" in text
+    assert len(text) < 10_000
 
 
 # --- The hook after an edit ---
@@ -463,8 +765,57 @@ def test_an_edit_that_records_a_check_keeps_it(root, agent):
     assert "invalid approved_by 'Julia'" in agent.edit("02-analysis", "approved_by: reviewer", "approved_by: Julia")
 
 
+def test_a_leftover_goes_before_the_next_message_too(root, agent):
+    """The status is changed by hand between two messages, and the agent approves the task later."""
+    dashboard(root, "02-analysis", "approve")
+    agent.message()
+    file = root / "02-analysis" / "task.md"
+    file.write_text(file.read_text().replace("status: approved", "status: implemented"))
+    assert agent.message() == (
+        "superRA corrected task files that changed since your last step:\n\n"
+        "- 02-analysis: removed `approved_by`, because it counts only on an approved task without subtasks.")
+    assert head(root, "02-analysis") == ["status: implemented"] and agent.message() == ""
+    assert "approved_by" not in agent.edit("02-analysis", "status: implemented", "status: approved")
+    assert _approval.read_state(root, "02-analysis")["approved_by"] == ""
+
+
+def test_a_first_subtask_made_by_hand_takes_the_record_too(root, agent):
+    write(root, "02-analysis", "approved", "researcher")
+    agent.message()
+    write(root, "02-analysis/01-first", "approved", "agent")
+    assert "- 02-analysis: removed `approved_by`" in agent.message()
+    assert head(root, "02-analysis") == ["status: approved"]
+
+
+def test_the_correction_does_not_pass_for_an_edit_of_the_agent(root, agent):
+    write(root, "02-analysis", "approved", "researcher")
+    agent.message()
+    file = root / "02-analysis" / "task.md"
+    file.write_text(file.read_text().replace("status: approved", "status: implemented").replace(
+        "depends_on: []", "depends_on: [09-missing]"))
+    assert "removed `approved_by`" in agent.message()
+    assert agent.bash("ls") == ""
+
+
+def test_a_second_record_is_named_after_the_edit(root, agent):
+    write(root, "02-analysis", "approved", "researcher")
+    assert "more than one approved_by (agent, researcher)" in agent.edit(
+        "02-analysis", "status: approved", "status: approved\napproved_by: agent")
+
+
+@pytest.mark.parametrize("status", ["approved", "implemented"])
+def test_the_first_subtask_takes_the_record_from_its_parent(root, agent, status):
+    write(root, "02-analysis", status, "researcher")
+    agent.message()
+    write(root, "02-analysis/01-first", "approved", "agent")
+    agent.edit("02-analysis/01-first", "Done.", "Done well.")
+    assert head(root, "02-analysis") == ["status: approved"]
+
+
 def test_an_unfinished_merge_is_left_alone(root, agent):
     write(root, "02-analysis", "approved", "reviewer")
     (root.parent / ".git" / "MERGE_HEAD").write_text("0" * 40 + "\n")
     agent.edit("02-analysis", "status: approved", "status: revise")
     assert head(root, "02-analysis") == ["status: revise", "approved_by: reviewer"]
+    (root / "02-analysis" / "task.md").write_text(text(root, "02-analysis").replace("revise", "implemented"))
+    assert agent.message() == "" and head(root, "02-analysis") == ["status: implemented", "approved_by: reviewer"]

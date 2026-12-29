@@ -28,8 +28,8 @@ superra task status cascade 01-data --status approved --approved-by researcher
 superra task status fix
 ```
 
-- `status propagate` — flips stale branch statuses to their computed rollup.
-- `status cascade` — sets all descendant leaves to the given status (`approved`, `not-started`, `archived`, `postponed`). `--approved-by` records [who checked](task-file-contract.md#task-anatomy). An open `[BLOCKING]` finding on any of them refuses the whole call.
+- `status propagate` — flips stale branch statuses to their computed rollup, and removes each `approved_by` that no longer counts.
+- `status cascade` — sets all descendant leaves to the given status (`approved`, `not-started`, `archived`, `postponed`). `--approved-by` records [who checked](task-file-contract.md#task-anatomy) and keeps a stronger check. An open `[BLOCKING]` finding on a task that would get a new approval or check refuses the whole call.
 - `status fix` — rewrites branch frontmatter `status` in place to match `compute_status()` from children, leaving leaves untouched.
 
 ## Append a result programmatically

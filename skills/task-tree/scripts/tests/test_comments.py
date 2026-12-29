@@ -413,7 +413,53 @@ class TestCommentNotice:
         assert "Still told." in text and "could not read the comments on `01-task`." in text
         assert self.message() == ""
         damaged.write_bytes(b"\xff\xfe")
-        assert self.message("s2").count("could not read") == 0  # no sign of an open comment
+        assert "could not read the comments on `01-task`." in self.message("s2")
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root may read everything")
+    def test_a_file_that_cannot_be_opened_is_named_and_silences_no_other(self):
+        self.comment("Still told.", task=self.root)
+        self.comment("Out of reach.")
+        locked = self.task / "comments.yaml"
+        locked.chmod(0)
+        try:
+            text = self.message()
+            assert "Still told." in text and "could not read the comments on `01-task`." in text
+            assert self.message() == ""
+        finally:
+            locked.chmod(0o644)
+        assert "Out of reach." in self.message()
+
+    def test_an_online_only_file_is_named_and_not_opened(self, monkeypatch):
+        """Opening it would download it while the message waits."""
+        monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+        import _online_only
+        import task_hook
+
+        self.comment("Still told.", task=self.root)
+        self.comment("In the cloud.")
+        away = self.task / "comments.yaml"
+        monkeypatch.setattr(_online_only, "path_online_only", lambda path: Path(path) == away)
+        opened, real = [], Path.open
+        monkeypatch.setattr(Path, "open", lambda path, *a, **k: opened.append(path) or real(path, *a, **k))
+        text = task_hook._comment_notice({"session_id": "s1", "cwd": str(self.root.parent)})
+        assert "Still told." in text and "In the cloud." not in text and away not in opened
+        assert "The comments on `01-task` are stored online only, and the hook did not download them." in text
+
+    @pytest.mark.parametrize("body", ["a\n" * 400, "<b>" * 400, "x " * 400])
+    def test_a_message_keeps_its_size_whatever_the_lines(self, body):
+        for _ in range(12):
+            self.comment(body, author="Coauthor with a long name")
+        text = self.message()
+        assert len(text) < 10_000 and "older open comment(s) are not shown" in text
+        assert text.count("(cut; ") == text.count("- Comment ") >= 9
+
+    def test_a_text_that_is_not_valid_unicode_is_told(self):
+        half = chr(0xD800)  # JSON can hold half a character, UTF-8 cannot
+        file = self.task / "comments.yaml"
+        self.comment("Broken here.")
+        file.write_text(json.dumps(json.loads(file.read_text().replace("Broken", "Broken #"))).replace(
+            "#", json.dumps(half).strip('"')))
+        assert f"Broken {half} here." in self.message() and self.message() == ""
 
     def test_a_file_from_an_older_version_is_named_only_with_an_open_comment(self):
         old = self.task / "comments.yaml"
@@ -433,6 +479,33 @@ class TestCommentNotice:
         text = self.message(cwd=other, CLAUDE_PROJECT_DIR=str(tmp_path))
         assert text.count("In both.") == text.count("Only there.") == 1
         assert f"Comment 2 on task `01-task` in {other.resolve()}," in text
+
+    @pytest.mark.parametrize("anchored", [False, True])
+    def test_a_comment_told_in_one_worktree_is_not_told_in_the_next(self, tmp_path, anchored):
+        env = {"CLAUDE_PROJECT_DIR": str(tmp_path)} if anchored else {}
+        git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        first = self.comment("Told before.")
+        subprocess.run([*git, "init", "-q"], check=True)
+        assert "Told before." in self.message(**env)
+        for args in (["add", "superRA"], ["commit", "-qm", "x"], ["worktree", "add", "-q", "wt"]):
+            subprocess.run([*git, *args], check=True, capture_output=True)
+        there = tmp_path / "wt" / "superRA" / "01-task"
+        assert self.message(cwd=tmp_path / "wt", **env) == ""
+        assert "Told before." in self.message("s2", cwd=tmp_path / "wt", **env)
+        moved = there.rename(there.with_name("02-task"))
+        assert self.message(cwd=tmp_path / "wt", **env) == ""
+        _comments.edit_comment(moved, first.id, "New words.")
+        assert "New words." in self.message(cwd=tmp_path / "wt", **env)
+
+    def test_markers_of_old_sessions_leave_the_git_folder(self, tmp_path):
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+        self.comment("Use the monthly file.")
+        self.message()
+        markers = tmp_path / ".git" / "superra-hook-markers"
+        [old] = markers.iterdir()
+        os.utime(old, (1, 1))
+        self.message("s2")
+        assert old not in markers.iterdir() and len(list(markers.iterdir())) == 1
 
     def test_an_example_in_attachments_is_not_a_task(self):
         example = self.task / "attachments"

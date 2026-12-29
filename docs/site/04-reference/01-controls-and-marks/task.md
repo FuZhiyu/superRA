@@ -74,14 +74,14 @@ Click an entry in the bar to change it, or its **×** to remove it. A task that 
 
 **Comments.** Move the mouse over a paragraph, table or figure and click **+**. **Comment** or Ctrl-Enter (Cmd-Enter on a Mac) saves it, and Escape cancels. **Edit** changes a saved comment. **Resolve** marks it as dealt with; it stays under its paragraph, and **Unresolve** opens it again. **Delete** removes it at once, without a further question. The number beside a section's heading counts its open comments. Comments are saved in the project beside the task, with the name git uses for you. If the paragraph is rewritten, the comment stays at the same place in the section.
 
-**The agent receives your comments with your next message,** whatever that message is about. It is told the task, the start of the paragraph, the author and the text. Until you send a message, it does nothing about them. In one session it receives each open comment once, and again if you change the text or open a resolved comment again. Resolved comments are left out. The agent says what it did about each comment and leaves **Resolve** to you. If more than ten are new, it receives the ten newest, the number of the others, and the command that lists them. If git keeps several working copies of the project (*worktrees*), write the comment in the copy where the agent works.
+**The agent receives your comments with your next message,** whatever that message is about. It is told the task, the start of the paragraph, the author and the text. Until you send a message, it does nothing about them. In one session it receives each open comment once, also when it moves to another working copy, and again if you change the text or open a resolved comment again. Resolved comments are left out. The agent says what it did about each comment and leaves **Resolve** to you. If many are new, it receives the newest, at most ten, with the number of the others and the command that lists them. If a comments file cannot be read, or is stored online only, for example in Dropbox, the agent is told which one. If git keeps several working copies of the project (*worktrees*), write the comment in the copy where the agent works.
 
 **Approving a task.** Once a task is **implemented** and you have checked it, click **✓ Approve**. A panel says whether its results are current and names those that are not. You can approve it either way with a second click on **Approve**. **Undo approval** sets the task back to **implemented**.
 
 - **An open review finding marked `[BLOCKING]` prevents the approval.** The panel shows the finding and leads to it.
 - **If the task's file changes while the panel is open,** nothing is saved. The panel says so, and you decide again after reading the task.
 - **A task with subtasks has no button,** because its status follows from theirs.
-- **The agent is told once, with your next message,** and includes the changed files in its next commit.
+- **The agent is told once, with your next message,** unless your change is committed by then. It includes the changed files in its next commit. After **Undo approval**, it approves the task again only when you ask.
 
 **Who checked an approved task** is written beside the word **approved**.
 

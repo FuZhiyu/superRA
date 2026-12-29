@@ -17,7 +17,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from _task_status import APPROVERS, VALID_STATUSES, approval_blocked, branch_status, invalid_status_message
+from _task_status import (
+    APPROVER_SEPARATOR,
+    APPROVERS,
+    VALID_STATUSES,
+    approval_blocked,
+    branch_status,
+    invalid_status_message,
+)
 
 
 FRONTMATTER_RE = re.compile(r"\A---\n(.*?\n)---\n(.*)", re.DOTALL)
@@ -317,14 +324,13 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str | list[str]], str]:
 
         if not value:
             list_items, i = _parse_yaml_list_continuation(lines, i + 1)
-            if list_items:
-                fm[key] = list_items
-            else:
-                fm[key] = ""
-            continue
-
-        fm[key] = _parse_yaml_value(value)
-        i += 1
+            parsed: str | list[str] = list_items or ""
+        else:
+            parsed = _parse_yaml_value(value)
+            i += 1
+        if key == "approved_by" and key in fm:
+            parsed = f"{fm[key]}{APPROVER_SEPARATOR}{parsed}"  # never the last one alone: no such value counts
+        fm[key] = parsed
 
     return fm, body
 
@@ -1402,7 +1408,7 @@ def roll_up_status(task: Task, feedback: list[str] | None = None) -> bool:
         return False
 
     rolled_status = compute_status(task)
-    if task.status == rolled_status:
+    if task.status == rolled_status and not task.approved_by:
         return False
     # Another agent may have edited the file since the tree was read.
     with warnings.catch_warnings():
@@ -1416,7 +1422,7 @@ def roll_up_status(task: Task, feedback: list[str] | None = None) -> bool:
                 "carry [BLOCKING]; clear or re-review"
             )
         return False
-    current.status = rolled_status
+    current.status, current.approved_by = rolled_status, ""
     write_task(current)
     task.status = rolled_status
     return True
