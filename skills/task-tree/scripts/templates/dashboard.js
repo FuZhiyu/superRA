@@ -44,6 +44,7 @@ function toggleNavigationPane() {
   _treeSidebarHidden=!_treeSidebarHidden;
   try{localStorage.setItem('dashboard-tree-hidden',JSON.stringify(_treeSidebarHidden));}catch(e){}
   updateNavigationToggle();
+  if(!_treeSidebarHidden)revealActiveRow();
 }
 function initProjectMenu() {
   var toggle=document.getElementById('project-toggle'), info=document.getElementById('project-info');

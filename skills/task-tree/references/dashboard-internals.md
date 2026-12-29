@@ -116,6 +116,7 @@ A worktree's watcher runs while it has a client. A client registers before the w
 ## Page State
 
 - **`activePath` drives the page.** `setActive()` is the one entry point; sidebar, breadcrumb and body derive from it.
+- **`_openNavPaths` holds the open sidebar branches,** not the rows: a live update replaces rows with folded ones, and updates overlap. Redraw sidebar rows inside `holdSidebar`, which keeps the active row in place.
 - **The URL is `#/<task-path>`,** plus `file=` or `attachment=`, `anchor=`, and `repro=`, a JSON object with layout, expansion, selection, filters, hidden file types and open file. Default state stays out. Viewport and reader preferences live in browser storage.
 - **Tree and Graph are layouts of one record.** `showView` replaces the history entry rather than adding one.
 - **Older links still load:** `normalizeWorkspaceFilters` accepts the v0.5 filter shape.

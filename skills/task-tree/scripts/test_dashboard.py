@@ -1517,6 +1517,132 @@ class TestSidebarStatePreservation:
             page.wait_for_selector("#task-x-b-c-d-e-f > .task-row")
             assert not page.locator("#task-a-b").is_visible()
 
+    def test_saved_ancestors_leave_open_branches_on_screen(self, tmp_path):
+        """A status change saves a task and every task above it, while a deep
+        branch reloads in several requests."""
+        root = _nested_tree(tmp_path)
+        with _live_page(root, "#/a/b/c/d/e") as page:
+            page.wait_for_selector("#task-a-b-c-d-e-f > .task-row")
+            page.wait_for_function("_sseSource && _sseSource.readyState === 1")
+            page.evaluate("""() => { const load = window.fetch; window.fetch = async (url, options) => {
+                if (String(url).startsWith('/nav/')) await new Promise(done => setTimeout(done, 150));
+                return load(url, options); }; }""")
+            paths = ("a/b/c/d/e", "a/b/c/d", "a/b/c", "a/b", "a", "")
+            for path in paths:
+                _write_task_md(root / path / "task.md", f"Saved {path or 'root'}", "in-progress", objective="Text.")
+                page.wait_for_timeout(100)
+            for path in paths:
+                page.wait_for_function("path => pathTitles[path || 'a'].startsWith('Saved')", arg=path)
+            page.wait_for_timeout(1200)
+            for path in (*paths, "a/b/c/d/e/f"):
+                assert page.locator(f"#task-{path.replace('/', '-') or 'root'} > .task-row").is_visible(), path
+            assert page.locator("#task-a-b-c-d-e > .task-row.nav-active").count() == 1
+            assert not page.locator("#task-x-b").is_visible()
+
+    def test_saved_ancestor_leaves_a_folded_branch_folded(self, tmp_path):
+        root = _nested_tree(tmp_path)
+        with _live_page(root, "#/a/b/c") as page:
+            page.wait_for_selector("#task-a-b-c-d > .task-row")
+            page.wait_for_function("_sseSource && _sseSource.readyState === 1")
+            page.locator("#task-a-b > .task-row > .task-toggle").click()
+            _write_task_md(root / "a/task.md", "Saved", "in-progress", objective="Text.")
+            page.wait_for_function("pathTitles['a'] === 'Saved'")
+            page.wait_for_timeout(300)
+            assert page.locator("#task-a-b > .task-row").is_visible()
+            assert not page.locator("#task-a-b-c > .task-row").is_visible()
+            page.locator("#task-a-b > .task-row > .task-toggle").click()
+            page.wait_for_selector("#task-a-b-c-d > .task-row")
+
+    def test_saved_task_leaves_filtered_subtasks_hidden(self, tmp_path):
+        root = _nested_tree(tmp_path)
+        with _live_page(root, "#/a/b") as page:
+            page.wait_for_selector("#task-a-b-c > .task-row")
+            page.wait_for_function("_sseSource && _sseSource.readyState === 1 && SEARCH_INDEX.length")
+            page.evaluate("_workspaceFilters.scope.out = ['a/b/c']; applyWorkspaceFilters(true)")
+            page.wait_for_selector("#task-a-b-c", state="hidden")
+            _write_task_md(root / "a/task.md", "Saved", "not-started", objective="Text.")
+            page.wait_for_function("pathTitles['a'] === 'Saved'")
+            page.wait_for_timeout(300)
+            assert page.locator("#task-a-b > .task-row").is_visible()
+            assert page.locator("#task-a-b-c").evaluate("el => el.style.display") == "none"
+
+    def test_active_row_stays_put_while_the_tree_changes_above_it(self, tmp_path):
+        """Tasks, attachments and saves above the active row must not push it
+        out of the sidebar, including where the browser has no scroll anchoring."""
+        root = _nested_tree(tmp_path)
+        for i in range(12):
+            (root / f"0{i:02}").mkdir()
+            _write_task_md(root / f"0{i:02}/task.md", f"Leaf {i}", "not-started", objective="Text.")
+        top = """() => { const box = document.getElementById('nav-tree').getBoundingClientRect(),
+            row = document.querySelector('.task-row.nav-active').getBoundingClientRect();
+            return row.height && row.top >= box.top - 1 && row.bottom <= box.bottom + 1 ? Math.round(row.top) : null; }"""
+        with _live_page(root, "#/a/b/c", viewport={"width": 1200, "height": 420}) as page:
+            page.add_style_tag(content="#nav-tree { overflow-anchor: none }")
+            page.wait_for_selector("#task-a-b-c-d > .task-row")
+            page.wait_for_function("_sseSource && _sseSource.readyState === 1")
+            page.wait_for_timeout(300)
+            before = page.evaluate(top)
+            assert before is not None
+
+            (root / "00-new").mkdir()
+            _write_task_md(root / "00-new/task.md", "New", "not-started", objective="Text.")
+            page.wait_for_selector("#task-00-new > .task-row", state="attached")
+            page.wait_for_timeout(300)
+            assert abs(page.evaluate(top) - before) <= 1, "a new task above"
+
+            for i in range(6):
+                (root / f"0{i:02}/attachments").mkdir()
+                (root / f"0{i:02}/attachments/note.md").write_text("Note.")
+            page.wait_for_function("document.querySelectorAll('#nav-tree .attachment-branch').length === 6")
+            assert abs(page.evaluate(top) - before) <= 1, "attachments above"
+
+            _write_task_md(root / "a/task.md", "Saved", "not-started", objective="Text.")
+            page.wait_for_function("pathTitles['a'] === 'Saved'")
+            page.wait_for_timeout(300)
+            assert abs(page.evaluate(top) - before) <= 1, "a saved ancestor"
+
+            # A reader who scrolled away to look elsewhere stays there.
+            page.evaluate("document.getElementById('nav-tree').scrollTop = 0")
+            _write_task_md(root / "a/task.md", "Saved again", "not-started", objective="Text.")
+            page.wait_for_function("pathTitles['a'] === 'Saved again'")
+            page.wait_for_timeout(300)
+            assert page.evaluate("document.getElementById('nav-tree').scrollTop") == 0
+
+            # Selecting a task brings its row back, with room around it.
+            page.evaluate("setActive('a/b')")
+            page.wait_for_function(f"({top})() !== null")
+            room = page.evaluate("""() => { const box = document.getElementById('nav-tree').getBoundingClientRect(),
+                row = document.querySelector('.task-row.nav-active').getBoundingClientRect();
+                return Math.min(row.top - box.top, box.bottom - row.bottom); }""")
+            assert room > 60
+
+    def test_clearing_a_filter_or_showing_the_sidebar_shows_the_active_row(self, tmp_path):
+        root = _nested_tree(tmp_path)
+        for i in range(12):
+            (root / f"0{i:02}").mkdir()
+            _write_task_md(root / f"0{i:02}/task.md", f"Leaf {i}", "not-started", objective="Text.")
+        with _live_page(root, "#/x", viewport={"width": 1200, "height": 420}) as page:
+            page.add_style_tag(content="#nav-tree { overflow-anchor: none }")
+            page.wait_for_function("SEARCH_INDEX.length")
+            page.evaluate("_workspaceFilters.scope.in = ['x']; applyWorkspaceFilters(true)")
+            page.wait_for_selector("#task-a", state="hidden")
+            page.evaluate("clearWorkspaceFilters()")
+            page.wait_for_timeout(300)
+            in_view = """() => { const box = document.getElementById('nav-tree').getBoundingClientRect(),
+                row = document.querySelector('.task-row.nav-active').getBoundingClientRect();
+                return row.height > 0 && row.top >= box.top - 1 && row.bottom <= box.bottom + 1; }"""
+            assert page.evaluate(in_view)
+
+            # A task opened while the sidebar was hidden is in view once it shows.
+            toggle = page.locator("#navigation-toggle")
+            toggle.click()
+            page.evaluate("setActive('000')")
+            page.wait_for_function("document.querySelector('#task-000 > .nav-active')")
+            page.wait_for_timeout(200)
+            assert not page.evaluate(in_view)
+            toggle.click()
+            assert page.evaluate(in_view)
+
     def test_late_sidebar_response_leaves_the_tab_title_alone(self, tmp_path):
         with _live_page(_nested_tree(tmp_path), "#/") as page:
             page.wait_for_selector("#task-x > .task-row")

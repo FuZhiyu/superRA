@@ -117,6 +117,7 @@ Ask the agent to "open the dashboard"; it starts a local server and refreshes as
 ![The live Tree view mid-study: the data task approved, the analysis task implemented with its review decision open, the writeup in progress, and the analysis task's objective with its math in the reading pane. Each row counts its build steps by state.](../../01-quickstart/attachments/showcase-tree.webp)
 
 - **The sidebar is the task hierarchy** with status pills: green `approved`, yellow `implemented`, red `revise`, blue `in-progress`, grey `not-started`. Each row counts its reproduction steps by state.
+- **The sidebar shows the task you are reading.** Opening a task from anywhere opens the branches above it and scrolls to its row. When the page updates itself, open branches stay open and the row stays where it is.
 - **The reading pane renders the task file** — math, tables, embedded figures — and its attachments.
 - **Details** shows step cards beside the methods they implement. Expand **YAML declaration** to inspect the source.
 - **Reproduction** maps the task’s part of the project graph. **Show in graph** and **Show step card** move between a step and its place in the method.
