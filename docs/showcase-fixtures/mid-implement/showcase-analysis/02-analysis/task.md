@@ -91,7 +91,7 @@ The 25 columns are Ken French's row-major layout (size ME1→ME5 down rows, book
 | ME4   | -0.074 | 0.016 | 0.135 | 0.279 | 0.225 |
 | Big   |  0.024 | 0.024 | 0.079 | 0.027 | 0.167 |
 
-CAPM mis-prices the value sort badly: alphas climb monotonically growth→value in every size row (the market factor cannot explain the value premium), and the small-growth corner is a large negative −0.528.
+CAPM mis-prices the value sort badly: in every size row the value alpha exceeds the growth alpha (the market factor cannot explain the value premium), with a steady climb in the three smaller rows and one step down each in ME4 (at Value) and Big (at BM4), and the small-growth corner is a large negative −0.528.
 
 **FF3 alphas (%/month), with OLS $t$-stats below:**
 
