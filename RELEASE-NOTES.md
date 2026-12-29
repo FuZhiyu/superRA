@@ -17,6 +17,8 @@
 - **Accept a result from the dashboard.** **Accept** sits beside **Build** on a stale step, lists every file that changed and asks for a reason. It writes the same record as `superra repro accept`. An affected step links to its cause instead.
 - **A figure leads to its source.** Clicking a figure or table in a task opens its page, with what it needs one click away.
 - **The agent sees dashboard comments by itself.** It receives each open comment with your next message, once per session and again after an edit, in Claude Code and Codex. You no longer have to tell it to look.
+- **Approve a task on the dashboard.** **✓ Approve** on the page of an implemented task asks once and names results that are not current; **Undo approval** takes it back. An open `[BLOCKING]` finding prevents it, there and with `superra task update` or `superra task status cascade`. The agent hears of it with your next message and commits the changed file.
+- **An approved task says who checked it:** the researcher, a separate reviewer or the agent only. The task file keeps it as `approved_by`, and `superra task update` and `superra task status cascade` set it with `--approved-by`. Tasks approved earlier show no note. Older versions read these files, but drop the record when they rewrite one, so upgrade all coauthors.
 
 ### Changed
 

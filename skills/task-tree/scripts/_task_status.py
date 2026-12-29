@@ -4,6 +4,8 @@ import re
 
 
 VALID_STATUSES = ("not-started", "in-progress", "implemented", "revise", "approved", "archived", "postponed")
+# Who checked an approved leaf task, from the weakest check to the strongest.
+APPROVERS = ("agent", "reviewer", "researcher")
 
 
 def invalid_status_message(status: str) -> str:
@@ -11,8 +13,23 @@ def invalid_status_message(status: str) -> str:
     return f"invalid status {status!r}; expected one of {list(VALID_STATUSES)}"
 
 
+def invalid_approver_message(value: str) -> str:
+    return f"invalid approved_by {value!r}; expected one of {list(APPROVERS)}"
+
+
 def has_blocking_notes(review_notes: str) -> bool:
     return bool(re.search(r"\[BLOCKING\]", review_notes, re.IGNORECASE))
+
+
+def blocking_findings(review_notes: str) -> list[str]:
+    """Each line of the notes that holds `[BLOCKING]`, as plain text without the mark."""
+    found = []
+    for line in review_notes.splitlines():
+        if has_blocking_notes(line):
+            text = re.sub(r"\[BLOCKING\]", "", line, flags=re.IGNORECASE)
+            text = re.sub(r"[*`]", "", text)
+            found.append(re.sub(r"^[\s>#+-]*(?:\d+[.)]\s*)?", "", text).strip(" :—-") or "(no text on this line)")
+    return found
 
 
 def approval_blocked(status: str, review_notes: str) -> bool:

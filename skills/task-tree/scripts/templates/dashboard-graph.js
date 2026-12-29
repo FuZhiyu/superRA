@@ -1220,6 +1220,10 @@ function onReproClick(event) {
     else if(action==='accept-menu')reproOpenAccept(control);
     else if(action==='accept')reproAccept(control);
     else if(action==='accept-cancel')reproCloseBuildMenu(true);
+    else if(action==='approve-menu')approvalOpen(control);
+    else if(action==='approve')approvalGive(control);
+    else if(action==='approve-undo')approvalUndo(control);
+    else if(action==='approve-notes')approvalShowNotes(value);
     else if(action==='explain-pin')reproPinExplain();
     else if(action==='explain-close')reproCloseExplain(true);
     else if(action==='fold'){

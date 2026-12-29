@@ -2,7 +2,8 @@
 
 Checks:
 1. Status validity — all status values in valid enum, no approved task retains
-   blocking review findings, flags stale review_status / integration_status fields.
+   blocking review findings, an approved_by record is one that counts, flags stale
+   review_status / integration_status fields.
 2. Dependency integrity — all depends_on resolve to existing siblings,
    no cycles, flags dependencies on archived tasks.
 3. Rollup consistency — stored parent status matches compute_status()
@@ -41,6 +42,7 @@ from _task_validate import (
     OUTPUT_CAP,
     Finding,
     invalid_status_message,
+    validate_approved_by,
     validate_review_notes,
 )
 
@@ -76,11 +78,26 @@ def _check_status_recursive(
             message=message,
         ))
 
+    for message in validate_approved_by(task):
+        findings.append(Finding(
+            task_path=task.path,
+            category="status",
+            severity="warning",
+            message=message,
+        ))
+
     # Check for stale review_status / integration_status in raw frontmatter
     task_md = task.dir_path / "task.md"
     if task_md.exists():
         text = task_md.read_text(encoding="utf-8", errors="replace")
         fm, _ = parse_frontmatter(text)
+        if "approved_by" in fm and task.status != "approved":
+            findings.append(Finding(
+                task_path=task.path,
+                category="status",
+                severity="warning",
+                message=f"approved_by is left over from an earlier approval, and the task is {task.status}; remove the line",
+            ))
         stale_fields = {"review_status", "integration_status"}
         for field_name in sorted(stale_fields & fm.keys()):
             value = fm[field_name]

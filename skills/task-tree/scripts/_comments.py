@@ -48,6 +48,7 @@ class Comment:
     anchor: CommentAnchor
     body: str
     orphaned: bool = field(default=False, repr=False)
+    reopened: str = ""      # ISO 8601, when a resolved comment was last opened again
 
 
 # ---------------------------------------------------------------------------
@@ -66,6 +67,7 @@ def _comment_to_dict(c: Comment) -> dict:
             "text_preview": c.anchor.text_preview,
         },
         "body": c.body,
+        **({"reopened": c.reopened} if c.reopened else {}),
     }
 
 
@@ -82,6 +84,7 @@ def _dict_to_comment(d: dict) -> Comment:
         resolved=d["resolved"],
         anchor=anchor,
         body=d["body"],
+        reopened=d.get("reopened", ""),
     )
 
 
@@ -289,6 +292,8 @@ def resolve_comment(task_dir: Path, comment_id: int) -> Comment | None:
     for c in comments:
         if c.id == comment_id:
             c.resolved = not c.resolved
+            if not c.resolved:
+                c.reopened = datetime.now().isoformat()  # so the hook tells the agent again
             target = c
             break
     if target is None:

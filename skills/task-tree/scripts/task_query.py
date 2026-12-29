@@ -198,6 +198,7 @@ def tree_to_json(task: Task, graph: Graph | None = None) -> dict:
         "title": task.title,
         "status": task.status,
         "effective_status": task.effective_status(),
+        "approved_by": task.checked_by,
         "depends_on": task.depends_on,
         "effective_depends_on": (graph.dependencies.prerequisites(task.path)
                                  if graph and graph.dependencies and graph.dependencies.complete else None),

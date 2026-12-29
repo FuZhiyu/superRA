@@ -11,7 +11,7 @@ from _task_io import (
     parse_body_sections,
     parse_frontmatter,
 )
-from _task_status import VALID_STATUSES, approval_blocked, invalid_status_message
+from _task_status import APPROVERS, VALID_STATUSES, approval_blocked, invalid_approver_message, invalid_status_message
 
 
 # Default agent-facing output lists at most this many findings per group; the
@@ -105,6 +105,15 @@ def validate_review_notes(task: Task) -> list[str]:
     ]
 
 
+def validate_approved_by(task: Task) -> list[str]:
+    """Warn when the record of who checked an approved task cannot count."""
+    if not task.approved_by:
+        return []
+    if not task.is_leaf:
+        return ["approved_by does not count on a task with subtasks; remove the line"]
+    return [] if task.approved_by in APPROVERS else [invalid_approver_message(task.approved_by)]
+
+
 def validate_tree(root: Task) -> list[str]:
     """Run every validation over the walked tree *root*.
 
@@ -114,7 +123,7 @@ def validate_tree(root: Task) -> list[str]:
     warnings_out: list[str] = []
 
     def _validate(task: Task, prefix: str) -> None:
-        for check in (validate_frontmatter, validate_revision_notes, validate_review_notes):
+        for check in (validate_frontmatter, validate_revision_notes, validate_review_notes, validate_approved_by):
             warnings_out.extend(f"{prefix}: {w}" for w in check(task))
 
     def _validate_children(parent: Task) -> None:

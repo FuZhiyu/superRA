@@ -17,7 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from _task_status import VALID_STATUSES, approval_blocked, branch_status, invalid_status_message
+from _task_status import APPROVERS, VALID_STATUSES, approval_blocked, branch_status, invalid_status_message
 
 
 FRONTMATTER_RE = re.compile(r"\A---\n(.*?\n)---\n(.*)", re.DOTALL)
@@ -170,6 +170,8 @@ class Task:
     dir_path: Path
     title: str = ""
     status: str = "not-started"
+    # The recorded value, whatever it says; "" unless the task is approved. See `checked_by`.
+    approved_by: str = ""
     depends_on: list[str] = field(default_factory=list)
     body: str = ""
     objective: str = ""
@@ -197,6 +199,12 @@ class Task:
         if not self.path:
             return ""
         return self.path.rsplit("/", 1)[-1]
+
+    @property
+    def checked_by(self) -> str:
+        """Who checked this approved leaf task, or "" where no valid record counts."""
+        counts = self.is_leaf and self.status == "approved" and self.approved_by in APPROVERS
+        return self.approved_by if counts else ""
 
     def effective_status(self) -> str:
         """Return status for leaves, rolled-up status for branches."""
@@ -494,7 +502,7 @@ def serialize_frontmatter(fm: dict[str, str | list[str]]) -> str:
     are dropped on the next CLI mutation.
     """
     lines = []
-    field_order = ["title", "status", "depends_on"]
+    field_order = ["title", "status", "approved_by", "depends_on"]
 
     def _serialize_field(key: str, value: str | list[str]) -> None:
         if isinstance(value, list):
@@ -586,6 +594,7 @@ def parse_task(
         dir_path=task_md_path.parent,
         title=title,
         status=status,
+        approved_by=str(fm.get("approved_by", "")) if status == "approved" else "",
         depends_on=list(_to_list(fm.get("depends_on", []))),
         body=body,
         objective=sections.get("Objective", ""),
@@ -637,6 +646,8 @@ def write_task(task: Task) -> None:
     if task.title:
         fm["title"] = task.title
     fm["status"] = task.status
+    if task.checked_by:
+        fm["approved_by"] = task.checked_by
     if task.depends_on:
         fm["depends_on"] = task.depends_on
     else:

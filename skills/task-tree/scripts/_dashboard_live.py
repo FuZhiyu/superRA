@@ -416,7 +416,7 @@ def _tree_snapshot(state: WorktreeState | None) -> tuple:
     if state is None:
         return ()
     return tuple(
-        (path, t.title, t.status, tuple(t.depends_on), t.body, t.parse_error,
+        (path, t.title, t.status, t.approved_by, tuple(t.depends_on), t.body, t.parse_error,
          tuple(sorted(c.path for c in t.children)))
         for path, t in sorted(state.task_index.items())
     )

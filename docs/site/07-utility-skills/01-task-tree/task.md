@@ -63,7 +63,7 @@ Drop observations before 2000 and require non-missing returns.
 - Retained 3.8 M of 4.7 M rows after applying filters.
 ```
 
-Frontmatter has three fields — `title`, `status`, `depends_on` — and the tooling drops any other key.
+Frontmatter has four fields — `title`, `status`, `approved_by`, `depends_on` — and the tooling drops any other key. `approved_by` appears only on an approved task.
 
 | Section | Written by | Holds |
 |---|---|---|
@@ -99,6 +99,7 @@ not-started → in-progress → implemented → approved
 ```
 
 - **`implemented`** means done, with approval still open because a review is running or was put off. **`revise`** means a reviewer sent the task back with findings.
+- **`approved`** comes with `approved_by`, which says who checked the task: `researcher`, `reviewer` or `agent`. You can [approve a task on the dashboard](#/04-reference/01-controls-and-marks) or tell the agent that you approve it.
 - **`archived`** drops a task and its subtasks. Tasks no longer wait for it, and its steps leave the graph.
 - **`postponed`** sets a task aside. Tasks that depend on it wait until you set it back to `not-started`. Its steps can still be built.
 - **A parent's status summarizes its children's.** Archived and postponed children are left out. The parent is `approved` when every child is approved, and `revise` when any child is in `revise`. Otherwise it is `implemented` once every child is done, `in-progress` once any child has started, and `not-started` before that. When a task's status changes, every task above it updates.

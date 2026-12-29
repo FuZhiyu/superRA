@@ -368,6 +368,23 @@ class TestCommentNotice:
         text = self.message()
         assert "Drop 2020." in text and "daily" not in text
 
+    def test_a_comment_that_is_opened_again_is_told_again(self):
+        """Also when the user resolved it and opened it again between two messages."""
+        first = self.comment("Use the monthly file.")
+        assert "opened again" not in self.message()
+        for _ in range(2):
+            _comments.resolve_comment(self.task, first.id)
+            _comments.resolve_comment(self.task, first.id)
+            text = self.message()
+            assert ", now opened again:" in text and "monthly" in text
+            assert self.message() == ""
+        _comments.resolve_comment(self.task, first.id)
+        assert self.message() == ""
+
+    def test_the_agent_is_told_who_resolves(self):
+        self.comment("Use the monthly file.")
+        assert "say what you did about each. Only the user marks a comment as resolved." in self.message()
+
     def test_a_resolved_comment_is_never_told(self):
         _comments.resolve_comment(self.task, self.comment("Done already.").id)
         assert self.message() == ""

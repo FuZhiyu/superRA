@@ -88,6 +88,7 @@ function showCommentForm(btn) {
   form.appendChild(ta);
   form.appendChild(submitBtn);
   form.appendChild(cancelBtn);
+  if (!window.DOC_MODE) form.insertAdjacentHTML('beforeend', '<p class="comment-meta">The agent receives your comment with your next message.</p>');
   block.appendChild(form);
   ta.focus();
 }
