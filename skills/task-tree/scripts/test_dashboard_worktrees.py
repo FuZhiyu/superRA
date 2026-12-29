@@ -305,6 +305,17 @@ class TestDataLayer:
         assert _launch_state().task_index["01-first"].title == "Updated First Task"
         assert children_changed is False
 
+    def test_rebuild_task_reorders_siblings_when_depends_on_changes(self, task_root):
+        _dashboard_state.TASK_ROOT = task_root
+        _dashboard_state.rebuild_tree()
+
+        _write_task_md(task_root / "03-third" / "task.md", "Third Task", "not-started")
+        assert _dashboard_state.rebuild_task("03-third")[1] is False
+        _write_task_md(task_root / "02-second" / "task.md", "Second Task", "not-started",
+                       depends_on=["03-third"])
+        assert _dashboard_state.rebuild_task("02-second")[1] is True
+        assert [c.path for c in _launch_state().root_task.children] == ["01-first", "03-third", "02-second"]
+
     def test_rebuild_task_discovers_existing_children(self, task_root):
         # Add a child to 01-first
         child = task_root / "01-first" / "sub"

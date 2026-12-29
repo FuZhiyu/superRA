@@ -40,13 +40,13 @@ Tests sit beside the scripts and in `scripts/tests/`, named for the module they 
 - **`attachments/` is opaque.** Every walk and task-path mutation skips it and rejects a symlinked task directory, `task.md` or path component. Iterate task files with `iter_task_markdown_files`, never a recursive glob.
 - **Pass `task_root` to every parse.** A bare parse infers the root and gives a different path under a nested `--root`.
 - **Write through `write_task` or another atomic replace.** The dashboard and concurrent hooks read these files at any moment.
-- **Children come back in `depends_on` order,** ties and cycles alphabetical.
+- **Children come back in `depends_on` order,** ties and cycles alphabetical. Every listing keeps this order; file edges never change it.
 
 ### Effective dependency snapshot
 
 `_repro.build_graph()` parses the tree and configuration once, infers file edges, and calls `_task_dependencies.compose()`. The rules it applies are in the [task-file contract](task-file-contract.md#effective-dependencies).
 
-- **`Graph.dependencies`** — readiness (`logical` edges), task inputs (`files` edges, archived producers included), task-level cycles, ordering. Its `findings` hold dependency findings only; `Graph.findings` adds reproduction findings.
+- **`Graph.dependencies`** — readiness (`logical` edges), task inputs (`files` edges, archived producers included), task-level cycles. Its `findings` hold dependency findings only; `Graph.findings` adds reproduction findings.
 - **Archived tasks** — their steps move to `Graph.archived_steps`.
 - **Index lifetime** — a graph builds its step and output indexes once, so finish the declarations before linking.
 - **Serialized boundaries** — node IDs are `task:<path>` and `step:<name>`; each edge keeps its `evidence` list.
@@ -83,7 +83,7 @@ The manifests `hooks/hooks.json` (Claude Code) and `hooks/hooks-codex.json` sele
 
 Invariants across those phases:
 
-- **One tree read** — every phase takes the tree from `_tree`, and a graph build takes a `_tree_copy`, because it reorders children. The rollup updates the shared tree as it writes; after any other write to a task file, call `_hook_wrote()`.
+- **One tree read** — every phase and graph build takes the tree from `_tree`. The rollup updates the shared tree as it writes; after any other write to a task file, call `_hook_wrote()`.
 - **Watched set** — Markdown, scripts and `config.yaml` under the task root, plus the declared inputs of registered steps, minus step outs. The list is recomputed only when a `task.md` or `config.yaml` changes.
 - **Detection stops at the session's own repository,** any worktree included. A file the tool call names, or a structural Bash command, is reconciled wherever it is.
 - **Conflicted trees are read-only.** During an unfinished merge, rebase, cherry-pick or revert, or with conflict markers in the edited file, the hook validates without writing.
