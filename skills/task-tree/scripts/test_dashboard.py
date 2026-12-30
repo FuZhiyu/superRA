@@ -1894,7 +1894,7 @@ class TestServerSideEscaping:
         script = "\n".join(p.read_text("utf-8") for p in (SCRIPTS_DIR / "templates").glob("*.js"))
         assert script.count("md.render(") == script.count(".renderer.render(") == 1
         assert script.count("renderWithSources(") == script.count("function renderWithSources(") + 1 == 2
-        assert ("DOMPurify.sanitize(commentable ? renderWithSources(text) : md.render(text), "
+        assert ("DOMPurify.sanitize(commentable ? renderWithSources(text, env) : md.render(text, env), "
                 "{ ADD_ATTR: ['style', 'class'] })") in script
 
     def test_agent_written_html_never_runs(self, adversarial_task_root, require_chromium):

@@ -88,6 +88,14 @@ Mark state the same way in every form. Keep selection and keyboard focus distinc
 - **File actions** use the shared `.reader-btn` preset for both links and buttons. Build the group with `artifactActionRow` and `addArtifactAction`. Keep the buttons together beside the filename, moving the group below it when space runs out.
 - **Touch and keyboard** use native buttons, links and disclosures. Keep standalone touch targets at least 40 px tall and inline chips within the line height. Never put a button inside another button.
 
+## Task headings and Contents
+
+The task tree switches files. **Contents** lists the current task’s headings in order, with nested headings indented. The live reader and offline export use the same [fold hint](../skills/communicate/references/markdown.md#task-headings-and-folds). Readers that ignore it show the full text. Existing `<details>` blocks keep their browser controls. Their summaries stay out of Contents.
+
+- **Heading** toggles the text beneath it. **Contents** keeps closed branches in the list, marks them **Folded** and highlights the current heading. Choosing a row, following a link or jumping to a search match, comment or step opens only the folds needed to reach it.
+- **Placement** follows the size of the reading pane. With at least two destinations, offer Contents in the sticky toolbar. Below 580 px wide or 360 px tall, use a bottom sheet. At 1,050 × 450 px or larger in Tree, offer pinning beside the text. Start pinned with five or more headings.
+- **Tab memory** distinguishes the worktree, task, heading path and occurrence among identical siblings. A fresh session starts from the file’s defaults.
+
 ## Trace a task’s steps
 
 **Reproduction** sits after Objective and counts all steps in the task’s subtree. With two to six steps, the graph opens by default. The reader remembers the disclosure for each task and worktree. The graph loads when the open section comes into view.

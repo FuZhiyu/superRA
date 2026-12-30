@@ -29,12 +29,30 @@ md.core.ruler.push('repro-fences', function(state) {
   });
 });
 
+/* Only Markdown headings at document level can start task folds. Consume
+   the adjacent hint before it can become the next block's comment source. */
+var outlineHeadingAttr = 'data-heading-' + Math.random().toString(36).slice(2);
+md.core.ruler.push('task-headings', function(state) {
+  if (!state.env.taskHeadings) return;
+  var tokens = state.tokens;
+  state.tokens = tokens.filter(function(token, i) {
+    if (token.type === 'heading_open' && !token.level && /^#{3,6}$/.test(token.markup))
+      token.attrSet(outlineHeadingAttr, 'open');
+    if (token.type !== 'html_block' || token.level || token.content.trim() !== '<!-- superra:fold -->') return true;
+    /* An ATX heading is an open, inline and close token. */
+    var heading = tokens[i - 3];
+    if (!heading || !heading.attrGet(outlineHeadingAttr) || heading.map[1] !== token.map[0]) return true;
+    heading.attrSet(outlineHeadingAttr, 'fold');
+    return false;
+  });
+});
+
 /* The HTML of *text*, with a marker before each top-level block that holds its source up to the
    first blank line or list item, where the reader of a comment (`split_into_blocks`) ends a
    block. Rendering changes the text, so a comment is anchored to this. */
 var blockSourceAttr = 'data-source-' + Math.random().toString(36).slice(2);
-function renderWithSources(text) {
-  var env = {}, lines = text.split('\n');
+function renderWithSources(text, env) {
+  var lines = text.split('\n');
   var tokens = md.parse(text, env).flatMap(function(token) {
     if (token.level || token.nesting < 0 || !token.map) return [token];
     var source = lines.slice(token.map[0], token.map[1]).join('\n').trim().split(/_list_open$/.test(token.type) ? '\n' : /\n\s*\n/)[0];
@@ -51,6 +69,10 @@ function takeBlockSources(container) {
   });
   container.querySelectorAll('[' + blockSourceAttr + ']').forEach(function(marker) { marker.remove(); });
   return sources;
+}
+
+function headingSlug(text) {
+  return text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-');
 }
 
 function encodeRepoPath(path) {
@@ -182,7 +204,8 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
      ADD_ATTR keeps class/style so authored HTML can use inline styles and the
      dashboard CSS tokens. <details>/<summary> are on the default allowlist. */
   var commentable = sectionName && !window.STANDALONE;
-  var html = DOMPurify.sanitize(commentable ? renderWithSources(text) : md.render(text), { ADD_ATTR: ['style', 'class'] });
+  var env = {taskHeadings: !!sectionName && !window.DOC_MODE};
+  var html = DOMPurify.sanitize(commentable ? renderWithSources(text, env) : md.render(text, env), { ADD_ATTR: ['style', 'class'] });
   var container = document.createElement('div');
   container.innerHTML = html;
   var sources = commentable && takeBlockSources(container);
@@ -233,10 +256,17 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
       linkReaderFile(a, taskPath, sourceFile, href);
       return;
     }
+    var fragment = !window.DOC_MODE && href && href.includes('#') ? href.slice(href.indexOf('#') + 1) : '';
+    var anchor = fragment ? '?anchor=' + encodeURIComponent(decodePathHref(fragment)) : '';
+    if (!sourceFile && sectionName && anchor && href.startsWith('#') && !href.startsWith('#/')) {
+      a.setAttribute('href', '#/' + taskPath + anchor);
+      a.classList.add('task-link');
+      return;
+    }
     if (href && isRelativeResource(href) && !href.startsWith('#')) {
       var internal = projectDir == null ? resolveInternalTaskPath(href, taskPath, contentBaseDir) : null;
       if (internal !== null) {
-        a.setAttribute('href', '#/' + internal);
+        a.setAttribute('href', '#/' + internal + anchor);
         a.removeAttribute('target');
         a.classList.add('task-link');
         if (!window.DOC_MODE) proseRecordRef(a, 'task', internal);

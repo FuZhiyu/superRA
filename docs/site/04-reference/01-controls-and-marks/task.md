@@ -66,19 +66,22 @@ Click an entry in the bar to change it, or its **×** to remove it. A task that 
 | **▶ Build** | Brings the task's results up to date, including earlier steps in other tasks that they depend on |
 | **✓ Approve**, **Undo approval** | Mark the task as checked by you, or take an approval back, as described below |
 | **Dependencies** | Lists the tasks and files on either side |
-| A section's heading | Folds or unfolds the section |
+| A heading in the text | Folds or unfolds its section. This tab remembers each choice. Subsections start open unless the author [marks one to start folded](skills/communicate/references/markdown.md#task-headings-and-folds). |
+| **Contents** | Lists the headings in this task, even inside folded sections. The highlight follows your place. Choose a heading to jump there and open any folded parents. The up arrow returns to the task title. |
 | **Reproduction** | A small graph of the task's own steps, with their inputs and outputs. **−**, **+** and **Fit** change its size. **Enlarge** opens it over the page, and Escape closes it. After a click on a step in it, **Show step card** leads to the step in the text, and **Clear** ends the selection. |
 | **Command**, on a step in the text | Shows what superRA types to run it. **Show in graph** finds the step in the small graph. |
 | **YAML declaration** | Shows the lines in the task file that define the step |
 | **Subtasks** | Lists the tasks inside this one |
 
-**Comments.** Move the mouse over a paragraph, table or figure and click **+**. **Comment** or Ctrl-Enter (Cmd-Enter on a Mac) saves it, and Escape cancels. **Edit** changes a saved comment. **Resolve** marks it as dealt with; it stays under its paragraph, and **Unresolve** opens it again. **Delete** removes it at once, without a further question. The number beside a section's heading counts its open comments. Comments are saved in the project beside the task, with the name git uses for you. If the paragraph is rewritten, the comment stays at the same place in the section.
+**Move around a long task.** If the list is hidden, select **Contents** above the task. The floating list closes when you choose a heading. On a wide page, **Pin** keeps it beside the text and **Unpin** lets it float again. Use ↑ and ↓ to move, Home and End to reach the first and last headings, Enter to jump and Escape to close.
+
+**Comments.** Move the mouse over a paragraph, table or figure and click **+**. **Comment** or Ctrl-Enter (Cmd-Enter on a Mac) saves it, and Escape cancels. **Edit** changes a saved comment. **Resolve** marks it as dealt with; it stays under its paragraph, and **Unresolve** opens it again. **Delete** removes it at once, without a further question. The number beside a section's heading counts its open comments. Click the number on a folded subsection to read the first one. Comments are saved in the project beside the task, with the name git uses for you. If the paragraph is rewritten, the comment stays at the same place in the section.
 
 **The agent receives your comments with your next message,** whatever that message is about. It is told the task, the start of the paragraph, the author and the text. Until you send a message, it does nothing about them. In one session it receives each open comment once, also when it moves to another working copy, and again if you change the text or open a resolved comment again. Resolved comments are left out. The agent says what it did about each comment and leaves **Resolve** to you. If many are new, it receives the newest, at most ten, with the number of the others and the command that lists them. If a comments file cannot be read, or is stored online only, for example in Dropbox, the agent is told which one. If git keeps several working copies of the project (*worktrees*), write the comment in the copy where the agent works.
 
 **Approving a task.** Once a task is **implemented** and you have checked it, click **✓ Approve**. A panel says whether its results are current and names those that are not. You can approve it either way with a second click on **Approve**. **Undo approval** sets the task back to **implemented**.
 
-- **An open review finding marked `[BLOCKING]` prevents the approval.** The panel shows the finding and leads to it.
+- **An open review finding marked `[BLOCKING]` prevents approval.** The panel shows the finding. **Go to the review notes** opens the section even if you folded it.
 - **If the task's file changes while the panel is open,** nothing is saved. The panel says so, and you decide again after reading the task.
 - **A task with subtasks has no button,** because its status follows from theirs.
 - **The agent is told once, with your next message,** unless your change is committed by then. It includes the changed files in its next commit. After **Undo approval**, it approves the task again only when you ask.

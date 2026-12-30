@@ -145,15 +145,25 @@ def test_steps_that_cannot_be_read_are_not_taken_for_none(browser, study):  # no
 
 @WIDTHS
 def test_an_open_blocking_finding_prevents_it_and_is_shown(browser, study, width):  # noqa: F811
-    mark(study, '02-analysis', 'implemented', notes=FINDING)
+    earlier = '\n## Details\n\n### Review Notes\n<!-- superra:fold -->\n\nNotes on the inputs.\n'
+    mark(study, '02-analysis', 'implemented', notes=earlier + FINDING)
     page = open_page(browser, study.url, width=width)
+    other = page.get_by_role('heading', level=3, name='Review Notes').get_by_role('button')
+    expect(other).to_have_attribute('aria-expanded', 'false')
+    notes = page.locator('#active-node .active-node-body > [data-section="Review Notes"]')
+    heading = notes.locator('.section-toggle')
+    heading.click()
+    expect(heading).to_have_attribute('aria-expanded', 'false')
     box = panel(page)
     assert words(box) == ('Approve: Analysis This task cannot be approved yet, because a blocking review finding is open. Open finding '
                           'The joint test rejects the model, but the text says that it holds. '
                           'Ask the agent to correct it and have it checked again. Go to the review notes Close')
     assert box.locator('.is-primary').count() == 0
     press(page, 'Go to the review notes')
-    notes = page.locator('#active-node .active-node-body > [data-section="Review Notes"]')
+    expect(heading).to_have_attribute('aria-expanded', 'true')
+    expect(heading).to_be_focused()
+    expect(notes.locator('blockquote')).to_be_in_viewport()
+    expect(other).to_have_attribute('aria-expanded', 'false')
     expect(notes).to_be_in_viewport()
     assert notes.evaluate('e => e.contains(document.activeElement)')
     assert box.count() == 0 and head(study) == ['status: implemented']

@@ -1911,6 +1911,106 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 /* One reader in both layouts: a sticky title bar over the task, step, or file. */
 /* The bar covers the pane's 16px top padding so scrolled text never shows above it. */
 .reader-topline { position:sticky;top:-16px;z-index:8;display:flex;align-items:center;flex-wrap:nowrap;gap:2px 12px;padding:20px 0 4px;margin:-16px 0 12px;background:var(--bg);border-bottom:1px solid var(--border-lt); }
+
+/* Put the persistent outline in the right margin only when there is room for
+   a full reading column as well as the contents. */
+#task-preview { --ro-width:254px; --ro-space:30px; --ro-gutter:calc(var(--ro-width) + var(--ro-space)) }
+#task-preview.ro-wide > :is(#active-node,.reader-topline) {
+  width:min(100ch, calc(100% - var(--ro-gutter)));
+  margin-left:max(0px,calc((100% - 100ch - var(--ro-gutter)) / 2));
+  margin-right:0;
+}
+#task-preview .ro-body[hidden],.ro-tray[hidden],.ro-trigger[hidden] {display:none!important}
+.ro-tray, .ro-trigger, .ro-heading {color:var(--text)}
+:is(.ro-tray,.ro-trigger,.ro-caret) svg {display:block;flex:none;width:16px;height:16px;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.8;fill:none}
+:is(.ro-tray,.ro-sheet,.ro-trigger,.ro-caret), .ro-tray * {box-sizing:border-box}
+.ro-trigger,.ro-caret,.ro-link,.ro-icon{appearance:none;border:0;border-radius:5px;padding:0;background:none;cursor:pointer;color:inherit;text-align:left;font:inherit}
+:is(.ro-trigger,.ro-caret,.ro-link,.ro-icon,.ro-heading,.section-toggle):focus-visible {outline:2px solid var(--accent);outline-offset:1px}
+.ro-trigger {display:inline-flex;gap:7px;align-items:center;justify-content:center;color:var(--text-mid);background:var(--bg-card);font:500 var(--fs-body)/1.3 var(--font-text);flex:none;border:1px solid var(--border);padding:5px 10px;min-height:31px}
+.ro-trigger:hover,.ro-trigger[aria-expanded=true] {color:var(--accent);background:var(--accent-soft);border-color:var(--accent)}
+.ro-tray {position:absolute;display:flex;flex-flow:column;left:calc(100% + var(--ro-space));top:16px;width:var(--ro-width);background:var(--bg-card);border:1px solid var(--border);border-radius:12px;box-shadow:0 2px 6px color-mix(in srgb,var(--text) 4%,transparent);font:400 13px/1.4 var(--font-text);max-height:var(--ro-height);overflow:hidden;z-index:15}
+.ro-tray.ro-floating{top:calc(100% + 7px);left:auto;right:0;width:min(340px,100%);box-shadow:var(--shadow-md)}
+.ro-head{display:flex;align-items:center;gap:6px;padding:9px 11px 9px 16px;flex:none;border-bottom:1px solid var(--border-lt)}
+.ro-head strong {font:600 14px/1.3 var(--font-text);margin-right:auto}
+.ro-head .ro-icon {display:flex;width:27px;height:27px;align-items:center;justify-content:center;color:var(--text-mid)}
+.ro-items,.ro-items ol {list-style:none;padding:0;margin:0}
+.ro-items {overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:9px 8px 12px}
+.ro-items>li+li{margin-top:6px}
+.ro-items li{position:relative}
+.ro-items ol li:before{content:'';position:absolute;left:calc(var(--parent,0) * 12px + 12px);top:0;bottom:0;width:1px;background:var(--border-lt);pointer-events:none}
+.ro-items ol ol li{--parent:1}
+.ro-items ol ol ol li{--parent:2}
+.ro-items ol ol ol ol li{--parent:3}
+.ro-link{padding:6px 9px 6px calc(var(--indent)*13px + 10px);display:block;position:relative;width:100%;min-height:30px;font:400 13px/1.4 var(--font-text);overflow-wrap:anywhere;color:var(--text-mid)}
+.ro-link.ro-top {font-weight:600;color:var(--text);font-size:13.5px}
+.ro-head .ro-icon:hover, .ro-link:hover {background:var(--bg-alt);color:var(--text)}
+.ro-link[aria-current]{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.ro-link[aria-current]::before{content:'';position:absolute;top:5px;bottom:5px;left:0;width:3px;border-radius:2px;background:var(--accent)}
+.ro-link.ro-closed::after {display:inline-block;content:'Folded';background:var(--bg-alt);color:var(--text-mid);border-radius:4px;font:500 11px/1.45 var(--font-text);margin-left:6px;padding:0 5px;vertical-align:1px}
+.ro-branch {margin:10px 0 6px}
+#task-preview .rendered-md .ro-heading {display:flex;align-items:baseline;gap:8px;cursor:pointer;line-height:1.38;margin:0;padding-block:3px;border-radius:4px;overflow-wrap:anywhere}
+#task-preview .rendered-md .ro-heading:hover {color:var(--accent)}
+#task-preview .rendered-md h3.ro-heading {font:600 17px/1.35 var(--font-display)}
+#task-preview .rendered-md :is(h4,h5,h6).ro-heading{font:600 15px/1.35 var(--font-text)}
+#task-preview .rendered-md :is(h5,h6).ro-heading{font-size:14px;color:var(--text-mid)}
+#task-preview .ro-caret {display:inline-flex;align-items:center;justify-content:center;flex:none;width:17px;height:19px;color:var(--text-mid);align-self:flex-start;padding:0 1px}
+.ro-caret svg {width:13px;height:13px;stroke-width:2}
+.ro-caret[aria-expanded=true] svg {transform:rotate(90deg)}
+#task-preview .ro-heading:hover .ro-caret, #task-preview .ro-caret[aria-expanded=false]{color:var(--accent)}
+#task-preview .ro-branch:has(> .ro-body[hidden]) > .commentable-block .ro-heading {padding:7px 5px 7px 0;background:var(--bg-alt)}
+#task-preview button.section-toggle{width:100%;text-align:left;appearance:none;background:none;border:0;font:inherit;color:var(--text);padding:5px 3px;gap:9px}
+#task-preview button.section-toggle .section-label {color:var(--text);font-size:19px}
+#task-preview button.section-toggle .section-icon {width:17px;flex:none}
+#task-preview button.section-toggle .section-preview{min-width:0;flex:1;max-width:unset}
+html:not([data-doc-mode]) #task-preview .active-node-body > [data-section] + [data-section]{margin-top:9px;border-top:1px solid var(--border-lt);padding-top:10px}
+#task-preview .ro-arrival {animation:ro-land .95s ease-out}
+@keyframes ro-land {from{background:var(--accent-soft);box-shadow:inset 3px 0 var(--accent)}to{background:transparent;box-shadow:inset 3px 0 transparent}}
+@media (prefers-reduced-motion:reduce){#task-preview .ro-arrival {animation:none}}
+.ro-words{min-width:0}
+.ro-tray {overflow-anchor:none}
+.ro-tray, .ro-sheet {scroll-behavior:auto}
+.ro-sheet{margin:auto auto 0;width:min(100%,520px);max-width:100%;max-height:none;background:var(--bg-card);border:none;color:var(--text);border-radius:17px 17px 0 0;padding:0;box-shadow:var(--shadow-md);overflow:hidden}
+.ro-sheet::backdrop{background:rgba(23,21,18,.36)}
+.ro-sheet .ro-tray {position:static;border:none;width:100%;max-height:min(80dvh,720px);border-radius:0;box-shadow:none}
+.ro-sheet .ro-items {padding:6px 12px max(18px,env(safe-area-inset-bottom))}
+.ro-sheet .ro-head{padding:7px 12px 7px 19px}
+.ro-sheet .ro-head strong{font-size:16px}
+.ro-sheet .ro-link {font-size:15px;min-height:44px;padding-block:9px}
+.ro-sheet .ro-icon {width:44px;height:44px}
+.ro-sheet .ro-icon svg{width:19px;height:19px}
+@media(pointer:coarse){
+ .ro-trigger {min-height:44px}
+ .ro-tray .ro-icon {min-height:44px;min-width:44px}
+ .ro-link {min-height:44px}
+ #task-preview .rendered-md .ro-heading, #task-preview button.section-toggle{width:100%;text-align:left;appearance:none;background:none;border:0;font:inherit;min-height:44px;align-items:center}
+ #task-preview .ro-caret {align-self:center;min-height:40px}
+ #task-preview .ro-comment {min-width:40px;min-height:40px}
+ #task-preview .ro-heading {padding-block:2px}
+}
+#task-preview .ro-body > .commentable-block:has(> .comment-gutter-btn) ~ .artifact-embed{margin-left:24px}
+html:not([data-doc-mode]) #task-preview .active-node-body > [data-section] > .section-content > .rendered-md{padding-bottom:0}
+html:not([data-doc-mode]) #task-preview .active-node-body > [data-section] > .section-content.open{padding-bottom:0}
+#task-preview button.section-toggle .section-label{min-width:0;overflow-wrap:anywhere}
+#task-preview .ro-body :is(.katex-display,eqn) {max-width:100%}
+@media(max-width:380px){.ro-body .katex-display>.katex{font-size:1.02em}}
+.ro-pin {display:inline-flex;align-items:center;gap:3px;min-height:27px;padding:3px 6px;background:none;border:0;border-radius:5px;color:var(--text-mid);cursor:pointer;font:500 12px/1.3 var(--font-text)}
+.ro-pin[hidden]{display:none}
+.ro-pin[data-pinned=true] {color:var(--accent)}
+.ro-pin[data-pinned=false] svg {transform:rotate(35deg)}
+.ro-pin:hover {background:var(--bg-alt)}
+.ro-pin:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+@media(pointer:coarse){.ro-head .ro-pin{min-height:44px}.ro-head{gap:3px}}
+/* The reader's scroll padding is for targets below the sticky toolbar.
+   Controls in the toolbar are already visible when focus reaches them. */
+.reader-topline :is(.ro-trigger,.ro-pin,.ro-icon,.ro-link){scroll-margin-top:calc(-1 * var(--dag-reader-offset,60px))}
+
+#task-preview button.section-toggle:hover { background:var(--bg-hover); }
+.ro-comment { cursor:pointer; border:none; }
+.ro-heading:has(.ro-caret[aria-expanded=true]) .ro-comment { display:none; }
+.dag-mode .ro-trigger svg { display:none; }
+.dag-mode .ro-trigger { padding-inline:6px; font:var(--fs-meta)/1.3 var(--font-text); }
+.dag-mode .reader-topline:has(.ro-trigger:not([hidden])) { column-gap:5px; flex-wrap:wrap; }
+
 .dag-mode .detail-panel > :is(.reader-topline,#active-node,#repro-detail,#repro-edge-detail) { max-width: min(100%, 50rem);margin-inline:auto; }
 .reader-topline .crumbs { flex:1 1 0;min-width:3rem;flex-wrap:nowrap;min-width:0;margin:0;padding:0;border:0;overflow:hidden;font-size:var(--fs-micro); }
 .reader-topline .crumb { flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
