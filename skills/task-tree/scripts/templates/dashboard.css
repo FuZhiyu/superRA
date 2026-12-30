@@ -2010,12 +2010,6 @@ html:not([data-doc-mode]) #task-preview .active-node-body > [data-section] > .se
 .dag-mode .ro-trigger svg { display:none; }
 .dag-mode .ro-trigger { padding-inline:6px; font:var(--fs-meta)/1.3 var(--font-text); }
 .dag-mode .reader-topline:has(.ro-trigger:not([hidden])) { column-gap:5px; flex-wrap:wrap; }
-@media print {
-  .ro-trigger, .ro-tray, .ro-caret, .ro-sheet { display:none!important; }
-  #task-preview .ro-body[hidden] { display:block!important; }
-  #task-preview.ro-wide > #active-node { width:100%;margin:auto; }
-  #task-preview .section-content { max-height:none;overflow:visible;opacity:1; }
-}
 
 .dag-mode .detail-panel > :is(.reader-topline,#active-node,#repro-detail,#repro-edge-detail) { max-width: min(100%, 50rem);margin-inline:auto; }
 .reader-topline .crumbs { flex:1 1 0;min-width:3rem;flex-wrap:nowrap;min-width:0;margin:0;padding:0;border:0;overflow:hidden;font-size:var(--fs-micro); }
