@@ -126,8 +126,19 @@ def finger(page):
 
 
 def middle(anchor):
-    box = anchor.bounding_box()
-    return {'x': box['x'] + box['width'] / 2, 'y': box['y'] + box['height'] / 2}
+    return anchor.evaluate('el => { const b = el.getBoundingClientRect(); return {x: b.x + b.width / 2, y: b.y + b.height / 2}; }')
+
+
+def settle(page):
+    """A status refresh redraws cards and graphs, so one that lands during a gesture takes its anchor away.
+    Wait for the first and hold off the later ones, which have a test of their own."""
+    page.evaluate('''async () => {
+        window.onReproUpdated = () => {};
+        while (_reproNext || _reproPending) await (_reproPending || _reproNext).catch(() => {});
+        await document.fonts.ready;
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    }''')
+    page.wait_for_timeout(250)
 
 
 # Where a preview opens: the page to load, how to get there, the anchor, and the title of its card.
@@ -175,9 +186,9 @@ def places(browser, url, theme, viewport, touch=False):
             go(page)
         anchor = page.locator(selector).first
         anchor.wait_for()
-        page.evaluate('document.fonts.ready')
+        settle(page)
         anchor.evaluate("el => el.scrollIntoView({block: 'center'})")
-        page.wait_for_timeout(250)  # the first status refresh and the scroll settle
+        page.wait_for_timeout(250)
         yield name, page, anchor, title
         page.close()
     yield from graph_places(browser, url, theme, viewport, touch)
@@ -188,7 +199,7 @@ def graph_places(browser, url, theme, viewport, touch=False):
         page = open_page(browser, url, '', theme, viewport, touch, layout='graph')
         anchor = page.locator(selector)
         anchor.wait_for()
-        page.wait_for_timeout(250)
+        settle(page)
         page.evaluate("s => { const el = document.querySelector(s), c = document.querySelector('.repro-canvas').getBoundingClientRect(), a = el.getBoundingClientRect();"
                       " _reproViewport.x += c.left + c.width / 2 - a.left - a.width / 2; _reproViewport.y += c.top + 60 - a.top; reproTransform(); }", selector)
         yield name, page, anchor, title
@@ -248,6 +259,31 @@ def test_a_touch_hold_previews_and_a_tap_opens(browser, site):
         anchor.tap()
         page.wait_for_function("u => location.href !== u || document.querySelector('#local-step-files')?.children.length", arg=url)
         assert preview(page).count() == 0, name
+
+
+def test_a_held_card_longer_than_its_room_scrolls(browser, site):
+    page = open_page(browser, site['url'], '06-panel', viewport='narrow', touch=True)
+    page.set_viewport_size({'width': 390, 'height': 600})
+    own_graph(page)
+    settle(page)
+    anchor, touch, card = page.locator('task-graph-view .repro-node[data-step=panel]'), finger(page), preview(page)
+    anchor.evaluate("el => el.scrollIntoView({block: 'center'})")
+    page.wait_for_timeout(250)
+    touch('Start', middle(anchor))
+    card.wait_for()
+    touch('End')
+    assert card.evaluate('c => c.scrollHeight > c.clientHeight + 20')
+    at = middle(card)
+    touch('Start', at)
+    for step in range(1, 9):
+        touch('Move', {'x': at['x'], 'y': at['y'] - 12 * step})
+        page.wait_for_timeout(16)
+    touch('End')
+    page.wait_for_function("() => document.getElementById('file-peek').scrollTop > 20")
+    expect(card.get_by_text('coverage.png')).to_be_in_viewport()
+    card.tap()
+    expect(card).to_have_count(0)
+    page.close()
 
 
 def test_a_finger_that_moves_on_pans_the_graph_without_a_preview(browser, site):

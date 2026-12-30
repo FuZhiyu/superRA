@@ -558,7 +558,8 @@ document.addEventListener('keydown', function(e) { if (e.key === 'Escape') hideR
     if (held && held.closest('.repro-canvas')) dismiss();
   }, {capture:true, passive:true});
   document.addEventListener('pointerup', cancel, true);
-  document.addEventListener('pointercancel', dismiss, true);
+  /* The browser takes over a finger that scrolls, and a held card longer than its room scrolls itself. */
+  document.addEventListener('pointercancel', function(e) { if (!e.target.closest('#file-peek.record-peek')) dismiss(); }, true);
   document.addEventListener('scroll', cancel, {capture:true, passive:true});
   window.addEventListener('blur', dismiss);
   window.addEventListener('resize', dismiss);
@@ -646,7 +647,7 @@ document.addEventListener('keydown', function(e) { if (e.key === 'Tab') _peekOpe
 ['scroll', 'keydown'].forEach(function(type) {
   /* A scroll closes an open card, which would drift off its anchor; a card
      still waiting to open is left to check its anchor when the wait ends. */
-  document.addEventListener(type, function(e) { if (type === 'scroll' ? document.getElementById('file-peek') : e.key === 'Escape') filePeekClose(); }, true);
+  document.addEventListener(type, function(e) { if (type === 'scroll' ? e.target.id !== 'file-peek' && document.getElementById('file-peek') : e.key === 'Escape') filePeekClose(); }, true);
 });
 
 function projectFileHash(task, path) {

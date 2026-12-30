@@ -257,6 +257,7 @@ A file, task or step opens the same quick look after 300 ms of hover or keyboard
 
 - **Graph boxes.** A task box opens its preview from the title. A step that is not current keeps its explain card, which shows the same facts with working links and **Show details**.
 - **One signal.** The control under the preview has no browser tooltip.
+- **On a touch screen,** a held card longer than its room scrolls.
 - **Cost.** A step preview uses what the page has loaded. A task preview fetches that task's text when it opens. An offline export previews every task and step it contains.
 
 ### A file

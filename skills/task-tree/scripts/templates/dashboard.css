@@ -2775,6 +2775,7 @@ task-graph-view { display:block;min-height:216px; }
 :is(button,.ref)[data-peek] { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
 @media (pointer:coarse) { :is(.record-row,.repro-node,.rp-task-title,.ref[role=button]) { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; } }
 .file-peek.is-touch-peek { pointer-events:auto;overscroll-behavior:auto;max-width:calc(100vw - 24px);max-height:min(var(--touch-room,70vh),460px); }
+.record-peek.is-touch-peek { overflow-y:auto; }
 .file-peek.is-touch-peek .rp-float-head { overflow-wrap:anywhere; }
 .file-peek.is-touch-peek .file-peek-body img {max-height:min(300px, max(56px, var(--touch-room) - 136px));object-fit:contain;}
 
