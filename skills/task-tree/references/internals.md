@@ -32,6 +32,7 @@ Load when changing the task-tree scripts, hooks or record formats, or when migra
 | Task comments on disk | `_comments.py` |
 | Approve and Undo on the dashboard, and what the agent hears of them | `_approval.py` |
 | Changed-file detection; which checkout a path belongs to | `_edit_detect.py`; `_checkout_scope.py` |
+| What the hook has told a session; the notices with a user's message | `_hook_markers.py`; `_hook_notices.py` |
 | Finding the installed scripts | `wrapper_resolver.py`, which renders both `superRA/superra` and `hooks/task-hook` |
 
 Tests sit beside the scripts and in `scripts/tests/`, named for the module they cover. Hook gate tests are under `tests/hooks/`.
