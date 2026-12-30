@@ -24,7 +24,7 @@ Frameworks such as [Superpowers](https://github.com/obra/superpowers) target sof
   - **The project's stage at a glance.** Status rolls up the tree: planned, in progress, awaiting your call, done.
 - **[Know which results are current.](http://fuzhiyu.me/superRA/#/02-current-results)** Each table and figure traces to the script that made it, in Stata, R, Python, Julia or any other language. After an edit, the dashboard marks which results are out of date. You decide whether to rebuild them or to accept them with a reason.
 - **[An agent that works with you.](http://fuzhiyu.me/superRA/#/05-workflows)** It edits the task file with you as a live canvas, pauses for feedback, and asks before spending on a review. Autonomous runs on request.
-- **Discipline as the work goes.** [Domain skills](http://fuzhiyu.me/superRA/#/06-domain-skills) for data analysis, theory, writing, slides, and literature reviews; independent review where it earns its cost; an integration step that lands the work as clean, protected code.
+- **Discipline as the work goes.** [Domain skills](http://fuzhiyu.me/superRA/#/06-domain-skills) for data analysis, theory, writing, and slides; independent review where it earns its cost; an integration step that lands the work as clean, protected code.
 - **Quality-of-life utilities.** [Utility skills](http://fuzhiyu.me/superRA/#/07-utility-skills) that find, read, save, and cite papers in Zotero, convert PDFs to Markdown, merge branches by intent, and sync data across worktrees.
 
 ## Get started
