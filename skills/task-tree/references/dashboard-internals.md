@@ -38,6 +38,7 @@ Load when changing the dashboard's server, page, offline export or remote access
 | `dashboard-markdown.js`, `dashboard-files.js`, `dashboard-tables.js` | Markdown and links; previews and embeds; LaTeX tables |
 | `dashboard-comments.js` | Comments and their badges |
 | `dashboard-approval.js` | The open task's status, who checked it, Approve and Undo |
+| `dashboard-outline.js` | Task folds, tab preferences and [Contents](../../../docs/dashboard-cards.md#task-headings-and-contents) |
 
 `_CLIENT_SCRIPTS` in `_dashboard_render.py` joins them into one script, in load order. Functions can call across files; a value set at load is ready only for later files. A script or library served on its own needs its own entry in `_STATIC_ASSET_TYPES` or `_VENDOR_ASSET_TYPES`, and in the export.
 

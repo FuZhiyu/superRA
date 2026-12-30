@@ -149,7 +149,7 @@ function loadComments(taskPath) {
         }
         for (var secName in orphanBySection) {
           var sectionDiv = taskNode.querySelector('[data-section="' + CSS.escape(secName) + '"] .section-content');
-          if (sectionDiv && sectionDiv.classList.contains('open')) {
+          if (sectionDiv) {
             var warning = document.createElement('div');
             warning.className = 'comment-orphan-warning';
             warning.textContent = 'Orphaned comments (anchor lost):';
@@ -162,6 +162,7 @@ function loadComments(taskPath) {
 
       /* Update section header badges with unresolved counts */
       updateSectionBadges(taskPath, comments);
+      taskOutline?.comments();
     });
 }
 

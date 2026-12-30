@@ -16,6 +16,8 @@ Files retained in a task directory are not task nodes — placement and the `att
 
 Every `task.md` — top-level, branch, or leaf — uses the same frontmatter and body sections. The tree is recursive: a task frames its own subtree; an umbrella task frames the whole project only because its subtree is everything.
 
+**Start each major section with `## ` at the left margin.** The frontmatter `title` names the task. For nested headings and default folds, follow [Task headings and folds](../../communicate/references/markdown.md#task-headings-and-folds).
+
 **Put binding requirements, including required validations, in `## Objective`.** A reviewer rejects work that violates them. Descendants inherit only ancestor objectives (§Context Inheritance).
 
 The frontmatter field set is **closed**: `title`, `status`, `approved_by`, `depends_on`. Any other key is discarded the next time a CLI mutation rewrites the file (including ancestor-status rollups) — put custom metadata in a body section.

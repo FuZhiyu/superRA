@@ -782,10 +782,15 @@ function highlightSearchResult(idx) {
 function chooseSearchResult(idx) {
   var rec = _searchResults[idx];
   if (!rec) return;
+  var query = document.getElementById('search-palette-input').value.trim().toLowerCase();
   closeSearchPalette();
   if(rec.file)inspectFile(rec.file,true);
   else if(rec.step)revealReproStep(rec.step);
-  else reproFollowTask(rec.path||'');
+  else {
+    var loaded = reproFollowTask(rec.path || ''), token = loadActiveNode._token;
+    if (taskOutline && ![rec.title, rec.slug].some(s => (s || '').toLowerCase().includes(query)))
+      loaded.then(() => { if (token === loadActiveNode._token) taskOutline.find(query); });
+  }
 }
 
 function onSearchResultClick(event, idx) {

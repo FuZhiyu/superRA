@@ -766,8 +766,11 @@ def test_p13_a_figure_and_a_table_lead_to_their_source(browser, study, surface):
         cell.click()
         page.wait_for_selector(f'#repro-detail[data-file="{TABLE}"]')
     page.goto(url + '#/02-analysis?attachment=' + quote('attachments/fig.png'))
+    # A fragment change can return before the browser commits the new history entry.
+    needs = page.locator('.artifact-lineage').get_by_role('button', name='What this needs')
+    expect(needs).to_be_visible()
     page.reload()
-    page.locator('.artifact-lineage').get_by_role('button', name='What this needs').click()
+    needs.click()
     page.wait_for_function('JSON.stringify(_workspaceFilters).includes("fig.png")')
     page.close()
 

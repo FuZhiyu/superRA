@@ -1,5 +1,18 @@
 # Markdown Mechanics
 
+## Task headings and folds
+
+**Use Markdown headings for foldable task sections.** Start at `###` under each [major section](../../task-tree/references/task-file-contract.md#task-anatomy). Nest one level at a time through `######`.
+
+**Keep findings, limits, requirements and unresolved issues visible.** Subsections start expanded. To start supporting work folded, put `<!-- superra:fold -->` alone on the next line after its heading. The fold ends at the next heading of equal or higher rank or the end of the section.
+
+```markdown
+### Derivation for general utility and correlated returns
+<!-- superra:fold -->
+
+The first-order condition follows from a small transfer between assets.
+```
+
 ## File references
 
 **Cite files with Markdown links.** Resolve the path from the citing document’s directory. Use a descriptive label in prose and the filename in a file list. A bare or backticked path stays plain text.

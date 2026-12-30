@@ -123,11 +123,5 @@ async function approvalUndo(button) {
 }
 function approvalShowNotes(path) {
   reproCloseBuildMenu(false);
-  var section = document.querySelector('#active-node .active-node-body > [data-section="Review Notes"]');
-  if (!section) return;
-  revealCardSection(section, path);
-  section.scrollIntoView({ block: 'start' });
-  var heading = section.querySelector('.section-toggle');
-  heading.tabIndex = -1;
-  heading.focus({ preventScroll: true });
+  taskOutline?.jumpToSection(path, 'Review Notes');
 }
