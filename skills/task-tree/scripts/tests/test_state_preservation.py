@@ -294,6 +294,21 @@ class TestWatcherDecisionLogic:
         assert sorted(events[:-1]) == ["task:01-first", "task:02-second"]
         assert events[-1] == "summary-updated"
 
+    def test_saved_subtasks_are_sent_before_the_tasks_above_them(self, dashboard):
+        paths = ["", "01-first"]
+        for name in ("a", "b", "c"):
+            paths.append(f"{paths[-1]}/{name}")
+            (dashboard / paths[-1]).mkdir()
+        for path in paths:
+            _write_task_md(dashboard / path / "task.md", "Before", "not-started")
+        _init_dashboard(dashboard)
+        for path in paths:
+            _write_task_md(dashboard / path / "task.md", "After", "in-progress")
+        events = self.events(*[("modified", dashboard / path / "task.md") for path in paths])
+        assert [event for event in events if event.startswith("task:")] == [
+            f"task:{path}" for path in reversed(paths)
+        ]
+
     def test_ancillary_directory_changes_ignored(self, dashboard):
         assert self.events(("modified", dashboard / "01-first/scratch/notes.txt")) == []
 

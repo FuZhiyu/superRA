@@ -1492,6 +1492,24 @@ class TestFrontendPolishRendered:
 
 @pytest.mark.usefixtures("require_chromium")
 class TestSidebarStatePreservation:
+    # Whether the active row, or the open file's, is inside the sidebar's view.
+    IN_VIEW = """() => { const nav = document.getElementById('nav-tree'), box = nav.getBoundingClientRect(),
+        row = nav.querySelector('.attachment-file-row.nav-active') || nav.querySelector('.task-row.nav-active');
+        const r = row && row.getBoundingClientRect();
+        return !!r && r.height > 0 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1; }"""
+    # Sidebar rows arrive late, as over a remote connection.
+    SLOW_ROWS = """() => { const load = window.fetch; window._rowLoads = 0; window.fetch = async (url, options) => {
+        if (/^\\/nav/.test(String(url))) { _rowLoads++; await new Promise(done => setTimeout(done, 150)); }
+        return load(url, options); }; }"""
+
+    @staticmethod
+    def _tall_tree(tmp_path):
+        root = _nested_tree(tmp_path)
+        for name in (*(f"0{i:02}" for i in range(30)), *(f"z{i:02}" for i in range(30))):
+            (root / name).mkdir()
+            _write_task_md(root / name / "task.md", f"Leaf {name}", "not-started", objective="Text.")
+        return root
+
     def test_deep_link_opens_every_level_down_to_the_children(self, tmp_path):
         with _live_page(_nested_tree(tmp_path), "#/a/b/c") as page:
             page.wait_for_selector("#task-a-b-c .nav-active")
@@ -1524,9 +1542,7 @@ class TestSidebarStatePreservation:
         with _live_page(root, "#/a/b/c/d/e") as page:
             page.wait_for_selector("#task-a-b-c-d-e-f > .task-row")
             page.wait_for_function("_sseSource && _sseSource.readyState === 1")
-            page.evaluate("""() => { const load = window.fetch; window.fetch = async (url, options) => {
-                if (String(url).startsWith('/nav/')) await new Promise(done => setTimeout(done, 150));
-                return load(url, options); }; }""")
+            page.evaluate(self.SLOW_ROWS)
             paths = ("a/b/c/d/e", "a/b/c/d", "a/b/c", "a/b", "a", "")
             for path in paths:
                 _write_task_md(root / path / "task.md", f"Saved {path or 'root'}", "in-progress", objective="Text.")
@@ -1570,37 +1586,37 @@ class TestSidebarStatePreservation:
     def test_active_row_stays_put_while_the_tree_changes_above_it(self, tmp_path):
         """Tasks, attachments and saves above the active row must not push it
         out of the sidebar, including where the browser has no scroll anchoring."""
-        root = _nested_tree(tmp_path)
-        for i in range(12):
-            (root / f"0{i:02}").mkdir()
-            _write_task_md(root / f"0{i:02}/task.md", f"Leaf {i}", "not-started", objective="Text.")
-        top = """() => { const box = document.getElementById('nav-tree').getBoundingClientRect(),
-            row = document.querySelector('.task-row.nav-active').getBoundingClientRect();
-            return row.height && row.top >= box.top - 1 && row.bottom <= box.bottom + 1 ? Math.round(row.top) : null; }"""
+        root = self._tall_tree(tmp_path)
         with _live_page(root, "#/a/b/c", viewport={"width": 1200, "height": 420}) as page:
             page.add_style_tag(content="#nav-tree { overflow-anchor: none }")
             page.wait_for_selector("#task-a-b-c-d > .task-row")
             page.wait_for_function("_sseSource && _sseSource.readyState === 1")
             page.wait_for_timeout(300)
-            before = page.evaluate(top)
-            assert before is not None
+            row = page.locator(".task-row.nav-active")
+            before = row.bounding_box()["y"]
+
+            def assert_in_place(change):
+                assert page.evaluate(self.IN_VIEW), change
+                assert abs(row.bounding_box()["y"] - before) <= 1, change
+
+            assert_in_place("opened")
 
             (root / "00-new").mkdir()
             _write_task_md(root / "00-new/task.md", "New", "not-started", objective="Text.")
             page.wait_for_selector("#task-00-new > .task-row", state="attached")
             page.wait_for_timeout(300)
-            assert abs(page.evaluate(top) - before) <= 1, "a new task above"
+            assert_in_place("a new task above")
 
             for i in range(6):
                 (root / f"0{i:02}/attachments").mkdir()
                 (root / f"0{i:02}/attachments/note.md").write_text("Note.")
             page.wait_for_function("document.querySelectorAll('#nav-tree .attachment-branch').length === 6")
-            assert abs(page.evaluate(top) - before) <= 1, "attachments above"
+            assert_in_place("attachments above")
 
             _write_task_md(root / "a/task.md", "Saved", "not-started", objective="Text.")
             page.wait_for_function("pathTitles['a'] === 'Saved'")
             page.wait_for_timeout(300)
-            assert abs(page.evaluate(top) - before) <= 1, "a saved ancestor"
+            assert_in_place("a saved ancestor")
 
             # A reader who scrolled away to look elsewhere stays there.
             page.evaluate("document.getElementById('nav-tree').scrollTop = 0")
@@ -1611,17 +1627,14 @@ class TestSidebarStatePreservation:
 
             # Selecting a task brings its row back, with room around it.
             page.evaluate("setActive('a/b')")
-            page.wait_for_function(f"({top})() !== null")
+            page.wait_for_function(self.IN_VIEW)
             room = page.evaluate("""() => { const box = document.getElementById('nav-tree').getBoundingClientRect(),
                 row = document.querySelector('.task-row.nav-active').getBoundingClientRect();
                 return Math.min(row.top - box.top, box.bottom - row.bottom); }""")
             assert room > 60
 
     def test_clearing_a_filter_or_showing_the_sidebar_shows_the_active_row(self, tmp_path):
-        root = _nested_tree(tmp_path)
-        for i in range(12):
-            (root / f"0{i:02}").mkdir()
-            _write_task_md(root / f"0{i:02}/task.md", f"Leaf {i}", "not-started", objective="Text.")
+        root = self._tall_tree(tmp_path)
         with _live_page(root, "#/x", viewport={"width": 1200, "height": 420}) as page:
             page.add_style_tag(content="#nav-tree { overflow-anchor: none }")
             page.wait_for_function("SEARCH_INDEX.length")
@@ -1629,10 +1642,7 @@ class TestSidebarStatePreservation:
             page.wait_for_selector("#task-a", state="hidden")
             page.evaluate("clearWorkspaceFilters()")
             page.wait_for_timeout(300)
-            in_view = """() => { const box = document.getElementById('nav-tree').getBoundingClientRect(),
-                row = document.querySelector('.task-row.nav-active').getBoundingClientRect();
-                return row.height > 0 && row.top >= box.top - 1 && row.bottom <= box.bottom + 1; }"""
-            assert page.evaluate(in_view)
+            assert page.evaluate(self.IN_VIEW)
 
             # A task opened while the sidebar was hidden is in view once it shows.
             toggle = page.locator("#navigation-toggle")
@@ -1640,27 +1650,9 @@ class TestSidebarStatePreservation:
             page.evaluate("setActive('000')")
             page.wait_for_function("document.querySelector('#task-000 > .nav-active')")
             page.wait_for_timeout(200)
-            assert not page.evaluate(in_view)
+            assert not page.evaluate(self.IN_VIEW)
             toggle.click()
-            assert page.evaluate(in_view)
-
-    # Whether the active row, or the open file's, is inside the sidebar's view.
-    IN_VIEW = """() => { const nav = document.getElementById('nav-tree'), box = nav.getBoundingClientRect(),
-        row = nav.querySelector('.attachment-file-row.nav-active') || nav.querySelector('.task-row.nav-active');
-        const r = row && row.getBoundingClientRect();
-        return !!r && r.height > 0 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1; }"""
-    # Sidebar rows arrive late, as over a remote connection.
-    SLOW_ROWS = """() => { const load = window.fetch; window._rowLoads = 0; window.fetch = async (url, options) => {
-        if (/^\\/nav/.test(String(url))) { _rowLoads++; await new Promise(done => setTimeout(done, 150)); }
-        return load(url, options); }; }"""
-
-    @staticmethod
-    def _tall_tree(tmp_path):
-        root = _nested_tree(tmp_path)
-        for name in (*(f"0{i:02}" for i in range(30)), *(f"z{i:02}" for i in range(30))):
-            (root / name).mkdir()
-            _write_task_md(root / name / "task.md", f"Leaf {name}", "not-started", objective="Text.")
-        return root
+            assert page.evaluate(self.IN_VIEW)
 
     @pytest.mark.parametrize("action", ["switch to Tree", "show the sidebar", "clear a filter", "open a task"])
     def test_row_shown_during_an_update_is_in_view_after_it(self, tmp_path, action):

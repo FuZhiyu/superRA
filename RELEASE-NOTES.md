@@ -36,6 +36,7 @@
 - **`superra dashboard --root X export` exports X.** A `--root` before `export` or `stop` was ignored, and the command used the tree it found itself.
 - **Subtasks no longer vanish from the dashboard sidebar.** Saving a parent task closed its open branches while their arrows still read as open, so the task you were reading could disappear. Branches now stay as you left them, and tasks hidden by a filter stay hidden.
 - **The sidebar stays on the task you are reading.** Tasks, attachments and edits above its row no longer push the row out of view. Opening a task, clearing a filter or showing the sidebar again brings the row back, with the tasks around it. If you scroll elsewhere in the sidebar, an update leaves you there.
+- **A task saved together with its parent shows its new title and status in the sidebar.** Its row could keep the old ones until the next save.
 - **A task's graph no longer loses a press or keyboard focus.** A click or key pressed while the dashboard refreshed its data was dropped, and a redraw took focus off the fold buttons.
 - **An export says when it left an image out.** An image over the export's size limits showed as a broken picture.
 - **An edit to a parent task survives a status update.** The hook could overwrite text saved in a parent `task.md` while it was recomputing that parent's status.

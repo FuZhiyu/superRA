@@ -134,7 +134,9 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
             changed_paths.add(task_path)
 
     if not structural:
-        for task_path in changed_paths:
+        # Subtasks first: a parent's row carries its subtasks' rows, and a page
+        # that swaps the parent in misses events still to come for the old ones.
+        for task_path in sorted(changed_paths, reverse=True):
             # Snapshot declarations before the reparse, including the last
             # fence a deletion may remove. Prose edits need no graph refetch.
             previous = _dashboard_state._find_task(state, task_path)
