@@ -69,17 +69,19 @@ function stepBriefHTML(name, all) {
   var statuses = reproStatusIndex(_reproData), entry = statuses[name], step = workspaceStepIndex().byName[name], check = !!step && step.kind === 'check';
   return readerHeadHTML(check ? 'Check' : 'Step', reproStepTitle(name), name, readerStepState(reproChannels(entry, check)), { card: true, task: step && step.task, cls: 'reader-head-card', after: stepDescription(step) })
     + (stepUpToDate(entry) ? '' : '<div class="rp-explain-reason">' + reproCausesHTML(entry, all, statuses) + '</div>')
-    + (step ? '<div class="brief-files">' + stepBriefFiles(step) + '</div>' : '');
+    + (step ? '<div class="brief-files">' + stepBriefFiles(step, entry) + '</div>' : '');
 }
-/* The first few files of each type. The reader holds the full lists. */
+/* The first few files of each type, in the rows of the step's own page, which holds the full lists. */
 var STEP_BRIEF_CAP = 3;
-function stepBriefFiles(step) {
-  var sides = [['Inputs', (step.deps || []).map(function(f) { return f.logical; })], ['Outputs', (step.outs || []).map(function(f) { return f.path.logical; })]];
-  var folders = reproFileFolders(sides[0][1].concat(sides[1][1]));
-  return sides.map(function([label, paths]) {
-    return paths.length ? '<div class="step-files"><div class="step-files-label">' + label + '</div>' + reproFileGroups(paths, function(p) { return p; }, STEP_BRIEF_CAP).map(function(group) {
+function stepBriefFiles(step, entry) {
+  function path(item) { return (item.path || item).logical; }
+  var sides = [['Inputs', step.deps || [], 'dependency'], ['Outputs', step.outs || [], 'output']];
+  var folders = reproFileFolders(sides[0][1].concat(sides[1][1]).map(path));
+  return sides.map(function([label, items, role]) {
+    var info = reproRowInfo(entry, role);
+    return items.length ? '<div class="step-files"><div class="step-files-label">' + label + '</div>' + reproFileGroups(items, path, STEP_BRIEF_CAP).map(function(group) {
       return '<div class="step-group"><div class="file-type-label">' + REPRO_TYPE_LABEL[group.type] + '</div><div class="step-items">'
-        + group.rows.filter(function(row) { return !row.extra; }).map(function(row) { return reproFileLink(row.path, null, null, null, { folder: folders.get(row.path) }); }).join('')
+        + group.rows.filter(function(row) { return !row.extra; }).map(function(row) { return readerFileButton(reproFiles()[row.path], info(row.item), true, folders); }).join('')
         + (group.hidden ? '<span class="brief-more">+' + group.hidden + ' more</span>' : '') + '</div></div>';
     }).join('') + '</div>' : '';
   }).join('');

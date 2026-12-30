@@ -273,14 +273,13 @@ function reproFileTags(s, noTag) {
     + (s.cloud ? ' ' + REPRO_CLOUD_HTML : '');
 }
 /* A file reference: the leaf name, the full path in its title and accessible name.
-   *o.noTag* drops the change tag where the sentence's verb already states the change,
-   and *o.folder* tells two files with one name apart. */
+   *o.noTag* drops the change tag where the sentence's verb already states the change. */
 function reproFileLink(path, action, value, label, o) {
   var files = reproFiles();
   if (!files || !files[path]) return '<code>' + escapeHtml(path) + '</code>';
   var s = reproFileState(path);
   o = o || {};
-  return reproRef('file', action || 'file-open', value != null ? value : path, reproFileTypeTag(files[path].type, s.state, 'ref-mark', s.cloud), (o.folder || '') + (reproLeaf(path) || path), {
+  return reproRef('file', action || 'file-open', value != null ? value : path, reproFileTypeTag(files[path].type, s.state, 'ref-mark', s.cloud), reproLeaf(path) || path, {
     state: s.state, label: label || 'Show ' + path, title: reproFileNote(files[path], s), cls: o.cls,
     noTooltip:o.rowEvidence && !!filePeekAttrs(files[path]),
     attrs: filePeekAttrs(files[path]) + (o.current ? ' aria-current="true"' : ''),

@@ -2507,7 +2507,10 @@ data-table-preview button { margin:6px 12px; }
 .brief-files { display:grid;gap:8px;margin:8px 8px 4px; }
 .brief-files .step-group + .step-group { margin-top:5px; }
 .brief-more { color:var(--text-mute);font:var(--fs-meta)/1.5 var(--font-text); }
+.brief-files .rp-port-note { display:inline;margin-left:5px; }
 .record-peek { width:380px;max-height:calc(100vh - 16px); }
+/* Nothing in a preview is a target, so its files need no room for a finger. */
+.record-peek .file-target.ref-file { min-height:0;padding:1px 6px; }
 .record-peek-text { margin:0 8px 4px; }
 .record-peek-text h4 { margin:8px 0 2px;font:600 var(--fs-micro)/1.4 var(--font-text);color:var(--text-mid); }
 .record-peek-text > .repro-hint { margin:6px 0; }

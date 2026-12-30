@@ -243,7 +243,7 @@ def test_a_touch_hold_previews_and_a_tap_opens(browser, site):
         touch('End')
         one_signal(page, anchor, title)
         assert page.url == url, name
-        preview(page).tap(position={'x': 5, 'y': 5})
+        preview(page).tap()
         assert preview(page).count() == 0 and page.url == url, name
         anchor.tap()
         page.wait_for_function("u => location.href !== u || document.querySelector('#local-step-files')?.children.length", arg=url)
@@ -301,7 +301,7 @@ def test_a_step_preview_says_what_it_is_where_it_stands_and_its_files(browser, s
     assert words(card.locator('.rp-explain-reason')) == 'There’s no saved run for this step.'
     # Three of each type, the rest counted, and a folder where two files share a name.
     assert [words(g) for g in card.locator('.step-files').all()] == [
-        'Inputs Data raw/returns.csv revised/returns.csv clean.csv Code join.py dates.py drops.py +1 more',
+        'Inputs Data returns.csv raw/ returns.csv revised/ clean.csv Code join.py dates.py drops.py +1 more',
         'Outputs Data panel.csv missing drops.csv missing Figure coverage.png missing']
     assert 'python' not in card.inner_text()
     page.close()
@@ -315,6 +315,23 @@ def test_a_step_preview_gives_the_reason_the_reader_gives(browser, site, name):
     page.locator('#sample .ref').hover()
     preview(page).wait_for()
     assert texts(preview(page).locator('.rp-causes li')) == SENTENCES[name]
+    page.close()
+
+
+def test_a_step_preview_lists_each_file_as_the_steps_own_page_does(browser, site):
+    """A tag comes from this step's run, so a file that only another step reads as changed carries none."""
+    page = open_page(browser, site['url'])
+    rows = page.evaluate("""() => {
+        const chips = html => { const box = document.createElement('div'); box.innerHTML = html; return [...box.querySelectorAll('.step-files .ref-file')].map(a => a.outerHTML); };
+        const statuses = reproStatusIndex(_reproData), all = Object.values(workspaceStepIndex().byName).map(step => {
+            const own = chips(stepCardHTML(step, statuses));
+            return chips(stepBriefHTML(step.name)).map(html => ({step: step.name, html, same: own.includes(html)}));
+        }).flat();
+        return {count: all.length, different: all.filter(r => !r.same),
+                elsewhere: all.filter(r => { const box = document.createElement('div'); box.innerHTML = r.html; return reproFileState(box.firstChild.dataset.value).tag && !box.querySelector('.rp-change-tag'); }).length};
+    }""")
+    assert rows['count'] > 20 and rows['different'] == []
+    assert rows['elsewhere'] > 0
     page.close()
 
 
@@ -453,7 +470,7 @@ def test_a_step_that_is_not_current_keeps_one_card_in_the_project_graph(browser,
     card.wait_for()
     page.wait_for_timeout(400)
     assert preview(page).count() == 0
-    assert words(card.locator('.step-files').first).startswith('Inputs Data raw/returns.csv')
+    assert words(card.locator('.step-files').first).startswith('Inputs Data returns.csv raw/')
     assert card.get_by_role('button', name='Show details').count() == 1
     assert node.evaluate("el => [...el.querySelectorAll('[title]')].filter(e => !e.closest('svg')).length") == 0
     # Its files open, as its other links do.
