@@ -29,6 +29,7 @@ The page updates itself when a task, a script, a data file or a comment changes,
 ## The task list
 
 - **Click a row** to open the task. The arrow **▸** shows its subtasks.
+- **The list follows the task you are reading.** Opening a task from anywhere unfolds the tasks above it and scrolls to its row. When the page updates itself, open branches stay open and the row stays where it is.
 - **The colored label** is the task's status. The marks after it count the results in the task that need attention. A small number counts open comments.
 - **Attachments** holds the task's own files, such as figures.
 - **Right-click a row,** or click its **⋯**, for a menu that shows only this part of the project, hides it, or shows what the task needs and affects.

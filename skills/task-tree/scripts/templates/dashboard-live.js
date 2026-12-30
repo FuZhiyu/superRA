@@ -153,8 +153,8 @@ function parentPath(path) {
   return i === -1 ? '' : path.slice(0, i);
 }
 
-/* Capture open branches before htmx replaces the node, then hydrate only
-   that subtree. A parent edit can replace the active row too. */
+/* Called just before htmx replaces the node; hydrates only that subtree. A
+   parent edit can replace the active row too. */
 function onTaskUpdate(path) {
   searchNeedsRefresh = true;
   if (document.getElementById('search-palette').classList.contains('open')) {
@@ -162,13 +162,13 @@ function onTaskUpdate(path) {
     onTaskUpdate.searchTimer = setTimeout(refreshSearchIndex, 100);
   }
   var oldNode = document.getElementById(navNodeId(path));
-  var folds = oldNode ? expandedNavPaths(oldNode) : [];
   var wt = ACTIVE_WT;
-  setTimeout(async function() {
+  holdSidebar(async function() {
+    await new Promise(function(swapped) { setTimeout(swapped, 0); });
     var node = document.getElementById(navNodeId(path));
     if (!node || node === oldNode || wt !== ACTIVE_WT) return;
     initNavRows(node);
-    await restoreExpandedNavPaths(folds);
+    await restoreOpenBranches(path);
     if (reproWithin(activePath, path)) await restoreActiveRow(activePath);
     if (!node.isConnected || wt !== ACTIVE_WT) return;
     if (reproWithin(activePath, path)) highlightSidebar(document.getElementById(navNodeId(activePath)));
@@ -176,22 +176,19 @@ function onTaskUpdate(path) {
     refreshTaskReferences();
     if (reproWithin(activePath, path) && !activeArtifactPath) loadActiveNode(activePath);
     if (path !== activePath && parentPath(path) === activePath) renderSubtasks();
-  }, 0);
+  });
 }
 
 /* A tree change or reconnect is navigation only when the selection vanished. */
-async function onFullReload() {
+function onFullReload() { return holdSidebar(rebuildSidebar); }
+async function rebuildSidebar() {
   var wt = ACTIVE_WT;
   var nav = document.getElementById('nav-tree');
-  var top = nav.scrollTop;
   var focused = nav.contains(document.activeElement) && document.activeElement.closest('.task-node');
-  /* Capture the open branches before the rebuild wipes them, so the tree
-     reopens where the user left it instead of folding back to the root. */
-  var expanded = getExpandedNavPaths();
   _artifactManifests = Object.create(null);
   var metadata = Promise.all([refreshSearchIndex(), fetchWorktrees()]);
   if (!await loadNavTree() || wt !== ACTIVE_WT) return;
-  await Promise.all([restoreExpandedNavPaths(expanded), restoreActiveRow(activePath), metadata]);
+  await Promise.all([restoreOpenBranches(''), restoreActiveRow(activePath), metadata]);
   if(wt!==ACTIVE_WT)return;
   var wanted=activePath,target = resolveSurvivingPath(wanted);
   if (target !== wanted) {
@@ -205,7 +202,6 @@ async function onFullReload() {
       var row = document.getElementById(focused.id);
       if (row) row.querySelector('.task-row').focus({preventScroll:true});
     }
-    nav.scrollTop = top;
     updateBreadcrumb(target, activeArtifactPath);
     renderSubtasks();
     if (activeArtifactPath) loadActiveArtifact(target, activeArtifactPath, true);
@@ -518,6 +514,7 @@ async function applyWorktree(wtId, path, artifactPath) {
   _reproData=null;_reproPending=null;_reproLoadSeq++;_reproLayoutCache=null;_reproInspectorClosed=!!(remembered&&remembered.inspectorClosed);_reproNotice=remembered?remembered.notice:'';_reproViewNext=remembered?'':'open';
   _artifactManifests = Object.create(null);
   _attachmentExpanded = {};
+  _openNavPaths.clear();
   SEARCH_INDEX = [];
   pathTitles = {};
   reconnectSse();

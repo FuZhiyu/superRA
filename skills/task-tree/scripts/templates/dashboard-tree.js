@@ -87,6 +87,7 @@ async function toggleNavCaret(node) {
   var row = node.querySelector(':scope > .task-row');
 
   if (toggle.classList.contains('expanded')) {
+    _openNavPaths.delete(node.dataset.path);
     toggle.classList.remove('expanded');
     children.style.display = 'none';
     if (row) row.setAttribute('aria-expanded', 'false');
@@ -98,6 +99,11 @@ async function toggleNavCaret(node) {
   refreshRovingTabindex();
 }
 
+/* Paths of the open branches. A live update replaces rows with folded ones, and
+   the next update can land before the last has reopened its branches, so the
+   rows on the page cannot say what was open. */
+var _openNavPaths = new Set();
+
 /* Expand a node's children in the sidebar (no toggle of activePath). Loads
    lazily if needed so the next segment of an ancestor walk is present. */
 async function expandNavNode(node) {
@@ -105,6 +111,7 @@ async function expandNavNode(node) {
   var toggle = node.querySelector(':scope > .task-row > .task-toggle');
   var children = node.querySelector(':scope > .task-children');
   if (!toggle || toggle.classList.contains('leaf') || !children) return;
+  _openNavPaths.add(node.dataset.path);
   toggle.classList.add('expanded');
   children.style.display = '';
   var row = node.querySelector(':scope > .task-row');
@@ -119,6 +126,7 @@ async function loadNavChildren(node) {
       node._loading = loadNavFragment(children, '/nav/' + node.dataset.path).then(function(ok) {
         if (ok) delete node.dataset.needsLoad;
         node._loading = null;
+        return ok && restoreOpenBranches(node.dataset.path);
       });
     }
     await node._loading;
@@ -137,19 +145,9 @@ async function restoreActiveRow(path) {
   return node;
 }
 
-/* Snapshot every currently-expanded nav node's path, so a sidebar rebuild can
-   put the tree back the way the user left it instead of folding to the root.
-   Returns data-path values for nodes whose own caret is open. */
-function getExpandedNavPaths() {
-  return expandedNavPaths(document.getElementById('nav-tree'));
-}
-function expandedNavPaths(scope) {
-  var paths = [];
-  scope.querySelectorAll('.task-toggle.expanded').forEach(function(toggle) {
-    var node = toggle.closest('.task-node');
-    if (node) paths.push(node.dataset.path);
-  });
-  return paths;
+/* Reopen the open branches at or below *path* after their rows were replaced. */
+function restoreOpenBranches(path) {
+  return restoreExpandedNavPaths(Array.from(_openNavPaths).filter(function(p) { return reproWithin(p, path); }));
 }
 
 /* Re-open the given paths after a fresh /nav rebuild. Shallow-to-deep so each
@@ -176,11 +174,9 @@ async function restoreExpandedNavPaths(paths) {
 }
 
 /* updateSidebar(path): the activePath-derived sidebar refresh. Highlights
-   exactly the matching row, expands its full ancestor chain AND the current
-   page's own children (lazy-loading any branch not yet in the DOM via the
-   proven ancestor-walk-and-await loop), and scrolls it into view. Entirely
-   best-effort — a failed sidebar branch never throws and never blocks the main
-   panel, which fetches by full path. */
+   exactly the matching row, opens the branches above it and its own children,
+   and scrolls it into view. Entirely best-effort — a failed sidebar branch
+   never throws and never blocks the main panel, which fetches by full path. */
 async function updateSidebar(path) {
   var container = document.getElementById('nav-tree');
   if (!container) return;
@@ -191,38 +187,23 @@ async function updateSidebar(path) {
     r.removeAttribute('aria-selected');
   });
 
-  try {
-    /* The root/umbrella container (path "") holds every top-level task but is
-       named by no path segment, so the segment walk below never reaches it. On a
-       fresh deep-link load it starts collapsed, which leaves even a top-level
-       target hidden inside a display:none .task-children. Expand it first so the
-       ancestor chain is fully revealed. */
-    var rootNode = document.getElementById(navNodeId(''));
-    if (rootNode) await expandNavNode(rootNode);
+  var target = await openNavPath(path).catch(function() {});
+  if (target && path === activePath) highlightSidebar(target, true);
+}
 
-    /* Walk root -> target, expanding (and lazy-loading) each ancestor so the
-       next segment's node is in the DOM before we reach it. */
-    var segs = path ? path.split('/') : [];
-    var accumulated = '';
-    for (var i = 0; i < segs.length - 1; i++) {
-      accumulated = i === 0 ? segs[i] : accumulated + '/' + segs[i];
-      var ancestor = document.getElementById(navNodeId(accumulated));
-      if (!ancestor) break;  /* branch unresolvable in the current tree */
-      await expandNavNode(ancestor);
-    }
-  } catch (e) { /* swallow: sidebar reveal is best-effort */ }
-
-  var target = document.getElementById(navNodeId(path));
-  if (!target) return;
-
-  /* Show the current page's own children too: a selected branch reads more
-     naturally expanded one level than as a closed caret the user must re-open
-     to see what they just navigated into. Leaf nodes are a no-op (guarded in
-     expandNavNode). */
-  await expandNavNode(target);
-  if (path !== activePath || !target.isConnected) return;
-
-  highlightSidebar(target, true);
+/* Open every branch from the root row down to *path*, loading each level before
+   looking for the next, and return the node of *path*. An update can replace
+   rows behind the walk, which then starts over. */
+async function openNavPath(path) {
+  var segs = path ? path.split('/') : [], walked = [], node;
+  for (var i = 0; i <= segs.length; i++) {
+    node = document.getElementById(navNodeId(segs.slice(0, i).join('/')));
+    if (!node) continue;
+    walked.push(node);
+    await expandNavNode(node);
+  }
+  if (path !== activePath || walked.every(function(n) { return n.isConnected; })) return node;
+  return openNavPath(path);
 }
 
 function highlightSidebar(target, reveal) {
@@ -231,10 +212,72 @@ function highlightSidebar(target, reveal) {
     row.classList.add('nav-active');
     row.setAttribute('aria-selected', 'true');
     refreshRovingTabindex();
-    if (reveal) requestAnimationFrame(function() {
-      row.scrollIntoView({ block: 'nearest' });
-    });
+    if (reveal) requestAnimationFrame(revealActiveRow);
   }
+}
+
+/* Where a row sits below the top of the sidebar, and whether any of it shows. */
+function navRowSpot(row) {
+  var box = document.getElementById('nav-tree').getBoundingClientRect(), r = row.getBoundingClientRect();
+  return { top: r.top - box.top, shown: r.height > 0 && r.bottom > box.top && r.top < box.bottom };
+}
+
+/* The row of the open file when the sidebar shows it, else the active task's. */
+function activeNavRow() {
+  var nav = document.getElementById('nav-tree');
+  var file = activeArtifactPath && Array.from(nav.querySelectorAll('.attachment-file-row')).find(function(row) {
+    return row.offsetHeight && row.dataset.artifactOwner === activePath && row.dataset.artifactPath === activeArtifactPath;
+  });
+  return file || nav.querySelector('.task-row.nav-active');
+}
+
+/* Bring the active row into view: to the middle when it was out of sight, so
+   the tasks around it show too. */
+function revealActiveRow() {
+  if (_sidebarHold) _sidebarHold.reveal = true;
+  var row = activeNavRow();
+  if (row) row.scrollIntoView({ block: navRowSpot(row).shown ? 'nearest' : 'center' });
+}
+
+/* The reader's place in the sidebar: the active row while it shows, else the
+   top row. */
+function sidebarSpot() {
+  var nav = document.getElementById('nav-tree');
+  var shown = function(row) { return row && navRowSpot(row).shown; };
+  var row = shown(activeNavRow()) ? nav.querySelector('.task-row.nav-active')
+    : Array.from(nav.querySelectorAll('.task-row')).find(shown);
+  return { scroll: nav.scrollTop, row: row && row.parentElement.id, top: row && navRowSpot(row).top };
+}
+
+/* Run *update*, which redraws sidebar rows, and return the reader to the same
+   place. Updates overlap, so the first records the place and the last restores
+   it. In between, a reader who scrolls moves the place, and a row brought into
+   view is brought back at the end. */
+var _sidebarHold = null;
+async function holdSidebar(update) {
+  var hold = _sidebarHold = _sidebarHold || Object.assign({ updates: 0 }, sidebarSpot());
+  hold.updates++;
+  try { return await update(); }
+  finally {
+    if (!--hold.updates) {
+      _sidebarHold = null;
+      var nav = document.getElementById('nav-tree'), held = hold.row && document.getElementById(hold.row);
+      if (held && held.offsetHeight) nav.scrollTop += navRowSpot(held.querySelector(':scope > .task-row')).top - hold.top;
+      else nav.scrollTop = hold.scroll;
+      if (hold.reveal) revealActiveRow();
+    }
+  }
+}
+function initSidebarHold() {
+  var nav = document.getElementById('nav-tree');
+  ['wheel', 'touchmove', 'keydown'].forEach(function(type) {
+    nav.addEventListener(type, function() {
+      if (_sidebarHold) Object.assign(_sidebarHold, { reader: true, reveal: false });
+    }, { capture: true, passive: true });
+  });
+  nav.addEventListener('scroll', function() {
+    if (_sidebarHold && _sidebarHold.reader) Object.assign(_sidebarHold, sidebarSpot());
+  }, { passive: true });
 }
 
 /* ════════════════════════════════════════════════════════════════════════

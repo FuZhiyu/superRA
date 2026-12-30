@@ -157,7 +157,9 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
             changed_paths.add(task_path)
 
     if not structural:
-        for task_path in changed_paths:
+        # Subtasks first: a parent's row carries its subtasks' rows, so it is
+        # drawn only after they have been read.
+        for task_path in sorted(changed_paths, reverse=True):
             # Snapshot declarations before the reparse, including the last
             # fence a deletion may remove. Prose edits need no graph refetch.
             previous = _dashboard_state._find_task(state, task_path)
@@ -171,12 +173,7 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
             if children_changed:
                 structural = True
                 break
-
-    # A parent's row holds those of its subtasks, and the page drops an event for a row that was
-    # just replaced with its parent's. So all changed tasks are read before the first row is sent.
-    if not structural and state.root_task is not None:
-        for task_path in sorted(changed_paths):
-            if (updated := _dashboard_state._find_task(state, task_path)) is not None:
+            if updated is not None and state.root_task is not None:
                 fragment = await asyncio.to_thread(_dashboard_render._render_nav_node, updated)
                 await _dashboard_state._broadcast(f"task:{task_path}", fragment, state.wt_id)
 

@@ -6,6 +6,11 @@
     attributes the rest of the system keys off: id="task-<path-id>", data-path,
     data-status, data-approved-by (who checked an approved leaf), and sse-swap="task:<path>" so SSE row swaps keep working.
 
+    The swap settles at once (settle:0ms). By default htmx waits 20 ms, then puts the class
+    and style the server sent back on every element with an id: that folded the branches the
+    page had just reopened and showed the rows a filter had just hidden. New rows also hear
+    no event before they settle.
+
     Inlines children to depth 2; depth >=3 children are left as an empty
     .task-children container marked for lazy load via GET /nav/{path}.
 
