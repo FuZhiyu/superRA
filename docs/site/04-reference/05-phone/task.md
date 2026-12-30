@@ -33,7 +33,7 @@ Ask for "a private link to the analysis task" to open the phone on one task.
 
 *Graph on a phone. Drag the bar in the middle to give more room to the graph or to the page.*
 
-- **Touch and hold** a file for a quick look, or a row of the task list for its menu.
+- **Touch and hold** a file, task or step in a list or in the graph for a quick look, or a row of the task list for its menu.
 - **To switch between working copies** of the project, tap the title. The line beside the title names the copy you are in. The menu lists the others, and closes when you choose one.
 - **Build, Accept, Approve and comments work** as on the computer. The scripts run on the computer, not on the phone.
 - **Files open inside the page.** **VS Code** and opening a file in its own program work only on the computer itself.

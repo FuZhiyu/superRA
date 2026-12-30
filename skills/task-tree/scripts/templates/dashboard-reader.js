@@ -56,6 +56,36 @@ function reproStepTitle(name) {
 function stepDescription(step) {
   return step && step.description ? '<p class="step-description">' + escapeHtml(step.description) + '</p>' : '';
 }
+/* What a task is and where it stands. The explain card and the preview both open with it. */
+function taskBriefHTML(path) {
+  var status = reproTaskStatus(path), index = workspaceStepIndex();
+  var steps = index && !window.DOC_MODE && (index.under.get(path) || []).map(function(name) { return index.byName[name]; });
+  return readerHeadHTML('Task', workspaceTaskTitle(path), path, status && !window.DOC_MODE ? '<span class="badge badge-' + escapeAttr(status) + '">' + escapeHtml(status) + '</span>' : '', { card: true, cls: 'reader-head-card',
+    after: steps && steps.length ? '<p class="brief-steps">' + reproCountWords(steps) + ' · ' + reproRollup(steps, reproStatusIndex(_reproData)).allHTML + '</p>' : '' });
+}
+/* What a step is, why it is not current, and its files. The explain card and the preview both show it.
+   *all* unfolds the reasons. */
+function stepBriefHTML(name, all) {
+  var statuses = reproStatusIndex(_reproData), entry = statuses[name], step = workspaceStepIndex().byName[name], check = !!step && step.kind === 'check';
+  return readerHeadHTML(check ? 'Check' : 'Step', reproStepTitle(name), name, readerStepState(reproChannels(entry, check)), { card: true, task: step && step.task, cls: 'reader-head-card', after: stepDescription(step) })
+    + (stepUpToDate(entry) ? '' : '<div class="rp-explain-reason">' + reproCausesHTML(entry, all, statuses) + '</div>')
+    + (step ? '<div class="brief-files">' + stepBriefFiles(step) + '</div>' : '');
+}
+/* The first few files of each type. The reader holds the full lists. */
+var STEP_BRIEF_CAP = 3;
+function stepBriefFiles(step) {
+  var sides = [['Inputs', (step.deps || []).map(function(f) { return f.logical; })], ['Outputs', (step.outs || []).map(function(f) { return f.path.logical; })]];
+  var folders = reproFileFolders(sides[0][1].concat(sides[1][1]));
+  return sides.map(function([label, paths]) {
+    return paths.length ? '<div class="step-files"><div class="step-files-label">' + label + '</div>' + reproFileGroups(paths, function(p) { return p; }, STEP_BRIEF_CAP).map(function(group) {
+      return '<div class="step-group"><div class="file-type-label">' + REPRO_TYPE_LABEL[group.type] + '</div><div class="step-items">'
+        + group.rows.filter(function(row) { return !row.extra; }).map(function(row) { return reproFileLink(row.path, null, null, null, { folder: folders.get(row.path) }); }).join('')
+        + (group.hidden ? '<span class="brief-more">+' + group.hidden + ' more</span>' : '') + '</div></div>';
+    }).join('') + '</div>' : '';
+  }).join('');
+}
+/* A current step has no reason to give, unless it was accepted or ran elsewhere. */
+function stepUpToDate(entry) { return !!entry && ['fresh', 'passed'].includes(reproDisplayState(entry, entry.kind === 'check')) && entry.reason === 'up to date'; }
 /* The last dependency choice drives inspection. Earlier chips still participate
    in the shared filter, including when the user switches back to Tree. */
 function fileFocusAnchor() {
@@ -1078,7 +1108,7 @@ function stepCardButton(step, ch, {grouped = false, selected = false, time = nul
     : '<code class="record-title ref-name">' + escapeHtml(step.name) + '</code>';
   return '<button type="button" class="record-row record-step repro-step-name ref-step' + (grouped ? ' fn-step' : '') + '"'
     + (grouped ? ' data-rp-action="file-step" aria-pressed="' + selected + '"' : ' data-rp-action="related" data-step="' + name + '"')
-    + ' data-value="' + name + '" data-state="' + ch.state + '" title="' + name + ' · ' + escapeAttr(ch.label) + '">'
+    + ' data-value="' + name + '" data-state="' + ch.state + '" ' + (grouped ? recordNoteName('step', step.name) : 'title') + '="' + name + ' · ' + escapeAttr(ch.label) + '">'
     + '<span class="record-kind">' + (check ? 'Check' : 'Step') + '</span>' + reproStepMark(ch.state, check) + label
     + '<span class="repro-step-state ' + ch.cls + '">' + escapeHtml(ch.label) + reproTimeHTML(time) + '</span></button>';
 }
@@ -1095,8 +1125,7 @@ function stepCardHTML(step, statuses) {
         + '<pre class="step-command"><code>' + escapeHtml(command) + '</code></pre></details>' : '')
     + readerButton('Show in graph', 'locate-step', step.name, 'Show ' + workspaceStepLabel(step.name) + ' in task graph') + '</div>'
     + '<div class="step-card-body">' + stepDescription(step)
-    + ((ch.state === 'fresh' || ch.state === 'passed') && entry.reason === 'up to date'
-      ? '' : reproCausesHTML(entry, false, statuses))
+    + (stepUpToDate(entry) ? '' : reproCausesHTML(entry, false, statuses))
     + (files ? '<div class="step-io" data-room="' + room + '">' + files + '</div>' : '') + '</div></article>';
 }
 /* The reader owns a single graph. Restrict the projection before grouping or

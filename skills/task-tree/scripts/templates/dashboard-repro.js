@@ -89,7 +89,7 @@ function reproCountWords(steps) {
   return [n && n + (n === 1 ? ' step' : ' steps'), checks && checks + (checks === 1 ? ' check' : ' checks')].filter(Boolean).join(', ') || 'no steps';
 }
 /* A task's steps and checks counted by state, in words. `html` and `text` name only what is
-   not settled, "1 stale, 4 affected"; `all` names every state. */
+   not settled, "1 stale, 4 affected"; `all` and `allHTML` name every state. */
 function reproRollup(steps, statuses) {
   var counts = {}, checks = {};
   steps.forEach(function(s) {
@@ -115,7 +115,7 @@ function reproRollup(steps, statuses) {
   var every = open.concat(parts(REPRO_SETTLED));
   var verdicts = every.map(function(p) { return { state: p.state, check: true, text: steps.length === 1 ? reproStateWord(p.state) : counts[p.state] + ' ' + reproStateWord(p.state) }; });
   return { counts: counts, text: words(open), all: words(every), verdicts: html(verdicts),
-    html: html(open) };
+    html: html(open), allHTML: html(every) };
 }
 /* What is out of date in a task's subtree, to follow its workflow status:
    "· 1 stale, 4 affected". Empty when nothing is, so the status stands alone. */
@@ -164,8 +164,8 @@ var REPRO_CAUSE_CAP = 4, REPRO_CHANGE_TAGS = { changed: 'changed', missing: 'mis
    The shape of the record's card, in the line: a mark, the kind, then the name.
    A step or check leads with its state mark, a task with a folder, and a file
    with its type icon in its state's ink. A file needs no word for its kind.
-   Hover, keyboard focus (showRefNote) and screen readers add the owning task
-   and the state from the title. Record lists use the same markers
+   Hover and keyboard focus open its preview, and screen readers hear the owning
+   task and the state (recordNoteName). Record lists use the same markers
    (reproStepMark, reproFileTypeTag, reproTaskMark). */
 var REPRO_KIND_WORDS = { task: 'Task', step: 'Step', check: 'Check' };
 /* The mark, the kind and the first word never part: Chrome breaks between an icon and a no-break space. */
@@ -175,6 +175,14 @@ function reproRefKind(kind) { return '<span class="ref-kind">' + REPRO_KIND_WORD
    any name or ID that *shown*, the visible text, leaves out. */
 function reproNote(parts, shown) {
   return parts.filter(function(p, i) { return p && p !== shown && parts.indexOf(p) === i; }).join(' · ');
+}
+/* A preview shows these words, so a reference that opens one keeps them for
+   screen readers alone. Without a preview they are its tooltip. */
+function recordNoteName(kind, key) { return recordPeeks(kind, key) ? 'aria-description' : 'title'; }
+function setRecordNote(el, kind, key, note) {
+  var name = recordNoteName(kind, key);
+  el.removeAttribute(name === 'title' ? 'aria-description' : 'title');
+  el.setAttribute(name, note);
 }
 function reproInTask(path) { return ' in ' + (path ? path.split('/').pop() : 'the project root'); }
 function reproStepNote(name, shown) {
@@ -207,7 +215,7 @@ function reproRef(kind, action, value, mark, name, o) {
   /* Not a <button>, which cannot break across lines. activateRef gives it the keys. */
   return '<span role="button" tabindex="0" class="' + cls + '" data-rp-action="' + action + '" data-value="' + escapeAttr(value || '') + '"'
     + (o.state ? ' data-state="' + o.state + '"' : '') + (o.status != null ? ' data-status="' + escapeAttr(o.status) + '"' : '')
-    + (o.label ? ' aria-label="' + escapeAttr(o.label) + '"' : '') + (o.noTooltip ? '' : ' title="' + escapeAttr(o.title || name) + '"') + (o.attrs || '') + '>'
+    + (o.label ? ' aria-label="' + escapeAttr(o.label) + '"' : '') + (o.noTooltip ? '' : ' ' + (kind === 'file' ? 'title' : recordNoteName(kind, value)) + '="' + escapeAttr(o.title || name) + '"') + (o.attrs || '') + '>'
     + nameHTML + '</span>';
 }
 function activateRef(e) {
@@ -265,13 +273,14 @@ function reproFileTags(s, noTag) {
     + (s.cloud ? ' ' + REPRO_CLOUD_HTML : '');
 }
 /* A file reference: the leaf name, the full path in its title and accessible name.
-   *o.noTag* drops the change tag where the sentence's verb already states the change. */
+   *o.noTag* drops the change tag where the sentence's verb already states the change,
+   and *o.folder* tells two files with one name apart. */
 function reproFileLink(path, action, value, label, o) {
   var files = reproFiles();
   if (!files || !files[path]) return '<code>' + escapeHtml(path) + '</code>';
   var s = reproFileState(path);
   o = o || {};
-  return reproRef('file', action || 'file-open', value != null ? value : path, reproFileTypeTag(files[path].type, s.state, 'ref-mark', s.cloud), reproLeaf(path) || path, {
+  return reproRef('file', action || 'file-open', value != null ? value : path, reproFileTypeTag(files[path].type, s.state, 'ref-mark', s.cloud), (o.folder || '') + (reproLeaf(path) || path), {
     state: s.state, label: label || 'Show ' + path, title: reproFileNote(files[path], s), cls: o.cls,
     noTooltip:o.rowEvidence && !!filePeekAttrs(files[path]),
     attrs: filePeekAttrs(files[path]) + (o.current ? ' aria-current="true"' : ''),

@@ -624,13 +624,11 @@ function reproExplainRow(row, withStep) {
 function reproRenderExplain(card, result) {
   var target = card.dataset.target, hash = target.indexOf('#'), pinned = _reproExplainPinned, statuses = reproStatusIndex(_reproData), head, body = '';
   if (hash >= 0) {
-    var name = target.slice(hash + 1), entry = statuses[name], step = workspaceStepIndex().byName[name];
-    head = readerHeadHTML(step && step.kind === 'check' ? 'Check' : 'Step', reproStepTitle(name), name, readerStepState(reproChannels(entry)), { card: true, task: step && step.task, cls: 'reader-head-card', after: stepDescription(step) })
-      + '<div class="rp-explain-reason">' + reproCausesHTML(entry, pinned, statuses) + '</div>';
+    head = stepBriefHTML(target.slice(hash + 1), pinned);
   } else {
     var path = target === '.' ? '' : target, steps = (_reproData.graph.steps || []).filter(function(s) { return reproWithin(s.task, path); });
-    var stale = steps.filter(function(s) { return !reproSettled(reproDisplayState(statuses[s.name], s.kind === 'check')); }), status = reproTaskStatus(path);
-    head = readerHeadHTML('Task', reproTaskTitle(path), path, status && !window.DOC_MODE ? '<span class="badge badge-' + escapeAttr(status) + '">' + escapeHtml(status) + '</span>' + taskCountsHTML(path) : '', { card: true, cls: 'reader-head-card' })
+    var stale = steps.filter(function(s) { return !reproSettled(reproDisplayState(statuses[s.name], s.kind === 'check')); });
+    head = taskBriefHTML(path)
       + (stale.length?'<div class="rp-explain-reason">'+reproStepLink(stale[0].name)+reproCausesHTML(statuses[stale[0].name],false,statuses)+'</div>':'');
   }
   if (pinned && !result) body = '<p class="repro-hint">Loading details…</p>';

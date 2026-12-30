@@ -2120,9 +2120,11 @@ class TestServerSideEscaping:
         assert "&lt;script&gt;alert(2)&lt;/script&gt;" in html
 
     def test_every_markdown_render_is_sanitized(self):
-        """The two ways to render feed one DOMPurify call, which keeps authored inline styling."""
+        """The two ways to render a page feed one DOMPurify call, which keeps authored inline styling.
+        A task preview renders its opening lines through a call of its own."""
         script = "\n".join(p.read_text("utf-8") for p in (SCRIPTS_DIR / "templates").glob("*.js"))
-        assert script.count("md.render(") == script.count(".renderer.render(") == 1
+        assert script.count("md.render(") == 1 and script.count(".renderer.render(") == 2
+        assert script.count("DOMPurify.sanitize(md.renderer.render(kept, md.options, env),") == 1
         assert script.count("renderWithSources(") == script.count("function renderWithSources(") + 1 == 2
         assert ("DOMPurify.sanitize(commentable ? renderWithSources(text, env) : md.render(text, env), "
                 "{ ADD_ATTR: ['style', 'class'] })") in script
@@ -2133,6 +2135,11 @@ class TestServerSideEscaping:
             dialogs = []
             page.on("dialog", lambda dialog: (dialogs.append(dialog.message), dialog.dismiss()))
             page.wait_for_selector("#task-subtasks [data-value='01-adversarial']")
+            # Its preview, opened from the parent's page, holds text alone.
+            page.locator("#task-subtasks [data-value='01-adversarial']").hover()
+            page.wait_for_function("() => { const t = document.querySelector('#file-peek .record-peek-text'); return t && !t.textContent.includes('Loading'); }")
+            assert page.locator("#file-peek :is(img, script, a, iframe)").count() == 0
+            assert page.evaluate("""() => sectionOpening('Read <img src=x onerror="alert(1)"> <a href="javascript:alert(1)">this</a> <b onclick="alert(1)">now</b>.')""").strip() == "<p>Read  this <b>now</b>.</p>"
             page.evaluate("location.hash = '#/01-adversarial'")
             image = page.locator('#active-node [data-path="01-adversarial"] img')
             image.wait_for(state="attached")

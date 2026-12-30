@@ -98,7 +98,13 @@ Click an entry in the bar to change it, or its **×** to remove it. A task that 
 
 Unless the note already names the researcher, you can still click **✓ Approve** to put your own check on record.
 
-**Links in the text.** A small label with an icon stands for a task, step or file, and shows its current state. Click it to open the page. Hold the mouse over a file for a quick look.
+**Links in the text.** A small label with an icon stands for a task, step or file, and shows its current state. Click it to open the page. Hold the mouse over it for a quick look:
+
+- **A task** shows its status and how its Objective and Results begin.
+- **A step** shows its purpose, its state and the reason for it, and what it reads and writes.
+- **A file** shows its first rows, first lines or first page.
+
+The cards in lists and the boxes in the graph give the same quick look.
 
 **Files shown inside the text.** The agent can place a PDF, a table or an interactive page in the text itself. **Expand** enlarges it, and **Open in new tab** and **Download** do what they say.
 

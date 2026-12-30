@@ -760,7 +760,8 @@ function reproGraphHTML(lay,statuses,local) {
 /* Every card opens by naming its kind: TASK and its folder, STEP or CHECK and
    its script. A task looks like a container, a step like a card inside one, and a
    check is smaller with round ends, so the shape says the kind without colour.
-   Without *box* the card takes its natural height, for reproMeasureCards. */
+   Without *box* the card takes its natural height, for reproMeasureCards. A box
+   whose card opens on hover (recordPeeks) needs no tooltip. */
 function reproKindHTML(kind,name,title) {
   return '<span class="rp-kind"'+(title?' title="'+escapeAttr(title)+'"':'')+'><b>'+kind+'</b>'+(name?' '+name:'')+'</span>';
 }
@@ -768,11 +769,11 @@ function reproCardHTML(n,box,head,statuses,local) {
   var prefix=local?'local-':'', selected=local?local.selected:_reproSelected;
   var style=box?' style="left:'+box.x+'px;top:'+box.y+'px;width:'+box.width+'px;height:'+box.height+'px"':'';
   if(n.type==='step') {
-    var step=n.step,entry=statuses[n.id],check=step.kind==='check',ch=reproChannels(entry,check),code=reproStepCode(step),base=ch.label+(n.cycle?' · '+n.cycleKind:''),target=reproStepTarget(step);
+    var step=n.step,entry=statuses[n.id],check=step.kind==='check',ch=reproChannels(entry,check),code=reproStepCode(step),base=ch.label+(n.cycle?' · '+n.cycleKind:''),target=reproStepTarget(step),peeks=recordPeeks('step',n.id);
     var script=code.length?escapeHtml(reproLeaf(code[0].logical))+(code.length>1?' +'+(code.length-1):'')+(reproFileState(code[0].logical).cloud?' '+REPRO_CLOUD_HTML:''):step.title?escapeHtml(n.id):'';
     return '<button class="repro-node '+ch.cls+(check?' is-check':'')+(n.cycle?' is-cycle':'')+(ch.state==='running'?' is-running':'')+'" data-rp-action="select" aria-controls="'+(local?'local-step-files':'task-preview')+'" data-value="'+escapeAttr(n.id)+'" data-node-id="'+escapeAttr(n.id)+'" data-step="'+escapeAttr(n.id)+'"'+(!local&&reproExplainable(ch.state)?' data-rp-explain="'+escapeAttr(target)+'"':'')+(box?' id="'+prefix+reproNodeId(n.id)+'"':'')+style+'>'
-      +reproKindHTML(check?'Check':'Step',script,code.map(function(d){return d.logical;}).join('\n'))
-      +'<span class="repro-node-name'+(step.title?' has-title':'')+'" title="'+escapeAttr([step.title,n.id,step.description].filter(Boolean).join(' · '))+'">'+escapeHtml(workspaceStepLabel(n.id))+(ch.cloud?'<span class="repro-cloud-tag" title="Online-only here">'+REPRO_CLOUD_HTML+' online-only</span>':'')+'</span>'
+      +reproKindHTML(check?'Check':'Step',script,peeks?'':code.map(function(d){return d.logical;}).join('\n'))
+      +'<span class="repro-node-name'+(step.title?' has-title':'')+'"'+(peeks?'':' title="'+escapeAttr([step.title,n.id,step.description].filter(Boolean).join(' · '))+'"')+'>'+escapeHtml(workspaceStepLabel(n.id))+(ch.cloud?'<span class="repro-cloud-tag"'+(peeks?'':' title="Online-only here"')+'>'+REPRO_CLOUD_HTML+' online-only</span>':'')+'</span>'
       +'<span class="repro-node-state">'+ch.mark+'<span class="repro-node-label" data-base="'+escapeAttr(base)+'">'+reproNodeLabelHTML(base,entry)+'</span></span></button>'
       +(local||!box?'':reproChipHTML(target,'▶','rp-build-chip-step',n.id,'left:'+(box.x+box.width-26-(check?6:0))+'px;top:'+(box.y+4)+'px',check));
   }
@@ -786,7 +787,7 @@ function reproCardHTML(n,box,head,statuses,local) {
   return '<section class="rp-task'+(n.cycle?' is-cycle':'')+(n.errors?' is-error':'')+(open?' rp-expanded':n.steps.length>1?' is-many':'')+(!local&&!selected&&n.task===activePath?' is-selected':'')+'" data-node-id="'+escapeAttr(n.id)+'" data-task="'+escapeAttr(n.task)+'"'+style+'>'
     +'<div class="rp-task-top"'+(box&&open&&head?' style="min-height:'+head+'px"':'')+'><div class="rp-task-head"'+taskAction+'>'+reproKindHTML('Task',escapeHtml(n.task.split('/').pop()),n.task)
     +'<span class="rp-task-actions">'+(!local&&n.steps.length?reproChipHTML(reproTaskTarget(n.task),'▶ Build','',title):'')+disclosure+'</span>'
-    +'<button type="button" class="rp-task-title" aria-controls="task-preview"'+taskAction+' title="'+escapeAttr(title)+'" aria-label="View task '+escapeAttr(title)+'"><span class="rp-task-name">'+escapeHtml(title)+'</span></button></div>'
+    +'<button type="button" class="rp-task-title" aria-controls="task-preview"'+taskAction+(recordPeeks('task',n.task)?'':' title="'+escapeAttr(title)+'"')+' aria-label="View task '+escapeAttr(title)+'"><span class="rp-task-name">'+escapeHtml(title)+'</span></button></div>'
     +'<div class="rp-task-meta"'+taskAction+'>'+(n.status?'<span class="badge badge-'+escapeAttr(n.status)+'">'+escapeHtml(n.status)+'</span> ':'')
     +'<span class="rp-task-freshness" title="'+escapeAttr(summary)+'">'+(n.cycle?'<span class="rp-cycle-label" aria-label="'+escapeAttr(n.cycleKind)+'" title="'+escapeAttr(n.cycleKind)+'">↻ Cycle · </span>':'')+(n.errors?'<button class="rp-error-link" data-rp-action="finding" data-value="'+escapeAttr(n.task)+'" title="Show '+errorLabel+'">✕ '+errorLabel+'</button> · ':'')
     +'<span class="rp-task-summary"'+(!local&&explain?' tabindex="0" data-rp-explain="'+escapeAttr(reproTaskTarget(n.task))+'"':'')+'>'+escapeHtml(count)+(rollup.html?' · '+rollup.html:'')+'</span></span></div></div>'

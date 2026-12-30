@@ -45,7 +45,7 @@ Ask the agent to "open the dashboard". It opens in your browser and updates itse
 | 11 | See why a result is out of date | The sentence under the step's name |
 | 12 | Bring a result up to date | **Build** or **Accept**, explained on [the next page](#/02-current-results) |
 
-**To find the script behind a figure,** click the figure in a task's results. Its page names the step that made it. Hold the mouse over a file for a quick look.
+**To find the script behind a figure,** click the figure in a task's results. Its page names the step that made it. Hold the mouse over a file, task or step for a quick look.
 
 ## Send a copy, or read on your phone
 
