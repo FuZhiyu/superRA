@@ -352,18 +352,23 @@ def test_reader_scroll_refresh_and_worktree_boundary(browser, site):
     page.wait_for_function("old => document.querySelector('#task-preview').scrollTop > old", arg=before)
     page.locator('#step-count [data-rp-action=locate-step]').click()
     canvas.press('+')
-    saved = page.evaluate("""() => {
-      const view = document.querySelector('task-graph-view');
-      window.originalLayout = view.layout;
-      const transform = view.plot.style.transform;
+    # One call, so that no refresh from the server falls between the two looks.
+    seen = page.evaluate("""() => {
+      const look = () => {
+        const view = document.querySelector('task-graph-view');
+        return {layout: view.layout, signature: view.signature, transform: view.plot.style.transform};
+      };
+      const before = look();
       const status = _reproData.status.steps.find(e => e.name === 'count');
       status.status = status.local_status = 'failed';
       refreshReproCards();
-      return transform;
+      const after = look(), same = after.layout === before.layout;
+      delete before.layout; delete after.layout;
+      return {before, after, same,
+              failed: document.querySelectorAll('.task-graph .is-selected.rp-failed[data-step=count]').length};
     }""")
-    assert graph.locator('.is-selected.rp-failed[data-step=count]').count() == 1
-    assert page.evaluate("document.querySelector('task-graph-view').layout === originalLayout")
-    assert graph.locator('.repro-plot').evaluate('p => p.style.transform') == saved
+    assert seen['after'] == seen['before']
+    assert seen['same'] and seen['failed'] == 1, seen
     # Reproduce a jump from the previous card while a graph reload is pending.
     page.evaluate("""async () => {
       const snapshot = _reproData;

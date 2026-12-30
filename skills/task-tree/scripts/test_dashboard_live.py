@@ -1072,7 +1072,10 @@ class TestIdleShutdownLifespan:
                     try:
                         await asyncio.Event().wait()
                     except asyncio.CancelledError:
-                        marker.write_text("native watcher closed\\nhard cancel suppressed", encoding="utf-8")
+                        # Each later cancel comes here too, and the process may end during it.
+                        whole = marker.with_suffix(".part")
+                        whole.write_text("native watcher closed\\nhard cancel suppressed", encoding="utf-8")
+                        whole.replace(marker)
 
             live._watch_worktree = delayed_finish
             live.IDLE_TIMEOUT = 0.3
