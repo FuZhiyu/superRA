@@ -251,7 +251,9 @@ function applyWorkspaceFilters(changed) {
   if(nav){if(!empty){empty=document.createElement('p');empty.id='navigation-empty';empty.className='repro-hint';nav.prepend(empty);}empty.hidden=visibility.visible.size>0;empty.textContent='No tasks match these filters.';}
   renderWorkspaceFilterBar(visibility);refreshRovingTabindex();
   if(changed){
-    if(workspaceFilterCount()&&!fileFocusAnchor()&&!returned){var ancestors=Array.from(visibility.visible).filter(function(p){return !visibility.matches.has(p);});restoreExpandedNavPaths(ancestors);ancestors.forEach(function(p){if(!_reproNav.expanded.includes(p))_reproNav.expanded.push(p);});}
+    var opened;
+    if(workspaceFilterCount()&&!fileFocusAnchor()&&!returned){var ancestors=Array.from(visibility.visible).filter(function(p){return !visibility.matches.has(p);});opened=restoreExpandedNavPaths(ancestors);ancestors.forEach(function(p){if(!_reproNav.expanded.includes(p))_reproNav.expanded.push(p);});}
+    Promise.resolve(opened).then(revealActiveRow);
     workspaceWriteHistory();
     if(currentView==='reproduction'&&_reproData)drawReproView(document.getElementById('view-reproduction'),_reproData);
     if(returned&&currentView==='reproduction'){_reproViewport=Object.assign({},origin.viewport);reproTransform();}

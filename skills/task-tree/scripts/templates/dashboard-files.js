@@ -958,6 +958,9 @@ function renderAttachmentLevel(owner, tree, level, taskLevel) {
 }
 
 function renderAttachmentBranch(taskPath, manifest) {
+  holdSidebar(function() { drawAttachmentBranch(taskPath, manifest); });
+}
+function drawAttachmentBranch(taskPath, manifest) {
   var node = document.getElementById(navNodeId(taskPath));
   if (!node) return;
   var old = node.querySelector(':scope > .attachment-branch');
