@@ -138,7 +138,9 @@ def open_page(browser, url, path='02-analysis', width=1280, **nav):
     page = browser.new_page(viewport={'width': width, 'height': 900})
     page.set_default_timeout(15000)
     page.goto(f'{url}#/{path}?repro=' + quote(json.dumps({'layout': 'tree', **nav})))
-    page.wait_for_function('typeof _reproData !== "undefined" && !!_reproData')
+    # The first graph can be from before a task that the test has just added.
+    page.wait_for_function('step => typeof _reproData !== "undefined" && !!_reproData && (!step || step in workspaceStepIndex().state)',
+                           arg=nav.get('selected'))
     return page
 
 

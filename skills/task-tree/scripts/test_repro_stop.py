@@ -204,7 +204,7 @@ def test_a_build_that_was_itself_killed_reads_like_a_stop(project, wrote):
     when((project.root / "started").exists, process)
     os.killpg(process.pid, signal.SIGKILL)
     process.communicate(timeout=10)
-    os.killpg(int(project.read("pid.txt")), signal.SIGKILL)  # the step outlives a killed build; end it here
+    os.killpg(os.getpgid(int(project.read("pid.txt"))), signal.SIGKILL)  # the step outlives a killed build; end it here
     assert read_run_record(project.paths, "build-x")["outcome"] == "running"
     project.write("Code/x.sh", x)
     entry = project.status("03-x").entry("build-x")
