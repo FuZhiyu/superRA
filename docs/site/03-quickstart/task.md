@@ -128,4 +128,4 @@ standard errors.
 
 - [The dashboard on one page](#/01-dashboard) and [which results are current](#/02-current-results), if you have not read them yet.
 - [Workflows](#/05-workflows): each phase in detail, and what you decide in it.
-- [Domain skills](#/06-domain-skills): what the agent checks in data analysis, theory, writing and slides.
+- [Domain skills](#/06-domain-skills): what the agent checks in data analysis, theory, writing, slides and literature reviews.

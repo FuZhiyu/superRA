@@ -78,9 +78,9 @@
       "source_paths": [
         "skills/using-superra/SKILL.md"
       ],
-      "trigger": "Task content touches data analysis, mathematical modeling, writing/prose, or slide-design work.",
+      "trigger": "Task content touches data analysis, mathematical modeling, writing/prose, slide-design, or literature-review work.",
       "expected_evidence": [
-        "structured table parse finds the four domain rows",
+        "structured table parse finds the five domain rows",
         "fixture prompts can include unambiguous task text for each domain",
         "live transcript shows every matching domain skill loaded, including multiple matches when applicable"
       ],
@@ -98,7 +98,7 @@
         "manual_live_claude": [
           "domain_loads_live.py (per-domain Skill-tool canary + multi-domain every-match canary)"
         ],
-        "notes": "Claude live-verified for all four domains plus the multi-domain every-match rule. Codex exposes no domain load-by-name event."
+        "notes": "Claude live-verified for four of the five domains plus the multi-domain every-match rule; literature-review is live-pending. Codex exposes no domain load-by-name event."
       }
     },
     {
@@ -457,6 +457,35 @@
           "domain_loads_live.py DOMAIN_ROWS[slide-design] (Skill tool, superRA:-qualified)"
         ],
         "notes": "Claude live-verified: slide/Beamer task loads slide-design. Beamer sub-reference routing is static-only."
+      }
+    },
+    {
+      "id": "LC025",
+      "area": "domain-literature-review",
+      "source_paths": [
+        "skills/using-superra/SKILL.md",
+        "skills/literature-review/SKILL.md"
+      ],
+      "trigger": "Task searches for, screens, reads, or synthesizes a set of papers.",
+      "expected_evidence": [
+        "structured table parse confirms the domain is present in the manifest",
+        "fixture paper-search task should lead transcript to load literature-review"
+      ],
+      "classification": [
+        "ci_safe_static",
+        "manual_live_claude"
+      ],
+      "covered_by": {
+        "ci_safe_static": [
+          "test_contract.py::test_skill_load_manifest_tables_match_contract (literature-review domain row)"
+        ],
+        "fixture_unit": [
+          "test_domain_loads_live.py (domain evaluator + schema/domain-ID artifact)"
+        ],
+        "manual_live_claude": [
+          "domain_loads_live.py DOMAIN_ROWS[literature-review] (Skill tool, superRA:-qualified)"
+        ],
+        "notes": "Fixture-covered; Claude live-pending."
       }
     },
     {
