@@ -69,7 +69,7 @@ The manifests `hooks/hooks.json` (Claude Code) and `hooks/hooks-codex.json` sele
 | PreToolUse | `guard-task-cycles`: an edit that adds a [task-level cycle](task-file-contract.md#effective-dependencies) | Yes |
 | PreToolUse | `ensure-communicate`: a main-thread Markdown edit before `communicate` is loaded | Yes |
 | UserPromptSubmit, PreToolUse:Bash | `task-hook`: seeds the edit baseline | No |
-| UserPromptSubmit | `task-hook`: shows approvals changed on the dashboard (`_approval_notice`) and open comments (`_comment_notice`) new to the session | No |
+| UserPromptSubmit | `task-hook` → `_hook_notices.py`: shows approvals changed on the dashboard and open comments new to the session | No |
 | PostToolUse | `task-hook` → `task_hook.py`: reconcile, checks and reminders | No |
 
 **Gates** share payload parsing, responses and edit reconstruction in `hooks/gate_common.py`.

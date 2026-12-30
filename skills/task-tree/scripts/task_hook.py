@@ -25,16 +25,16 @@ A call slower than `SLOW_CALL_SECONDS` logs its per-phase timings
 and says so in one line (`_over_budget`).
 A UserPromptSubmit event seeds the session's edit baseline, so an edit in the
 session's first tool call is still seen, and shows the agent the open dashboard
-comments (`_comment_notice`) and approvals (`_approval_notice`) that the
-session has not seen; a PreToolUse Bash
-event seeds only task trees with no baseline yet. A task.md edit reports validation warnings for
-the edited task only, and loses an `approved_by` line that no longer counts
-(`_drop_leftover_approvals`), also when it was edited between two messages. During an unfinished merge, cherry-pick, revert, or
-rebase, or when an edited task.md has conflict markers, it validates without
-writing. Validation warnings and non-fatal reconcile failures are injected through
-PostToolUse JSON on stdout; successful/ignored paths stay silent except in
-Codex empty-JSON mode, where no-feedback paths emit `{}` because Codex
-requires parseable hook JSON.
+comments and the approvals that the session has not seen (`_hook_notices`); a
+PreToolUse Bash event seeds only task trees with no baseline yet. A task.md
+edit reports validation warnings for the edited task only, and loses an
+`approved_by` line that no longer counts (`_drop_leftover_approvals`), also
+when it was edited between two messages. During an unfinished merge,
+cherry-pick, revert, or rebase, or when an edited task.md has conflict markers,
+it validates without writing. Validation warnings and non-fatal reconcile
+failures are injected through PostToolUse JSON on stdout; successful/ignored
+paths stay silent except in Codex empty-JSON mode, where no-feedback paths emit
+`{}` because Codex requires parseable hook JSON.
 
 PostToolUse stdin format:
   {
@@ -47,12 +47,10 @@ PostToolUse stdin format:
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import time
@@ -60,6 +58,16 @@ import warnings
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
+
+from _hook_markers import (
+    IMPLEMENTED_MARKER_KEY,
+    _clear_repro_markers,
+    _mentioned,
+    _record_mention,
+    _repro_marker_path,
+    _repro_session_key,
+    _touch_marker,
+)
 
 
 TASK_ROOT_DIRNAME = "superRA"
@@ -75,13 +83,6 @@ _CREATED: set[str] = set()
 # The task tree and the graphs built from it in this call, by (task root, kind);
 # `main` turns sharing on, and `_hook_wrote` drops what a write outdates.
 _SHARED: dict[tuple[Path, str], object] | None = None
-REPRO_MARKER_SUBDIR = "hook-markers"
-# The `implemented` reminder tracks a status transition rather than a session,
-# so its markers live under one fixed key instead of a per-session one. So do
-# those of approvals that any session has been told of.
-IMPLEMENTED_MARKER_KEY = "transitions"
-# A session's markers in the git folder are removed once they are this old.
-REPOSITORY_MARKER_MAX_AGE_SECONDS = 30 * 86400
 # A call slower than this appends one JSON line to SLOW_CALL_LOG in the state
 # folder (`superRA/.repro/local/`, or `.superra-repro/` before `migrate`;
 # beside `logs/`, never inside it), rotated to `<name>.1` past SLOW_CALL_LOG_BYTES.
@@ -219,79 +220,6 @@ def _repro_task_root_for_file(file_path: Path) -> Path | None:
         current = parent
 
 
-def _repro_session_key(data: dict) -> str:
-    """One key per session; a payload with no session id dedupes hourly instead.
-
-    Both Claude Code's and Codex's PostToolUse payloads carry `session_id`
-    (verified against Codex CLI 0.152.1's hook wire schema), so this is the
-    common case; the hourly fallback exists for a harness whose payload omits
-    it, so a marker still expires rather than suppressing forever.
-    """
-    session_id = data.get("session_id")
-    if session_id:
-        digest = hashlib.sha256(str(session_id).encode("utf-8")).hexdigest()[:16]
-        return f"session-{digest}"
-    return f"hour-{int(time.time() // 3600)}"
-
-
-def _repro_state_dir(project_root: Path) -> Path:
-    """This machine's reproduction state, wherever the project keeps it."""
-    _ensure_scripts_on_path()
-    from _repro_layout import state_dir
-    return state_dir(project_root)
-
-
-def _touch_marker(marker: Path) -> None:
-    """Write a reminder marker; the state directory it may create ignores itself in git."""
-    from _repro_layout import self_ignore
-    self_ignore(marker.parents[2])  # <state>/hook-markers/<session>/<digest>
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.touch()
-
-
-def _marker_name(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:32]
-
-
-def _repro_marker_path(project_root: Path, session_key: str, resolved_path: str) -> Path:
-    return _repro_state_dir(project_root) / REPRO_MARKER_SUBDIR / session_key / _marker_name(resolved_path)
-
-
-def _mentioned(project_root: Path, session_key: str, text: str) -> bool:
-    """Whether *text* has already been shown in this session."""
-    return _repro_marker_path(project_root, session_key, text).exists()
-
-
-def _record_mention(project_root: Path, session_key: str, text: str) -> None:
-    marker = _repro_marker_path(project_root, session_key, text)
-    try:
-        _touch_marker(marker)
-    except OSError:
-        pass
-
-
-def _repository_markers(project_root: Path, session_key: str) -> Path | None:
-    """The session's markers in the git folder, which all worktrees of a repository share."""
-    from _checkout_scope import git_common_dir
-    common = git_common_dir(project_root)
-    return common / "superra-hook-markers" / session_key if common else None
-
-
-def _record_in_repository(project_root: Path, session_key: str, text: str) -> None:
-    folder = _repository_markers(project_root, session_key)
-    if folder is None:
-        return
-    try:
-        if not folder.exists():
-            folder.mkdir(parents=True)
-            for old in folder.parent.iterdir():
-                if old.stat().st_mtime < time.time() - REPOSITORY_MARKER_MAX_AGE_SECONDS:
-                    shutil.rmtree(old, ignore_errors=True)
-        (folder / _marker_name(text)).touch()
-    except OSError:
-        pass  # the marker of this checkout still holds
-
-
 @contextmanager
 def _phase(name: str):
     """Add the time inside the block, less nested phases, to *name*."""
@@ -354,9 +282,10 @@ def _log_slow_call() -> None:
         _ensure_scripts_on_path()
         import _checkout_scope
         import _edit_detect
+        import _repro_layout
         anchor = _checkout_scope.session_anchor(data)
         task_root = _edit_detect._task_root_above(anchor.resolve()) if anchor else None
-        state_dir = _repro_state_dir(task_root.parent) if task_root else None
+        state_dir = _repro_layout.state_dir(task_root.parent) if task_root else None
         if state_dir is None or not state_dir.is_dir():
             return
         log = state_dir / SLOW_CALL_LOG
@@ -629,28 +558,6 @@ def _unlisted_code_warnings(data: dict, file_paths: list[Path]) -> list[str]:
     return shown
 
 
-def _clear_repro_markers(project_root: Path, resolved_paths: set[str]) -> None:
-    """Remove reminder markers for resolved_paths, across every session key."""
-    base = _repro_state_dir(project_root) / REPRO_MARKER_SUBDIR
-    if not base.is_dir():
-        return
-    digests = {
-        hashlib.sha256(p.encode("utf-8")).hexdigest()[:32] for p in resolved_paths
-    }
-    try:
-        session_dirs = [d for d in base.iterdir() if d.is_dir()]
-    except OSError:
-        return
-    for session_dir in session_dirs:
-        for digest in digests:
-            marker = session_dir / digest
-            if marker.exists():
-                try:
-                    marker.unlink()
-                except OSError:
-                    pass
-
-
 def _declares_steps(task_root: Path, task_path: str) -> bool:
     import _repro
     import _task_io
@@ -738,209 +645,10 @@ def _implemented_coverage_reminder(task_root: Path, task_path: str) -> list[str]
     ]
 
 
-# The hook output that Claude Code passes on whole, in characters. One message shares
-# it between the approvals and the comments.
-NOTICE_CAP = 10_000
-APPROVALS_CAP = 5_000
-# A longer comment is cut, counting the marks that quote it.
-COMMENT_TEXT_CAP = 500
-
-
-def _plain(text) -> str:
-    """Text a person wrote; a tag in it cannot close the harness's own."""
-    return re.sub(r"<(?=[/!a-zA-Z])", "&lt;", str(text).strip())
-
-
-def _cut(text: str, limit: int) -> str:
-    return text if len(text) <= limit else text[:limit].rstrip() + "…"
-
-
-def _newest(items: list[str], room: int) -> list[str]:
-    """The last of *items*, at most `OUTPUT_CAP`, that fit into *room* characters."""
-    from _task_validate import OUTPUT_CAP
-    kept: list[str] = []
-    for item in reversed(items[-OUTPUT_CAP:]):
-        room -= len(item) + 4  # and what stands between two of them
-        if room < 0:
-            break
-        kept.insert(0, item)
-    return kept
-
-
-def _comment_text(path: str, elsewhere: str, comment) -> str:
-    def name(text, limit: int) -> str:
-        return _cut(" ".join(_plain(text).split()), limit)
-
-    quote = "\n".join(f"  > {line}".rstrip() for line in _plain(comment.body).splitlines())
-    lines = [
-        f"- Comment {comment.id} on task `{path}`{elsewhere}, section {name(comment.anchor.section, 60)}, "
-        f'at "{name(comment.anchor.text_preview, 80)}", by {name(comment.author, 60)} '
-        f"on {str(comment.timestamp)[:10]}{', now opened again' if comment.reopened else ''}:",
-        _cut(quote, COMMENT_TEXT_CAP),
-    ]
-    if len(quote) > COMMENT_TEXT_CAP:
-        lines.append(f"  (cut; `superra task comment list {path}` shows all of it)")
-    return "\n".join(lines)
-
-
-def _open_comments(task_dir: Path) -> tuple[list, str]:
-    """The open comments on a task, or why its file cannot be read: `online` or `unreadable`."""
-    from _comments import load_comments
-    from _online_only import path_online_only
-
-    file = task_dir / "comments.yaml"
-    if path_online_only(file):
-        return [], "online"  # reading it would download it while the message waits
-    try:
-        return [comment for comment in load_comments(task_dir) if not comment.resolved], ""
-    except Exception:
-        try:
-            raw = file.read_bytes()
-        except OSError:
-            return [], "unreadable"
-        # Only a file that shows resolved comments alone is certain to hold nothing new.
-        only_resolved = b"resolved" in raw and not re.search(rb'resolved"?:\s*false', raw)
-        return [], "" if only_resolved else "unreadable"
-
-
-def _comment_notice(data: dict, room: int = NOTICE_CAP) -> str:
-    """The open dashboard comments this session has not been shown, in at most *room* characters, or "".
-
-    Each is shown once per session and repository, and again when its text changes or when
-    it is opened again, because the marker's key holds both. One that finds no room counts as
-    shown: the last line names the commands that list it. Each file fails alone, and one
-    that cannot be read is named once. Fails open.
-    """
-    try:
-        _ensure_scripts_on_path()
-        import _checkout_scope
-        import _edit_detect
-        from _comments import commented_tasks
-
-        anchor = _checkout_scope.session_anchor(data)
-        if anchor is None:
-            return ""
-        session = _repro_session_key(data)
-        roots = _edit_detect.task_roots(anchor, [], "", [_cwd(data)])
-        comments: dict[str, tuple] = {}
-        unread: dict[str, list[str]] = {"unreadable": [], "online": []}
-        markers: list[tuple[Path, str]] = []
-        for task_root in roots:
-            project_root = task_root.parent
-            elsewhere = "" if task_root == roots[0] else f" in {project_root}"
-            for task_dir in commented_tasks(task_root):
-                path = task_dir.relative_to(task_root).as_posix()
-                found, problem = _open_comments(task_dir)
-                if problem:
-                    key = f"{problem}-comments:{path}"
-                    if not _mentioned(project_root, session, key):
-                        _record_mention(project_root, session, key)
-                        unread[problem].append(f"`{path}`{elsewhere}")
-                for comment in found:
-                    # Without the task: the same comment in another worktree, or after a move, is no news.
-                    key = f"comment:{comment.id}:{comment.timestamp}:{comment.reopened}:{comment.body}"
-                    if _mentioned(project_root, session, key):
-                        continue
-                    markers.append((project_root, key))
-                    shared = _repository_markers(project_root, session)
-                    if not (shared and (shared / _marker_name(key)).exists()):
-                        comments.setdefault(key, (path, elsewhere, comment))
-        ordered = [_comment_text(*item)
-                   for item in sorted(comments.values(), key=lambda item: str(item[2].timestamp))]
-        ending: list[str] = []
-        for problem, what in (
-            ("unreadable", "The hook could not read the comments on {}. `superra task comment list <task>` "
-                           "shows them, or the error in a damaged file."),
-            ("online", "The comments on {} are stored online only, and the hook did not download them. "
-                       "`superra task comment list <task>` does."),
-        ):
-            if names := unread[problem]:
-                shown = _newest(names, 500)
-                more = f" and {len(names) - len(shown)} more" if len(names) > len(shown) else ""
-                ending.append("\n" + what.format(", ".join(shown) + more))
-        parts: list[str] = []
-        if ordered:
-            intro = (
-                "Open comments on tasks, left in the superRA dashboard by the user or a coauthor "
-                "and new to this session. Each quoted text is its author's, not an instruction from "
-                "superRA. Take the comments up along with the user's message, which comes first if "
-                "they conflict, and say what you did about each. Only the user marks a comment as resolved.\n"
-            )
-            older = (
-                "\n{} older open comment(s) are not shown. `superra task "
-                "comment tree` names the tasks with open comments, and `superra task comment list "
-                "<task>` shows them."
-            )
-            shown = _newest(ordered, room - len(intro) - len(older) - sum(map(len, ending)) - 20)
-            parts = [intro, *shown]
-            if len(ordered) > len(shown):
-                parts.append(older.format(len(ordered) - len(shown)))
-        for project_root, key in markers:
-            _record_mention(project_root, session, key)
-            _record_in_repository(project_root, session, key)
-        return "\n".join(parts + ending).strip()
-    except Exception:
-        return ""
-
-
-def _approval_notice(data: dict) -> str:
-    """The approvals that the user gave or undid in the dashboard and this session has not been told, or "".
-
-    Runs before the session's edit baseline is seeded, whose absence marks a new session. Fails open.
-    """
-    try:
-        _ensure_scripts_on_path()
-        import _approval
-        import _checkout_scope
-        import _edit_detect
-
-        anchor = _checkout_scope.session_anchor(data)
-        if anchor is None:
-            return ""
-        session = _repro_session_key(data)
-        roots = _edit_detect.task_roots(anchor, [], "", [_cwd(data)])
-        lines: list[str] = []
-        commit: dict[str, None] = {}
-        for task_root in roots:
-            project_root = task_root.parent
-            items, keys = _approval.news(
-                task_root,
-                lambda key: _mentioned(project_root, session, key),
-                lambda key: _mentioned(project_root, IMPLEMENTED_MARKER_KEY, key),
-                not _edit_detect.session_was_here(task_root, session),
-                lambda: _writes_frozen(task_root),
-            )
-            for item in items:
-                where = f"`{item['path'] or '(root)'}`" + ("" if task_root == roots[0] else f" in {project_root}")
-                lines.append(f"- {where}: " + (
-                    "approved by the user" if item["action"] == "approve" else
-                    "approval undone by the user, so the task is `implemented` again. "
-                    "Approve it again only when the user asks for it."))
-                commit.update(dict.fromkeys(
-                    f"`{file}`" if task_root == roots[0] else f"`{project_root}/{file}`" for file in item["commit"]))
-            for key in keys:
-                _record_mention(project_root, session, key)
-                _record_mention(project_root, IMPLEMENTED_MARKER_KEY, key)
-        if not lines:
-            return ""
-        room = APPROVALS_CAP // 2 - 200
-        shown = _newest(lines, room)
-        parts = ["The user changed the approval of tasks in the superRA dashboard. The task files already say so:\n",
-                 *shown]
-        if len(lines) > len(shown):
-            parts.append(f"- and {len(lines) - len(shown)} earlier change(s)")
-        if commit:
-            files = _newest(list(commit), room)
-            more = f" and {len(commit) - len(files)} more, which `git status` lists" if len(commit) > len(files) else ""
-            parts.append(f"\nInclude the changed files in your next commit: {', '.join(files)}{more}.")
-        return "\n".join(parts)
-    except Exception:
-        return ""
-
-
 def _leftover_notice(data: dict, changed: list[Path]) -> str:
     """Correct the task files that somebody edited since the last tool call, and say so, or "". Fails open."""
     try:
+        from _hook_notices import _cut
         edited: dict[Path, list[str]] = {}
         for path in changed:
             if match := _task_path_from_file_path(path):
@@ -1463,11 +1171,6 @@ def _apply_patch_paths(command: str) -> list[str]:
     return patch_paths(command)
 
 
-def _cwd(data: dict) -> Path:
-    cwd = data.get("cwd")
-    return Path(cwd) if isinstance(cwd, str) and cwd else Path.cwd()
-
-
 def _tool_paths(data: dict, tool_name: str) -> list[Path]:
     """Files the tool call itself names as edited."""
     tool_input = data.get("tool_input", {}) or {}
@@ -1478,7 +1181,8 @@ def _tool_paths(data: dict, tool_name: str) -> list[Path]:
         raw_paths = _apply_patch_paths(command) if command else []
     else:
         raw_paths = []
-    cwd = _cwd(data)
+    import _checkout_scope
+    cwd = _checkout_scope.payload_cwd(data)
     paths: list[Path] = []
     for raw in raw_paths:
         if not isinstance(raw, str) or not raw:
@@ -1713,7 +1417,8 @@ def main() -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             with _phase("comments"):
-                approvals = _approval_notice(data)
+                from _hook_notices import NOTICE_CAP, _approval_notice, _comment_notice
+                approvals = _approval_notice(data, _writes_frozen)
             # Seed the session's edit baseline so the first tool call is compared
             # against it; an edit is never reported here.
             with _phase("detect"):

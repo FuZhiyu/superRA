@@ -432,8 +432,8 @@ class TestCommentNotice:
     def test_an_online_only_file_is_named_and_not_opened(self, monkeypatch):
         """Opening it would download it while the message waits."""
         monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+        import _hook_notices
         import _online_only
-        import task_hook
 
         self.comment("Still told.", task=self.root)
         self.comment("In the cloud.")
@@ -441,7 +441,7 @@ class TestCommentNotice:
         monkeypatch.setattr(_online_only, "path_online_only", lambda path: Path(path) == away)
         opened, real = [], Path.open
         monkeypatch.setattr(Path, "open", lambda path, *a, **k: opened.append(path) or real(path, *a, **k))
-        text = task_hook._comment_notice({"session_id": "s1", "cwd": str(self.root.parent)})
+        text = _hook_notices._comment_notice({"session_id": "s1", "cwd": str(self.root.parent)})
         assert "Still told." in text and "In the cloud." not in text and away not in opened
         assert "The comments on `01-task` are stored online only, and the hook did not download them." in text
 
@@ -497,15 +497,20 @@ class TestCommentNotice:
         _comments.edit_comment(moved, first.id, "New words.")
         assert "New words." in self.message(cwd=tmp_path / "wt", **env)
 
-    def test_markers_of_old_sessions_leave_the_git_folder(self, tmp_path):
+    def test_markers_of_old_sessions_are_removed(self, tmp_path):
         subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
         self.comment("Use the monthly file.")
         self.message()
-        markers = tmp_path / ".git" / "superra-hook-markers"
-        [old] = markers.iterdir()
-        os.utime(old, (1, 1))
+        folders = [tmp_path / ".git/superra-hook-markers", tmp_path / "superRA/.repro/local/hook-markers"]
+        old = [session for folder in folders for session in folder.iterdir()]
+        assert len(old) == 2
+        shared = folders[1] / "transitions"  # belongs to no session
+        shared.mkdir()
+        for path in (*old, shared):
+            os.utime(path, (1, 1))
         self.message("s2")
-        assert old not in markers.iterdir() and len(list(markers.iterdir())) == 1
+        assert not any(path.exists() for path in old) and shared.exists()
+        assert [len(list(folder.iterdir())) for folder in folders] == [1, 2]
 
     def test_an_example_in_attachments_is_not_a_task(self):
         example = self.task / "attachments"

@@ -39,6 +39,11 @@ def session_anchor(data: dict) -> Path | None:
         return None
 
 
+def payload_cwd(data: dict) -> Path:
+    cwd = data.get("cwd")
+    return Path(cwd) if isinstance(cwd, str) and cwd else Path.cwd()
+
+
 @lru_cache(maxsize=64)
 def git_common_dir(directory: Path) -> Path | None:
     """Resolved git common dir for *directory*, shared by every worktree of a repo."""
