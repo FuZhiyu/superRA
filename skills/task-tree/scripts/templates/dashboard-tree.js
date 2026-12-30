@@ -25,7 +25,7 @@ function initNavRows(scope) {
   nodes.forEach(function(node) {
     var row = node.querySelector(':scope > .task-row');
     row.setAttribute('aria-level', String(nodeDepth(node)));
-    if (node.dataset.path) pathTitles[node.dataset.path] = row.querySelector('.task-title-text').textContent;
+    if (node.dataset.path !== undefined) pathTitles[node.dataset.path] = row.querySelector('.task-title-text').textContent;
   });
   syncTreeRollups(nodes);
   if (workspaceFilterCount()) applyWorkspaceFilters(false);

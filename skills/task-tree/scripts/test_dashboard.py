@@ -1728,6 +1728,21 @@ class TestSidebarStatePreservation:
                 page.wait_for_timeout(300)
                 assert page.evaluate(self.IN_VIEW), name
 
+    def test_top_task_shows_its_title_and_follows_a_change(self, tmp_path):
+        root = _nested_tree(tmp_path)
+        with _live_page(root, "#/") as page:
+            heading = "title => document.querySelector('#active-node .active-node-title')?.textContent.trim() === title"
+            page.wait_for_function(heading, arg="Title x", timeout=5000)
+            page.wait_for_function("_sseSource && _sseSource.readyState === 1")
+            _write_task_md(root / "task.md", "Saved", "in-progress", objective="Text.")
+            page.wait_for_function(heading, arg="Saved", timeout=5000)
+            # The graph brings the titles of all tasks, which must not outlive a change either.
+            page.evaluate("showView('reproduction')")
+            page.wait_for_function("!!_reproData")
+            page.evaluate("showView('workspace')")
+            _write_task_md(root / "task.md", "Saved again", "in-progress", objective="Text.")
+            page.wait_for_function(heading, arg="Saved again", timeout=5000)
+
     def test_late_sidebar_response_leaves_the_tab_title_alone(self, tmp_path):
         with _live_page(_nested_tree(tmp_path), "#/") as page:
             page.wait_for_selector("#task-x > .task-row")
