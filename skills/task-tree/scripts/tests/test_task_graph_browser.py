@@ -417,3 +417,40 @@ def test_layout_only_visits_this_task(browser, site):
     assert result['collapsed'] == 0 and result['layouts'] == [['clean']], result
     print('Task graph timings in ms', result)
     page.close()
+
+
+def test_a_save_of_the_open_task_leaves_its_graph_as_it_is(browser, site):
+    """A step that goes takes only the selection with it, and the graph is fitted anew, as at every
+    change of its steps. The last test, because it changes the task that the others open."""
+    page = browser.new_page(viewport={'width': 1300, 'height': 800})
+    visit(page, site['url'])
+    graph, file = page.locator('.task-graph'), site['root'] / 'study/task.md'
+    page.locator('#step-count [data-rp-action=locate-step]').click()
+    graph.locator('.rp-task-fold').click()
+    graph.locator('[data-rp-action=enlarge]').click()
+    page.evaluate('() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
+    canvas = graph.locator('.repro-canvas')
+    canvas.press('+')
+    canvas.press('ArrowRight')
+
+    def look():
+        return page.evaluate("""() => {
+          const view = document.querySelector('task-graph-view');
+          return {selected: view.plot.querySelector('.is-selected')?.dataset.step, open: [...view.expanded],
+                  enlarged: view.dialog.matches(':modal'), transform: view.plot.style.transform};
+        }""")
+
+    def save(text, topic):
+        file.write_text(text.replace('Study the sample.', f'Study the {topic}.'))
+        page.locator('.active-node-body', has_text=f'Study the {topic}.').wait_for()
+        page.wait_for_function('!_reproNext && !_reproPending')
+        return look()
+
+    text, before = file.read_text(), look()
+    assert (before['selected'], before['open'], before['enlarged']) == ('count', ['study/sub'], True)
+    assert save(text, 'panel') == before
+    start = text.index('```repro\n# Count only once.')
+    after = save(text[:start] + text[text.index('Then check the count.'):], 'rest')
+    assert graph.locator('[data-step=count]').count() == 0
+    assert (after['selected'], after['open'], after['enlarged']) == (None, ['study/sub'], True)
+    page.close()

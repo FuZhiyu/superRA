@@ -1117,12 +1117,13 @@ function taskProjection(data, path) {
   };
 }
 
-function renderTaskGraph(owner, data) {
+/* `kept` is the graph of the same task on the page before a save. It moves to the new one, as the reader left it. */
+function renderTaskGraph(owner, data, kept) {
   if (!owner || !owner.isConnected || owner._wt !== ACTIVE_WT || window.DOC_MODE) return;
   var path = owner.dataset.path, count = data && workspaceStepIndex().under.get(path)?.length;
   var legacy = owner.querySelector(':scope > [data-section="Reproduction"] > .section-toggle .section-label');
   if (legacy) legacy.textContent = count ? 'Step declarations' : REPRO_SECTION;
-  var details = owner.querySelector(':scope > .task-graph');
+  var details = owner.querySelector(':scope > .task-graph') || kept;
   if (!count) { if (details) details.remove(); return; }
   if (!details) {
     details = document.createElement('details');
@@ -1130,8 +1131,6 @@ function renderTaskGraph(owner, data) {
     details.dataset.readerSection = 'task-graph';
     details.innerHTML = '<summary class="reader-section-title">Reproduction <span class="reader-count"></span></summary>'
       + '<task-graph-view></task-graph-view>';
-    var objective = owner.querySelector(':scope > [data-section="Objective"]');
-    if (objective) objective.after(details); else owner.prepend(details);
     var key = 'task-graph:' + JSON.stringify([location.pathname, ACTIVE_WT, path]), saved;
     try { saved = localStorage.getItem(key); } catch (_) {}
     details.open = saved == null ? count > 1 && count <= 6 : saved === 'open';
@@ -1155,6 +1154,10 @@ function renderTaskGraph(owner, data) {
       view.querySelector('.repro-stage').scrollIntoView({block:'center'});
     };
   }
+  if (details.parentNode !== owner) {
+    var objective = owner.querySelector(':scope > [data-section="Objective"]');
+    if (objective) objective.after(details); else owner.prepend(details);
+  }
   details.querySelector('.reader-count').textContent = reproCountWords(taskProjection(data, path).steps);
   var scene = details.lastElementChild;
   scene.path = path;
@@ -1164,14 +1167,18 @@ function renderTaskGraph(owner, data) {
 }
 
 customElements.define('task-graph-view', class extends HTMLElement {
+  expanded = new Set();
+  selected = '';
   connectedCallback() {
-    this.expanded = new Set();
-    this.selected = '';
     this.visible = new IntersectionObserver(entries => {
       this.inView = entries[entries.length - 1].isIntersecting;
       if (this.isConnected && this.inView && this.parentElement.open) this.mount();
     });
     this.visible.observe(this);
+    if (!this.canvas) return;
+    this.resize.observe(this.canvas);
+    // Out of the page, an open dialog is no longer modal.
+    if (this.dialog.open) { this.dialog.open = false; this.dialog.showModal(); }
   }
   disconnectedCallback() {
     this.visible.disconnect();

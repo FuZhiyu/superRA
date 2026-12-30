@@ -518,7 +518,7 @@ async function loadActiveNode(path) {
       taskNode.querySelectorAll(':scope > [data-section]').forEach(function(wrapper) {
         renderCardSection(wrapper, path);
       });
-      renderTaskGraph(taskNode, _reproData);
+      renderTaskGraph(taskNode, _reproData, card?.querySelector(':scope > .task-graph'));
       taskOutline?.mount(taskNode);
       taskNode.querySelectorAll('.rendered-md').forEach(hydrateEmbeds);
       if (card) pane.scrollTop = top;
