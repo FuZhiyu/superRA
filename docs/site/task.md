@@ -22,6 +22,9 @@ doc-page authors inherit it via `task read` of any node under this root.
   as the page). Use `## ` subheadings within a page for structure — doc-mode renders every
   `## ` section as a plain heading. Do not add `## Results` / `## Review Notes` to doc
   nodes; those are task-workflow sections, not doc content.
+- Folds: a case that most readers will not meet can start folded. Put it under a `### `
+  heading with the fold hint from skills/communicate/references/markdown.md. What every
+  reader needs stays in view; `## ` sections never fold.
 - Ordering: numeric directory prefixes (01-, 02-, ...) set display order; they are
   display-only (doc nodes carry no real dependencies). Number each level
   contiguously from 01-; the welcome content lives on this root node.

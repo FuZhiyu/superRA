@@ -204,7 +204,7 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
      ADD_ATTR keeps class/style so authored HTML can use inline styles and the
      dashboard CSS tokens. <details>/<summary> are on the default allowlist. */
   var commentable = sectionName && !window.STANDALONE;
-  var env = {taskHeadings: !!sectionName && !window.DOC_MODE};
+  var env = {taskHeadings: !!sectionName};
   var html = DOMPurify.sanitize(commentable ? renderWithSources(text, env) : md.render(text, env), { ADD_ATTR: ['style', 'class'] });
   var container = document.createElement('div');
   container.innerHTML = html;

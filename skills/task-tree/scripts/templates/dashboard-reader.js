@@ -436,7 +436,7 @@ async function reproOpenDeclaration() {
   if(!section)return;
   var card=document.getElementById('step-'+selected);
   var source=card?card.parentElement.nextElementSibling:section.querySelector('.repro-source');
-  taskOutline?.reveal(source || section.querySelector('.section-toggle'));
+  taskOutline.reveal(source || section.querySelector('.section-toggle'));
   if(source)source.open=true;
   if(card)card.classList.add('is-selected');
   (source||section).scrollIntoView({block:'start'});
@@ -1378,7 +1378,7 @@ async function showStepCard(step) {
   var section = stepSection(owner, step);
   if (!section) return;
   var card = document.getElementById('step-' + step.name);
-  taskOutline?.reveal(card || section.querySelector('.section-toggle'));
+  taskOutline.reveal(card || section.querySelector('.section-toggle'));
   if (card) card.querySelector('.repro-step-name').focus({preventScroll:true});
   (card || section).scrollIntoView({block:'center'});
 }

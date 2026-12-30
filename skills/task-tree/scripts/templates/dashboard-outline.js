@@ -1,6 +1,8 @@
-/* The live reader and export share one outline. Only task files participate.
-   The server owns level two; markdown-it marks level three through six. */
-var taskOutline = window.DOC_MODE ? null : initTaskOutline();
+/* The live reader, export and documentation site share one outline. Only task
+   files participate. The server owns level two; markdown-it marks level three
+   through six. On a documentation page, level two stays open and the page title
+   stands in for Objective, whose own heading is hidden there. */
+var taskOutline = initTaskOutline();
 
 function initTaskOutline() {
   const pane = document.getElementById('task-preview');
@@ -65,7 +67,7 @@ function initTaskOutline() {
       parent:level === 2 ? null : parent};
     entries.push(entry);
     row.onclick = () => jump(entry);
-    title.tabIndex = level === 2 ? 0 : -1;
+    title.tabIndex = title.matches('button') ? 0 : -1;
     title.setAttribute('aria-label', label);
     body.id = 'ro-part-' + entries.length;
     return entry;
@@ -75,12 +77,18 @@ function initTaskOutline() {
      whole nodes so a comment, source declaration or embed stays intact. */
   function section(wrapper, root) {
     const header = wrapper.querySelector(':scope > .section-toggle');
-    const title = make('button', 'section-toggle');
-    title.append(...header.childNodes);
-    header.replaceWith(title);
     const body = wrapper.querySelector(':scope > .section-content');
-    const major = add(root, 2, title, body, wrapper.dataset.section);
-    major.toggle = title;
+    let title = header, label = wrapper.dataset.section;
+    if (!window.DOC_MODE) {
+      title = make('button', 'section-toggle');
+      title.append(...header.childNodes);
+      header.replaceWith(title);
+    } else if (label === 'Objective') {
+      title = host.querySelector('.active-node-title');
+      label = title.textContent;
+    }
+    const major = add(root, 2, title, body, label);
+    if (!window.DOC_MODE) major.toggle = title;
     const mdBody = body.querySelector('.rendered-md');
     const stack = [major];
     for (const block of [...mdBody.childNodes]) {
@@ -111,6 +119,7 @@ function initTaskOutline() {
 
   function wire(entry) {
     const {title, body} = entry;
+    if (!entry.parent && !entry.toggle) return;
     if (entry.parent) {
       if (!body.childElementCount && !body.textContent.trim()) {
         body.remove();
@@ -273,7 +282,8 @@ function initTaskOutline() {
     const targets = '.section-label, .commentable-block, :is(.rendered-md, .ro-body) > section';
     for (const block of card.querySelectorAll(targets)) {
       if (block.matches('.section-label')) {
-        if (contains(block.textContent)) return jump(entries.find(e => e.title.contains(block)));
+        const major = contains(block.textContent) && entries.find(e => e.title.contains(block));
+        if (major) return jump(major);
         continue;
       }
       const text = block.matches('section') ? block : block.querySelector(':scope > :not(.comment-gutter-btn)');

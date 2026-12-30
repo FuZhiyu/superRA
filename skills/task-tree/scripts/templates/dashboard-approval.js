@@ -123,5 +123,5 @@ async function approvalUndo(button) {
 }
 function approvalShowNotes(path) {
   reproCloseBuildMenu(false);
-  taskOutline?.jumpToSection(path, 'Review Notes');
+  taskOutline.jumpToSection(path, 'Review Notes');
 }

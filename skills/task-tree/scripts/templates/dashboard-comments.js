@@ -162,7 +162,7 @@ function loadComments(taskPath) {
 
       /* Update section header badges with unresolved counts */
       updateSectionBadges(taskPath, comments);
-      taskOutline?.comments();
+      taskOutline.comments();
     });
 }
 

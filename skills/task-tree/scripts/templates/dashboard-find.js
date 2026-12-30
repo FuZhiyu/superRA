@@ -788,7 +788,7 @@ function chooseSearchResult(idx) {
   else if(rec.step)revealReproStep(rec.step);
   else {
     var loaded = reproFollowTask(rec.path || ''), token = loadActiveNode._token;
-    if (taskOutline && ![rec.title, rec.slug].some(s => (s || '').toLowerCase().includes(query)))
+    if (![rec.title, rec.slug].some(s => (s || '').toLowerCase().includes(query)))
       loaded.then(() => { if (token === loadActiveNode._token) taskOutline.find(query); });
   }
 }

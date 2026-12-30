@@ -65,7 +65,7 @@ Recompute the estimates.
 
 def loaded(page):
     page.set_default_timeout(4500)
-    page.locator("#active-node .section-label").first.wait_for()
+    page.locator("#active-node .active-node-title").wait_for()
     expect(page.locator(".ro-link").first).to_be_attached()
 
 
@@ -111,7 +111,7 @@ def test_nested_folds_and_jumps(outline, reader):
         expect(page.locator(".rendered-md").get_by_text("Second estimate.")).to_be_hidden()
 
 
-def test_markdown_only_and_doc_mode(task_root):
+def test_only_markdown_headings_fold(task_root):
     _write_task_md(task_root / "01-first/task.md", "Examples", "approved",
                    objective="""\
 ### Open by default
@@ -159,9 +159,68 @@ Visible text.
         page.locator(".rendered-md").get_by_text("Old proof").click()
         expect(page.locator(".rendered-md").get_by_text("Old text.")).to_be_visible()
         assert page.locator("h3", has_text="Empty").locator("button").count() == 0
-    with _export_page(task_root, "#/01-first", doc_mode=True) as page:
-        expect(page.locator(".rendered-md").get_by_text("Hidden text.")).to_be_visible()
-        assert not page.locator(".ro-trigger, .ro-caret").count()
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_documentation_page_folds_only_marked_subsections(task_root, monkeypatch, live):
+    monkeypatch.setattr(_dashboard_state, "DOC_MODE", live)
+    (task_root / "01-first/task.md").write_text("""\
+---
+title: "Which results are current"
+status: not-started
+depends_on: []
+---
+
+## Objective
+
+A result is current if nothing in its step has changed.
+
+## Other cases
+
+The objective of every other rule is in the reference.
+
+### When a script fails
+<!-- superra:fold -->
+
+Its step reads failed.
+
+### When a file is missing
+<!-- superra:fold -->
+
+Build the step again.
+""")
+    reader = _live_page(task_root, "#/01-first") if live else _export_page(task_root, "#/01-first", doc_mode=True)
+    with reader as page:
+        loaded(page)
+        text = page.locator(".rendered-md")
+        rows = page.locator(".ro-link")
+        assert rows.all_text_contents() == [
+            "Which results are current", "Other cases", "When a script fails", "When a file is missing"]
+        assert page.locator(".ro-closed").all_text_contents() == ["When a script fails", "When a file is missing"]
+        expect(text.get_by_text("Its step reads failed.")).to_be_hidden()
+
+        section = page.locator('[data-section="Other cases"] > .section-toggle')
+        assert not page.locator("button.section-toggle").count()
+        assert section.evaluate("el => el.tabIndex") == -1
+        section.click()
+        expect(text.get_by_text("The objective of every other rule")).to_be_visible()
+
+        page.locator("h3.ro-heading").first.click()
+        expect(text.get_by_text("Its step reads failed.")).to_be_visible()
+        page.locator("h3.ro-heading").first.click()
+        expect(text.get_by_text("Its step reads failed.")).to_be_hidden()
+
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.get_by_role("button", name="Contents", exact=True).click()
+        page.locator(".ro-sheet[open] .ro-link").nth(2).click()
+        expect(text.get_by_text("Its step reads failed.")).to_be_visible()
+        expect(page.locator("h3.ro-heading").first).to_be_focused()
+
+        for query, match in [("build the step", "Build the step again."), ("the objective", "The objective of every")]:
+            page.keyboard.press("/")
+            page.locator("#search-palette-input").fill(query)
+            page.keyboard.press("Enter")
+            expect(text.locator("p", has_text=match)).to_be_focused()
 
 
 def test_links_search_and_short_task(outline):
@@ -263,7 +322,7 @@ def test_contents_tracks_pane_and_keyboard(outline):
             expect(page.locator(".section-toggle").first).to_be_focused()
             assert page.locator("#task-preview").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
         trigger.click()
-        page.get_by_role("button", name="Back to task title").click()
+        page.get_by_role("button", name="Back to the title").click()
         expect(page.locator(".active-node-title")).to_be_focused()
         assert page.locator("#task-preview").evaluate("e => e.scrollTop") == 0
 

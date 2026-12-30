@@ -290,7 +290,7 @@ function setActive(path, artifactPath, anchor) {
      overlay and close the narrow-screen drawer. */
   onNavigationChrome();
   renderWorkspaceFilterBar();
-  if (anchor && !activeArtifactPath && taskOutline) {
+  if (anchor && !activeArtifactPath) {
     var token = loadActiveNode._token;
     loading.then(function() {
       if (token === loadActiveNode._token) taskOutline.link(anchor);
@@ -365,7 +365,7 @@ document.addEventListener('click',function(e){
   if (params.has('step')) revealReproStep(params.get('step'), parts[0]);
   else if (params.has('anchor')) {
     if (parts[0] === activePath && !activeArtifactPath && !_reproSelected && !_reproFile)
-      taskOutline?.link(params.get('anchor'));
+      taskOutline.link(params.get('anchor'));
     else reproFollowTask(parts[0], params.get('anchor'));
   } else reproFollowTask(parts[0]);
 });
@@ -440,7 +440,7 @@ async function loadActiveNode(path) {
       loadComments(path);
       return;
     }
-    var restorePlace = card && taskOutline?.savePlace();
+    var restorePlace = card && taskOutline.savePlace();
     /* With the local-open route the button hands task.md to whatever application
        this machine uses for markdown.  An export without a repository, or a live
        page on another machine, has nothing to open it with, and the card already
@@ -519,7 +519,7 @@ async function loadActiveNode(path) {
         renderCardSection(wrapper, path);
       });
       renderTaskGraph(taskNode, _reproData, card?.querySelector(':scope > .task-graph'));
-      taskOutline?.mount(taskNode);
+      taskOutline.mount(taskNode);
       taskNode.querySelectorAll('.rendered-md').forEach(hydrateEmbeds);
       if (card) pane.scrollTop = top;
       restorePlace?.();
