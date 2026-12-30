@@ -226,14 +226,10 @@ def save_comments(task_dir: Path, comments: list[Comment]) -> None:
     """
     import json
 
-    path = task_dir / "comments.yaml"
+    from _repro_store import atomic_text
+
     data = [_comment_to_dict(c) for c in comments]
-    tmp = path.with_suffix(".yaml.tmp")
-    tmp.write_text(
-        json.dumps(data, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-    os.replace(tmp, path)
+    atomic_text(task_dir / "comments.yaml", json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
 # ---------------------------------------------------------------------------

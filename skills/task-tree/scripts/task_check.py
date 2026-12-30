@@ -44,6 +44,7 @@ from _task_validate import (
     OUTPUT_CAP,
     Finding,
     invalid_status_message,
+    leftover_approver,
     validate_approved_by,
     validate_review_notes,
 )
@@ -93,7 +94,7 @@ def _check_status_recursive(
     if task_md.exists():
         text = task_md.read_text(encoding="utf-8", errors="replace")
         fm, _ = parse_frontmatter(text)
-        if "approved_by" in fm and task.status != "approved":
+        if leftover_approver(text):
             findings.append(Finding(
                 task_path=task.path,
                 category="status",

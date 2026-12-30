@@ -26,7 +26,7 @@ import _config
 import _online_only
 from _repro import CONFIG_FILENAME, reproduction_sources
 from _repro_layout import LOCAL_DIRNAME, REPRO_DIRNAME, ROOT_STATE_DIRNAME, RUNS_DIRNAME, TREE_ACCEPTANCE_DIRNAME
-from _repro_store import lock_holder, runner_paths
+from _repro_store import build_running, runner_paths
 from _task_io import ATTACHMENTS_DIRNAME
 
 router = APIRouter()
@@ -555,15 +555,9 @@ def _should_idle_exit(open_count: int, idle_seconds: float, timeout: float) -> b
     return timeout > 0 and open_count == 0 and idle_seconds >= timeout
 
 
-def _build_running() -> bool:
-    """Whether a build or an acceptance holds the lock of any worktree this server has shown."""
-    return any(lock_holder(runner_paths(Path(state.project_root), state.task_root)) is not None
-               for state in list(_dashboard_state._worktree_cache.values()))
-
-
 async def _idle_monitor(timeout: float = IDLE_TIMEOUT, poll: float = 1.0) -> None:
     """Request server shutdown after *timeout* seconds with no open SSE connection
-    in any worktree and no build running, checking every *poll* seconds.
+    in any worktree and no build running in one it has shown, checking every *poll* seconds.
     """
     idle_elapsed: float = 0.0
     while True:
@@ -574,7 +568,8 @@ async def _idle_monitor(timeout: float = IDLE_TIMEOUT, poll: float = 1.0) -> Non
         else:
             idle_elapsed += poll
         if _should_idle_exit(count, idle_elapsed, timeout):
-            if await asyncio.to_thread(_build_running):
+            roots = [state.task_root for state in list(_dashboard_state._worktree_cache.values())]
+            if await asyncio.to_thread(build_running, roots):
                 idle_elapsed = 0.0
                 continue
             if _server is not None:

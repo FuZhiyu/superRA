@@ -228,8 +228,7 @@ def _read_result(paths, job):
     except (OSError, ValueError):
         return None
     if isinstance(result, dict) and job.get("id") and result.get("id") == job["id"]:
-        return {key: result[key] for key in ("returncode", "ended_at", "summary", "detail", "counts", "interrupted",
-                                             "failed", "stopped", "unwritten", "cannot", "behind", "checked", "states") if key in result}
+        return {key: value for key, value in result.items() if key != "id"}
     return None
 
 

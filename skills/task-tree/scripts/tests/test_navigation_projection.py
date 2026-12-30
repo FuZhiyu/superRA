@@ -200,7 +200,7 @@ assert.deepEqual(matched({states:['affected']}),['model/fit','model/report']);
 assert.deepEqual(matched({states:['never-run']}),['docs']);
 var quick=emptyWorkspaceFilters();WORKSPACE_QUICK_FILTERS.find(q=>q.label==='Needs a rebuild').apply(quick);
 assert.deepEqual(quick.steps.slice().sort(),['affected','failed','missing','never-run','stale']);
-""", extra_defs=['WORKSPACE_QUICK_FILTERS'])
+""", extra_defs=['WORKSPACE_STEP_GROUPS','WORKSPACE_QUICK_FILTERS'])
 
 
 def test_a_steps_filter_from_an_older_link_matches_the_same_steps():

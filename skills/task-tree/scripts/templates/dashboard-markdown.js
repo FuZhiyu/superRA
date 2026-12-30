@@ -241,6 +241,9 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
     rootRel = repoRootRel = '';
     repoPathPrefix = repoLinkPrefix = contentDirRel;
   }
+  /* A scoped export rebases task paths, but graph file paths stay project-relative. */
+  var graphRootRel = window.STANDALONE && RESOLVED_ROOT.startsWith(PROJECT_ROOT + '/')
+    ? RESOLVED_ROOT.slice(PROJECT_ROOT.length + 1) + '/' : rootRel;
 
   /* Preserve task and step navigation. Other relative links use the reader
      when the file is available here, including attachments in exports. */
@@ -279,12 +282,9 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
           if (a.getAttribute('title') === 'embed') placeEmbed(a, taskPath, attachment, container);
           return;
         }
-        /* Preserve the original destination for modified clicks. Scoped
-           exports rebase task paths, but graph file paths stay project-relative. */
+        /* Preserve the original destination for modified clicks. */
         if (!window.DOC_MODE && !/[?#]/.test(href) && !a.querySelector('img')) {
-          var graphRoot = window.STANDALONE && RESOLVED_ROOT.startsWith(PROJECT_ROOT + '/')
-            ? RESOLVED_ROOT.slice(PROJECT_ROOT.length + 1) + '/' : rootRel;
-          a.dataset.refPath = normalizeProjectPath(graphRoot + contentDirRel + decodePathHref(href));
+          a.dataset.refPath = normalizeProjectPath(graphRootRel + contentDirRel + decodePathHref(href));
           if (a.title === 'embed' && /\.pdf$/i.test(a.dataset.refPath)) {
             placeEmbed(a, taskPath, attachment, container).dataset.pdfSource = a.dataset.refPath;
           } else if (a.title === 'embed' && (isTexFile(a.dataset.refPath) || readerTableType(a.dataset.refPath))) {
@@ -350,8 +350,7 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
     var src = img.getAttribute('src');
     if (!src || !isRelativeResource(src) || img.closest('a')) return;
     var attachment = projectDir == null ? resolveArtifactRelativePath(artifactPath || '', src) : '';
-    var root = window.STANDALONE && RESOLVED_ROOT.startsWith(PROJECT_ROOT + '/') ? RESOLVED_ROOT.slice(PROJECT_ROOT.length + 1) + '/' : rootRel;
-    var path = normalizeProjectPath(root + contentDirRel + decodePathHref(src.replace(/[?#].*$/, '')));
+    var path = normalizeProjectPath(graphRootRel + contentDirRel + decodePathHref(src.replace(/[?#].*$/, '')));
     var a = document.createElement('a');
     a.className = 'figure-link';
     a.dataset.figure = path;
@@ -489,11 +488,14 @@ function reproFileAt(path) {
   var resolved = _reproFilesMemo.resolved;
   return files[path] || (resolved.has(path) ? resolved.get(path) : resolved.get(PROJECT_ROOT + '/' + path));
 }
+function reproFileHref(f) {
+  return '#/' + activePath + '?repro=' + encodeURIComponent(JSON.stringify({ layout: 'tree', file: f.logical }));
+}
 function setFigureRecord(a) {
   var f = reproFileAt(a.dataset.figure);
   if (f) {
     a.dataset.refFile = f.logical;
-    if (!a.hasAttribute('href')) a.href = '#/' + activePath + '?repro=' + encodeURIComponent(JSON.stringify({ layout: 'tree', file: f.logical }));
+    if (!a.hasAttribute('href')) a.href = reproFileHref(f);
   } else delete a.dataset.refFile;
   if (a.hasAttribute('href')) a.title = 'Open ' + a.dataset.figure.split('/').pop();
 }
@@ -517,7 +519,7 @@ function setProseFileState(a) {
   a.dataset.refFile = f.logical;
   if (!a.hasAttribute('href')) {
     a.dataset.refRecord = '';
-    a.href = '#/' + activePath + '?repro=' + encodeURIComponent(JSON.stringify({ layout: 'tree', file: f.logical }));
+    a.href = reproFileHref(f);
   }
   a.dataset.state = state.state;
   a.classList.add('ref', 'ref-file');

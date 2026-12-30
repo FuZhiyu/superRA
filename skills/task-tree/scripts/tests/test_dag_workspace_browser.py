@@ -676,9 +676,9 @@ def test_filter_bar_facets_filter_tree_and_graph(browser, workspace):
     # Step state: the group toggle, then one value; a typed state adds another. Affected steps are a state of their own.
     open_add(page)
     page.locator('#wf-pop [data-wf-item]:has-text("Step state")').click()
-    attention = page.locator('[data-wf-group="steps|stale,missing,failed,never-run"]')
+    attention = page.locator('[data-wf-group="steps|stale,missing,failed,never-run,affected"]')
     attention.click()
-    assert chips(page) == ['Steps are failed, stale, missing, never run'] and attention.inner_text() == 'none'
+    assert chips(page) == ['Steps are failed, stale, missing, never run, affected'] and attention.inner_text() == 'none'
     attention.click()
     assert page.locator('#workspace-filter-bar').is_hidden() and attention.inner_text() == 'all'
     page.locator('input[data-wf-value="steps|stale"]').check()

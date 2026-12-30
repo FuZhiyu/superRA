@@ -17,7 +17,7 @@ from urllib.parse import quote
 
 import _dashboard_state
 import dashboard_remote
-from _repro_store import lock_holder, runner_paths
+from _repro_store import build_running
 from dashboard_jobs import _log_tail
 
 
@@ -216,10 +216,6 @@ def _older(version: str | None, than: str | None) -> bool:
     return bool(than) and (not version or parts(version) < parts(than))
 
 
-def _build_running_in(task_roots) -> bool:
-    return any(lock_holder(runner_paths(root.parent, root)) is not None for root in task_roots)
-
-
 def _wait_for_dashboard(
     port: int,
     timeout: float = 10.0,
@@ -301,8 +297,8 @@ def serve_background(
     another repository's or a foreign process is passed over, and the first free
     port gets the new server. A server of an older superRA is replaced on its own
     port when nothing but its version would change and no build is running;
-    otherwise it stays and one line says how to update it. If a concurrent launch wins that port, this one's
-    child is terminated and the winner reused.
+    otherwise it stays and one line says how to update it. If a concurrent launch
+    wins that port, this one's child is terminated and the winner reused.
     """
     pid_path = _pid_file(task_root, git_common_dir)
     log_path = _log_file(task_root, git_common_dir)
@@ -334,7 +330,7 @@ def serve_background(
         serving = _health(old_port, probe_host=_probe_host(old_host))
         if serving is None or serving["pid"] != old_pid or not _older(serving.get("version"), VERSION):
             return False
-        building = _build_running_in({task_root, *_dashboard_state._discovered_worktree_map().values()})
+        building = build_running({task_root, *_dashboard_state._discovered_worktree_map().values()})
         remote = dashboard_remote.supported(host, doc_mode) and not local and dashboard_remote.allowed(task_root)
         if (not building and old_host == host
                 and serving.get("options") == {"idle_timeout": idle_timeout, "local": local}

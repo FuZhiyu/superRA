@@ -284,6 +284,11 @@ def _same_file(handle, path) -> bool:
         return False
 
 
+def build_running(task_roots) -> bool:
+    """Whether a build or an acceptance holds the lock of any of these task trees."""
+    return any(lock_holder(runner_paths(root.resolve().parent, root)) is not None for root in task_roots)
+
+
 def lock_holder(paths) -> int | None:
     """The pid holding the mutation lock — 0 when held but unrecorded — or None when
     free. Never creates state."""

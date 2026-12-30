@@ -6,11 +6,11 @@
    each walking its own direction. */
 var WORKSPACE_STATUSES=['not-started','in-progress','implemented','revise','approved','archived','postponed'];
 var WORKSPACE_STATUS_GROUPS=[['Open',['not-started','in-progress','revise']],['In review',['implemented']],['Done',['approved']],['Shelved',['postponed','archived']]];
-var WORKSPACE_STEP_GROUPS=[['Needs a rebuild',['stale','missing','failed','never-run']],['Affected by one of those',['affected']],['Up to date',['fresh','passed','accepted']],['Other',['running','unverified','unknown']]];
+var WORKSPACE_STEP_GROUPS=[['Needs a rebuild',['stale','missing','failed','never-run','affected']],['Up to date',['fresh','passed','accepted']],['Other',['running','unverified','unknown']]];
 var WORKSPACE_QUICK_FILTERS=[
   {label:'Active work',desc:'not-started, in-progress, revise',apply:function(f){f.status={neg:false,values:['in-progress','not-started','revise']};}},
   {label:'Awaiting review',desc:'implemented',apply:function(f){f.status={neg:false,values:['implemented']};}},
-  {label:'Needs a rebuild',desc:'steps stale, missing, failed or never run, and those they affect',apply:function(f){f.steps=['affected','failed','missing','never-run','stale'];}},
+  {label:'Needs a rebuild',desc:'steps stale, missing, failed or never run, and those they affect',apply:function(f){f.steps=WORKSPACE_STEP_GROUPS[0][1].slice().sort();}},
   {label:'Hide shelved',desc:'status is not postponed or archived',apply:function(f){f.status={neg:true,values:['archived','postponed']};}}
 ];
 var LINEAGE_DIRECTIONS={both:'What this needs and affects',up:'What this needs',down:'What this affects'};

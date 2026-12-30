@@ -162,7 +162,7 @@ Both layouts share one filter bar, shown while a filter is active. It holds a ch
 | Facet | Matches |
 | --- | --- |
 | Task status | Tasks with, or without, the chosen workflow states |
-| Step state | The word on the step's or check's card. **Needs a rebuild** picks what is stale, missing, failed or never run, and then what those affect. Tree keeps the tasks that own a match. |
+| Step state | The word on the step's or check's card. **Needs a rebuild** picks what is stale, missing, failed or never run, and what those affect. Tree keeps the tasks that own a match. |
 | Subtree | Tasks inside any **In** root and outside every **Not in** root |
 | Dependencies | What the chosen tasks, steps and files need, what they affect, or both. The chip switches between **Needs**, **Affects** and **Both**. |
 

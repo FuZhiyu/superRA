@@ -182,12 +182,11 @@ def _read_log(task_root: Path) -> dict[str, list[dict]]:
 
 
 def _save_log(task_root: Path, log: dict[str, list[dict]]) -> None:
+    from _repro_store import atomic_text
     folder = state_dir(task_root.parent, task_root)
     try:
         self_ignore(folder)
-        tmp = folder / f"{LOG_NAME}.{os.getpid()}.tmp"
-        tmp.write_text(json.dumps(dict(list(log.items())[-LOG_TASKS:]), indent=1) + "\n", encoding="utf-8")
-        os.replace(tmp, folder / LOG_NAME)
+        atomic_text(folder / LOG_NAME, json.dumps(dict(list(log.items())[-LOG_TASKS:]), indent=1) + "\n")
     except OSError:  # a read-only checkout: the approval stands, only the notice is lost
         pass
 
