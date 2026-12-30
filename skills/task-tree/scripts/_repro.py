@@ -400,29 +400,38 @@ class OutputIndex:
             self._positions.setdefault(out.path.resolved, []).append(i)
         self._paths = sorted(self._positions)
 
-    def covering(self, path: str) -> list[tuple[Step, Out]]:
-        """Exact declarations and enclosing directory outs, nearest first."""
-        result = []
+    def _covering(self, path: str) -> list[int]:
+        positions = []
         while True:
-            result.extend(self.entries[i] for i in self._positions.get(path, ()))
+            positions.extend(self._positions.get(path, ()))
             path, sep, _ = path.rpartition("/")
             if not sep:
-                return result
+                return positions
 
-    def below(self, path: str) -> list[tuple[Step, Out]]:
-        """Strict descendants, in declaration order."""
+    def _below(self, path: str) -> list[int]:
         prefix = path + "/"
         i = bisect_left(self._paths, prefix)
         positions = []
         while i < len(self._paths) and self._paths[i].startswith(prefix):
             positions.extend(self._positions[self._paths[i]])
             i += 1
-        return [self.entries[i] for i in sorted(positions)]
+        return sorted(positions)
+
+    def covering(self, path: str) -> list[tuple[Step, Out]]:
+        """Exact declarations and enclosing directory outs, nearest first."""
+        return [self.entries[i] for i in self._covering(path)]
+
+    def below(self, path: str) -> list[tuple[Step, Out]]:
+        """Strict descendants, in declaration order."""
+        return [self.entries[i] for i in self._below(path)]
 
     def matching(self, path: str, glob: bool) -> list[tuple[Step, Out]]:
-        if glob:
-            return [(s, out) for s, out in self.entries if overlaps(path, out.path.resolved, glob=True)]
-        return self.covering(path) + self.below(path)
+        """Outs a dep overlaps; for a glob, in declaration order."""
+        if not glob:
+            return self.covering(path) + self.below(path)
+        base = glob_base(path)  # only an out around or below this folder can overlap
+        near = sorted(self._covering(base) + self._below(base)) if base else range(len(self.entries))
+        return [self.entries[i] for i in near if overlaps(path, self.entries[i][1].path.resolved, glob=True)]
 
 
 @dataclass

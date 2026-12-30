@@ -61,7 +61,7 @@ The dashboard and its documentation are now written for researchers who do not p
   - A file page lists every check that reads the file, with its verdict. An output of an `unverified` step reads `unverified`, not `fresh`.
   - `superra task read`, `superra task frontier` and `superra repro explain` print the same words.
   - **What this needs** and **What this affects** replace **Filter to dependencies** and **Explore downstream**.
-- **Large task trees cost less.** On a generated 1,000-task project, the check after a `task.md` edit takes about a quarter of the CPU time it did, and `superra task check` about half.
+- **Large task trees cost less.** On a generated 1,000-task project, the check after a `task.md` edit takes about a quarter of the CPU time it did, and `superra task check` about half. Comparing a wildcard input only with the outputs near its folder then cut the first from 2.2 to 0.4 s, the second from 1.5 to 0.7 s, and `superra repro status .` from 4.4 to 1.1 s.
 - **`superra` is the only way to run the task commands.** `superra` commands and their options are unchanged.
   - `task_read.py`, `task_query.py` and the other `task_*.py` command scripts, `plan_migrate.py` and `wrapper_resolver.py` no longer run on their own; each stops with an error naming the replacement. If a project script calls one, call `superra task …` or `superra wrapper …` instead, with `--root` in place of `--plan-root`.
   - `plan_dashboard.py` still runs directly, and its `generate` command and `superra repro` still accept `--plan-root`.
