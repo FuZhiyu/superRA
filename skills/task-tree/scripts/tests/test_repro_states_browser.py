@@ -7,10 +7,7 @@ Online-only files are simulated by patching `_online_only.file_flags` to report
 `SF_DATALESS` for the fixture's cloud file, as `test_repro_online.py` does.
 """
 import os
-import socket
 import sys
-import threading
-import time
 from pathlib import Path
 
 import pytest
@@ -94,22 +91,9 @@ import json  # noqa: E402
 from urllib.parse import quote  # noqa: E402
 
 pytest.importorskip('playwright.sync_api')
-from playwright.sync_api import expect, sync_playwright  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 import _dashboard_state  # noqa: E402
-import plan_dashboard as dashboard  # noqa: E402
-import uvicorn  # noqa: E402
-
-
-@pytest.fixture(scope='module')
-def browser():
-    with sync_playwright() as pw:
-        chrome = Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
-        try:
-            browser = pw.chromium.launch(**({'executable_path': str(chrome)} if chrome.exists() else {}))
-        except Exception as exc:
-            pytest.skip(f'Chromium unavailable: {exc}')
-        yield browser
-        browser.close()
+from dashboard_fixtures import _start_app, browser  # noqa: E402,F401
 
 
 @pytest.fixture(scope='module')
@@ -121,19 +105,9 @@ def states(tmp_path_factory):
     previous = _dashboard_state.TASK_ROOT
     _dashboard_state.TASK_ROOT = root
     _dashboard_state.rebuild_tree()
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        port = sock.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(dashboard.app, host='127.0.0.1', port=port, log_level='error'))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 15
-    while not server.started:
-        assert time.monotonic() < deadline, 'Fixture server did not start'
-        time.sleep(.05)
-    yield f'http://127.0.0.1:{port}'
-    server.should_exit = True
-    thread.join(5)
+    url, stop = _start_app()
+    yield url
+    stop()
     _dashboard_state.TASK_ROOT = previous
     patch.undo()
 

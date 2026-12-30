@@ -2697,8 +2697,7 @@ task-graph-view { display:block;min-height:216px; }
   .step-lead [data-rp-action="locate-step"] { grid-area:3 / 1;justify-self:start; }
 }
 .file-target:hover .rp-port-name { color:var(--accent); }
-.step-kind, .step-files-label { font:600 var(--fs-meta)/1.4 var(--font-text);color:var(--text-mid); }
-.step-kind { flex:none;font-weight:400; }
+.step-files-label { font:600 var(--fs-meta)/1.4 var(--font-text);color:var(--text-mid); }
 .step-description, .step-card .step-description { margin:0 0 6px;overflow-wrap:anywhere; }
 .reader-head .step-description { margin:10px 0 0; }
 .step-card-body { padding:0 14px 12px;font:var(--fs-body)/1.55 var(--font-text); }

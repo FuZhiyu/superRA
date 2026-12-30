@@ -19,7 +19,7 @@ import _dashboard_export
 import _dashboard_state
 from _worktree_discovery import WorktreeInfo
 from test_build_accept_stop_browser import Project, open_page, study, words  # noqa: F401
-from test_dag_workspace_browser import browser  # noqa: F401
+from dashboard_fixtures import browser  # noqa: F401
 
 FINDING = '\n## Review Notes\n\n> 1. **[BLOCKING]** The joint test rejects the model, but the text says that it holds.\n'
 WIDTHS = pytest.mark.parametrize('width', [1280, 390])

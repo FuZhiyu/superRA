@@ -5,9 +5,7 @@ uv run --script tests/run_tests.py \
 """
 import re
 import shutil
-import socket
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -17,56 +15,29 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import _write_task_md  # noqa: E402
 
 pytest.importorskip('playwright.sync_api')
-from playwright.sync_api import sync_playwright  # noqa: E402
 import _dashboard_live  # noqa: E402
 import _dashboard_state  # noqa: E402
 import plan_dashboard as dashboard  # noqa: E402
-import uvicorn  # noqa: E402
+from dashboard_fixtures import _free_port, _reset_worktrees, _start_app, browser  # noqa: E402,F401
 
 STREAM = "document.querySelector('.main-content')['htmx-internal-data'].sseEventSource"
-
-
-@pytest.fixture(scope='module')
-def browser():
-    with sync_playwright() as pw:
-        chrome = Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
-        try:
-            browser = pw.chromium.launch(**({'executable_path': str(chrome)} if chrome.exists() else {}))
-        except Exception as exc:
-            pytest.skip(f'Chromium unavailable: {exc}')
-        yield browser
-        browser.close()
 
 
 class Server:
     """The dashboard app on one fixed port, stoppable and restartable."""
 
     def __init__(self, root: Path):
-        with socket.socket() as sock:
-            sock.bind(('127.0.0.1', 0))
-            self.port = sock.getsockname()[1]
+        self.port = _free_port()
         self.url = f'http://127.0.0.1:{self.port}'
         self.previous = _dashboard_state.TASK_ROOT
         _dashboard_state.TASK_ROOT = root
 
     def start(self):
-        for registry in (_dashboard_state._worktree_cache, _dashboard_state._worktree_clients,
-                         _dashboard_state._worktree_watchers, _dashboard_state._worktree_locks):
-            registry.clear()
-        self.server = uvicorn.Server(uvicorn.Config(
-            dashboard.app, host='127.0.0.1', port=self.port, log_level='error',
-            timeout_graceful_shutdown=1))
-        self.thread = threading.Thread(target=self.server.run, daemon=True)
-        self.thread.start()
-        deadline = time.monotonic() + 15
-        while not self.server.started:
-            assert time.monotonic() < deadline, 'server did not start'
-            time.sleep(.05)
+        _reset_worktrees()
+        _, self.stop_app = _start_app(self.port, timeout_graceful_shutdown=1)
 
     def stop(self):
-        self.server.should_exit = True
-        self.thread.join(10)
-        assert not self.thread.is_alive(), 'server did not stop'
+        assert self.stop_app(10), 'server did not stop'
 
 
 @pytest.fixture

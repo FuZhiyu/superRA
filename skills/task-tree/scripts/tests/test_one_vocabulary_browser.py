@@ -7,10 +7,7 @@ The fixture declares a step and a check for each state and sets their status in
 the payload that both the live server and the export read.
 """
 import json
-import socket
 import sys
-import threading
-import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -19,12 +16,10 @@ import yaml
 
 pytest.importorskip('playwright.sync_api')
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_dag_workspace_browser import browser  # noqa: E402,F401
+from dashboard_fixtures import _start_app, browser  # noqa: E402,F401
 import _dashboard_export  # noqa: E402
 import _dashboard_repro  # noqa: E402
 import _dashboard_state  # noqa: E402
-import plan_dashboard as dashboard  # noqa: E402
-import uvicorn  # noqa: E402
 
 CHANGE = [{'kind': 'output', 'change': 'missing', 'node': 'out/missing.csv'}]
 REVIEW = {'id': 'a', 'basis': 'review', 'reason': 'Label edit', 'reviews': 1}
@@ -114,19 +109,9 @@ def site(tmp_path_factory):
     _dashboard_state.rebuild_tree()
     export = base / 'dashboard.html'
     export.write_text(_dashboard_export.render_standalone_html(root), encoding='utf-8')
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        port = sock.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(dashboard.app, host='127.0.0.1', port=port, log_level='error'))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 15
-    while not server.started:
-        assert time.monotonic() < deadline, 'Fixture server did not start'
-        time.sleep(.05)
-    yield {'live': f'http://127.0.0.1:{port}/', 'export': export.as_uri()}
-    server.should_exit = True
-    thread.join(5)
+    url, stop = _start_app()
+    yield {'live': url + '/', 'export': export.as_uri()}
+    stop()
     _dashboard_state.TASK_ROOT = previous
     patch.undo()
 

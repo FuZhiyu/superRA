@@ -121,9 +121,6 @@
 
 <!-- ── Content ── -->
 <div class="main-content"{% if not standalone %} hx-ext="sse" sse-connect="/events{% if wt_id %}?wt={{ wt_id | urlencode }}{% endif %}"{% endif %}>
-  {% if not standalone %}
-  {% endif %}
-
   {#- Master-detail workspace: persistent sidebar nav-tree + drill-down main panel.
       Region content is loaded client-side by the activePath router (sidebar-nav
       fills #nav-tree; main-panel fills #active-node). -#}

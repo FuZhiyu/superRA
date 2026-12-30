@@ -4,9 +4,7 @@ uv run --script tests/run_tests.py \
   skills/task-tree/scripts/tests/test_dag_workspace_browser.py
 """
 import json
-import socket
 import sys
-import threading
 import time
 from pathlib import Path
 from urllib.parse import quote, unquote
@@ -14,25 +12,12 @@ from urllib.parse import quote, unquote
 import pytest
 
 pytest.importorskip('playwright.sync_api')
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import _dashboard_export
 import _dashboard_state
-import plan_dashboard as dashboard
-import uvicorn
-
-
-@pytest.fixture(scope='module')
-def browser():
-    with sync_playwright() as pw:
-        chrome = Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
-        try:
-            browser = pw.chromium.launch(**({'executable_path': str(chrome)} if chrome.exists() else {}))
-        except Exception as exc:
-            pytest.skip(f'Chromium unavailable: {exc}')
-        yield browser
-        browser.close()
+from dashboard_fixtures import _start_app, browser  # noqa: F401
 
 
 @pytest.fixture(scope='module')
@@ -62,19 +47,9 @@ def workspace(tmp_path_factory):
     previous = _dashboard_state.TASK_ROOT
     _dashboard_state.TASK_ROOT = root
     _dashboard_state.rebuild_tree()
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        port = sock.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(dashboard.app, host='127.0.0.1', port=port, log_level='error'))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 15
-    while not server.started:
-        assert time.monotonic() < deadline, 'Fixture server did not start'
-        time.sleep(.05)
-    yield {'url': f'http://127.0.0.1:{port}', 'base': base}
-    server.should_exit = True
-    thread.join(5)
+    url, stop = _start_app()
+    yield {'url': url, 'base': base}
+    stop()
     _dashboard_state.TASK_ROOT = previous
 
 

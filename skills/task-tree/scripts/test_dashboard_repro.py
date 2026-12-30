@@ -21,7 +21,7 @@ import _dashboard_repro
 import _dashboard_state
 import plan_dashboard
 from conftest import _write_task_md
-from dashboard_fixtures import task_root, client, _NODE, _extract_js_defs, _client_for
+from dashboard_fixtures import task_root, client, _NODE, _extract_js_defs, _client_for, _reset_worktrees
 
 
 # ---------------------------------------------------------------------------
@@ -1005,12 +1005,6 @@ class TestReproLockWatch:
     that one file and turns a change to it into the `repro-updated` broadcast
     the view refreshes on."""
 
-    def _reset(self):
-        _dashboard_state._worktree_cache.clear()
-        _dashboard_state._worktree_clients.clear()
-        _dashboard_state._worktree_watchers.clear()
-        _dashboard_state._worktree_locks.clear()
-
     def test_watcher_signals_details_add_change_remove_and_skips_prose(self, repro_tree, monkeypatch):
         import watchfiles
 
@@ -1059,7 +1053,7 @@ class TestReproLockWatch:
 
     def test_the_graph_cache_follows_the_state_directory(self, tmp_path):
         """A check step's stamp path is fixed when the graph is built; a moved state directory must rebuild it."""
-        self._reset()
+        _reset_worktrees()
         root = tmp_path / "superRA"
         root.mkdir()
         _write_task_md(root / "task.md", "Root", "not-started", objective="seed")
@@ -1079,7 +1073,7 @@ class TestReproLockWatch:
         import watchfiles
 
         loop = asyncio.new_event_loop()
-        self._reset()
+        _reset_worktrees()
         root = tmp_path / "superRA"
         root.mkdir()
         _write_task_md(root / "task.md", "Root", "not-started", objective="seed")
@@ -1105,7 +1099,7 @@ class TestReproLockWatch:
         try:
             loop.run_until_complete(_test())
         finally:
-            self._reset()
+            _reset_worktrees()
             loop.close()
 
 

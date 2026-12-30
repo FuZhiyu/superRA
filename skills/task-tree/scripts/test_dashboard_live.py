@@ -27,7 +27,7 @@ import _dashboard_state
 import plan_dashboard
 from _repro_store import runner_paths
 from conftest import _write_task_md, _serve_tree
-from dashboard_fixtures import task_root, client, _free_port
+from dashboard_fixtures import task_root, client, _free_port, _reset_worktrees
 
 
 # ---------------------------------------------------------------------------
@@ -128,15 +128,9 @@ class TestWatcherLifecycle:
             wt_id, root
         )
 
-    def _reset(self):
-        _dashboard_state._worktree_cache.clear()
-        _dashboard_state._worktree_clients.clear()
-        _dashboard_state._worktree_watchers.clear()
-        _dashboard_state._worktree_locks.clear()
-
     def test_first_client_starts_exactly_one_watcher(self, tmp_path):
         loop = asyncio.new_event_loop()
-        self._reset()
+        _reset_worktrees()
         self._seed(tmp_path, "wt-a")
 
         async def _test():
@@ -156,7 +150,7 @@ class TestWatcherLifecycle:
         try:
             loop.run_until_complete(_test())
         finally:
-            self._reset()
+            _reset_worktrees()
             loop.close()
 
     @pytest.mark.parametrize("layout", ["task root", "project root"])
@@ -164,7 +158,7 @@ class TestWatcherLifecycle:
         """A failed, stopped or unchanged run writes only its run record; a status check's cache is no news."""
         from _repro_store import ensure_state_dir, runner_paths, write_run_record
         loop = asyncio.new_event_loop()
-        self._reset()
+        _reset_worktrees()
         self._seed(tmp_path, "wt-a")
         project = tmp_path / "wt-a"
         if layout == "project root":
@@ -194,14 +188,14 @@ class TestWatcherLifecycle:
         try:
             loop.run_until_complete(_test())
         finally:
-            self._reset()
+            _reset_worktrees()
             loop.close()
 
     def test_building_the_graph_keeps_the_sidebar_order(self, tmp_path):
         """A file edge moves no task, so a page load after a graph build is not
         told to reload."""
         loop = asyncio.new_event_loop()
-        self._reset()
+        _reset_worktrees()
         self._seed(tmp_path, "wt-a")
         root = _dashboard_state._worktree_cache["wt-a"].task_root
         for name, dep, out in (("a", "[mid]", "end"), ("b", "[]", "mid")):
@@ -222,24 +216,24 @@ class TestWatcherLifecycle:
         try:
             loop.run_until_complete(_test())
         finally:
-            self._reset()
+            _reset_worktrees()
             loop.close()
 
     def test_replacing_the_tree_drops_the_graph_built_from_it(self, tmp_path):
         """The refetch after a reload must not get a graph of the old tree,
         which the cache would serve: task.md mtimes match the edit already."""
-        self._reset()
+        _reset_worktrees()
         self._seed(tmp_path, "wt-a")
         state = _dashboard_state._worktree_cache["wt-a"]
         _dashboard_repro._repro_graph(state)
         assert state.graph_cache is not None
         _dashboard_live.rebuild_worktree_state("wt-a")
         assert state.graph_cache is None
-        self._reset()
+        _reset_worktrees()
 
     def test_watcher_start_reloads_after_unwatched_new_task(self, tmp_path):
         loop = asyncio.new_event_loop()
-        self._reset()
+        _reset_worktrees()
         self._seed(tmp_path, "wt-a")
         state = _dashboard_state._worktree_cache["wt-a"]
         (state.task_root / "added").mkdir()
@@ -256,13 +250,13 @@ class TestWatcherLifecycle:
         try:
             loop.run_until_complete(_test())
         finally:
-            self._reset()
+            _reset_worktrees()
             loop.close()
 
     @pytest.mark.parametrize("reported", [False, True])
     def test_a_change_that_the_system_does_not_report_still_reaches_the_page_once(self, tmp_path, monkeypatch, reported):
         import watchfiles
-        self._reset()
+        _reset_worktrees()
         self._seed(tmp_path, "wt-a")
         state = _dashboard_state._worktree_cache["wt-a"]
         root = state.task_root
@@ -342,13 +336,13 @@ class TestWatcherLifecycle:
         try:
             asyncio.run(_test())
         finally:
-            self._reset()
+            _reset_worktrees()
 
     def test_an_opened_file_refreshes_without_a_native_watch(self, tmp_path, monkeypatch):
         """Setting up a native watch can block the event loop, and so every page, for seconds."""
         import watchfiles
         monkeypatch.setattr(watchfiles, "awatch", lambda *a, **k: pytest.fail("native watch"))
-        self._reset()
+        _reset_worktrees()
         self._seed(tmp_path, "wt-a")
         state = _dashboard_state._worktree_cache["wt-a"]
         opened = Path(state.project_root) / "panel.csv"
@@ -367,11 +361,11 @@ class TestWatcherLifecycle:
         try:
             asyncio.run(_test())
         finally:
-            self._reset()
+            _reset_worktrees()
 
     def test_last_disconnect_stops_watcher(self, tmp_path):
         loop = asyncio.new_event_loop()
-        self._reset()
+        _reset_worktrees()
         self._seed(tmp_path, "wt-a")
 
         async def _test():
@@ -384,14 +378,14 @@ class TestWatcherLifecycle:
         try:
             loop.run_until_complete(_test())
         finally:
-            self._reset()
+            _reset_worktrees()
             loop.close()
 
     def test_reconnect_rebuilds_edits_made_while_watcher_stopped(self, tmp_path):
         from starlette.requests import Request
 
         loop = asyncio.new_event_loop()
-        self._reset()
+        _reset_worktrees()
         self._seed(tmp_path, "wt-a")
 
         request = Request({
@@ -431,13 +425,13 @@ class TestWatcherLifecycle:
         try:
             loop.run_until_complete(_test())
         finally:
-            self._reset()
+            _reset_worktrees()
             loop.close()
 
     def test_stop_is_bounded_under_repeated_cancellation(self, monkeypatch):
         """A non-finishing watcher is force-cancelled after a cooperative bound."""
         loop = asyncio.new_event_loop()
-        self._reset()
+        _reset_worktrees()
         monkeypatch.setattr(
             _dashboard_live, "WATCHER_STOP_TIMEOUT", 0.03, raising=False
         )
@@ -500,13 +494,13 @@ class TestWatcherLifecycle:
         try:
             loop.run_until_complete(_test())
         finally:
-            self._reset()
+            _reset_worktrees()
             loop.close()
 
     def test_late_watcher_completion_disarms_process_exit(self, monkeypatch):
         """A watcher finishing after both bounds cancels its armed watchdog."""
         loop = asyncio.new_event_loop()
-        self._reset()
+        _reset_worktrees()
         monkeypatch.setattr(_dashboard_live, "WATCHER_STOP_TIMEOUT", 0.01)
         monkeypatch.setattr(_dashboard_live, "WATCHER_CANCEL_TIMEOUT", 0.01)
         forced_exits = []
@@ -567,7 +561,7 @@ class TestWatcherLifecycle:
         try:
             loop.run_until_complete(_test())
         finally:
-            self._reset()
+            _reset_worktrees()
             loop.close()
 
     def test_embedded_server_thread_cannot_arm_process_exit(self, monkeypatch):
@@ -609,7 +603,7 @@ class TestWatcherLifecycle:
 
     def test_crashed_watcher_is_respawned(self, tmp_path):
         loop = asyncio.new_event_loop()
-        self._reset()
+        _reset_worktrees()
         self._seed(tmp_path, "wt-a")
 
         async def _test():
@@ -630,7 +624,7 @@ class TestWatcherLifecycle:
         try:
             loop.run_until_complete(_test())
         finally:
-            self._reset()
+            _reset_worktrees()
             loop.close()
 
     def test_content_edit_under_a_is_scoped_to_a(self, tmp_path):
@@ -639,7 +633,7 @@ class TestWatcherLifecycle:
         import watchfiles
 
         loop = asyncio.new_event_loop()
-        self._reset()
+        _reset_worktrees()
         # Two worktrees, each with a child task to edit.
         for wt in ("wt-a", "wt-b"):
             root = tmp_path / wt / "superRA"
@@ -675,7 +669,7 @@ class TestWatcherLifecycle:
         try:
             loop.run_until_complete(_test())
         finally:
-            self._reset()
+            _reset_worktrees()
             _dashboard_render._jinja_env = None
             loop.close()
 
@@ -689,7 +683,7 @@ class TestWatcherLifecycle:
         from starlette.requests import Request
 
         loop = asyncio.new_event_loop()
-        self._reset()
+        _reset_worktrees()
         self._seed(tmp_path, "wt-a")
         _dashboard_state._launch_wt_id = "wt-a"
 
@@ -718,7 +712,7 @@ class TestWatcherLifecycle:
         try:
             loop.run_until_complete(_test())
         finally:
-            self._reset()
+            _reset_worktrees()
             loop.close()
 
 

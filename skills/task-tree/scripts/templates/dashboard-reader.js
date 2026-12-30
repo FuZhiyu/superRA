@@ -866,7 +866,7 @@ function reproFileRowEvidence(groups, readerCount, exceptions) {
   });
   return out;
 }
-/* The file page's Freshness section, from the status payload: what each reader's
+/* The file page's Steps and checks section, from the status payload: what each reader's
    evidence says about the file, then the writer and every reader with its state
    and a Build menu (renderFileConnections fills .repro-file-connections). The
    recorded and current evidence comes from explain on a live server
@@ -886,7 +886,7 @@ function reproLinkStepNames(text){
 }
 /* A hash as the CLI prints it: the digest's first eight characters. */
 function reproShortHash(value){return value==null?'—':String(value).replace(/^(saved-input|dir):/,'').split(':')[0].slice(0,8);}
-/* Fill the Freshness section's evidence from explain: the current bytes and
+/* Fill the Steps and checks section's evidence from explain: the current bytes and
    their source, and each recorded hash that differs from them. */
 function reproFileEvidence(host, f) {
   var box=host.querySelector('.rp-fresh-evidence');

@@ -20,9 +20,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _dashboard_export  # noqa: E402
 import repro_run  # noqa: E402
+from dashboard_fixtures import browser  # noqa: E402,F401
 from test_dag_workspace_browser import _tiny_pdf  # noqa: E402
 from test_readable_staleness_browser import (  # noqa: E402,F401
-    TASKS, at_file, at_step, browser, build_fixture, serve)
+    TASKS, at_file, at_step, build_fixture, serve)
 
 VIEWPORTS = {'wide': (1400, 900), 'narrow': (390, 844)}
 EXPANDED = list(TASKS) + ['06-figure']
@@ -107,7 +108,7 @@ def test_screenshots(browser, site, theme, viewport, layout):
         assert page.locator('#repro-detail .rp-fresh-evidence').is_hidden()
         page.wait_for_timeout(300)
         page.screenshot(path=str(out / f'file-reader-{name}-{suffix}.png'))
-    # An output's Freshness: the writer and each reader once, with its own evidence.
+    # An output's Steps and checks: the writer and each reader once, with its own evidence.
     page.evaluate("inspectFile('out/clean.csv', true)")
     at_file(page, 'out/clean.csv')
     assert page.locator('#repro-detail .rp-fresh-evidence').is_hidden()
@@ -190,13 +191,13 @@ def test_readers_share_one_header_action_row_and_section_style(browser, site, la
         page.close()
 
 
-# Every step name Freshness shows, outside the writer's causes and the hash evidence.
+# Every step name that Steps and checks shows, outside the writer's causes and the hash evidence.
 FRESHNESS_NAMES = r"""() => [...document.querySelectorAll('#repro-detail .repro-freshness :is(.fn-step, [data-rp-action=related])')]
   .filter(e => !e.closest('.fn-causes, .rp-fresh-evidence')).map(e => e.dataset.value)"""
 
 
 def test_file_page_states_each_fact_once(browser, site):
-    """Header, actions, Preview, Freshness; the writer and every reader listed once, inside Freshness."""
+    """Header, actions, Preview, Steps and checks; the writer and every reader listed once, inside the last."""
     page = open_page(browser, site['url'], '02-model')
     page.wait_for_selector('#active-node .repro-steps')
     for path, writers, readers in [('out/clean.csv', ['clean'], ['merge', 'vendor-join']),

@@ -6,8 +6,10 @@ from urllib.parse import quote
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_readable_staleness_browser import browser, build_fixture, serve
+from dashboard_fixtures import browser
+from test_readable_staleness_browser import build_fixture, serve
 import _dashboard_export
 
 

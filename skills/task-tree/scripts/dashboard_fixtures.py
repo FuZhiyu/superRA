@@ -11,6 +11,7 @@ import shutil
 import socket
 import subprocess
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -89,6 +90,21 @@ def require_chromium():
             pytest.skip(f"Chromium unavailable: {exc}")
 
 
+@pytest.fixture(scope="module")
+def browser():
+    """One browser for a test file: Chrome where it is installed, else playwright's Chromium."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        chrome = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+        try:
+            browser = pw.chromium.launch(**({"executable_path": str(chrome)} if chrome.exists() else {}))
+        except Exception as exc:
+            pytest.skip(f"Chromium unavailable: {exc}")
+        yield browser
+        browser.close()
+
+
 def _free_port():
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.bind(("localhost", 0))
@@ -117,6 +133,36 @@ def _stop_live(thread):
     if _dashboard_live._server is not None:
         _dashboard_live._server.should_exit = True
     thread.join(timeout=5.0)
+
+
+def _start_app(port=None, **config):
+    """Serve the app as the test has set it up, on *port* or a free one. Returns its
+    URL, and a function that stops it and tells whether it has ended."""
+    import uvicorn
+
+    port = port or _free_port()
+    server = uvicorn.Server(uvicorn.Config(
+        plan_dashboard.app, host="127.0.0.1", port=port, log_level="error", **config))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 15
+    while not server.started:
+        assert time.monotonic() < deadline, "server did not start"
+        time.sleep(.05)
+
+    def stop(timeout=5):
+        server.should_exit = True
+        thread.join(timeout)
+        return not thread.is_alive()
+
+    return f"http://127.0.0.1:{port}", stop
+
+
+def _reset_worktrees():
+    """Forget the worktrees, their pages and their watchers."""
+    for registry in (_dashboard_state._worktree_cache, _dashboard_state._worktree_clients,
+                     _dashboard_state._worktree_watchers, _dashboard_state._worktree_locks):
+        registry.clear()
 
 
 @contextmanager

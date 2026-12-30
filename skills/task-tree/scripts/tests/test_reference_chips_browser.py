@@ -14,10 +14,12 @@ from urllib.parse import quote
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from dashboard_fixtures import browser  # noqa: E402,F401
 from test_dag_workspace_browser import UNLINKED_NAMES  # noqa: E402
 from test_readable_staleness_browser import (  # noqa: E402,F401
-    SENTENCES, at_file, at_step, browser, site)
+    SENTENCES, at_file, at_step, site)
 import _dashboard_export  # noqa: E402
 
 VIEWPORTS = {'wide': (1400, 900), 'narrow': (390, 844)}

@@ -158,7 +158,7 @@ function reproAbsentExternal(node) {
 /* ── Why a step is not fresh, as linked sentences ──
    Composed from a status entry's structured fields (`origin`, `changes`,
    `files`, `acceptance`). The step reader, the step cards, the explain card,
-   and the file page's Freshness section all render through reproCausesHTML. */
+   and the file page's Steps and checks all render through reproCausesHTML. */
 var REPRO_CAUSE_CAP = 4, REPRO_CHANGE_TAGS = { changed: 'changed', missing: 'missing', added: 'new input', unbaselined: 'no saved version' };
 /* ── One inline reference for steps, files and tasks ──
    The shape of the record's card, in the line: a mark, the kind, then the name.

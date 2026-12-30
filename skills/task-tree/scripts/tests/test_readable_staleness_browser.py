@@ -1,4 +1,4 @@
-"""Readable staleness: every cause as a linked sentence, changed files marked, and a file's Freshness section.
+"""Readable staleness: every cause as a linked sentence, changed files marked, and a file's Steps and checks.
 
 uv run --script tests/run_tests.py \
   skills/task-tree/scripts/tests/test_readable_staleness_browser.py
@@ -9,10 +9,7 @@ test_repro_states_browser.py.
 """
 import json
 import os
-import socket
 import sys
-import threading
-import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -27,11 +24,10 @@ from conftest import REF_TEXT
 from test_dag_workspace_browser import UNLINKED_NAMES
 
 pytest.importorskip('playwright.sync_api')
-from playwright.sync_api import expect, sync_playwright  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 import _dashboard_export  # noqa: E402
 import _dashboard_state  # noqa: E402
-import plan_dashboard as dashboard  # noqa: E402
-import uvicorn  # noqa: E402
+from dashboard_fixtures import _start_app, browser  # noqa: E402,F401
 
 TASKS = {
     '01-clean': ('Clean the survey', [
@@ -139,18 +135,6 @@ def simulate_dataless(base: Path, patch) -> None:
     patch.setattr(_online_only, 'file_flags', lambda st: _online_only.SF_DATALESS if (st.st_dev, st.st_ino) in dataless else 0)
 
 
-@pytest.fixture(scope='module')
-def browser():
-    with sync_playwright() as pw:
-        chrome = Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
-        try:
-            browser = pw.chromium.launch(**({'executable_path': str(chrome)} if chrome.exists() else {}))
-        except Exception as exc:
-            pytest.skip(f'Chromium unavailable: {exc}')
-        yield browser
-        browser.close()
-
-
 def serve(base: Path, root: Path, *, simulate=True):
     """Serve the fixture at *root* with its online-only files simulated; yields the site."""
     patch = pytest.MonkeyPatch()
@@ -162,19 +146,9 @@ def serve(base: Path, root: Path, *, simulate=True):
     previous = _dashboard_state.TASK_ROOT
     _dashboard_state.TASK_ROOT = root
     _dashboard_state.rebuild_tree()
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        port = sock.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(dashboard.app, host='127.0.0.1', port=port, log_level='error'))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 15
-    while not server.started:
-        assert time.monotonic() < deadline, 'Fixture server did not start'
-        time.sleep(.05)
-    yield {'url': f'http://127.0.0.1:{port}', 'root': root}
-    server.should_exit = True
-    thread.join(5)
+    url, stop = _start_app()
+    yield {'url': url, 'root': root}
+    stop()
     _dashboard_state.TASK_ROOT = previous
     patch.undo()
 
@@ -221,8 +195,8 @@ def test_step_reader_lists_every_cause_as_linked_sentences(browser, site):
         assert causes(line) == expected, name
         assert [tuple(x) for x in links(line)] == LINKS.get(name, []), name
         assert page.evaluate(UNLINKED_NAMES) == [], name
-    # No accept or revoke affordance anywhere on these pages.
-    assert page.locator('#task-preview button, #task-preview a').filter(has_text='ccept').count() == 0
+        # Only a step that changed itself can be accepted.
+        expect(page.locator('#task-preview').get_by_role('button', name='Accept', exact=True)).to_have_count(int(name == 'clean'))
     page.close()
 
 
@@ -390,7 +364,7 @@ def test_unverified_labels_name_their_cause(browser, site):
 
 
 def test_freshness_lists_every_reader_with_build_menus(browser, site):
-    """Freshness names every reader once with its state, grouped by task past the cap and searchable."""
+    """Steps and checks names every reader once with its state, grouped by task past the cap and searchable."""
     page = open_page(browser, site['url'], '01-clean', file='Data/survey.csv')
     at_file(page, 'Data/survey.csv')
     fresh = page.locator('#repro-detail .repro-freshness')

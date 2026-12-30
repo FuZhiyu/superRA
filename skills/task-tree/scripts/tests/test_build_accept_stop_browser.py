@@ -13,7 +13,6 @@ import random
 import re
 import shutil
 import signal
-import socket
 import subprocess
 import sys
 import threading
@@ -32,13 +31,11 @@ import _dashboard_export
 import _dashboard_live
 import _dashboard_repro
 import _dashboard_state
-import plan_dashboard as dashboard
+from dashboard_fixtures import _start_app, browser  # noqa: F401
 import repro_run
-import uvicorn
 from _repro_render import display_state
 from _repro_store import lock_holder
 from _worktree_discovery import WorktreeInfo
-from test_dag_workspace_browser import browser  # noqa: F401
 
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')
 FIGURE, TABLE = 'superRA/02-analysis/attachments/fig.png', 'superRA/02-analysis/attachments/table.csv'
@@ -118,20 +115,10 @@ def study(tmp_path, monkeypatch):
     _dashboard_state._worktree_cache.clear()  # it is keyed by folder name, which tests share
     _dashboard_state._worktree_locks.clear()
     _dashboard_state.rebuild_tree()
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        port = sock.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(dashboard.app, host='127.0.0.1', port=port, log_level='error'))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 15
-    while not server.started:
-        assert time.monotonic() < deadline, 'Fixture server did not start'
-        time.sleep(.05)
-    project.url = f'http://127.0.0.1:{port}/'
+    url, stop = _start_app()
+    project.url = url + '/'
     yield project
-    server.should_exit = True
-    thread.join(5)
+    stop()
 
 
 def open_page(browser, url, path='02-analysis', width=1280, **nav):
