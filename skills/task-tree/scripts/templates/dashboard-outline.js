@@ -14,7 +14,7 @@ function initTaskOutline() {
   const list = tray.querySelector('.ro-items');
   const sheet = pane.querySelector('.ro-sheet');
   let card, entries = [], current, landing, passage;
-  let mode, frame, paneWidth, paneHeight;
+  let mode, frame, paneWidth, paneHeight, hostHeight;
   const base = 'superra:outline:' + location.pathname + ':';
   const memory = new Map();
   function read(key) {
@@ -333,9 +333,9 @@ function initTaskOutline() {
   function trackPosition() {
     frame = 0;
     if (!card || !entries.length || mode === 'none') return;
-    /* During a sidebar transition, scroll fires before ResizeObserver.
-       Restore the passage before choosing a new row at this width. */
-    if (pane.clientWidth !== paneWidth || pane.clientHeight !== paneHeight) return;
+    /* During a sidebar transition, and when a picture loads, scroll fires
+       before ResizeObserver. Restore the place before choosing a new row. */
+    if (pane.clientWidth !== paneWidth || pane.clientHeight !== paneHeight || host.offsetHeight !== hostHeight) return;
     if (landing) {
       /* Late font and toolbar layout can shorten the page at its end. */
       const top = Math.min(landing.top, pane.scrollHeight - pane.clientHeight);
@@ -368,7 +368,11 @@ function initTaskOutline() {
     const pinned = canPin && (preference ? preference === 'yes' : entries.length >= 5);
     const next = !available ? 'none' : pinned ? 'rail' : width < 580 || height < 360 ? 'sheet' : 'popover';
     const changed = mode !== next;
-    const reflow = !reset && available && mode !== 'none' && (width !== paneWidth || height !== paneHeight);
+    const steady = !reset && available && mode !== 'none';
+    const reflow = steady && (width !== paneWidth || height !== paneHeight);
+    /* Pictures above a heading load after the jump to it and push it down. */
+    const grew = steady && host.offsetHeight !== hostHeight;
+    hostHeight = host.offsetHeight;
     paneWidth = width;
     paneHeight = height;
     mode = next;
@@ -381,7 +385,7 @@ function initTaskOutline() {
     pane.style.setProperty('--dag-reader-offset', (bar.offsetHeight - 8) + 'px');
     pane.style.setProperty('--ro-height', Math.max(110, height - bar.offsetHeight - 36) + 'px');
     if (changed || reset) show(keepOpen || (mode === 'rail' && !dismissed));
-    if (reflow && landing) {
+    if ((reflow || grew) && landing) {
       align(landing.entry.title);
       landing.top = pane.scrollTop;
     } else if (reflow && passage) restoreReaderAnchor(passage);

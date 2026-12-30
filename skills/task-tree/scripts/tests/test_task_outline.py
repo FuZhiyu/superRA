@@ -499,3 +499,66 @@ Compare the two samples.
         expect(equation).to_be_visible()
         expect(equation).to_be_focused()
         assert page.locator(".ro-closed").all_text_contents() == ["Other checks"]
+
+
+@pytest.fixture
+def illustrated(task_root):
+    """A task whose four charts push the discussion of them below the first screen."""
+    task = task_root / "01-first/task.md"
+    charts = "\n\n".join(f"![Chart {n}](attachments/chart-{n}.svg)" for n in range(4))
+    cases = "\n\n".join(f"Case {n}. " + "Earlier returns affect the estimate. " * 8 for n in range(12))
+    _write_task_md(task, "Estimates", "approved", objective="Compare.",
+                   results=f"### Charts\n\n{charts}\n\n### Discussion\n\n{cases}")
+    (task.parent / "attachments").mkdir(exist_ok=True)
+    for n in range(4):
+        draw_chart(task, n)
+    return task
+
+
+def draw_chart(task, n, height=500):
+    (task.parent / f"attachments/chart-{n}.svg").write_text(
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="600" height="{height}"><rect width="600" height="{height}"/></svg>')
+
+
+CHARTS_LOADED = """() => { const charts = [...document.querySelectorAll('.rendered-md img')];
+    return charts.length === 4 && charts.every(img => img.complete && img.naturalWidth); }"""
+FROM_PANE_TOP = "el => el.getBoundingClientRect().top - document.getElementById('task-preview').getBoundingClientRect().top"
+
+
+@pytest.mark.parametrize("reader", [_export_page, _live_page])
+def test_link_reaches_a_heading_below_pictures_still_loading(task_root, illustrated, reader):
+    with reader(task_root, "#/01-first?anchor=discussion") as page:
+        loaded(page)
+        page.wait_for_function(CHARTS_LOADED)
+        page.wait_for_function(f"({FROM_PANE_TOP})(document.querySelectorAll('h3.ro-heading')[1]) < 100")
+        expect(page.locator(".ro-link", has_text="Discussion")).to_have_attribute("aria-current", "location")
+
+
+@pytest.mark.parametrize("read", ["picture", "heading", "contents"])
+def test_edit_keeps_the_place_near_pictures(task_root, illustrated, read):
+    with _live_page(task_root, "#/01-first", viewport={"width": 1450, "height": 770}) as page:
+        loaded(page)
+        page.wait_for_function(CHARTS_LOADED)
+        page.evaluate("document.fonts.ready")
+        place = page.locator(".rendered-md img").nth(2) if read == "picture" else page.locator("h3.ro-heading").nth(1)
+        if read == "contents":
+            page.get_by_role("button", name="Contents", exact=True).click()
+            page.locator(".ro-link", has_text="Discussion").click()
+        else:
+            place.evaluate("el => el.scrollIntoView({block:'center'})")
+        page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        before = place.evaluate(FROM_PANE_TOP)
+        illustrated.write_text(illustrated.read_text().replace("Case 11.", "New evidence. Case 11."))
+        expect(page.locator(".rendered-md p", has_text="New evidence.")).to_have_count(1, timeout=12000)
+        page.wait_for_function(CHARTS_LOADED)
+        assert abs(place.evaluate(FROM_PANE_TOP) - before) < POSITION_TOLERANCE_PX
+
+
+def test_edit_shows_a_picture_redrawn_with_it(task_root, illustrated):
+    with _live_page(task_root, "#/01-first") as page:
+        loaded(page)
+        page.wait_for_function(CHARTS_LOADED)
+        draw_chart(illustrated, 1, height=300)
+        illustrated.write_text(illustrated.read_text().replace("Case 0.", "New evidence. Case 0."))
+        expect(page.locator(".rendered-md p", has_text="New evidence.")).to_have_count(1, timeout=12000)
+        page.wait_for_function("document.querySelectorAll('.rendered-md img')[1].naturalHeight === 300", timeout=12000)
