@@ -2,9 +2,9 @@
 
 ## Task headings and folds
 
-**Use Markdown headings for task disclosures.** Start subsections at `###` under each [major section](../../task-tree/references/task-file-contract.md#task-anatomy). Nest one level at a time through `######`.
+**Use Markdown headings for foldable task sections.** Start at `###` under each [major section](../../task-tree/references/task-file-contract.md#task-anatomy). Nest one level at a time through `######`.
 
-**Keep findings, limits, requirements and unresolved issues visible.** Subsections start expanded. To fold supporting work by default, place `<!-- superra:fold -->` alone on the line immediately below its heading. The fold ends at the next heading of equal or higher rank or the end of the section.
+**Keep findings, limits, requirements and unresolved issues visible.** Subsections start expanded. To start supporting work folded, put `<!-- superra:fold -->` alone on the next line after its heading. The fold ends at the next heading of equal or higher rank or the end of the section.
 
 ```markdown
 ### Derivation for general utility and correlated returns

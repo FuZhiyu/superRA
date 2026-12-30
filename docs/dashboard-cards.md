@@ -90,9 +90,9 @@ Mark state the same way in every form. Keep selection and keyboard focus distinc
 
 ## Task headings and Contents
 
-The task tree switches files. **Contents** lists headings in the current file, in order, with nested headings indented. Use the [task heading convention](../skills/communicate/references/markdown.md#task-headings-and-folds). Preserve Markdown links and comment targets inside each fold.
+The task tree switches files. **Contents** lists the current task’s headings in order, with nested headings indented. The live reader and offline export use the same [fold hint](../skills/communicate/references/markdown.md#task-headings-and-folds). Readers that ignore it show the full text. Existing `<details>` blocks keep their browser controls. Their summaries stay out of Contents.
 
-- **Heading** toggles the text beneath it. **Contents** keeps closed branches in the list, marks them **Folded** and highlights the current heading. Selecting a row opens the destination and its ancestors. Keep other folds as the reader left them.
+- **Heading** toggles the text beneath it. **Contents** keeps closed branches in the list, marks them **Folded** and highlights the current heading. Choosing a row, following a link or jumping to a search match, comment or step opens only the folds needed to reach it.
 - **Placement** follows the size of the reading pane. With at least two destinations, offer Contents in the sticky toolbar. Below 580 px wide or 360 px tall, use a bottom sheet. At 1,050 × 450 px or larger in Tree, offer pinning beside the text. Start pinned with five or more headings.
 - **Tab memory** distinguishes the worktree, task, heading path and occurrence among identical siblings. A fresh session starts from the file’s defaults.
 
