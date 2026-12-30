@@ -9,7 +9,7 @@ Bring existing work into superRA in six stages.
 
 - **End every stage at its stop point:** present what changed, then wait for the researcher.
 - **Enter at the stage the project needs;** skip a stage whose work is already done.
-- **Stages 1–3 write only inside `superRA/`:** no code edits, no git commands, no other files. `superra repro status` and `repro build` write a cache and a `.gitignore` line at the project root, so both wait for stage 5, including the `repro status` after a graph comment.
+- **Stages 1–3 write only inside `superRA/`:** no code edits, no git commands, no other files. `superra repro build` runs the project's scripts, so it waits for stage 5.
 - **Explain each concept in plain words where it first appears,** for a researcher who has never used superRA or git.
 
 ## 1. Orient

@@ -148,7 +148,7 @@ Status JSON records `targets`, `upstream` (false under `--only`), `steps` (the s
 | `failed` | The last or interrupted run did not succeed and the step still has work to do; the reason names its log. Restoring inputs can clear an ordinary failure. |
 | `unverified` | A file cannot be checked here: online-only and not in this machine's hash cache, unreadable, or absent with no step producing it. `build` never runs the step; its outputs are used as they are. |
 
-`status`, `explain`, `task read`, and `task frontier` print the dashboard's words for these states, and JSON keeps the states: a `fresh` check prints `passed`, a step `fresh` by acceptance `accepted`, a step `stale` only because of a producer `affected` with that producer's name, and a step never built `never run`.
+`status`, `explain`, `task read`, and `task frontier` print [the dashboard's words](../../reproducibility/SKILL.md#the-graph) for these states.
 
 A step takes the first state its own evidence supports, in the order `failed`, `missing`, `stale`, `unverified`, `fresh`; `local_status` keeps it when a producer lifts it to `stale`. No check downloads a file: an online-only file (`SF_DATALESS`, or a legacy Dropbox placeholder) is never opened, and one whose size differs from the lock's reads changed. Each step's JSON `files` lists every dep and out with its `outcome` (`matches`, `changed`, `absent`, `unknown`, or null for a never-built step's file on disk), `online_only`, and `size`. Its `unavailable` lists each input not on this machine with `why` and the `producers` that write it, empty when no step does.
 

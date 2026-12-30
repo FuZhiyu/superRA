@@ -45,7 +45,7 @@ Run the committed `./superRA/superra` wrapper created above — contributors ins
 
 **Missing Tailscale URL?** Check `./superRA/superra dashboard --help` for `pair`. A project plugin can override the user version. Check `dashboard.tailscale` and whether the server started with `--local`.
 
-**Server predates an upgrade?** Old processes can serve mismatched graph scripts. Coordinate `./superRA/superra dashboard stop` and relaunch from the intended worktree. All worktrees in the repository share the server.
+**Coordinate `./superRA/superra dashboard stop`:** all worktrees in the repository share the server.
 
 ## Task File Format
 
