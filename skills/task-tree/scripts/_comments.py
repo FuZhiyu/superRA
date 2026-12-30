@@ -229,6 +229,8 @@ def save_comments(task_dir: Path, comments: list[Comment]) -> None:
     from _repro_store import atomic_text
 
     data = [_comment_to_dict(c) for c in comments]
+    if not task_dir.is_dir():  # atomic_text would create the folder of a task just removed
+        raise FileNotFoundError(task_dir)
     atomic_text(task_dir / "comments.yaml", json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 

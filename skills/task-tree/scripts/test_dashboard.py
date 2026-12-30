@@ -944,6 +944,11 @@ class TestComments:
     def test_load_comments_empty_for_missing(self, tmp_path):
         assert load_comments(tmp_path) == []
 
+    def test_a_comment_on_a_removed_task_fails(self, tmp_path):
+        with pytest.raises(FileNotFoundError):
+            add_comment(tmp_path / "gone", "Objective", 0, "p", "text", author="u")
+        assert not (tmp_path / "gone").exists()
+
     def test_add_comment_auto_increment(self, tmp_path):
         c1 = add_comment(tmp_path, "Objective", 0, "preview1", "body1", author="user")
         c2 = add_comment(tmp_path, "Objective", 1, "preview2", "body2", author="user")
