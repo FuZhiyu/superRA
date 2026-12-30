@@ -84,6 +84,11 @@ class RunnerPaths:
         return self.state_dir / "hashes.json"
 
     @property
+    def loads_file(self) -> Path:
+        """What each code file loads, for `_repro_loads`."""
+        return self.state_dir / "loads.json"
+
+    @property
     def lock_file(self) -> Path:
         if self.records_dir is not None:
             return self.records_dir / layout.TREE_LOCK_FILENAME

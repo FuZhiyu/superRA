@@ -1045,7 +1045,7 @@ class TestTemplateRendering:
         task = _launch_state().task_index["01-first"]
         html = _dashboard_render._render_nav_node(task)
         assert 'sse-swap="task:01-first"' in html
-        assert 'hx-swap="outerHTML"' in html
+        assert 'hx-swap="outerHTML settle:0ms"' in html  # a later settle folds the reopened branches
         assert "badge-approved" in html
         assert 'data-path="01-first"' in html
 

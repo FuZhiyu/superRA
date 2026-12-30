@@ -192,7 +192,7 @@ class Redactor:
         """
         refs = {e.path for e in graph.external_inputs}
         for step in [*graph.steps, *graph.archived_steps]:
-            refs.update(step.deps, step.declared_deps, [step.script] if step.script else [])
+            refs.update(step.deps, step.declared_deps, step.ignored_deps, [step.script] if step.script else [])
             for out in step.outs:
                 refs.update([out.path], [out.sidecar] if out.sidecar else [])
         names: dict[str, str] = {}

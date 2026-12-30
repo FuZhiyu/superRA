@@ -248,6 +248,12 @@ function initTaskOutline() {
     schedule();
   }
 
+  function jumpToSection(path, name) {
+    if (card?.dataset.path !== path) return;
+    const entry = entries.find(e => e.level === 2 && e.label === name);
+    if (entry) jump(entry);
+  }
+
   function link(anchor) {
     const wanted = anchor.toLowerCase();
     const used = new Set();
@@ -449,5 +455,5 @@ function initTaskOutline() {
   new MutationObserver(() => {
     if (card && !card.isConnected) mount(null);
   }).observe(host, {childList:true});
-  return {mount, savePlace, reveal, link, find, comments};
+  return {mount, savePlace, reveal, jumpToSection, link, find, comments};
 }

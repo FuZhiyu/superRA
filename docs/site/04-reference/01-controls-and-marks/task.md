@@ -64,6 +64,7 @@ Click an entry in the bar to change it, or its **×** to remove it. A task that 
 | **Share** | Saves this task and its subtasks as [one web page](#/04-reference/04-share) |
 | **What this needs**, **What this affects** | Filter the project to the work before or after this task |
 | **▶ Build** | Brings the task's results up to date, including earlier steps in other tasks that they depend on |
+| **✓ Approve**, **Undo approval** | Mark the task as checked by you, or take an approval back, as described below |
 | **Dependencies** | Lists the tasks and files on either side |
 | A heading in the text | Folds or unfolds the section. Each nested section remembers its own setting in this tab. |
 | **Contents** | Lists the headings in this task, including those inside folded sections. The highlighted row follows your place. Select a row to open the path to it. The up arrow returns to the title. |
@@ -75,6 +76,26 @@ Click an entry in the bar to change it, or its **×** to remove it. A task that 
 **Move around a long task.** On a wide page, **Unpin** lets Contents float over the text. **Pin** keeps it beside the text. On a smaller screen, open **Contents** above the task. It closes when you choose a heading. Use ↑ and ↓ to move, Home and End to reach the first and last headings, Enter to jump and Escape to close.
 
 **Comments.** Move the mouse over a paragraph, table or figure and click **+**. **Comment** or Ctrl-Enter (Cmd-Enter on a Mac) saves it, and Escape cancels. **Edit** changes a saved comment. **Resolve** marks it as dealt with; it stays under its paragraph, and **Unresolve** opens it again. **Delete** removes it at once, without a further question. The number beside a section's heading counts its open comments. Click the number on a folded subsection to read the first one. Comments are saved in the project beside the task, with the name git uses for you. If the paragraph is rewritten, the comment stays at the same place in the section.
+
+**The agent receives your comments with your next message,** whatever that message is about. It is told the task, the start of the paragraph, the author and the text. Until you send a message, it does nothing about them. In one session it receives each open comment once, also when it moves to another working copy, and again if you change the text or open a resolved comment again. Resolved comments are left out. The agent says what it did about each comment and leaves **Resolve** to you. If many are new, it receives the newest, at most ten, with the number of the others and the command that lists them. If a comments file cannot be read, or is stored online only, for example in Dropbox, the agent is told which one. If git keeps several working copies of the project (*worktrees*), write the comment in the copy where the agent works.
+
+**Approving a task.** Once a task is **implemented** and you have checked it, click **✓ Approve**. A panel says whether its results are current and names those that are not. You can approve it either way with a second click on **Approve**. **Undo approval** sets the task back to **implemented**.
+
+- **An open review finding marked `[BLOCKING]` prevents the approval.** The panel shows the finding and leads to it.
+- **If the task's file changes while the panel is open,** nothing is saved. The panel says so, and you decide again after reading the task.
+- **A task with subtasks has no button,** because its status follows from theirs.
+- **The agent is told once, with your next message,** unless your change is committed by then. It includes the changed files in its next commit. After **Undo approval**, it approves the task again only when you ask.
+
+**Who checked an approved task** is written beside the word **approved**.
+
+| Note | Meaning |
+|---|---|
+| checked by the researcher | A person approved it, here or by telling the agent |
+| checked by a separate reviewer | An agent that did not do the work reviewed it |
+| checked by the agent only | The agent that did the work checked it itself |
+| No note | Nobody recorded who checked, as for tasks approved before superRA kept this, or the task has subtasks |
+
+Unless the note already names the researcher, you can still click **✓ Approve** to put your own check on record.
 
 **Links in the text.** A small label with an icon stands for a task, step or file, and shows its current state. Click it to open the page. Hold the mouse over a file for a quick look.
 
@@ -171,7 +192,7 @@ After an input is added to a step, its page says that the step definition differ
 | **in-progress** | Blue | Being worked on |
 | **implemented** | Yellow | Done, with a review or your approval still open. Tasks that depend on it can start. |
 | **revise** | Red | Sent back with comments |
-| **approved** | Green | Finished |
+| **approved** | Green | Finished, with a note that says who checked it |
 | **postponed** | Blue-gray | Set aside for now. Tasks that depend on it wait. |
 | **archived** | Pale gray | Dropped |
 

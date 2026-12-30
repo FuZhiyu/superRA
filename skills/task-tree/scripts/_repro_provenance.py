@@ -27,7 +27,7 @@ from _repro_evidence import (
 )
 from _repro_layout import absolute
 from _repro_records import current_state, read_ledger, read_receipt, state_differences
-from _repro_render import _stamp, display_reason, display_state
+from _repro_render import _stamp, display_reason, display_state, unwritten_exits
 from _repro_store import (
     LEGACY_BUILDS_FILENAME, LEGACY_LOCK_FILENAME, LOCK_FILENAME, ReproStateError, atomic_json,
     convert_legacy, lock_entry, parse_lock, read_lock_document, stamp_ref, tomllib,
@@ -955,7 +955,7 @@ def format_explain(result, report, *, full_diff=False) -> str:
         stale = [s for s in result['steps'] if s['status'] != 'fresh']
         lines.append(f"{result['target']}: {len(stale)} of {len(result['steps'])} step(s) not fresh")
         lines += render_groups(result['groups'], with_step=True, diffs=full_diff)
-        other = [s for s in stale if not s['rows'] or s['status'] == 'failed']
+        other = [s for s in stale if not s['rows'] or s['status'] == 'failed' or s['unwritten']]
         if other:
             lines.append('  status (no hash to resolve):')
             lines += [f"    {s['name']}  [{word(s)}]  {why(s)}".rstrip() for s in other]
@@ -982,6 +982,8 @@ def _step_header(entry, report) -> list[str]:
         run.append(f"log {entry.log}")
     if run:
         lines.append('  ' + ' · '.join(run))
+    if entry.unwritten:
+        lines.append('  ' + unwritten_exits(target_ref(step)))
     if entry.acceptance:
         lines.append(f"  accepted, not run on the current files: {entry.acceptance['reason']}")
     upstream = sorted({src for src, dst, _ in report.graph.step_edges if dst == step.name})

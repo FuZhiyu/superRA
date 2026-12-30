@@ -36,7 +36,7 @@ Claude looks at the project and proposes three tasks: build the panel, run the r
 
 The agent asks you about decisions it cannot settle from the project, with a recommended answer to each question. It then shows you the tasks and waits, because the request above says so. Without that sentence, it shows you the tasks and starts on them. You read them on the [dashboard](#/01-dashboard).
 
-Here is this study right after planning: three tasks, none of them started. Open it and click a task to read the objective the planner wrote. Read the objectives; if anything is off, leave a comment on the dashboard and ask the agent to revise.
+Here is this study right after planning: three tasks, none of them started. Open it and click a task to read the objective the planner wrote. Read the objectives; if anything is off, leave a comment on the dashboard. The agent sees it with your next message.
 
 [Open the study right after planning →](showcase-after-planning.html)
 
@@ -72,7 +72,7 @@ and is fresh in superRA/.repro/lock.json.
   market volatility 4.46%/mo — so downstream regressions start from clean data.
 ```
 
-Open this study partway through. The panel task is `approved`, the regression task is `implemented` and waits for your approval, and the writeup is `not-started`. Click the implemented task to see the results already written:
+Open this study partway through. The panel task is `approved`, the regression task is `implemented` and waits for a review or your approval, and the writeup is `not-started`. Click the implemented task to see the results already written:
 
 [Open the study partway through →](showcase-mid-implement.html)
 

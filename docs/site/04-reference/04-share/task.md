@@ -12,7 +12,7 @@ A coauthor without superRA can read your project as one web page. Ask the agent 
 
 | In the file | Not in the file |
 |---|---|
-| Every task that you exported, with its text, math and figures | **Build**, **Accept** and **Run check** |
+| Every task that you exported, with its text, math and figures | **Build**, **Accept**, **Run check** and **Approve** |
 | Tree and Graph, **Find** and **Filter** | Your comments, and **+** to add one |
 | The state of each result, and the reason it is out of date | **Open file**, **Open `task.md`** and **VS Code** |
 | What each step reads and writes, and its command | Data files and previews. Figures appear in the text, and files in a task's `attachments/` folder open from **Attachments** in the task list. |
@@ -26,7 +26,7 @@ The file cannot send anything back. Your coauthor replies as usual, by email or 
 - give the message to the agent: "My coauthor sent these comments. Add each one to the task it is about", or
 - open your own dashboard and enter them with **+**.
 
-A coauthor who uses superRA too needs no file. The tasks, comments and states are saved in the project's git repository. Your coauthor sees them after you commit and push and they pull. The states match if data kept outside git is the same on both computers. Use the same superRA version.
+A coauthor who uses superRA too needs no file. The tasks, comments and states are saved in the project's git repository. Your coauthor sees them after you commit and push and they pull, and so does your coauthor's agent. The states match if data kept outside git is the same on both computers. Use the same superRA version.
 
 ## Before you send it
 

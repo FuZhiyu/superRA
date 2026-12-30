@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PreToolUse gate: an approved task cannot retain blocking review findings.
+# PreToolUse gate: an approved task cannot retain blocking review findings or an earlier checker.
 
 case "$0" in
   */*) script_dir=${0%/*} ;;

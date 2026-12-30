@@ -31,7 +31,7 @@ When a task lands, the agent asks whether to run an **independent review** — n
 - **Depth and focus:** `quick` (a careful read) or `thorough` (re-derives numbers, traces values to artifacts); focus on `correctness`, `scope-fidelity`, or `results-writing`. Owned by [review-task](skills/review-task/SKILL.md).
 - **When to take one:** a load-bearing result, a task the plan marked high-stakes, or an agent reporting uncertainty.
 - **Skip it:** the agent verifies the work itself and marks the task `approved`.
-- **The commit records which happened**, so you can later see what review each result got. INTEGRATE reviews all accumulated work once regardless.
+- **The dashboard shows who checked each approved task:** you, a separate reviewer or the agent only. You can also [approve a task there yourself](#/04-reference/01-controls-and-marks). INTEGRATE reviews all accumulated work once regardless.
 
 ## Hand off a broad frontier: `superimplement`
 

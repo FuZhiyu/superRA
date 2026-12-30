@@ -2,31 +2,43 @@
 
 ## [Unreleased]
 
+The dashboard and its documentation are now written for researchers who do not program: one word per state, buttons that say what they will do and what they did, and three short pages to start with. Agents see your dashboard comments by themselves, and an approved task says who checked it.
+
+**Upgrade all coauthors together.** Task files can now contain entries that older versions do not handle:
+
+- **`repro` fences in `## Details`:** older versions silently leave these steps, builds and checks alike, out of the graph.
+- **The step keys `title`, `description`, `ignored_deps` and `may_skip`:** older versions reject them as unknown.
+- **`approved_by`:** older versions can read the file but do not keep the record right. Rewriting a file drops it, and changing a status can leave the earlier name in place.
+
 ### Added
 
 - **Navigate a long task with [Contents](docs/site/04-reference/01-controls-and-marks/task.md#a-tasks-page).** Select a heading in the text to fold it, or in Contents to jump to it. The dashboard and offline export remember your choices in the tab. Authors can [start a subsection folded](skills/communicate/references/markdown.md#task-headings-and-folds) while keeping the full text readable in other Markdown readers.
 - **Literature reviews have a skill.** [`literature-review`](docs/site/06-domain-skills/05-literature-review/task.md) searches, screens, reads and synthesizes papers on your question. Papers, their review status and quote-and-page notes stay in Zotero; the question, search log and synthesis stay in the task.
 - **Agents can save to Zotero, not only read it.** The [Zotero skill](docs/site/07-utility-skills/07-zotero-paper-reader/task.md) adds papers by DOI, arXiv ID, ISBN or BibTeX, attaches PDFs, writes notes, and changes tags and collections. It also searches the text of the papers in one collection and lists a paper's citations and references. Saving needs Zotero 10 and your one-time permission. It never deletes, and it reports likely duplicates instead of saving them.
-- **Read the method and its executable steps together.** In `## Details`, place [one `repro` fence per build or check](skills/task-tree/references/task-file-contract.md#reproduction-section). The dashboard maps the task’s steps in place, even when expanded. Existing `## Reproduction` sections still work and can coexist with fences. Move each step once, preserving its name and definition to keep links and freshness intact. **Upgrade all coauthors before using fences.** Older clients silently omit these steps from the graph, including builds and checks.
+- **Read the method and its executable steps together.** In `## Details`, place [one `repro` fence per build or check](skills/task-tree/references/task-file-contract.md#reproduction-section). The dashboard maps the task’s steps in place, even when expanded. Existing `## Reproduction` sections still work and can coexist with fences. Move each step once, preserving its name and definition to keep links and freshness intact.
 - **Reproduction cards** show each step’s command, state, inputs and outputs. Select a file card or a Markdown link to a declared file to see the steps around it. The [card design spec](docs/dashboard-cards.md) covers each display.
-- **Steps accept optional `title` and `description` fields.** Keep `name` as the stable ID. Upgrade all coauthors before adding the fields because older parsers reject unknown keys.
-
+- **Steps accept optional `title` and `description` fields.** Keep `name` as the stable ID.
 - **A normal dashboard launch automatically tries Tailscale Serve.** The local URL stays available. With verified HTTPS, the host owner's Tailscale account can [pair a browser](docs/site/04-reference/05-phone/task.md) using a private, single-use link valid for five minutes. A launch from a terminal prints the link, and an agent requests it with `dashboard --link`. That browser can read files, comment and run builds across enabled worktrees for seven days. Use `dashboard --local` to keep the server local or `dashboard revoke all` to cancel access.
 - **Set dashboard and reproduction defaults across projects** in `~/.config/superra/config.yaml`. [Project settings](docs/site/04-reference/06-settings/task.md) take precedence, so a project can enable automatic serving even when your default is `off`.
 - **Embed a PDF in task text** with the Markdown link title `"embed"`, as in `[Monthly estimates](attachments/estimates.pdf "embed")`. The dashboard keeps the source link and shows one page below the paragraph, with page controls only for a multi-page document. See [Inline PDFs](docs/dashboard-cards.md#inline-pdfs).
 - **Embedded files refresh in place.** Saving an embedded figure, PDF, table or HTML attachment updates that item on the open page. Other embeds, the scroll position and the current PDF page stay put.
 - **Accept a result from the dashboard.** **Accept** sits beside **Build** on a stale step, lists every file that changed and asks for a reason. It writes the same record as `superra repro accept`. An affected step links to its cause instead.
+- **superRA warns about code that a step loads and does not list,** since a later change to that file would go unnoticed. It reads Python imports, R `source`, Stata `do`, `run` and `include`, and shell `source`. The step's page, `superra task check` and the agent's feedback after an edit name the file and the line to add. List the file under `deps`, or under the new key `ignored_deps` if it cannot change the result. The warning changes no state.
 - **A figure leads to its source.** Clicking a figure or table in a task opens its page, with what it needs one click away.
+- **The agent sees dashboard comments by itself.** It receives each open comment with your next message, once per session, whichever worktree it works in, and again after an edit, in Claude Code and Codex. You no longer have to tell it to look.
+- **Approve a task on the dashboard.** **✓ Approve** on the page of an implemented task asks once and names results that are not current; **Undo approval** takes it back. An open `[BLOCKING]` finding prevents it, there and with `superra task update` or `superra task status cascade`. The agent hears of it with your next message and commits the changed file.
+- **An approved task says who checked it:** the researcher, a separate reviewer or the agent only. The task file keeps it as `approved_by`, and `superra task update` and `superra task status cascade` set it with `--approved-by`. Tasks approved earlier show no note.
 
 ### Changed
 
 - **The documentation starts with three short pages:** what superRA is for, [the dashboard on one page](docs/site/01-dashboard/task.md), and [which results are current](docs/site/02-current-results/task.md). A [reference](docs/site/04-reference/task.md) covers every control, the exact rules for Build, Accept and Stop, adding a Stata, R, Python or Julia script, sharing with a coauthor, phones and settings. The other pages have new numbers, so old bookmarks such as `#/03-utility-skills/01-task-tree` no longer open.
 - **Stopping a build no longer marks its steps failed.** A stopped step keeps its earlier result when its outputs are untouched, and reads `stale` when they changed. A result left by a stop that changed an output cannot be accepted.
+- **A step reads `stale` when its last run did not write one of its outputs.** Until now the old file passed as `fresh`. Later steps do not run on it. [Four ways out](docs/site/04-reference/02-current-build-accept-stop/task.md): correct the script, take the file off `outs`, accept the result with a reason, or add `may_skip: true` to that output for a program such as `latexmk` that skips an unchanged file. The rule applies from each step's next run, so the upgrade itself changes no state.
 - **Run check always runs the check,** also when it has passed or was accepted. `superra repro build <task>#<check>` does the same.
 - **Build says what it will do and what it did.**
   - Its panel lists the steps that will run, those that may run, and the longest it should take, going by the last runs. **Only this step** and **Run again anyway** are under **More**.
   - If a wrong definition would stop the build, its panel names the definition before you start.
-  - After a failure it names the step and shows the end of its output, or names the input that was edited while the step was running or the output it did not write. A build that ran nothing says so and names the file it needs.
+  - After a failure it names the step and shows the end of its output, or names the input that was edited while the step was running or the output that does not exist. A build that ran nothing says so and names the file it needs.
   - With **Only this step** or `--only`, and after a check that passed while an earlier step could not run, it names the earlier steps that are still out of date. `superra repro build --dry-run` does the same.
   - A stopped or failed run no longer replaces the recorded run time.
 - **Switch worktrees from a phone.** The header names the worktree you are in; tap it to choose another. The list no longer changes while you are choosing, and a page on a removed worktree still offers the others.
@@ -69,6 +81,7 @@
 - **An export says when it left an image out.** An image over the export's size limits showed as a broken picture.
 - **An edit to a parent task survives a status update.** The hook could overwrite text saved in a parent `task.md` while it was recomputing that parent's status.
 - **A `task.md` that is not valid UTF-8 no longer crashes the hook.** The other files in the same call are still checked.
+- **An open page keeps up when a task and the tasks above it change together.** It could go on showing the earlier status, and it folded the task list.
 - **On Linux, a new task appears in an open dashboard at once.** The page could miss a `task.md` written right after its folder, until another file changed.
 
 ### Removed

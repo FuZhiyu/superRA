@@ -67,7 +67,7 @@ Mark state the same way in every form. Keep selection and keyboard focus distinc
 | --- | --- | --- | --- |
 | **fresh** | Filled circle (steps) | The outputs match the current code and data | Nothing |
 | **passed** | Ticked box (checks) | The check held on the current files | Nothing |
-| **stale** | Half-filled circle or box | This step or check changed itself: its script, inputs, command or outputs | Build, or accept with a reason |
+| **stale** | Half-filled circle or box | This step or check changed itself: its script, inputs, command or outputs. Or its last run did not write an output. | Build, or accept with a reason |
 | **affected** | Empty circle or box | Nothing here changed, but an earlier step is out of date. It may turn out current. | Go to the step it names |
 | **failed** | Cross, or a crossed box | The script stopped with an error, or the check did not hold | Read **Run log** on its page |
 | **accepted** | Dash in a circle or box | Kept with a reason, not run on the current files | Run it if in doubt |
@@ -82,7 +82,8 @@ Mark state the same way in every form. Keep selection and keyboard focus distinc
 
 - **Step cards** follow declaration order. A description states the purpose. The separate cause explains the current state. **Command** reveals the logical command. The step reader carries the ID, full resolved command and parameters. Omit empty output groups.
 - **File groups** keep Inputs and Outputs separate. Label the types only when the list mixes them. Within each type, keep declaration order and distinguish identical names by folder. Step cards and the step reader’s Outputs show the first three of each type. Keep focused, changed, missing and unavailable files visible beyond that limit. Expanding a group reveals the other rows in place. Give the longer list more room on wide cards and stack the columns on narrow cards.
-- **Causes** list this step's own changes apart from those of an earlier step. Show the first four and fold the rest.
+- **Causes** list this step's own changes apart from those of an earlier step. Show the first four and fold the rest. An output that the last run did not write has the tag `not written`, and the step reader lists the four ways out under the cause.
+- **Code this step does not list** follows Outputs in the step reader. Each row is the line to add and the script that loads the file. It is a warning, so it changes neither the state nor its marks.
 - **Compact cards** use the shared `.record-card` surface, 1 px border and 8 px radius. Use the same `.record-row` for a single record and a group. The owning task leads in the larger semibold type. Steps follow in body type. Align both status badges, moving them below their titles on narrow screens. Wrap titles and expose full file paths to assistive technology.
 - **File actions** use the shared `.reader-btn` preset for both links and buttons. Build the group with `artifactActionRow` and `addArtifactAction`. Keep the buttons together beside the filename, moving the group below it when space runs out.
 - **Touch and keyboard** use native buttons, links and disclosures. Keep standalone touch targets at least 40 px tall and inline chips within the line height. Never put a button inside another button.
@@ -145,7 +146,8 @@ Write every message as a complete sentence, and name steps and files with links.
 - **Stop is not a failure.** A stopped step keeps its earlier result when its outputs are untouched, and reads **stale** when they changed.
 - **The banner says what happened** when a build ends.
   - **Passed or complete:** only when everything asked for ran or was current. Otherwise name the check or step that did not run, and why. A check can pass while an earlier step could not run: say that it passed on the files as they are, and name that step.
-  - **Failed:** the step, and the end of its output. When the command itself ended normally, the reason instead, such as an input that changed while the step was running or an output it did not write. On that step's own page the output is under **Run log**, so the banner is one sentence.
+  - **Failed:** the step, and the end of its output. When the command itself ended normally, the reason instead, such as an input that changed while the step was running or an output that does not exist. On that step's own page the output is under **Run log**, so the banner is one sentence.
+  - **Not complete:** each step that ended without an error but did not write an output, the file, and how many later steps did not run.
   - **Stopped:** each step it stopped, whether its files changed, its state now, and any step that had already failed.
   - **Nothing ran:** why, and the file a step needs when one is not on this computer.
   - **The states change with the message.** Each step shows the newest thing known about it, and a step that has ended never reads **running**, also while another build runs. A step reads **unknown** while its state depends on a changed file that has not been read yet.
@@ -184,7 +186,7 @@ Online-only files have a cloud beside their name or size. Availability is indepe
 
 <img width="365" src="assets/dashboard-cloud-file.png" alt="Online-only data file with its size and directory">
 
-<img width="560" src="assets/dashboard-graph-key.png" alt="Status key: each word with its marks, its meaning and what to do">
+<img width="560" src="site/01-dashboard/attachments/status-key.webp" alt="Status key: each word with its marks, its meaning and what to do">
 
 ## Author once in Markdown
 

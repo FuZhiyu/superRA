@@ -10,14 +10,21 @@ depends_on: []
 
 ## When a result is current
 
-A step is current when both of these hold:
+A step is current when all of these hold:
 
 - **Nothing in the step has changed since its last successful run, or since someone accepted its result.** This covers its script and every other input it lists, its command and settings, and its outputs.
+- **Its last run wrote every output that the step lists,** or someone accepted the result afterwards.
 - **No earlier step that it depends on is out of date.**
 
 superRA compares the **content** of the files. Opening, copying or syncing a file changes nothing. Any changed character counts, even in a comment. When a step writes a PDF, superRA first removes the dates inside it, so an identical figure counts as identical. If you undo a change exactly, it no longer counts as a change.
 
-**Only listed files count.** If a script reads a file that the step does not list, superRA does not notice when that file changes. Julia is an exception: superRA also watches the files that a script reads with `include`, if the path is written out in the script. A new version of Stata or of a package is not noticed either. [Add your own script](#/04-reference/03-add-a-script) shows how to list a file.
+**Only listed files count.** If a script reads a file that the step does not list, superRA does not notice when that file changes. A new version of Stata or of a package is not noticed either. [Add your own script](#/04-reference/03-add-a-script) shows how to list a file.
+
+- **Unlisted code gives a warning.** If a script loads another script that the step does not list, the step's page names both files and shows the line to add. The warning does not change the step's state.
+  - **It covers** Python `import`, R `source`, Stata `do`, `run` and `include`, and `source` in a shell script, also in the scripts that are loaded.
+  - **It misses some files, so list these yourself:** a file whose path the script puts together while it runs, a script that a shell script starts as a program, and code that a notebook loads. For Python, it also misses an `import` from a folder where superRA cannot tell that Python looks, and one inside a function of a loaded file.
+- **An unlisted data file gives no warning.**
+- **Julia needs no list for** `include`. superRA watches the files that a script reads this way, if the path is written out in the script.
 
 ## Every state
 
@@ -27,7 +34,7 @@ These words describe a step. The [status of its task](#/01-dashboard) is separat
 |---|---|---|
 | **fresh** | Current, as defined above. For a check, the word is **passed**. | Nothing is needed |
 | **accepted** | Someone kept the result with a reason, without running it | Run it if you doubt the reason |
-| **stale** | Its script, an input, its command or an output changed | Build, or Accept unless a stopped run changed an output |
+| **stale** | Its script, an input, its command or an output changed, or its last run did not write an output | Build, or Accept unless a stopped run changed an output. If an output was not written, read **When a run does not write an output** below first. |
 | **affected** | Nothing in it changed, but an earlier step is out of date | Deal with the step it names first |
 | **never run** | The step has never finished a run | Build |
 | **missing** | An output is not on this computer | Build, if its inputs are here |
@@ -44,7 +51,7 @@ These words describe a step. The [status of its task](#/01-dashboard) is separat
 
 **A failed step reads failed until a run succeeds.** Correct the cause and build again. If you undo the change that caused the failure instead, the earlier state often returns at once. When it does not, for example because the failed run had already changed an output, build the step again. A failed check always has to be run again.
 
-superRA keeps a record of each run: which files the step read and wrote, and for each a *fingerprint*, a short code that changes when the content does. The record is the file `superRA/.repro/lock.json`, which is saved in git with the project. Your coauthors therefore see the same states as you, as long as their copies of the files are the same. A failed run is noted only on the computer where it ran; elsewhere the step reads stale.
+superRA keeps a record of each run: which files the step read and wrote, and for each a *fingerprint*, a short code that changes when the content does. The record is the file `superRA/.repro/lock.json`, which is saved in git with the project. Your coauthors therefore see the same states as you, as long as their copies of the files are the same. A failed run is noted only on the computer where it ran; elsewhere the step reads stale. A run that did not write an output is also noted only there; elsewhere the state follows from the files.
 
 | What happened | What you see |
 |---|---|
@@ -52,10 +59,27 @@ superRA keeps a record of each run: which files the step read and wrote, and for
 | You edit an output by hand | The step that wrote it is stale, and so are the steps that read it |
 | You edit an input while the step is running | The step reads failed, because superRA cannot tell which version the script read. Build it again. |
 | A script ends without an error, but a file listed under its outputs does not exist | The step reads failed. Correct the script or the list, and build again. |
-| A script ends without an error, but leaves an old copy of an output in place | The step reads fresh, because superRA does not check that the file was written again. Let the script stop with an error when it cannot write a result. |
+| A script ends without an error, but does not write one of its outputs, so that an old copy stays in place | The step reads stale, and later steps do not run. The next section lists what you can do. |
 | You delete an output | The step that wrote it is missing, and the steps that read it are stale |
 | A coauthor changes a script, builds, and shares the script, the outputs and the record through git | Once you have received them, the step is fresh for you too, if your copies of its other inputs are the same |
 | You open the project on a new computer | Steps whose files are all in git read as they did when they were last saved there. A step whose output is kept outside git reads missing, and the steps that read this output are stale, because their input is absent. Build the step that makes it. Steps that lack only a raw data file read unverified. |
+
+## When a run does not write an output
+
+A script can end without an error and still not write one of its files, for example because it passed over an error. The file on disk is then from an earlier run and may be wrong. The step reads **stale**, its page names the file, and the steps after it do not run on the old file: they read **affected**.
+
+**Written is enough; the content can be the same.** A script that writes the same numbers again has written the file, and so has one that copies a file with its old date. A folder counts as written when the run wrote at least one file in it, or when no file is left in it.
+
+**Undoing your last edit can make the step fresh again,** but not if a run with the earlier files left the output unwritten too.
+
+There are four ways out:
+
+| If | Do this |
+|---|---|
+| The script should have written the file | Correct the script and build again |
+| The script no longer makes the file | Take the file off the outputs of the step |
+| The file is right as it is | **Accept** the result with a reason |
+| The program skips an unchanged file on purpose, as `latexmk` does | Add `may_skip: true` to that output, as in [Add your own script](#/04-reference/03-add-a-script) |
 
 ## Build
 
@@ -83,7 +107,7 @@ An affected step runs only if the files it reads really changed. When an earlier
 
 The page also shows that a build is running when the agent or a terminal started it. That build has no **Stop** and no **Log** on the page. When it ends, the states change and no message appears.
 
-**When it ends,** the message says how many steps ran. After a failure it names the step and shows the end of its output. If the script itself ended without an error, the message gives the reason instead, for example that an input was edited during the run. On the step's own page, the reason stands under the step's name and the output under **Run log**. The full text is in the folder `superRA/.repro/local/logs/`. Steps that depend on the failed one do not run. Steps that do not depend on it still do. The message stays until a later run starts, a step that it covers changes state, or you press **Dismiss**.
+**When it ends,** the message says how many steps ran. After a failure it names the step and shows the end of its output. If the script itself ended without an error, the message gives the reason instead, for example that an input was edited during the run. If a step did not write one of its outputs, the message names the step and the file. On the step's own page, the reason stands under the step's name and the output under **Run log**. The full text is in the folder `superRA/.repro/local/logs/`. Steps that depend on such a step do not run. The others still do. The message stays until a later run starts, a step that it covers changes state, or you press **Dismiss**.
 
 ## When a file is not on this computer
 

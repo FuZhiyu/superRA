@@ -205,7 +205,7 @@ def _open_comments(target_task: Task) -> list[dict]:
 def _render_frontmatter_readable(fm: dict) -> str:
     """Render frontmatter dict as readable key: value lines."""
     lines = []
-    field_order = ["title", "status", "depends_on"]
+    field_order = ["title", "status", "approved_by", "depends_on"]
     # Stale fields removed from the data model — suppress in output even if
     # still present in old task files.
     _STALE_FIELDS = {

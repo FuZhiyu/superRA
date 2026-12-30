@@ -37,6 +37,7 @@ Load when changing the dashboard's server, page, offline export or remote access
 | `dashboard-reader.js`, `dashboard-build.js` | Reader records and step cards; build menu and explain card |
 | `dashboard-markdown.js`, `dashboard-files.js`, `dashboard-tables.js` | Markdown and links; previews and embeds; LaTeX tables |
 | `dashboard-comments.js` | Comments and their badges |
+| `dashboard-approval.js` | The open task's status, who checked it, Approve and Undo |
 | `dashboard-outline.js` | Task folds, tab preferences and [Contents](../../../docs/dashboard-cards.md#task-headings-and-contents) |
 
 `_CLIENT_SCRIPTS` in `_dashboard_render.py` joins them into one script, in load order. Functions can call across files; a value set at load is ready only for later files. A script or library served on its own needs its own entry in `_STATIC_ASSET_TYPES` or `_VENDOR_ASSET_TYPES`, and in the export.
@@ -55,7 +56,7 @@ Load when changing the dashboard's server, page, offline export or remote access
 |---|---|
 | Pages, tree and graph | The listener itself: loopback, or a paired browser |
 | Project files | `_project_path`: a path walked down from the project root, symlinks followed, or one the reproduction graph declares; `..` is refused |
-| Post a comment, sample a table, watch embeds, build | Same-origin JSON and a trusted `Host` (`_same_origin_json`) |
+| Post a comment, approve, sample a table, watch embeds, build | Same-origin JSON and a trusted `Host` (`_same_origin_json`) |
 | Edit, resolve or delete a comment | Trusted `Host` and no cross-site `Sec-Fetch-Site` (`_same_origin_headers`) |
 | Open a file on the host | Same-origin JSON from a browser on this machine, never in doc mode or a paired browser (`_is_local_viewer`) |
 
@@ -98,7 +99,7 @@ A worktree's watcher runs while it has a client. A client registers before the w
 
 ## Reproduction Status and Builds
 
-**Payloads.** `/api/repro/graph` holds declarations, edges, `file_matches` and all findings; `/api/repro/status` holds step states and log tails. Each fact travels once, and the client derives task edges from `step_edges`. Neither route creates runner state.
+**Payloads.** `/api/repro/graph` holds declarations, edges, `file_matches`, each step's `unlisted` code and all findings; `/api/repro/status` holds step states and log tails. Each fact travels once, and the client derives task edges from `step_edges`. Neither route creates runner state.
 
 **Status is one computation per worktree.** `_repro_status_within_budget` shares it between requests.
 

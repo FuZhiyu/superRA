@@ -233,7 +233,7 @@ function reproStepLink(name, action, value, o) {
    writer is or no status entry can read it here; otherwise `fresh`. An input no
    step writes stays neutral ('none') unless a status entry names it changed or
    it is missing. *tag* is the change tag, *cloud* an online-only file row. */
-var _reproFileStateMemo = null, REPRO_REWRITES = ['failed', 'missing', 'never-run', 'stale', 'affected', 'running'], REPRO_TAG_RANK = ['missing', 'file or record missing', 'verification differs', 'accepted version differs', 'changed', 'new input', 'no saved version'];
+var _reproFileStateMemo = null, REPRO_REWRITES = ['failed', 'missing', 'never-run', 'stale', 'affected', 'running'], REPRO_TAG_RANK = ['missing', 'file or record missing', 'not written', 'verification differs', 'accepted version differs', 'changed', 'new input', 'no saved version'];
 function reproFileState(path) {
   if (!_reproFileStateMemo || _reproFileStateMemo.data !== _reproData) {
     var tags = {}, cloud = {}, unread = {};
@@ -327,6 +327,11 @@ function reproFailureParts(failure) {
     return at < 0 ? parts.concat(text) : parts.concat(text.slice(0, at), {file:file}, text.slice(at + file.length));
   }, [failure.text]);
 }
+/* The outputs a run that ended without an error left as they were. */
+function reproUnwrittenParts(entry) {
+  return entry.unwritten.reduce(function(parts, file, i) { return parts.concat(i ? ', ' : [], {file:file}); },
+    ['The last run ' + (entry.last_outcome === 'stopped' ? 'that finished ' : '') + 'did not write ']).concat('.');
+}
 /* An affected entry names the step that changed, then what changed there. */
 function reproReasonParts(entry, statuses) {
   if (!entry) return [['No status is available for this step.']];
@@ -340,9 +345,11 @@ function reproReasonParts(entry, statuses) {
     if (state === 'failed') reasons.push(lead.concat([', whose last run failed.']));
     else if (state === 'missing') reasons.push(lead.concat([', which has no current result.']));
     else if (change) reasons.push(lead.concat([': '], reproChangeParts(change, upstream, true)));
+    else if (upstream?.unwritten?.length) reasons.push(lead.concat([', whose last run did not write ', {file: upstream.unwritten[0]}, '.']));
     else reasons.push(lead.concat([state === 'stale' ? ', which is out of date.' : ', whose results need checking.']));
   }
   if (entry.incomplete) reasons.push(['The last run was stopped after it had started to change an output.']);
+  if (entry.unwritten?.length) reasons.push(reproUnwrittenParts(entry));
   if (own === 'failed') reasons.push(entry.failure ? reproFailureParts(entry.failure) : [check ? 'The check did not hold, or its script stopped with an error.' : 'The last run failed.']);
   if (own === 'missing' && check) reasons.push(['There’s no saved result for this check.']);
   else if (own === 'missing' && !changes.length) reasons.push(['There’s no saved run for this step.']);
@@ -377,11 +384,14 @@ function reproPartsHTML(parts) {
 }
 /* The causes as a list: the first REPRO_CAUSE_CAP, then the rest behind a disclosure unless *all*. */
 function reproCausesHTML(entry, all, statuses) {
-  var items = reproCauses(entry, statuses).map(function(s) { return '<li>' + s + '</li>'; }), cap = all ? items.length : REPRO_CAUSE_CAP;
+  return reproFoldedList(reproCauses(entry, statuses), all);
+}
+function reproFoldedList(rows, all) {
+  var items = rows.map(function(s) { return '<li>' + s + '</li>'; }), cap = all ? items.length : REPRO_CAUSE_CAP;
   return '<ul class="rp-causes">' + items.slice(0, cap).join('') + '</ul>'
     + (items.length > cap ? '<details class="rp-causes-more"><summary>' + (items.length - cap) + ' more</summary><ul class="rp-causes">' + items.slice(cap).join('') + '</ul></details>' : '');
 }
-/* An entry's changed declared files, by node: a recorded change, or an output never written. */
+/* An entry's changed declared files, by node: a recorded change, or an output that is missing or that the last run did not write. */
 function reproChangedFiles(entry, role) {
   var marks = Object.create(null);
   function mark(node, tag) {
@@ -399,6 +409,7 @@ function reproChangedFiles(entry, role) {
   (entry?.files||[]).forEach(function(r) {
     if ((!role || role===r.role) && r.outcome==='absent' && !marks[r.node]) mark(r.node,'missing');
   });
+  if (role!=='dependency') (entry?.unwritten||[]).forEach(function(node) { marks[node] = 'not written'; });
   return marks;
 }
 

@@ -29,6 +29,7 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 sys.path.insert(0, str(Path(__file__).parent))
 
+import _approval
 import _dashboard_access
 import _dashboard_export
 import _dashboard_files
@@ -324,6 +325,45 @@ async def remove_comment(path: str, comment_id: int, request: Request):
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Comment not found: {comment_id}")
     return {"status": "deleted"}
+
+
+async def _approval_target(path: str, request: Request) -> tuple[Path, str]:
+    """The task tree and task of an approval request, where this server lets the page change anything."""
+    if not _dashboard_repro._repro_actions_enabled():
+        raise HTTPException(status_code=403, detail="Approval is disabled on this server")
+    state = await _dashboard_state.resolve_worktree(request)
+    if _dashboard_state._find_task(state, path) is None:
+        raise HTTPException(status_code=404, detail=f"Task not found: {path}")
+    return Path(state.task_root), path
+
+
+@app.get("/api/task/{path:path}/approval")
+async def approval_state(path: str, request: Request):
+    """Whether the researcher can approve the task now, read from its file (`_approval.read_state`)."""
+    target = await _approval_target(path, request)
+    try:
+        return await asyncio.to_thread(_approval.read_state, *target)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail=f"The task file cannot be read: {exc}")
+
+
+@app.post("/api/task/{path:path}/approval")
+async def change_approval(path: str, request: Request):
+    """Approve the task as the researcher (`action: approve` with the `seen` version), or undo an approval.
+
+    A refusal is a 409 whose detail the page shows; nothing is then written.
+    """
+    body = await _dashboard_access._same_origin_json(request, _dashboard_access._is_trusted_authority)
+    target = await _approval_target(path, request)
+    action, seen = body.get("action"), body.get("seen")
+    if not isinstance(action, str) or action not in _approval.AFTER:
+        raise HTTPException(status_code=400, detail="Expected the action approve or undo")
+    try:
+        return await asyncio.to_thread(_approval.change, *target, action, seen if isinstance(seen, str) else "")
+    except _approval.Refused as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail=f"The task file cannot be read or written: {exc}")
 
 
 @app.get("/api/worktrees")

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from _task_io import (
@@ -11,7 +12,14 @@ from _task_io import (
     parse_body_sections,
     parse_frontmatter,
 )
-from _task_status import VALID_STATUSES, approval_blocked, invalid_status_message
+from _task_status import (
+    APPROVER_SEPARATOR,
+    APPROVERS,
+    VALID_STATUSES,
+    approval_blocked,
+    invalid_approver_message,
+    invalid_status_message,
+)
 
 
 # Default agent-facing output lists at most this many findings per group; the
@@ -95,6 +103,27 @@ def approved_with_blocking_review_notes(text: str) -> bool:
     )
 
 
+def leftover_approver(text: str) -> str:
+    """The `approved_by` that a task file kept after its status had changed, or ""."""
+    fm = parse_frontmatter(text)[0]
+    return "" if str(fm.get("status", "")) == "approved" else str(fm.get("approved_by", ""))
+
+
+def approver_problem(before: str, after: str) -> str:
+    """Why the edit from *before* to *after* would not say who checked the task now, or ""."""
+    fm = parse_frontmatter(after)[0]
+    status, value = str(fm.get("status", "")), str(fm.get("approved_by", ""))
+    if status != "approved" or not value or value == str(parse_frontmatter(before)[0].get("approved_by", "")) and (
+            not leftover_approver(before) or re.search(r"^<{7} ", before, re.MULTILINE)):
+        return ""
+    if APPROVER_SEPARATOR in value:
+        return f"it would hold more than one `approved_by` ({value}). Set the existing line instead of adding one."
+    if value != leftover_approver(before):
+        return ""
+    return (f"`approved_by: {value}` is left over from an earlier approval. Remove that line in an edit of its own, "
+            "then set `status: approved` and who checked the task this time.")
+
+
 def validate_review_notes(task: Task) -> list[str]:
     """Warn when an approved task retains blocking review findings."""
     if not approval_blocked(task.status, task.review_notes):
@@ -103,6 +132,15 @@ def validate_review_notes(task: Task) -> list[str]:
         "approved task still carries a [BLOCKING] item in ## Review Notes; "
         "run narrow re-review or keep the task in revision"
     ]
+
+
+def validate_approved_by(task: Task) -> list[str]:
+    """Warn when the record of who checked an approved task cannot count."""
+    if not task.approved_by:
+        return []
+    if not task.is_leaf:
+        return ["approved_by does not count on a task with subtasks; remove the line"]
+    return [] if task.approved_by in APPROVERS else [invalid_approver_message(task.approved_by)]
 
 
 def validate_tree(root: Task) -> list[str]:
@@ -114,7 +152,7 @@ def validate_tree(root: Task) -> list[str]:
     warnings_out: list[str] = []
 
     def _validate(task: Task, prefix: str) -> None:
-        for check in (validate_frontmatter, validate_revision_notes, validate_review_notes):
+        for check in (validate_frontmatter, validate_revision_notes, validate_review_notes, validate_approved_by):
             warnings_out.extend(f"{prefix}: {w}" for w in check(task))
 
     def _validate_children(parent: Task) -> None:

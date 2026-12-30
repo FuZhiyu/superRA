@@ -171,7 +171,12 @@ async def _rebuild_and_broadcast(state: WorktreeState, changes) -> None:
             if children_changed:
                 structural = True
                 break
-            if updated is not None and state.root_task is not None:
+
+    # A parent's row holds those of its subtasks, and the page drops an event for a row that was
+    # just replaced with its parent's. So all changed tasks are read before the first row is sent.
+    if not structural and state.root_task is not None:
+        for task_path in sorted(changed_paths):
+            if (updated := _dashboard_state._find_task(state, task_path)) is not None:
                 fragment = await asyncio.to_thread(_dashboard_render._render_nav_node, updated)
                 await _dashboard_state._broadcast(f"task:{task_path}", fragment, state.wt_id)
 
@@ -407,7 +412,7 @@ def _tree_snapshot(state: WorktreeState | None) -> tuple:
     if state is None:
         return ()
     return tuple(
-        (path, t.title, t.status, tuple(t.depends_on), t.body, t.parse_error,
+        (path, t.title, t.status, t.approved_by, tuple(t.depends_on), t.body, t.parse_error,
          tuple(c.path for c in t.children))
         for path, t in sorted(state.task_index.items())
     )

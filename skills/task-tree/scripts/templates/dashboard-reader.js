@@ -985,6 +985,9 @@ function drawReproDetail(name) {
   var why=(entry&&(entry.local_reason||entry.reason)||'').replace('reviewed baseline','accepted');
   if(why&&['up to date','accepted','never built'].indexOf(why)<0)evidence+='<h4>Run status</h4><pre class="repro-log">'+escapeHtml(why)+'</pre>';
   if(ch.state==='affected'&&ch.own==='fresh')own='<p class="repro-own-line">Nothing here has changed.</p>';
+  if(entry?.unwritten?.length)own='<p class="repro-own-line">'+(entry.unwritten.length===1?'The file':'These files')+' may come from an earlier version of the code or data. There are four ways out:</p><ul class="rp-causes" data-unwritten-exits>'
+    +'<li>Correct the script so that it writes the file.</li><li>Take the file off the outputs of this step, if the script no longer makes it.</li>'
+    +'<li>Accept the result with a reason, if the file is right as it is.</li><li>Add <code>may_skip: true</code> to that output, if the program skips an unchanged file on purpose.</li></ul>';
   if(entry&&entry.boundary_inputs&&entry.boundary_inputs.length)evidence+='<h4>Saved inputs</h4>'+savedInputsHTML(entry.boundary_inputs,step.task);
   if(entry&&entry.acceptance)evidence+='<h4>Accepted</h4><p>'+escapeHtml(entry.acceptance.reason||'Kept without a run')+'</p>';
   /* The recorded time is of the last run that finished, which a failed or stopped run is not. */
@@ -1006,6 +1009,9 @@ function drawReproDetail(name) {
     +'<section class="repro-detail-section"><h3 class="reader-section-title">Command</h3><p class="repro-hint">Run from the project directory.</p><pre class="repro-command"><code class="hljs language-bash">'+code+'</code></pre>'
     +(declared!==command?reproDisclosure('declared','Declared command','<pre class="repro-command"><code>'+escapeHtml(declared)+'</code></pre>',opened.has('declared'),true):'')+'</section>'
     +'<section class="repro-detail-section" data-outputs><h3 class="reader-section-title" tabindex="-1">Outputs <span class="reader-count">'+outs.length+'</span></h3>'+reproOnlineSummary(outs)+(outs.length?rows(outs,'out'):'<p class="repro-hint">No files declared.</p>')+'</section>'
+    +(step.unlisted?'<section class="repro-detail-section" data-unlisted><h3 class="reader-section-title">Code this step does not list <span class="reader-count">'+step.unlisted.length+'</span></h3>'
+      +'<p class="repro-hint">superRA does not notice a change in '+(step.unlisted.length===1?'this file. Add the line':'these files. Add each line')+' to the step’s <code>deps</code>, or to <code>ignored_deps</code> if the file cannot change the result.</p>'
+      +reproFoldedList(step.unlisted.map(f=>'<code>- '+escapeHtml(f.path)+'</code> '+(f.loaded_by?'loaded by <code>'+escapeHtml(f.loaded_by)+'</code>':'run by the command')))+'</section>':'')
     +reproDisclosure('inputs','Inputs <span class="reader-count">'+inputs.length+'</span>'+(inputs.some(function(i){return i.online;})?' <span class="repro-cloud-tag">'+REPRO_CLOUD_HTML+' online-only</span>':''),reproOnlineSummary(inputs)+(inputs.length?rows(inputs,'in'):'<p class="repro-hint">No files declared.</p>'),opened.has('inputs')||(!same&&inputs.some(i=>reproKeepFile(i.path.logical,i))))
     +(Object.keys(step.params||{}).length?reproDisclosure('params','Parameters','<dl class="repro-params">'+Object.keys(step.params).map(function(key){return reproDetailRow(escapeHtml(key),'<code>'+escapeHtml(JSON.stringify(step.params[key]))+'</code>');}).join('')+'</dl>',opened.has('params')):'')
     +(evidence?reproDisclosure('evidence','Run & evidence',evidence,same&&opened.has('evidence')):'')+'</article>';

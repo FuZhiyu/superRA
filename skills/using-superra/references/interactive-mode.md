@@ -20,7 +20,7 @@ You fill no seat and run no role protocol here — this loop is your protocol fo
 5. **Ask before review, with a tool — required.** `AskUserQuestion` (plain text only if the harness lacks it): review now / defer / skip, carrying the recommendation `main-agent.md` §Deciding on Review calls for. Never dispatch a reviewer on your own read.
    - **Now** — load `superRA:agent-orchestration` and dispatch a reviewer subagent at the tier and focuses you named; APPROVE lands the task at `approved`.
    - **Defer** — leave the task at `implemented`; the review is still owed.
-   - **Skip** — §Deciding on Review's no-review branch.
+   - **Skip**, or the researcher approves the task in reply — the matching branch of §Deciding on Review.
 6. **Continue**, pausing frequently for feedback before the next unit of work.
 7. **Frontier empty** — close IMPLEMENT through `../../superimplement/references/completion.md`.
 
@@ -32,4 +32,4 @@ The confirm-intent gate preceding a tree change (`superplan/references/changing-
 
 ## Watching live edits
 
-Recommend the dashboard in live-serve as a read-only canvas view alongside the loop, so the researcher watches the tree update as you co-edit. Editing from the dashboard is out of scope.
+Recommend the dashboard in live-serve alongside the loop, so the researcher watches the tree update as you co-edit, comments on it and approves tasks. Editing task text from the dashboard is out of scope.

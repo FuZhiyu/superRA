@@ -393,6 +393,7 @@ async function loadActiveNode(path) {
   if (!region) return;
   var card = region.querySelector('.active-node-body');
   if (card && (card._wt !== ACTIVE_WT || card.dataset.path !== path || _moveFocusOnLoad)) card = null;
+  if (card) paintTaskStatus(path);
   if (card && deferForComment(card)) return;
   resetArtifactPreview();
 
@@ -431,10 +432,10 @@ async function loadActiveNode(path) {
     var title = pathTitles[path] || slug || rootTitle;
     /* The tab names this task; at the root the tree's own name is that name. */
     setTabTitle(path ? title : SITE_TITLE);
-    var status = navRowStatus(path);
+    var status = navRowStatus(path), row = document.getElementById(navNodeId(path)), by = row && row.dataset.approvedBy || '';
     var pane = document.getElementById('task-preview');
     var top = pane.scrollTop;
-    if (card && card._source === body && card._title === title && card._status === status) {
+    if (card && card._source === body && card._title === title && card._status === status && card._by === by) {
       loadComments(path);
       return;
     }
@@ -451,7 +452,7 @@ async function loadActiveNode(path) {
     /* Doc mode hides workflow chrome: no kind label, slug, or badge. */
     region.innerHTML =
       readerHeadHTML(window.DOC_MODE ? '' : 'Task', title, window.DOC_MODE ? '' : path,
-        (status && !window.DOC_MODE) ? '<span class="badge badge-' + status + '">' + status + '</span>' + taskCountsHTML(path) : '', { cls: 'active-node-head', titleCls: 'active-node-title' })
+        window.DOC_MODE ? '' : '<span class="task-state"></span>', { cls: 'active-node-head', titleCls: 'active-node-title' })
       + '<div class="reader-actions active-node-actions">'
       /* Open this task's task.md in the configured file target. */
       + ((openNative || REPO_FILE_BASE) ? '<a class="open-btn reader-btn" target="_blank" title="' + fileButtonTitle + '">'
@@ -462,6 +463,7 @@ async function loadActiveNode(path) {
       + (window.STANDALONE ? '' :
          '<button class="share-btn reader-btn" type="button" title="Download this subtree as a standalone HTML file">Share</button>')
       + ((path && !window.DOC_MODE) ? readerDependencyButtons('lineage-task', path) : '')
+      + (reproActionsOn() ? '<span class="task-approval"></span>' : '')
       + '</div>'
       /* Wrap the body in a real .task-node so the comment/section helpers,
          which all resolve via `.task-node[data-path]`, find their context. */
@@ -476,6 +478,7 @@ async function loadActiveNode(path) {
     else bodyNode.append(readerSubtasks);
     actions.onclick = function(e) { if (e.target.closest('[data-rp-action]')) onReproClick(e); };
     readerTaskBuild(actions, path);
+    paintTaskStatus(path);
     renderSubtasks();
 
     /* Set the title via textContent (avoids HTML injection from titles). In
@@ -510,7 +513,7 @@ async function loadActiveNode(path) {
 
     var taskNode = region.querySelector('.task-node[data-path]');
     if (taskNode) {
-      Object.assign(taskNode, {_wt:ACTIVE_WT, _source:body, _title:title, _status:status});
+      Object.assign(taskNode, {_wt:ACTIVE_WT, _source:body, _title:title, _status:status, _by:by});
       taskNode.querySelectorAll(':scope > [data-section]').forEach(function(wrapper) {
         renderCardSection(wrapper, path);
       });
@@ -582,17 +585,7 @@ function navRowStatus(path) {
 function patchCardBadgeWhenReady(path, token) {
   _lastSidebarUpdate.then(function() {
     if (token !== loadActiveNode._token || window.DOC_MODE) return;        /* navigated away; doc mode shows no badge */
-    var status = navRowStatus(path);
-    var head = document.querySelector('#active-node .active-node-head');
-    if (status && head && !head.querySelector('.badge')) {
-      var badge = document.createElement('span');
-      badge.className = 'badge badge-' + status;
-      badge.textContent = status;
-      var meta = head.querySelector('.reader-meta');
-      if (!meta) { meta = document.createElement('p'); meta.className = 'reader-meta'; head.appendChild(meta); }
-      meta.appendChild(badge);
-      badge.insertAdjacentHTML('afterend', taskCountsHTML(path));
-    }
+    paintTaskStatus(path);
   });
 }
 /* The task reader's Build button, once the graph says the task has steps. */
@@ -602,7 +595,7 @@ function readerTaskBuild(actions, path) {
   loadReproData(false).then(function(data) {
     if (token !== loadActiveNode._token || !actions.isConnected || actions.querySelector('.rp-build-chip')) return;
     if ((data.graph.steps || []).some(function(s) { return reproWithin(s.task, path); }))
-      actions.insertAdjacentHTML('beforeend', reproChipHTML(reproTaskTarget(path), '▶ Build', 'reader-btn rp-build-chip-reader', reproTaskTitle(path)));
+      actions.querySelector('.task-approval').insertAdjacentHTML('beforebegin', reproChipHTML(reproTaskTarget(path), '▶ Build', 'reader-btn rp-build-chip-reader', reproTaskTitle(path)));
   }).catch(function() {});
 }
 

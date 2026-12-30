@@ -69,7 +69,9 @@ The action once you've judged differs by mode:
 - **Interactive — recommend and ask.** Name the tier, focuses, and a one-line rationale, then ask (`interactive-mode.md` step 5 owns the ask/now/defer/skip mechanics). Never dispatch a reviewer on your own read.
 - **Autonomous — decide and act**, without asking (§Proceeding and Pausing).
 
-**No review runs:** verify the work yourself and set `status: approved`.
+**No review runs:** verify the work yourself and set `status: approved` and `approved_by: agent`.
+
+**The researcher approves a task in chat:** set `approved_by: researcher`, also on a task that is already `approved`.
 
 The INTEGRATE boundary reviews the accumulated work regardless (`superRA:superintegrate`).
 

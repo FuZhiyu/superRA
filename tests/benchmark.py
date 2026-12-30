@@ -36,6 +36,7 @@ SCRIPTS = REPO / "skills/task-tree/scripts"
 ENV = {**os.environ, "SUPERRA_DASHBOARD_LOCAL": "1", "CLAUDE_PLUGIN_ROOT": str(REPO)}
 PROSE = "Merge monthly holdings with fund characteristics and report every dropped row. " * 6
 RUNS = 5
+HELPERS = 60
 
 
 def write_task(directory: Path, title: str, details: str = "") -> None:
@@ -46,11 +47,16 @@ def write_task(directory: Path, title: str, details: str = "") -> None:
 
 
 def make_project(project: Path, leaves: int) -> str:
-    """Leaves in groups of 10, 5 groups to a stream, one chained step per leaf. Returns the first leaf."""
+    """Leaves in groups of 10, 5 groups to a stream, one chained step per leaf. Returns the first leaf.
+
+    Every script loads the same `HELPERS` files, one through the other. One step in 10 does not list them.
+    """
     tree = project / "superRA"
     write_task(tree, "Benchmark")
-    for name in ("code", "data"):
-        (project / name).mkdir()
+    for name in ("code/shared", "data"):
+        (project / name).mkdir(parents=True)
+    for n in range(HELPERS):
+        (project / f"code/shared/h{n}.py").write_text(f"from shared import h{n + 1}\n" if n + 1 < HELPERS else "x = 1\n")
     paths = []
     for i in range(leaves):
         stream, group = f"{i // 50 + 1:02d}-stream", f"{i // 10 % 5 + 1:02d}-group"
@@ -58,10 +64,10 @@ def make_project(project: Path, leaves: int) -> str:
             write_task(tree / stream, stream)
         if i % 10 == 0:
             write_task(tree / stream / group, group)
-        (project / f"code/s{i}.py").write_text(f"print({i})\n")
+        (project / f"code/s{i}.py").write_text(f"import json\n\nfrom shared import h0\n\nprint({i})\n")
         (project / f"data/o{i}.csv").write_text(f"a,b\n{i},1\n")
         source = i - 1 if i % 10 else i - 10  # the previous leaf, or the previous group's first
-        deps = [f"code/s{i}.py"] + ([f"data/o{source}.csv"] if source >= 0 else [])
+        deps = [f"code/s{i}.py"] + (["code/shared/*.py"] if i % 10 else []) + ([f"data/o{source}.csv"] if source >= 0 else [])
         fence = f"```repro\nname: step-{i}\ncmd: python3 code/s{i}.py\ndeps: [{', '.join(deps)}]\nouts: [data/o{i}.csv]\n```"
         paths.append(f"{stream}/{group}/{i % 10 + 1:02d}-task")
         write_task(tree / paths[-1], f"Task {i}", fence)
@@ -84,7 +90,7 @@ def cpu_seconds(command, cwd, payload=None, before=lambda run: None) -> float:
         before(run)
         start = used()
         done = subprocess.run(command, cwd=cwd, env=ENV, input=payload, capture_output=True, text=True)
-        if done.returncode:
+        if done.returncode and "check" not in command:  # which exits 1 for its warnings
             sys.exit(f"{' '.join(command)} exited {done.returncode}:\n{done.stderr[-2000:]}")
         if run:
             best = min(best, used() - start)
@@ -102,10 +108,17 @@ def command_rows(project: Path, leaf: str) -> dict[str, str]:
                            "tool_name": tool, "tool_input": tool_input, "tool_response": {}})
 
     hook = ["sh", str(REPO / "hooks/run-hook.cmd"), "task-hook"]
+    message = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "benchmark", "cwd": str(project)})
+    rows["hook, user message (CPU s)"] = f"{cpu_seconds(hook, project, message):.2f}"
     rows["hook, shell command (CPU s)"] = f"{cpu_seconds(hook, project, event('Bash', command='ls')):.2f}"
     rows["hook, task.md edit (CPU s)"] = "{:.2f}".format(cpu_seconds(
         hook, project, event("Edit", file_path=str(task)), lambda run: task.write_text(f"{original}\nEdit {run}\n")))
     task.write_text(original)
+    helper = project / f"code/shared/h{HELPERS // 2}.py"
+    code = helper.read_text()
+    rows["hook, helper edit (CPU s)"] = "{:.2f}".format(cpu_seconds(
+        hook, project, event("Edit", file_path=str(helper)), lambda run: helper.write_text(f"{code}y = {run}\n")))
+    helper.write_text(code)
     return rows
 
 
