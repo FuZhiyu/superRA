@@ -1,6 +1,6 @@
 # Dashboard Internals
 
-Load when changing the dashboard's server, page, offline export or remote access. [Card and interaction rules](../../../docs/dashboard-cards.md) own what a reader sees and does; [user instructions](../../../docs/site/04-reference/task.md) own how to run it.
+Load when changing the dashboard's server, page, offline export or remote access. [Card and interaction rules](../../../docs/dashboard-cards.md) own what a reader sees and does; [user instructions](../../../docs/site/09-reference/task.md) own how to run it.
 
 - [Module map](#module-map)
 - [Server and worktrees](#server-and-worktrees)

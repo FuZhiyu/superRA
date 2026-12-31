@@ -186,7 +186,7 @@ Online-only files have a cloud beside their name or size. Availability is indepe
 
 <img width="365" src="assets/dashboard-cloud-file.png" alt="Online-only data file with its size and directory">
 
-<img width="560" src="site/01-dashboard/attachments/status-key.webp" alt="Status key: each word with its marks, its meaning and what to do">
+<img width="560" src="site/02-dashboard/attachments/status-key.webp" alt="Status key: each word with its marks, its meaning and what to do">
 
 ## Author once in Markdown
 
