@@ -175,7 +175,6 @@ A round mark belongs to a step and a square one to a check. **Status key**, abov
 | Purple | **unverified**. The words **not on disk** beside it mean that a raw data file is not on this computer. |
 
 - **An orange outline** marks the card you selected. **Orange arrows** are the files that go into it and out of it; the other arrows and cards fade. **The label above the graph** names the selection, and may add how many steps and checks are highlighted, as in `2 of 5 steps and checks`.
-- **A dotted underline** below a task's counts means that you can hold the mouse there to read why those results need attention.
 - **A moving outline** marks a step that is running. **✕ 1 error** in red, on a task's card, means that one of its steps is defined wrongly.
 - **A solid line** is a file that one step writes and another reads. **A dashed line** links two tasks where one must wait for the other but reads none of its files. **Cycle** on a card means that tasks or steps wait for each other in a loop, which the agent has to remove.
 - **The time on a card** is how long its last successful run on this computer took.

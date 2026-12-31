@@ -648,11 +648,14 @@ document.addEventListener('focusin', function(e) {
 });
 document.addEventListener('focusout', function(e) { if (e.target.matches(PEEK_ANCHORS)) filePeekSchedule(null); });
 document.addEventListener('keydown', function(e) { if (e.key === 'Tab') _peekOpened = null; }, true);
-['scroll', 'keydown'].forEach(function(type) {
-  /* A scroll closes an open card, which would drift off its anchor; a card
-     still waiting to open is left to check its anchor when the wait ends. */
-  document.addEventListener(type, function(e) { if (type === 'scroll' ? e.target.id !== 'file-peek' && document.getElementById('file-peek') : e.key === 'Escape') filePeekClose(); }, true);
-});
+/* A scroll closes an open card, which would drift off its anchor; a card
+   still waiting to open is left to check its anchor when the wait ends. */
+document.addEventListener('scroll', function(e) { if (e.target.id !== 'file-peek' && document.getElementById('file-peek')) filePeekClose(); }, true);
+document.addEventListener('keydown', function(e) {
+  if (e.key !== 'Escape') return;
+  if (document.getElementById('file-peek')?.closest('dialog')) e.preventDefault();  // the enlarged graph stays open
+  filePeekClose();
+}, true);
 
 function projectFileHash(task, path) {
   return '#/' + task + '?file=' + encodeURIComponent(path);

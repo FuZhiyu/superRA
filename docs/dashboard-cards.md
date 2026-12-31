@@ -246,7 +246,7 @@ For a PDF, show page one immediately. Only a document with more than one page ge
 
 A file, task or step opens the same quick look after 300 ms of hover or keyboard focus. On touch screens, hold its chip, compact card or graph box for half a second. Moving or scrolling cancels the hold. A click or short tap still opens the reader at once.
 
-- **One preview at a time.** Nothing inside it can be clicked. Leaving, moving focus, scrolling or pressing Escape closes it.
+- **One preview at a time.** Nothing inside it can be clicked. Leaving, moving focus, scrolling or pressing Escape closes it. In the enlarged graph, the first Escape closes the preview and the next closes the graph.
 - **None where it would repeat the page:** the sidebar, breadcrumb, search and filter lists, and a full step card.
 
 ### A task or step

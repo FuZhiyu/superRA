@@ -380,6 +380,21 @@ def test_a_refresh_keeps_what_changed_open_and_brings_it_up_to_date(browser, sit
         page.evaluate('() => { onReproUpdated(); }')
         expect(section.locator('.repro-log')).to_contain_text('+1,4', timeout=10000)
         assert section.evaluate('el => el.seen && el.open')
+        # Lines longer than their box stay where the reader scrolled them.
+        survey.write_text('id,y\n' + ''.join(f'{i},4\n' for i in range(60)))
+        page.evaluate('() => { onReproUpdated(); }')
+        lines = section.locator('.repro-log')
+        expect(lines).to_contain_text('+59,4', timeout=10000)
+        lines.evaluate('el => { el.scrollTop = 100; }')
+        page.evaluate('''async () => {
+            const frame = () => new Promise(requestAnimationFrame);
+            await frame();
+            renderReproDetail(_reproSelected);
+            const task = document.querySelector('#active-node > .task-node');  // its page is drawn again after a save
+            if (task) { task._source = ''; await loadActiveNode(activePath); }
+            await frame();
+        }''')
+        assert section.evaluate('el => el.seen && el.open') and lines.evaluate('el => el.scrollTop') == 100
     finally:
         survey.write_text(before)
     page.close()

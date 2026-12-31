@@ -1145,7 +1145,6 @@ def _run_repro_render_node(harness_body):
         "function reproOpen(){}\n"
         "function reproTransform(){}\n"
         "function reproBindHead(){}\n"
-        "function reproBindExplain(){}\n"
         "function renderReproDetail(){}\n"
         "function reproApplySelection(){}\n"
     )

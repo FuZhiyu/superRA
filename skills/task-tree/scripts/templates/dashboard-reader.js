@@ -949,7 +949,13 @@ function recordChanges(key, target, steps, old) {
   section.classList.add('record-changes');
   section._target = target;
   section.ontoggle = function() { if (section.open) fillRecordChanges(section); };
+  section.addEventListener('scroll', function(e) { e.target._top = e.target.scrollTop; }, true);
   return section;
+}
+/* A box of lines loses its scroll position when the section moves. */
+function placeRecordChanges(section, anchor) {
+  anchor.after(section);
+  section.querySelectorAll('.repro-log').forEach(function(lines) { lines.scrollTop = lines._top || 0; });
 }
 function fillRecordChanges(section) {
   var ask = section._ask = reproExplainFetch(section._target, true);
@@ -1118,7 +1124,7 @@ function drawReproDetail(name) {
     +reproDisclosure('inputs','Inputs <span class="reader-count">'+inputs.length+'</span>'+(inputs.some(function(i){return i.online;})?' <span class="repro-cloud-tag">'+REPRO_CLOUD_HTML+' online-only</span>':''),reproOnlineSummary(inputs)+(inputs.length?rows(inputs,'in'):'<p class="repro-hint">No files declared.</p>'),opened.has('inputs')||(!same&&inputs.some(i=>reproKeepFile(i.path.logical,i))))
     +(Object.keys(step.params||{}).length?reproDisclosure('params','Parameters','<dl class="repro-params">'+Object.keys(step.params).map(function(key){return reproDetailRow(escapeHtml(key),'<code>'+escapeHtml(JSON.stringify(step.params[key]))+'</code>');}).join('')+'</dl>',opened.has('params')):'')
     +(evidence?reproDisclosure('evidence','Run & evidence',evidence,same&&opened.has('evidence')):'')+'</article>';
-  if(changes)host.querySelector('.reader-actions').after(changes);
+  if(changes)placeRecordChanges(changes,host.querySelector('.reader-actions'));
   if(failed){var end=host.querySelector('[data-run-log] pre');end.scrollTop=end.scrollHeight;}  // the error is at the end
 }
 async function reproCopyCommand(button) {
@@ -1262,10 +1268,11 @@ function renderTaskGraph(owner, data, before) {
     var objective = owner.querySelector(':scope > [data-section="Objective"]');
     if (objective) objective.after(details); else owner.prepend(details);
   }
-  details.querySelector('.reader-count').textContent = reproCountWords(taskProjection(data, path).steps);
-  var changes = recordChanges('task-changes', reproTaskTarget(path), taskProjection(data, path).steps, old);
+  var steps = taskProjection(data, path).steps;
+  details.querySelector('.reader-count').textContent = reproCountWords(steps);
+  var changes = recordChanges('task-changes', reproTaskTarget(path), steps, old);
   if (old !== changes) old?.remove();
-  if (changes && details.nextSibling !== changes) { changes.onclick = onReproClick; details.after(changes); }
+  if (changes && details.nextSibling !== changes) { changes.onclick = onReproClick; placeRecordChanges(changes, details); }
   var scene = details.lastElementChild;
   scene.path = path;
   scene.data = data;

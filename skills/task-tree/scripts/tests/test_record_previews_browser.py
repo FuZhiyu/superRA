@@ -314,6 +314,11 @@ def test_the_enlarged_graph_shows_its_previews_on_top(browser, site):
     node.hover()
     expect(preview(page).locator('.reader-title')).to_have_text('Join returns to the survey')
     assert preview(page).evaluate("c => !!c.closest('dialog[open]')")
+    page.keyboard.press('Escape')  # closes the preview only
+    assert preview(page).count() == 0
+    expect(node).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(page.locator('dialog[open]')).to_have_count(0)
     page.close()
 
 
