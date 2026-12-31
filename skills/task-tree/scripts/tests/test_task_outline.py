@@ -8,7 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import _dashboard_state
 from conftest import _write_task_md
-from dashboard_fixtures import _export_page, _live_page, require_chromium, task_root
+from dashboard_fixtures import _export_page, _live_page, _tiny_pdf, require_chromium, task_root
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect
@@ -559,25 +559,55 @@ def test_edit_keeps_the_place_near_pictures(task_root, illustrated, read):
         assert abs(place.evaluate(FROM_PANE_TOP) - before) < POSITION_TOLERANCE_PX
 
 
-def test_edit_keeps_the_place_below_a_table(task_root):
+def reading(page, heading, y):
+    """Scroll until the heading stands y pixels below the top of the pane."""
+    heading.evaluate("(el, y) => { document.getElementById('task-preview').scrollTop += el.getBoundingClientRect().top"
+                     " - document.getElementById('task-preview').getBoundingClientRect().top - y; }", y)
+    settled(page)
+    return heading.evaluate(FROM_PANE_TOP)
+
+
+@pytest.mark.parametrize("y", [200, 385])
+@pytest.mark.parametrize("name", ["estimates.tex", "estimates.pdf"])
+def test_edit_keeps_the_place_below_an_exhibit(task_root, name, y):
     task = task_root / "01-first/task.md"
     cases = "\n\n".join(f"Case {n}. " + "Earlier returns affect the estimate. " * 8 for n in range(12))
     _write_task_md(task, "Estimates", "approved", objective="Compare.",
-                   results=f"### Table\n\n[Estimates](attachments/estimates.tex \"embed\")\n\n### Discussion\n\n{cases}")
+                   results=f"### Exhibit\n\n[Estimates](attachments/{name} \"embed\")\n\n### Discussion\n\n{cases}")
     (task.parent / "attachments").mkdir(exist_ok=True)
     rows = " \\\\\n".join(f"{n} & {n / 7:.3f}" for n in range(30))
-    (task.parent / "attachments/estimates.tex").write_text(f"\\begin{{tabular}}{{lr}}\n{rows}\n\\end{{tabular}}\n")
+    exhibit = _tiny_pdf() if name.endswith(".pdf") else f"\\begin{{tabular}}{{lr}}\n{rows}\n\\end{{tabular}}\n".encode()
+    (task.parent / "attachments" / name).write_bytes(exhibit)
+    shown = ".artifact-embed canvas" if name.endswith(".pdf") else ".artifact-embed td"
     with _live_page(task_root, "#/01-first", viewport={"width": 1450, "height": 770}) as page:
         loaded(page)
-        expect(page.locator(".artifact-embed td")).to_have_count(60, timeout=12000)
+        page.locator(shown).first.wait_for(timeout=12000)
         heading = page.locator("h3.ro-heading").nth(1)
-        heading.evaluate("el => el.scrollIntoView({block:'center'})")
-        settled(page)
-        before = heading.evaluate(FROM_PANE_TOP)
+        before = reading(page, heading, y)
+        assert abs(before - y) < POSITION_TOLERANCE_PX
         task.write_text(task.read_text().replace("Case 11.", "New evidence. Case 11."))
         expect(page.locator(".rendered-md p", has_text="New evidence.")).to_have_count(1, timeout=12000)
-        expect(page.locator(".artifact-embed td")).to_have_count(60, timeout=12000)
+        page.locator(shown).first.wait_for(timeout=12000)
         settled(page)
+        assert abs(heading.evaluate(FROM_PANE_TOP) - before) < POSITION_TOLERANCE_PX
+
+
+def test_growth_above_after_an_edit_leaves_the_text_in_place(task_root):
+    """The heading of the next section is in view, and the one being read about is not."""
+    task = task_root / "01-first/task.md"
+    cases = "\n\n".join(f"Case {n}. " + "Earlier returns affect the estimate. " * 8 for n in range(12))
+    _write_task_md(task, "Estimates", "approved", objective="Compare.",
+                   results=f"### Cases\n\n{cases}\n\n### Discussion\n\n{cases}")
+    with _live_page(task_root, "#/01-first", viewport={"width": 1450, "height": 770}) as page:
+        loaded(page)
+        heading = page.locator("h3.ro-heading").nth(1)
+        before = reading(page, heading, 200)
+        task.write_text(task.read_text() + "\n\nNew evidence.")
+        expect(page.locator(".rendered-md p", has_text="New evidence.")).to_have_count(1, timeout=12000)
+        first = page.locator(".rendered-md p", has_text="Case 0.").first
+        for height in range(24, 264, 24):
+            first.evaluate("(el, height) => { el.style.paddingBottom = height + 'px'; }", height)
+            settled(page)
         assert abs(heading.evaluate(FROM_PANE_TOP) - before) < POSITION_TOLERANCE_PX
 
 

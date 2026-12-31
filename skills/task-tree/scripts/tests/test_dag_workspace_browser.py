@@ -17,7 +17,7 @@ from playwright.sync_api import expect
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import _dashboard_export
 import _dashboard_state
-from dashboard_fixtures import _start_app, browser  # noqa: F401
+from dashboard_fixtures import _start_app, _tiny_pdf, browser  # noqa: F401
 
 
 @pytest.fixture(scope='module')
@@ -944,19 +944,6 @@ def test_five_chips_never_overflow_the_page(browser, workspace):
             overflow = page.evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth')
             assert overflow <= 0, f'{width}px {theme}: {overflow}px horizontal overflow'
             page.close()
-
-def _tiny_pdf(draw=b'0 0 1 rg 20 20 160 60 re f'):
-    objs = [b'<< /Type /Catalog /Pages 2 0 R >>', b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-            b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R >>']
-    objs.append(b'<< /Length %d >>\nstream\n%s\nendstream' % (len(draw), draw))
-    out, offsets = bytearray(b'%PDF-1.4\n'), []
-    for i, body in enumerate(objs, 1):
-        offsets.append(len(out))
-        out += b'%d 0 obj\n%s\nendobj\n' % (i, body)
-    xref = len(out)
-    out += b'xref\n0 %d\n0000000000 65535 f \n' % (len(objs) + 1) + b''.join(b'%010d 00000 n \n' % o for o in offsets)
-    out += b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (len(objs) + 1, xref)
-    return bytes(out)
 
 
 def test_file_hover_preview(browser, workspace):

@@ -175,8 +175,9 @@ function initTaskOutline() {
   }
 
   /* Once the heading is offscreen, anchor the block being read. Sample
-     just above and below the middle too, for the gap between paragraphs. */
-  function readingPosition({title, body}) {
+     just above and below the middle too, for the gap between paragraphs. The
+     block can belong to the next section, whose heading is not at the top yet. */
+  function readingPosition({title}) {
     const box = pane.getBoundingClientRect();
     let el = title;
     if (!landing?.entry && title.getBoundingClientRect().bottom < box.top) {
@@ -184,7 +185,7 @@ function initTaskOutline() {
       const x = column.left + column.width / 2, y = (bar.getBoundingClientRect().bottom + box.bottom) / 2;
       for (const dy of [0, -12, 12]) {
         const block = document.elementsFromPoint(x, y + dy).find(e =>
-          e.classList.contains('commentable-block') && body.contains(e));
+          e.classList.contains('commentable-block') && card.contains(e));
         if (block) { el = block; break; }
       }
     }
@@ -203,7 +204,7 @@ function initTaskOutline() {
     return () => {
       const entry = entries.find(e => e.key === key);
       if (!entry || entry.title.closest('[hidden], [inert]')) return;
-      const match = source && commentBlock(entry.body, {section, block_index:block, text_preview:source});
+      const match = source && commentBlock(card, {section, block_index:block, text_preview:source});
       const anchor = match && !match.closest('[hidden], [inert]') ? {el:match, offset} : {el:entry.title, offset:headingOffset};
       restoreReaderAnchor(anchor);
       landing = {...anchor, entry:selected ? entry : null, top:pane.scrollTop, hold:true};
@@ -463,8 +464,11 @@ function initTaskOutline() {
   sheet.onclick = event => { if (event.target === sheet) toggle(false); };
   pane.addEventListener('scroll', schedule, {passive:true});
   /* From the reader's first move on, what opens or loads no longer moves the page. */
+  function release() { if (landing) landing.hold = false; }
   for (const move of ['pointerdown', 'wheel', 'keydown'])
-    pane.addEventListener(move, () => { if (landing) landing.hold = false; }, {capture:true, passive:true});
+    pane.addEventListener(move, release, {capture:true, passive:true});
+  /* A press inside an interactive exhibit reaches this page only as a loss of focus. */
+  window.addEventListener('blur', () => { if (document.activeElement?.tagName === 'IFRAME') release(); });
   const resize = new ResizeObserver(() => layout());
   resize.observe(pane);
   resize.observe(bar);
