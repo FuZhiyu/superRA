@@ -100,6 +100,8 @@ Unless the note already names the researcher, you can still click **✓ Approve*
 
 **Links in the text.** A small label with an icon stands for a task, step or file, and shows its current state. Click it to open the page. Hold the mouse over a file for a quick look.
 
+**Equation numbers.** A number such as (3) or equation (3) in the text is a link when the same task has an equation with that number. Hold the mouse over it to see the equation, or click it to go there. The agent [numbers the equations](skills/communicate/references/markdown.md#math-renders-through-katex) it refers to.
+
 **Files shown inside the text.** The agent can place a PDF, a table or an interactive page in the text itself. **Expand** enlarges it, and **Open in new tab** and **Download** do what they say.
 
 ## A step's page

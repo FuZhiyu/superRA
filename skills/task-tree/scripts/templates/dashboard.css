@@ -2172,6 +2172,9 @@ html:not([data-doc-mode]) #task-preview .active-node-body > [data-section] > .se
   .preview-loading::before { animation:preview-spin .75s linear infinite; }
 }
 @keyframes preview-spin { to { transform:rotate(1turn); } }
+.file-peek.equation-peek { width:max-content;min-width:120px;max-width:min(820px,calc(100vw - 24px)); }
+.equation-peek .katex-display { margin:6px 0;overflow:hidden; }
+.equation-peek .katex-html { width:max-content;min-width:100%;padding-left:.5em; }
 .file-peek.table-peek { width:490px;max-height:calc(100vh - 16px); }
 .table-peek .data-preview-scroll { margin:6px 8px 8px;overflow:hidden;border-radius:4px; }
 .table-peek .data-preview-scroll table { table-layout:fixed;width:100%;font-size:var(--fs-micro); }
