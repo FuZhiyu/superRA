@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-30
+
 The dashboard is easier to read and to act on: one word per state, and buttons that say what they will do and what they did. Agents see your dashboard comments by themselves, and an approved task says who checked it. The documentation now starts with a Quickstart that brings in a project you already have and shows the dashboard along the way.
 
 **Upgrade all coauthors together.** Task files can now contain entries that older versions do not handle:
