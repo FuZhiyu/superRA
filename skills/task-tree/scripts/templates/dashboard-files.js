@@ -119,7 +119,10 @@ async function equationPeek(card, anchor) {
     var math = shown.querySelector('.katex-html');
     /* KaTeX lays the tag over the end of a line, so leave room for it. */
     math.style.paddingRight = math.querySelector('.tag').offsetWidth / parseFloat(getComputedStyle(math).fontSize) + 1 + 'em';
-    shown.style.fontSize = Math.min(1, body.clientWidth / math.offsetWidth) + 'em';
+    /* Where letter widths are rounded, as on Linux, the line narrows less than its font, so measure again. */
+    for (var size = 1, tries = 0; math.offsetWidth > body.clientWidth && tries < 10; tries++) {
+      shown.style.fontSize = (size *= body.clientWidth / math.offsetWidth) + 'em';
+    }
   } catch (e) {
     body.firstChild.className = 'repro-hint';
     body.firstChild.textContent = e.message;

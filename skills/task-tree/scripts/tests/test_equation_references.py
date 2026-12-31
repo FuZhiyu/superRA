@@ -125,12 +125,15 @@ def test_mention_in_an_attachment(equations, reader):
         expect(equation).to_be_in_viewport()
 
 
-def test_long_equation_fits_the_card(task_root):
+@pytest.mark.parametrize("fixed_spacing", ["0px", "0.1px"])
+def test_long_equation_fits_the_card(task_root, fixed_spacing):
+    """The spacing keeps its width when the font shrinks, as rounded letter widths do on Linux."""
     wide = " + ".join(f"x_{{{n}}}" for n in range(60))
     _write_task_md(task_root / "01-first/task.md", "Long", "approved", objective="See (LONG-NAME).",
                    results=f"$$\n{wide} \\tag{{LONG-NAME}}\n$$")
     with _live_page(task_root, "#/01-first", viewport={"width": 700, "height": 600}) as page:
         loaded(page)
+        page.add_style_tag(content=".equation-peek .katex-html * { letter-spacing:%s }" % fixed_spacing)
         page.locator("a[data-equation]").hover()
         card = page.locator("#file-peek")
         expect(card.locator(".tag")).to_be_visible()
