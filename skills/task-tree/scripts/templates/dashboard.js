@@ -520,6 +520,10 @@ async function loadActiveNode(path) {
       });
       renderTaskGraph(taskNode, _reproData, card?.querySelector(':scope > .task-graph'));
       taskOutline.mount(taskNode);
+      linkEquations(taskNode, function(a, hash) {
+        a.href = '#/' + path + '?anchor=' + encodeURIComponent(hash.slice(1));
+        a.classList.add('task-link');
+      });
       taskNode.querySelectorAll('.rendered-md').forEach(function(body) { hydrateEmbeds(body, card); });
       if (card) pane.scrollTop = top;
       restorePlace?.();

@@ -73,6 +73,30 @@ function filePeekPlace(card, anchor) {
   }
   placeFloat(card, at, windowBox());
 }
+/* The equation a reference names, in the hover card. A task's title heads an equation from
+   that task. An equation too wide for the window shrinks to fit it. */
+async function equationPeek(card, anchor) {
+  var key = anchor.dataset.equation, task = anchor.dataset.equationTask, body = card.lastChild;
+  card.classList.add('equation-peek');
+  if (task === undefined) card.firstChild.remove();
+  else card.firstChild.textContent = workspaceTaskTitle(task);
+  filePeekPlace(card, anchor);
+  try {
+    var equation = task === undefined ? equationsByTag(document.getElementById('active-node')).get(key)
+      : await equationInTask(task, key, card._abort.signal);
+    if (!equation) throw new Error('No single equation (' + key + ') here.');
+    var shown = equation.querySelector('.katex-display').cloneNode(true);
+    body.replaceChildren(shown);
+    var math = shown.querySelector('.katex-html');
+    /* KaTeX lays the tag over the end of a line, so leave room for it. */
+    math.style.paddingRight = math.querySelector('.tag').offsetWidth / parseFloat(getComputedStyle(math).fontSize) + 1 + 'em';
+    shown.style.fontSize = Math.min(1, body.clientWidth / math.offsetWidth) + 'em';
+  } catch (e) {
+    body.firstChild.className = 'repro-hint';
+    body.firstChild.textContent = e.message;
+  }
+  if (card.isConnected) filePeekPlace(card, anchor);
+}
 function filePeekShow(anchor, touch) {
   filePeekClose();
   var path = anchor.dataset.peek;
@@ -90,6 +114,7 @@ function filePeekShow(anchor, touch) {
   var writer = file && file.producers.length && workspaceStepIndex().byName[file.producers[0]];
   if (writer) card.querySelector('.rp-float-head').insertAdjacentHTML('afterend', '<p class="file-peek-owner">Output' + escapeHtml(reproInTask(writer.task)) + '</p>');
   (anchor.closest('dialog[open]') || document.body).appendChild(card);
+  if (anchor.dataset.equation) return equationPeek(card, anchor);
   filePeekPlace(card, anchor);
   readerPeek(path, card._abort.signal).then(function(peek) {
     if (!card.isConnected) return;
@@ -1082,7 +1107,7 @@ function revealArtifactAnchor(body, anchor, focus) {
   var target = Array.from(body.querySelectorAll('h1,h2,h3,h4,h5,h6')).find(function(h) {
     var slug = headingSlug(h.textContent);
     return h.id === anchor || slug === anchor.toLowerCase();
-  });
+  }) || equationAtAnchor(body, anchor);
   /* Source links use #L42 or #L42C3. Place a marker in the existing text
      nodes so jumping to a line preserves syntax highlighting and copy/paste. */
   var code = body.querySelector(':scope > pre > code');
@@ -1190,6 +1215,7 @@ function readArtifactDocument(taskPath, entry, body, token) {
     } else {
       body.appendChild(textFilePreview(entry.path, entry, text, languages[entry.kind]));
     }
+    linkEquations(body, function(a, hash) { linkReaderFile(a, taskPath, entry.path, hash); });
     hydrateEmbeds(body);
     if (activeArtifactAnchor) revealArtifactAnchor(body, activeArtifactAnchor, focusAnchor);
   }).catch(function(error) {

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Equation numbers are links with a preview.** When a task numbers an equation with `\tag{3}`, the dashboard and the offline export link every (3) or equation (3) in that task to it. Hold the mouse over the number to see the equation, or click it to go there. Existing tasks need no change. Agents now follow [one way of numbering and citing equations](skills/communicate/references/markdown.md#math-renders-through-katex), which includes a link form for an equation in another task.
+
 ## [0.7.0] - 2026-12-30
 
 The dashboard is easier to read and to act on: one word per state, and buttons that say what they will do and what they did. Agents see your dashboard comments by themselves, and an approved task says who checked it. The documentation now starts with a Quickstart that brings in a project you already have and shows the dashboard along the way.

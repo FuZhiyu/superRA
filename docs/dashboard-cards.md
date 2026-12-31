@@ -252,6 +252,8 @@ For CSV, Arrow, Feather, Parquet and Stata, show column names, types and up to f
 
 Leaving the link, moving focus or pressing Escape cancels the hover. Reuse recent samples without the initial delay after checking the current file. The byte and time limits are constants in [`_data_preview.py`](../skills/task-tree/scripts/_data_preview.py).
 
+**Equation mentions** such as (3) or equation (3) link to the [tagged equation](../skills/communicate/references/markdown.md#math-renders-through-katex) of the same task, attachment or Markdown file. The card shows the equation without a heading; one from another task is headed by that task's title. The card also works in the offline export. A mention stays plain text when no equation or more than one carries the number, when the text places it on another page, and after "column".
+
 ## Maintain the design
 
 Architecture and invariants are in the [dashboard internals](../skills/task-tree/references/dashboard-internals.md). Change the [reader](../skills/task-tree/scripts/templates/dashboard-reader.js), [graph](../skills/task-tree/scripts/templates/dashboard-graph.js) and [styles](../skills/task-tree/scripts/templates/dashboard.css) alongside this spec. Use `reproTaskLink`, `reproStepLink` and `proseRecordRef` for inline references. `taskCardButton` and `stepCardButton` own the compact rows, including the header in `stepCardHTML`. Use `readerFileButton` for files and `readerHeadHTML` for detail headers. The [showcase analysis](../superRA/showcase-analysis/02-analysis/task.md#details) exercises builds, checks and long output lists.
