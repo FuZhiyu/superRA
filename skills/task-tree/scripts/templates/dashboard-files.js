@@ -37,10 +37,9 @@ async function peekTable(path, peek, signal) {
   if (!signal.aborted) rememberPeek(key, stamp, sample);
   return sample;
 }
-/* What opens a preview: a file, and a reference, compact card or graph box that
-   names a task or step. A box that explains its state has that card instead. */
+/* What opens a preview: a file, and a reference, compact card or graph box that names a task or step. */
 var PEEK_ANCHORS = '[data-peek],a[data-ref-step],a[data-ref-task],.ref-step[role=button],.ref-task[role=button],'
-  + '.fn-step,.record-task,.repro-node:not([data-rp-explain]),.rp-task-title';
+  + '.fn-step,.record-task,.repro-node,.rp-task-title';
 /* The task or step a click just opened. Its preview waits until the pointer or focus goes elsewhere. */
 var _peekOpened = null;
 /* Documentation pages show none, and an export only the tasks it holds. */
@@ -95,6 +94,11 @@ function filePeekPlace(card, anchor) {
       at = { left: w <= 480 ? (w - width) / 2 : Math.max(12, Math.min(w - width - 12, (a.left + a.right - width) / 2)),
         below: above >= card.offsetHeight || above >= below ? a.top - card.offsetHeight - 10 : a.bottom + 10 };
     }
+  } else if (at.below + card.offsetHeight > h - 8 && at.above - card.offsetHeight < 8) {
+    /* Too tall for either: beside its anchor, where there is room, so the box and its Build button stay in view. */
+    var gap = card.offsetWidth + 20;
+    if (w - a.right >= gap) at = { left: a.right + 12, below: a.top };
+    else if (a.left >= gap) at = { left: a.left - gap + 8, below: a.top };
   }
   placeFloat(card, at, windowBox());
 }

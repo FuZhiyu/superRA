@@ -6,7 +6,7 @@ function reproButton(label, action, value, accessibleLabel, cls) {
     + escapeAttr(value || '') + '">' + escapeHtml(label) + '</button>';
 }
 /* ── One reader anatomy ──
-   Every reader, and the explain card, opens with the same header: a kind label,
+   Every reader, and the hover preview, opens with the same header: a kind label,
    the title, the slug or path in mono, then the record's state. One action row
    follows, every command in one button style (.reader-btn); each reader section
    heads with .reader-section-title and an optional .reader-count. */
@@ -56,19 +56,18 @@ function reproStepTitle(name) {
 function stepDescription(step) {
   return step && step.description ? '<p class="step-description">' + escapeHtml(step.description) + '</p>' : '';
 }
-/* What a task is and where it stands. The explain card and the preview both open with it. */
+/* What a task is and where it stands: the top of its preview. */
 function taskBriefHTML(path) {
   var status = reproTaskStatus(path), index = workspaceStepIndex();
   var steps = index && !window.DOC_MODE && (index.under.get(path) || []).map(function(name) { return index.byName[name]; });
   return readerHeadHTML('Task', workspaceTaskTitle(path), path, status && !window.DOC_MODE ? '<span class="badge badge-' + escapeAttr(status) + '">' + escapeHtml(status) + '</span>' : '', { card: true, cls: 'reader-head-card',
     after: steps && steps.length ? '<p class="brief-steps">' + reproCountWords(steps) + ' · ' + reproRollup(steps, reproStatusIndex(_reproData)).allHTML + '</p>' : '' });
 }
-/* What a step is, why it is not current, and its files. The explain card and the preview both show it.
-   *all* unfolds the reasons. */
-function stepBriefHTML(name, all) {
+/* What a step is, why it is not current, and its files: its preview. */
+function stepBriefHTML(name) {
   var statuses = reproStatusIndex(_reproData), entry = statuses[name], step = workspaceStepIndex().byName[name], check = !!step && step.kind === 'check';
   return readerHeadHTML(check ? 'Check' : 'Step', reproStepTitle(name), name, readerStepState(reproChannels(entry, check)), { card: true, task: step && step.task, cls: 'reader-head-card', after: stepDescription(step) })
-    + (stepUpToDate(entry) ? '' : '<div class="rp-explain-reason">' + reproCausesHTML(entry, all, statuses) + '</div>')
+    + (stepUpToDate(entry) ? '' : '<div class="brief-reason">' + reproCausesHTML(entry, false, statuses) + '</div>')
     + (step ? '<div class="brief-files">' + stepBriefFiles(step, entry) + '</div>' : '');
 }
 /* The first few files of each type, in the rows of the step's own page, which holds the full lists. */
@@ -610,7 +609,6 @@ document.addEventListener('pointerdown',function(e){
   if(log&&!log.contains(e.target))log.open=false;
   if(currentView!=='reproduction')return;
   document.querySelectorAll('#view-reproduction .rp-menu[open]').forEach(function(menu){if(!menu.contains(e.target))menu.open=false;});
-  if(!e.target.closest('#rp-explain-card'))reproCloseExplain(false);
 });
 function reproSetReader(open) {
   reproReaderChoice(!!open);_reproReaderClosed=!open;
@@ -916,6 +914,78 @@ function reproLinkStepNames(text){
   var names=workspaceStepIndex().state;
   return String(text||'').split(/([A-Za-z0-9_.-]+)/).map(function(part,i){return i%2&&Object.prototype.hasOwnProperty.call(names,part)?reproStepLink(part):escapeHtml(part);}).join('');
 }
+/* Explain's answer for a task, step or file, once per target until the next refresh. Only an open section asks. */
+var _reproExplainCache = {};
+function reproExplainFetch(target, diff) {
+  var key = target + (diff ? '\n--diff' : '');
+  if (!_reproExplainCache[key]) {
+    _reproExplainCache[key] = fetch(wtUrl('/api/repro/explain?target=' + encodeURIComponent(target) + (diff ? '&diff=1' : ''))).then(function(response) {
+      return response.json().catch(function() { return {}; }).then(function(body) {
+        if (!response.ok) throw new Error(body.detail || ('explain failed (' + response.status + ')'));
+        return body;
+      });
+    });
+    _reproExplainCache[key].catch(function() { delete _reproExplainCache[key]; });
+  }
+  return _reproExplainCache[key];
+}
+/* ── What changed ──
+   A folded section on the page of a step, and of a task for all steps inside it:
+   each changed file or definition once, where its two versions come from, and its
+   lines. A missing file has no second version, so alone it opens no section. *old*
+   is the section already on the page. A refresh keeps it, with what it shows, until
+   a new answer differs. */
+function recordChanges(key, target, steps, old) {
+  var statuses = reproStatusIndex(_reproData);
+  function changed(step) {
+    var entry = statuses[step.name];
+    return entry && entry.status !== 'fresh' && (entry.changes || []).some(function(change) { return change.change !== 'missing'; });
+  }
+  if (!reproActionsOn() || !steps.some(changed)) return null;
+  if (old && old._target === target) { if (old.open) fillRecordChanges(old); return old; }
+  var holder = document.createElement('div');
+  holder.innerHTML = reproDisclosure(key, 'What changed', '<p class="repro-hint" role="status">Loading…</p>');
+  var section = holder.firstChild;
+  section.classList.add('record-changes');
+  section._target = target;
+  section.ontoggle = function() { if (section.open) fillRecordChanges(section); };
+  return section;
+}
+function fillRecordChanges(section) {
+  var ask = section._ask = reproExplainFetch(section._target, true);
+  ask.then(recordChangesHTML, function(e) { return '<p class="repro-hint">' + escapeHtml(e.message) + '</p>'; }).then(function(html) {
+    if (section._ask !== ask || section._html === html) return;
+    section._html = html;
+    section.lastElementChild.innerHTML = html;
+  });
+}
+function recordChangesHTML(result) {
+  var statuses = reproStatusIndex(_reproData), whole = result.kind === 'task';
+  function part(title, rows) { return rows.length ? '<section><h4>' + escapeHtml(title) + '</h4><ul>' + rows.join('') + '</ul></section>' : ''; }
+  var groups = (result.groups || []).map(function(group) {
+    /* Steps that read the same two versions of a file share its row. */
+    var files = new Map();
+    group.rows.forEach(function(row) {
+      var key = JSON.stringify([row.node, row.kind, row.recorded, row.current, row.evidence]);
+      if (files.has(key)) files.get(key).steps.push(row.step); else files.set(key, { row: row, steps: [row.step] });
+    });
+    return { title: group.hint || group.cause, files: Array.from(files.values()) };
+  });
+  var only = groups.reduce(function(sum, group) { return sum + group.files.length; }, 0) === 1;
+  var html = groups.map(function(group) { return part(group.title, group.files.map(function(file) {
+    var row = file.row, role = { dependency: 'input', boundary: 'saved input', spec: '' }[row.kind] ?? row.kind;
+    return '<li>' + (row.kind === 'spec' ? 'Step definition' : reproFileLink(row.node))
+      + (role || whole ? ' <span class="repro-hint">' + escapeHtml([role, whole ? 'of' : ''].filter(Boolean).join(' ')) + '</span>' : '')
+      + (whole ? ' ' + file.steps.map(function(name) { return reproStepLink(name); }).join(' ') : '')
+      + (row.evidence ? '<div class="version-evidence">' + reproLinkStepNames(row.evidence) + '</div>' : '')
+      + (row.diff ? '<details' + (only ? ' open' : '') + '><summary class="reader-disclosure">Changed lines</summary><pre class="repro-log">' + escapeHtml(row.diff) + '</pre></details>' : '') + '</li>';
+  })); }).join('');
+  if (whole) html += part('Steps that are not current for another reason', (result.steps || []).filter(function(step) {
+    return step.status !== 'fresh' && (!step.rows.length || step.status === 'failed' || step.unwritten?.length);
+  }).map(function(step) { return '<li>' + reproStepLink(step.name) + reproCausesHTML(statuses[step.name] || step, false, statuses) + '</li>'; }))
+    + part('Errors in the steps', (result.errors || []).map(function(finding) { return '<li>' + escapeHtml(finding.message) + '</li>'; }));
+  return html || '<p class="repro-hint">No file differences to show.</p>';
+}
 /* A hash as the CLI prints it: the digest's first eight characters. */
 function reproShortHash(value){return value==null?'—':String(value).replace(/^(saved-input|dir):/,'').split(':')[0].slice(0,8);}
 /* Fill the Steps and checks section's evidence from explain: the current bytes and
@@ -929,7 +999,7 @@ function reproFileEvidence(host, f) {
       :result.current==null?(f.sidecar?'Verification file missing here.':'Not on disk here.')
       :what+' <code>'+escapeHtml(reproShortHash(result.current))+'</code> · '+reproLinkStepNames(result.current_evidence);
     var rows=(result.rows||[]).map(function(row){
-      return '<li>'+reproStepLink(row.step)+' recorded <code>'+escapeHtml(reproShortHash(row.recorded))+'</code> as its '+escapeHtml({dependency:'input'}[row.kind]||row.kind)+'<div class="rp-explain-evidence">'+reproLinkStepNames(row.evidence)+'</div></li>';
+      return '<li>'+reproStepLink(row.step)+' recorded <code>'+escapeHtml(reproShortHash(row.recorded))+'</code> as its '+escapeHtml({dependency:'input'}[row.kind]||row.kind)+'<div class="version-evidence">'+reproLinkStepNames(row.evidence)+'</div></li>';
     }).join('');
     box.innerHTML='<p>'+now+'</p>'+(rows?'<ul class="rp-fresh-recorded">'+rows+'</ul>':result.current!=null?'<p class="repro-hint">No differing hashes recorded.</p>':'');
   }).catch(function(e){if(box.isConnected)box.innerHTML='<p class="repro-hint">'+escapeHtml(e.message)+'</p>';});
@@ -966,7 +1036,7 @@ function renderReproDetail(name) {
   var host=document.getElementById('repro-detail'),held=host&&host.dataset.step&&host.contains(document.activeElement)&&document.activeElement;
   var step=held&&host.dataset.step,again=function(el){return el.dataset.rpAction&&host.querySelector('[data-rp-action="'+el.dataset.rpAction+'"]'+(el.dataset.value!=null?'[data-value="'+CSS.escape(el.dataset.value)+'"]':''));};
   drawReproDetail(name);
-  if(held&&!held.isConnected&&host.dataset.step===step)(again(held)||host.querySelector('.reader-title'))?.focus({preventScroll:true});
+  if(held&&document.activeElement!==held&&host.dataset.step===step)(held.isConnected?held:again(held)||host.querySelector('.reader-title'))?.focus({preventScroll:true});
   var panel=host&&document.getElementById('rp-build-menu'),chip=panel&&!panel._anchor.isConnected&&again(panel._anchor);
   if(chip){panel._anchor=chip;chip.setAttribute('aria-expanded','true');reproPlacePanel(panel);}
   reproPaintBanner();
@@ -1032,6 +1102,7 @@ function drawReproDetail(name) {
   var code=escapeHtml(command);if(window.hljs&&hljs.getLanguage('bash'))code=hljs.highlight(command,{language:'bash',ignoreIllegals:true}).value;
   host.dataset.step=name;host.dataset.state=ch.state;
   reproReaderBack(focused?readerButton('← Back to file','back-to-file'):readerButton('← Back to task','task',step.task));
+  var changes=recordChanges('changes',reproStepTarget(step),[step],host.querySelector('.record-changes'));
   host.innerHTML='<article class="repro-detail">'
     +readerHeadHTML(step.kind==='check'?'Check':'Step',reproStepTitle(name),name,readerStepState(ch),{task:step.task,cls:'repro-detail-head',titleCls:'repro-detail-title',slugCls:'repro-detail-name',
       after:stepDescription(step)+(focused?'<p class="rp-file-context">'+(focusFile.producers.includes(name)?'Output:':'Input:')+' '+reproFileLink(focused,'back-to-file','',focused)+'</p>':'')+'<div class="repro-status-line">'+reproCausesHTML(entry)+'</div>'+own})
@@ -1047,6 +1118,7 @@ function drawReproDetail(name) {
     +reproDisclosure('inputs','Inputs <span class="reader-count">'+inputs.length+'</span>'+(inputs.some(function(i){return i.online;})?' <span class="repro-cloud-tag">'+REPRO_CLOUD_HTML+' online-only</span>':''),reproOnlineSummary(inputs)+(inputs.length?rows(inputs,'in'):'<p class="repro-hint">No files declared.</p>'),opened.has('inputs')||(!same&&inputs.some(i=>reproKeepFile(i.path.logical,i))))
     +(Object.keys(step.params||{}).length?reproDisclosure('params','Parameters','<dl class="repro-params">'+Object.keys(step.params).map(function(key){return reproDetailRow(escapeHtml(key),'<code>'+escapeHtml(JSON.stringify(step.params[key]))+'</code>');}).join('')+'</dl>',opened.has('params')):'')
     +(evidence?reproDisclosure('evidence','Run & evidence',evidence,same&&opened.has('evidence')):'')+'</article>';
+  if(changes)host.querySelector('.reader-actions').after(changes);
   if(failed){var end=host.querySelector('[data-run-log] pre');end.scrollTop=end.scrollHeight;}  // the error is at the end
 }
 async function reproCopyCommand(button) {
@@ -1148,14 +1220,15 @@ function taskProjection(data, path) {
   };
 }
 
-/* `kept` is the graph of the same task on the page before a save. It moves to the new one, as the reader left it. */
-function renderTaskGraph(owner, data, kept) {
+/* *before* is the same task on the page before a save. Its graph and its changes move to the new one, as the reader left them. */
+function renderTaskGraph(owner, data, before) {
   if (!owner || !owner.isConnected || owner._wt !== ACTIVE_WT || window.DOC_MODE) return;
   var path = owner.dataset.path, count = data && workspaceStepIndex().under.get(path)?.length;
   var legacy = owner.querySelector(':scope > [data-section="Reproduction"] > .section-toggle .section-label');
   if (legacy) legacy.textContent = count ? 'Step declarations' : REPRO_SECTION;
-  var details = owner.querySelector(':scope > .task-graph') || kept;
-  if (!count) { if (details) details.remove(); return; }
+  function held(part) { return owner.querySelector(':scope > ' + part) || before?.querySelector(':scope > ' + part); }
+  var details = held('.task-graph'), old = held('.record-changes');
+  if (!count) { details?.remove(); old?.remove(); return; }
   if (!details) {
     details = document.createElement('details');
     details.className = 'task-graph';
@@ -1190,6 +1263,9 @@ function renderTaskGraph(owner, data, kept) {
     if (objective) objective.after(details); else owner.prepend(details);
   }
   details.querySelector('.reader-count').textContent = reproCountWords(taskProjection(data, path).steps);
+  var changes = recordChanges('task-changes', reproTaskTarget(path), taskProjection(data, path).steps, old);
+  if (old !== changes) old?.remove();
+  if (changes && details.nextSibling !== changes) { changes.onclick = onReproClick; details.after(changes); }
   var scene = details.lastElementChild;
   scene.path = path;
   scene.data = data;

@@ -70,6 +70,7 @@ Click an entry in the bar to change it, or its **×** to remove it. A task that 
 | A heading in the text | Folds or unfolds its section. This tab remembers each choice. Subsections start open unless the author [marks one to start folded](skills/communicate/references/markdown.md#task-headings-and-folds). |
 | **Contents** | Lists the headings in this task, even inside folded sections. The highlight follows your place. Choose a heading to jump there and open any folded parents. The up arrow returns to the task title. |
 | **Reproduction** | A small graph of the task's own steps, with their inputs and outputs. **−**, **+** and **Fit** change its size. **Enlarge** opens it over the page, and Escape closes it. After a click on a step in it, **Show step card** leads to the step in the text, and **Clear** ends the selection. |
+| **What changed** | Each file that changed since the last run, with the steps it reached and the lines that changed. It covers the subtasks too, and appears only if something changed. |
 | **Command**, on a step in the text | Shows what superRA types to run it. **Show in graph** finds the step in the small graph. |
 | **YAML declaration** | Shows the lines in the task file that define the step |
 | **Subtasks** | Lists the tasks inside this one |
@@ -120,6 +121,7 @@ It names the task, the state and the reason for that state, then lists the comma
 | **What this needs**, **What this affects** | Filter the project to the work before or after this step |
 | **View declaration** | Shows the lines that define the step. **← Back to task** or **← Back to file** returns. |
 | **Copy command** | Copies the command, to run it yourself |
+| **What changed** | Each input or setting that differs from the last run, with the lines that changed. It appears only if something did. |
 | **Parameters**, **Declared command** | The settings passed to the script, and the command as written in the task file. They appear only if the step has them. |
 | **Show … more**, **View all**, **+1** | Show the rest of a long list of files or steps |
 | **Run log** | What the script printed when its last run failed |
@@ -144,7 +146,7 @@ A **cloud** marks a file that Dropbox, iCloud or a similar service keeps online 
 
 - **Click** a task or step to open its page. Its inputs and outputs appear beside it, and the cards it is directly linked to stay bright. **Click a file** to follow it, or an **arrow** to list the files it carries. **Close connection** closes that list.
 - **The arrow button on a task** shows or hides the steps inside.
-- **Hold the mouse** over a step that is not current to read why. **Show details** on that card lists each file that changed, and **Close** ends it.
+- **Hold the mouse** over a step or a task's title for a quick look. For a step that is not current, it gives the reason. **What changed**, on the step's page, shows the lines.
 - **▶ Build** on a task's card, and **▶** on a step you point at or select, open the [Build panel](#/04-reference/02-current-build-accept-stop).
 - **Move and zoom:** drag to move; pinch or Ctrl-scroll, or use **−** and **+**, to zoom. **Fit** shows everything. **Overview** also folds the tasks and removes the filters. After a click on an empty part of the graph, the arrow keys move it, `+` and `-` zoom, `0` fits it, and `c` centers the selected card.
 - **Drag the bar** between the graph and the page to change their widths.

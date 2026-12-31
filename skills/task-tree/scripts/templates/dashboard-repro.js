@@ -157,7 +157,7 @@ function reproAbsentExternal(node) {
 
 /* ── Why a step is not fresh, as linked sentences ──
    Composed from a status entry's structured fields (`origin`, `changes`,
-   `files`, `acceptance`). The step reader, the step cards, the explain card,
+   `files`, `acceptance`). The step reader, the step cards, the hover preview,
    and the file page's Steps and checks all render through reproCausesHTML. */
 var REPRO_CAUSE_CAP = 4, REPRO_CHANGE_TAGS = { changed: 'changed', missing: 'missing', added: 'new input', unbaselined: 'no saved version' };
 /* ── One inline reference for steps, files and tasks ──

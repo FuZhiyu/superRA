@@ -314,8 +314,7 @@ function clearWorkspaceFilters() { _workspaceFilters=emptyWorkspaceFilters();wor
    Every panel is placed by placeFloat. A panel that takes focus (the filter
    popover, the row menu, the Build menu) is also tracked: a press outside it
    closes it, and Escape closes it and returns focus to the control that opened
-   it. The hover cards are untracked: the pointer leaving closes them, and
-   reproCloseExplain dismisses an explain card the reader has pinned. */
+   it. The hover preview is untracked: the pointer leaving closes it. */
 /* Place *panel* at at.left and at.below, inside *box* less an 8px margin. A panel
    that would overflow the bottom moves above at.above, when given and it fits. */
 function placeFloat(panel, at, box) {

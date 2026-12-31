@@ -172,6 +172,7 @@ PLACES = {
     "a task's own graph, task": ('', own_graph, 'task-graph-view .rp-task[data-task="01-clean"] .rp-task-title', 'Clean the survey'),
 }
 GRAPH_PLACES = {
+    'project graph, step out of date': ('#view-reproduction .repro-node[data-step=panel]', 'Join returns to the survey'),
     'project graph, step': ('#view-reproduction .repro-node[data-step=archive-rows]', 'Archive rows'),
     'project graph, task': ('#view-reproduction .rp-task[data-task="05-cloud"] .rp-task-title', 'Count the archive'),
 }
@@ -210,7 +211,7 @@ def one_signal(page, anchor, title):
     """The card is the only thing that opened, and it leaves nothing to click or tab to."""
     card = preview(page)
     expect(card.locator('.reader-title')).to_have_text(title)
-    assert page.locator('#ref-note, #rp-explain-card').count() == 0
+    assert page.locator('#ref-note').count() == 0
     assert anchor.evaluate("el => [el, ...el.querySelectorAll('*')].filter(e => e.title && !e.closest('svg, .ref-lead')).map(e => e.title)") == []
     box, size = card.bounding_box(), page.viewport_size
     assert box['x'] >= 0 and box['y'] >= 0 and box['x'] + box['width'] <= size['width'] and box['y'] + box['height'] <= size['height'], box
@@ -334,7 +335,7 @@ def test_a_step_preview_says_what_it_is_where_it_stands_and_its_files(browser, s
     assert words(card.locator('.reader-kind')) == 'STEP in Task: 06-panel'
     assert words(card.locator('.reader-meta')) == 'panel never run'
     assert words(card.locator('.step-description')) == 'Matches each firm-month to its survey answer and lists what it drops.'
-    assert words(card.locator('.rp-explain-reason')) == 'There’s no saved run for this step.'
+    assert words(card.locator('.brief-reason')) == 'There’s no saved run for this step.'
     # Three of each type, the rest counted, and a folder where two files share a name.
     assert [words(g) for g in card.locator('.step-files').all()] == [
         'Inputs Data returns.csv raw/ returns.csv revised/ clean.csv Code join.py dates.py drops.py +1 more',
@@ -497,21 +498,22 @@ def test_a_click_opens_the_record_and_leaves_no_preview(browser, site):
     page.close()
 
 
-def test_a_step_that_is_not_current_keeps_one_card_in_the_project_graph(browser, site):
+def test_a_preview_too_tall_for_either_side_stands_beside_its_box(browser, site):
     page = open_page(browser, site['url'], '', layout='graph')
+    page.set_viewport_size({'width': 1400, 'height': 620})
     node = page.locator('#repro-node-panel')
     node.wait_for()
-    node.hover()
-    card = page.locator('#rp-explain-card')
-    card.wait_for()
-    page.wait_for_timeout(400)
-    assert preview(page).count() == 0
-    assert words(card.locator('.step-files').first).startswith('Inputs Data returns.csv raw/')
-    assert card.get_by_role('button', name='Show details').count() == 1
-    assert node.evaluate("el => [...el.querySelectorAll('[title]')].filter(e => !e.closest('svg')).length") == 0
-    # Its files open, as its other links do.
-    card.locator('.step-files .ref-file[data-value="Data/raw/returns.csv"]').click()
-    at_file(page, 'Data/raw/returns.csv')
+    settle(page)
+    for share in (.15, .8):  # room on the right, then only on the left
+        page.evaluate("""share => { const c = document.querySelector('.repro-canvas').getBoundingClientRect(), a = document.querySelector('#repro-node-panel').getBoundingClientRect();
+            _reproViewport.x += innerWidth * share - a.left; _reproViewport.y += c.top + c.height / 2 - a.top - a.height / 2; reproTransform(); }""", share)
+        node.hover()
+        preview(page).wait_for()
+        box, card = node.bounding_box(), preview(page).bounding_box()
+        assert card['x'] >= box['x'] + box['width'] or card['x'] + card['width'] <= box['x'], share
+        assert card['y'] >= 8 and card['y'] + card['height'] <= 613
+        page.mouse.move(1, 1)
+        expect(preview(page)).to_have_count(0)
     page.close()
 
 

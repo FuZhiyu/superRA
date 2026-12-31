@@ -34,7 +34,7 @@ Load when changing the dashboard's server, page, offline export or remote access
 | `dashboard-live.js`, `dashboard-stream.js` | Data source and active worktree; the shared worker holding the event stream |
 | `dashboard-tree.js`, `dashboard-find.js` | Sidebar; filters, row menu and search |
 | `dashboard-repro.js`, `dashboard-graph.js` | Meaning of graph and status (state, causes, files, lineage, URL state); drawing |
-| `dashboard-reader.js`, `dashboard-build.js` | Reader records and step cards; build menu and explain card |
+| `dashboard-reader.js`, `dashboard-build.js` | Reader records, step cards and **What changed**; build menu |
 | `dashboard-markdown.js`, `dashboard-files.js`, `dashboard-tables.js` | Markdown and links; previews and embeds; LaTeX tables |
 | `dashboard-comments.js` | Comments and their badges |
 | `dashboard-approval.js` | The open task's status, who checked it, Approve and Undo |

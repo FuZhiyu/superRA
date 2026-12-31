@@ -29,7 +29,7 @@ REFERENCE_ACTIONS = ('related', 'file-open', 'file-step', 'back-to-file')
 # inline-block, whose bottom edge sits on its line's baseline.
 CHIP_AUDIT = r"""async () => {
   // The initial status response animates the neutral chip to its freshness tint.
-  const selector = '#task-preview .ref, #rp-explain-card .ref';
+  const selector = '#task-preview .ref, #file-peek .ref';
   await Promise.allSettled([...document.querySelectorAll(selector)].flatMap(
     chip => chip.getAnimations().map(animation => animation.finished)));
   const lum = c => { const v = c.match(/[\d.]+/g).slice(0, 3).map(Number).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; });
@@ -336,10 +336,10 @@ def test_hover_card_and_exports_render_chips(browser, site, tmp_path):
     node = page.locator('#repro-node-vendor-join')
     node.wait_for()
     node.hover()
-    page.wait_for_selector('#rp-explain-card .rp-explain-reason .rp-causes')
-    card = page.locator('#rp-explain-card')
+    page.wait_for_selector('#file-peek .brief-reason .rp-causes')
+    card = page.locator('#file-peek')
     assert card.locator('.ref-step[data-value=clean]').count() == 1
-    for part in ('.rp-explain-reason', '.step-files'):
+    for part in ('.brief-reason', '.step-files'):
         assert card.locator(part + ' .ref-file[data-value="Data/vendor.csv"] .repro-cloud').count() == 1
     assert card.locator('.hc-btn[data-rp-action=related], .hc-btn[data-rp-action=file-open]').count() == 0
     page.close()
@@ -384,7 +384,7 @@ def test_screenshots(browser, site, theme, viewport):
         node = page.locator('#repro-node-vendor-join')
         node.wait_for()
         node.hover()
-        page.wait_for_selector('#rp-explain-card .rp-explain-reason .rp-causes')
+        page.wait_for_selector('#file-peek .brief-reason .rp-causes')
         page.wait_for_timeout(300)
         page.screenshot(path=str(out / f'hover-card-{suffix}.png'))
         page.close()
