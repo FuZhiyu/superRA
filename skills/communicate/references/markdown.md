@@ -43,6 +43,21 @@ $$
 - Use `\text{...}` for words inside math mode.
 - Prefer LaTeX math over Unicode for subscripts, superscripts, fractions, sums, integrals.
 
+**Number the equations you cite with `\tag`, and cite them in plain text as `equation (1)` or `(1)`.** The dashboard links each mention to its equation and shows the equation on hover.
+
+```markdown
+$$
+u'(c_0) = \beta (1+r)\, u'(c_1) \tag{1}
+$$
+
+By equation (1), savings rise.
+```
+
+- **Unique numbers:** use each number once per file, across all its sections.
+- **Several rows:** put one `\tag` after `\end{aligned}`, or one on every row of `align`.
+- **Equation in another task:** link it, as in `[equation (2)](../demand/task.md#eq-2)`. A plain `(2)` means this file's equation.
+- **Other LaTeX references:** `\label`, `\ref` and `\eqref` render as errors.
+
 Three patterns render broken in the dashboard with no error:
 
 - **Blank-line-separate every display `$$` block.** A blank line above and below the `$$` fence lines, none inside. The dashboard's `markdown-it-texmath` (`delimiters: 'dollars'`) `$$` block rule cannot interrupt an open paragraph, so a text line directly above the opening `$$` swallows the equation into that paragraph.

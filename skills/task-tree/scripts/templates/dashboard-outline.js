@@ -275,6 +275,8 @@ function initTaskOutline() {
       used.add(slug);
       if (slug === wanted) return jump(entry);
     }
+    const equation = card && equationAtAnchor(card, anchor);
+    if (equation) jump(null, equation);
   }
 
   function find(query) {

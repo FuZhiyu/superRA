@@ -132,7 +132,7 @@ A worktree's watcher runs while it has a client. A client registers before the w
 
 ## File Previews
 
-- **`peekRecord` decides what opens a hover preview,** for files, tasks and steps alike. Write a task or step reference's spoken words with `recordNoteName` or `setRecordNote`, so no tooltip shows beside it.
+- **`peekRecord` decides what opens a hover preview,** for files, tasks, steps and equations alike. Write a task or step reference's spoken words with `recordNoteName` or `setRecordNote`, so no tooltip shows beside it.
 - **`/api/file-peek` costs one stat and at most 4 KiB per file,** or a capped listing for a folder. An online-only file answers from the stat alone, and no surface requests its bytes.
 - **Table samples** (`/api/data-preview`) read CSV in process. Other formats go to a locked `uv` worker, one at a time, under the budgets at the top of `_data_preview.py`. A disconnect frees the worker.
 - **Every reuse of a cached preview rechecks availability, size and modification time.**

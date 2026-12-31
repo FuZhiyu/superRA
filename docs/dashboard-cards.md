@@ -244,7 +244,7 @@ For a PDF, show page one immediately. Only a document with more than one page ge
 
 ## Preview on hover and keyboard focus
 
-A file, task or step opens the same quick look after 300 ms of hover or keyboard focus. On touch screens, hold its chip, compact card or graph box for half a second. Moving or scrolling cancels the hold. A click or short tap still opens the reader at once.
+A file, task, step or equation opens the same quick look after 300 ms of hover or keyboard focus. On touch screens, hold a chip, compact card or graph box for half a second. Moving or scrolling cancels the hold. A click or short tap still opens the reader, or jumps to the equation, at once.
 
 - **One preview at a time.** Nothing inside it can be clicked. Leaving, moving focus, scrolling or pressing Escape closes it. In the enlarged graph, the first Escape closes the preview and the next closes the graph.
 - **None where it would repeat the page:** the sidebar, breadcrumb, search and filter lists, and a full step card.
@@ -270,6 +270,10 @@ For CSV, Arrow, Feather, Parquet and Stata, show column names, types and up to f
 <img width="630" src="assets/dashboard-arrow-hover.png" alt="Fresh monthly returns link with an Arrow preview showing five rows and three typed columns">
 
 Reuse recent samples without the initial delay after checking the current file. The byte and time limits are constants in [`_data_preview.py`](../skills/task-tree/scripts/_data_preview.py).
+
+### An equation
+
+Mentions such as (3) or equation (3) link to the [tagged equation](../skills/communicate/references/markdown.md#math-renders-through-katex) of the same task, attachment or Markdown file. The card shows the equation without a heading; one from another task is headed by that task's title. The card also works in the offline export. A mention stays plain text when no equation or more than one carries the number, when the text places it on another page, and after "column".
 
 ## Maintain the design
 
