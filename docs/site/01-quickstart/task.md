@@ -65,7 +65,7 @@ The agent does the first task, writes the results into the task's file, commits,
 
 [Open the study partway through →](showcase-mid-implement.html)
 
-**On the dashboard,** the page updates while the agent works. In the study above, the panel task is **approved**, the write-up is **not-started**, and the regression task is **implemented**: done, and waiting for you. Click it to read the results. They can include [interactive exhibits](#/02-dashboard), such as this study's grid of alphas.
+**On the dashboard,** the page updates while the agent works. In the study above, the panel task is **approved**, the write-up is **not-started**, and the regression task is **implemented**: done, and waiting for you. Click it to read the results. They can include interactive exhibits, such as the [grid of alphas](showcase-analysis-tree.html#/02-analysis) in the finished study.
 
 **Look inside any file.** In your own project, hold the mouse over a data set to see its first rows, and click a figure or table to see the script and the data behind it.
 

@@ -52,8 +52,8 @@ Every step shows a word that says whether its results still match the code and d
 
 | Word | Color | Meaning | What to do |
 |---|---|---|---|
-| **fresh** | Green | Nothing has changed since the step last ran, neither in it nor in the steps before it. | Nothing |
-| **passed** | Green | The same, for a check. | Nothing |
+| **fresh** | Green | The outputs match the current code and data. | Nothing |
+| **passed** | Green | The check held on the current files. | Nothing |
 | **accepted** | Green | Someone kept the result without running the step again, and gave a reason. It counts as fresh. | Nothing |
 | **stale** | Amber | Something in this step changed: its script, an input, its command or an output. | Build or accept it |
 | **affected** | White, amber edge | Nothing in this step changed, but an earlier step is not fresh. | Deal with the earlier step first |
