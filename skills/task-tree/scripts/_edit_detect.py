@@ -232,6 +232,15 @@ def _prune(baseline_dir: Path) -> None:
         pass
 
 
+def _baseline_path(task_root: Path, session_key: str) -> Path:
+    return _state_dir(task_root.parent, task_root) / BASELINE_SUBDIR / f"{session_key}.json"
+
+
+def session_was_here(task_root: Path, session_key: str) -> bool:
+    """Whether an earlier hook call of this session left a baseline for this tree."""
+    return _baseline_path(task_root.resolve(), session_key).exists()
+
+
 def detect(
     task_root: Path,
     session_key: str,
@@ -258,8 +267,8 @@ def detect(
     that did not exist in the previous baseline.
     """
     task_root = task_root.resolve()
-    baseline_dir = _state_dir(task_root.parent, task_root) / BASELINE_SUBDIR
-    state_path = baseline_dir / f"{session_key}.json"
+    state_path = _baseline_path(task_root, session_key)
+    baseline_dir = state_path.parent
     if seed_only and state_path.exists():
         return []
     tree = _tree_files(task_root)

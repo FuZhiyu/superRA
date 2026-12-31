@@ -4,9 +4,7 @@ uv run --script tests/run_tests.py \
   skills/task-tree/scripts/tests/test_dag_workspace_browser.py
 """
 import json
-import socket
 import sys
-import threading
 import time
 from pathlib import Path
 from urllib.parse import quote, unquote
@@ -14,25 +12,12 @@ from urllib.parse import quote, unquote
 import pytest
 
 pytest.importorskip('playwright.sync_api')
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import _dashboard_export
 import _dashboard_state
-import plan_dashboard as dashboard
-import uvicorn
-
-
-@pytest.fixture(scope='module')
-def browser():
-    with sync_playwright() as pw:
-        chrome = Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
-        try:
-            browser = pw.chromium.launch(**({'executable_path': str(chrome)} if chrome.exists() else {}))
-        except Exception as exc:
-            pytest.skip(f'Chromium unavailable: {exc}')
-        yield browser
-        browser.close()
+from dashboard_fixtures import _start_app, _tiny_pdf, browser  # noqa: F401
 
 
 @pytest.fixture(scope='module')
@@ -62,19 +47,9 @@ def workspace(tmp_path_factory):
     previous = _dashboard_state.TASK_ROOT
     _dashboard_state.TASK_ROOT = root
     _dashboard_state.rebuild_tree()
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        port = sock.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(dashboard.app, host='127.0.0.1', port=port, log_level='error'))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 15
-    while not server.started:
-        assert time.monotonic() < deadline, 'Fixture server did not start'
-        time.sleep(.05)
-    yield {'url': f'http://127.0.0.1:{port}', 'base': base}
-    server.should_exit = True
-    thread.join(5)
+    url, stop = _start_app()
+    yield {'url': url, 'base': base}
+    stop()
     _dashboard_state.TASK_ROOT = previous
 
 
@@ -111,7 +86,7 @@ def test_task_title_and_step_inspect_and_disclosure_expands(browser, workspace, 
     assert page.locator('#repro-node-step-0-0').count() == 0
     assert page.locator('.rp-task.is-selected').get_attribute('data-task') == 'analysis-0'
     assert page.locator('.rp-map-ports.rp-ports-out .rp-port').count() > 0
-    assert page.locator('#dag-task-relations > summary').inner_text() == 'Connections'
+    assert page.locator('#dag-task-relations > summary').inner_text() == 'Dependencies'
     assert not page.locator('#task-files [data-side="in"]').count()
     assert page.locator('#task-files [data-side="out"] summary').text_content() == 'Outputs · 4'
     assert page.locator('#task-preview').is_visible()
@@ -180,7 +155,7 @@ def test_reader_back_returns_to_the_previous_selection(browser, workspace):
     page.locator('.rp-task-title[data-value="analysis-1"]').click()
     page.locator('.rp-task-title[data-value="analysis-2"]').click()
     assert page.evaluate('activePath') == 'analysis-2'
-    assert page.locator('#dag-task-relations h3').first.text_content().startswith('Upstream')
+    assert page.locator('#dag-task-relations h3').first.text_content().startswith('What this needs')
     back.click()
     page.wait_for_function("activePath === 'analysis-1'")
     assert page.locator('.rp-task.is-selected').get_attribute('data-task') == 'analysis-1'
@@ -312,7 +287,7 @@ UNLINKED_NAMES = """() => {
   const found = [], walker = document.createTreeWalker(document.getElementById('task-preview'), NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {
     const el = walker.currentNode.parentElement, text = walker.currentNode.textContent;
-    if (!el.getClientRects().length || el.closest('a,button,pre,.reader-title,.reader-slug,#dag-reader-controls')) continue;
+    if (!el.getClientRects().length || el.closest('a,button,[role=button],pre,.reader-title,.reader-slug,#dag-reader-controls')) continue;
     names.forEach(name => { if (text.includes(name)) found.push(name); });
   }
   return found;
@@ -470,7 +445,7 @@ def test_graph_refresh_updates_a_task_outside_the_loaded_sidebar(browser, worksp
     changed = next(t for t in graph['dependencies']['tasks'] if t['path'] == path)
     changed.update(title='Check both samples', status='revise')
     page.route('**/api/repro/graph*', lambda route: route.fulfill(json=graph))
-    page.evaluate('onReproUpdated()')
+    page.evaluate('() => { onReproUpdated(); }')
     page.locator('#repro-detail .fn-in .record-task .badge-revise').wait_for(timeout=5000)
     assert card.locator('.record-title').inner_text() == 'Check both samples'
     assert card.get_attribute('data-value') == path
@@ -554,10 +529,11 @@ def test_build_menu_and_explain_card(browser, workspace):
     page.wait_for_function('el => getComputedStyle(el).opacity === "1"', arg=chip.element_handle())
     chip.click()
     menu = page.locator('#rp-build-menu')
-    assert [menu.locator('[role=menuitem] .rp-build-label').nth(i).inner_text() for i in range(3)] == [
-        'Build with producers', 'Build only this task', 'Force rebuild this task']
-    assert 'superra repro build analysis-1 --only' in menu.inner_text()
-    expect(menu.locator('[data-mode=""]')).to_contain_text('4 steps would run')
+    expect(menu.locator('.rp-plan li')).to_have_count(4)
+    assert menu.locator('.rp-plan h4').all_inner_texts() == ['Will run']
+    expect(menu.locator('.rp-build-item').first).to_be_hidden()
+    menu.locator('.rp-build-more summary').click()
+    assert menu.locator('.rp-build-label').all_inner_texts() == ['Only this task', 'Run again anyway']
     page.keyboard.press('Escape')
     assert page.locator('#rp-build-menu').count() == 0
     page.locator('#repro-node-step-1-0').hover()
@@ -592,8 +568,8 @@ def test_selection_traces_dependencies_and_the_filter_keeps_them(browser, worksp
     page = browser.new_page(viewport={'width': 1372, 'height': 768})
     enter(page, workspace['url'], {'layout': 'graph', 'expanded': ['analysis-1', 'analysis-2', 'analysis-3']})
     page.wait_for_selector('#repro-node-step-1-3')
-    page.evaluate("""() => { window._layouts = 0; const layout = reproHierarchyLayout;
-      reproHierarchyLayout = m => { if (!m.local) window._layouts++; return layout(m); }; }""")
+    page.evaluate("""() => { window._layouts = 0; const layout = reproLayoutCards;
+      reproLayoutCards = m => { if (!m.local) window._layouts++; return layout(m); }; }""")
     page.locator('#repro-node-step-1-3').dispatch_event('click')
     assert faded(page, '.has-lineage .repro-node.in-lineage') == ['step-1-2', 'step-1-3', 'step-3-0']
     assert faded(page, '.has-lineage .rp-task:not(.in-lineage)') == ['analysis-0', 'analysis-2']
@@ -607,11 +583,11 @@ def test_selection_traces_dependencies_and_the_filter_keeps_them(browser, worksp
     assert '5 of 19 steps' in scope.inner_text()
     assert page.evaluate('window._layouts') <= 2, 'only the changed selection needs a new port footprint'
     page.locator('.rp-legend-menu summary').hover()
-    assert page.locator('.rp-legend-menu .repro-legend-item.rp-missing .repro-count').inner_text() == '5'
+    assert page.locator('.rp-legend-menu .repro-legend-item[data-state=missing] .repro-count').inner_text() == '5'
 
-    page.locator('#active-node .lineage-btn').click()
+    page.locator('#active-node [data-rp-action=lineage-task][data-direction=down]').click()
     page.wait_for_function("!document.querySelector('.rp-task[data-task=\"analysis-0\"]')")
-    assert chips(page) == ['Downstream of Analysis 1 with a readable research question'], 'a new anchor starts downstream'
+    assert chips(page) == ['What Analysis 1 with a readable research question affects'], 'a new anchor starts downstream'
     assert page.locator('#filter-trigger').inner_text() == 'Filter · 1'
     page.reload()
     page.wait_for_selector('#repro-node-step-1-3')
@@ -620,9 +596,9 @@ def test_selection_traces_dependencies_and_the_filter_keeps_them(browser, worksp
     page.wait_for_function("document.querySelector('#nav-tree .task-node[data-path=analysis-2]\')")
     assert matched(page) == ['analysis-1', 'analysis-2', 'analysis-3']
     page.locator('[data-wf-dir=both]').click()
-    assert chips(page) == ['Dependencies of Analysis 1 with a readable research question']
+    assert chips(page) == ['What Analysis 1 with a readable research question needs and affects']
     page.locator('[data-wf-dir=up]').click()
-    assert chips(page) == ['Upstream of Analysis 1 with a readable research question']
+    assert chips(page) == ['What Analysis 1 with a readable research question needs']
     assert matched(page) == ['analysis-1']
     page.locator('.wf-clear').click()
     assert page.locator('#workspace-filter-bar').is_hidden()
@@ -697,22 +673,24 @@ def test_filter_bar_facets_filter_tree_and_graph(browser, workspace):
     page.locator('[data-wf-remove=status]').click()
     assert page.locator('#workspace-filter-bar').is_hidden()
 
-    # Step state: the group toggle, then one value; a typed state adds another. Inherited staleness matches stale.
+    # Step state: the group toggle, then one value; a typed state adds another. Affected steps are a state of their own.
     open_add(page)
     page.locator('#wf-pop [data-wf-item]:has-text("Step state")').click()
-    attention = page.locator('[data-wf-group="steps|stale,missing,failed"]')
+    attention = page.locator('[data-wf-group="steps|stale,missing,failed,never-run,affected"]')
     attention.click()
-    assert chips(page) == ['Steps are stale, missing, failed'] and attention.inner_text() == 'none'
+    assert chips(page) == ['Steps are failed, stale, missing, never run, affected'] and attention.inner_text() == 'none'
     attention.click()
     assert page.locator('#workspace-filter-bar').is_hidden() and attention.inner_text() == 'all'
     page.locator('input[data-wf-value="steps|stale"]').check()
     assert chips(page) == ['Steps are stale'] and matched(page) == ['analysis-1']
+    assert page.locator('#workspace-filter-bar .wf-count').inner_text() == '1 of 8 tasks · 1 of 19 steps'
+    page.locator('input[data-wf-value="steps|affected"]').check()
     assert page.locator('#workspace-filter-bar .wf-count').inner_text() == '1 of 8 tasks · 2 of 19 steps'
     page.keyboard.press('Escape')
     open_add(page)
     page.keyboard.type('failed')
     page.keyboard.press('Enter')
-    assert chips(page) == ['Steps are stale, failed'] and matched(page) == ['analysis-1', 'analysis-3']
+    assert chips(page) == ['Steps are failed, stale, affected'] and matched(page) == ['analysis-1', 'analysis-3']
     page.locator('#btn-reproduction').click()
     page.evaluate("reproNavigate({expanded:['analysis-1','analysis-3']},false)")
     page.wait_for_selector('#repro-node-step-3-0')
@@ -751,22 +729,22 @@ def test_filter_bar_facets_filter_tree_and_graph(browser, workspace):
     page.locator('#wf-pop [data-wf-item]:has-text("Dependencies of a task or step")').click()
     page.locator('[data-wf-depdir=up]').click()
     page.locator('[data-wf-pick="step|step-1-3"]').click()
-    assert chips(page) == ['Upstream of step-1-3'] and matched(page) == ['analysis-1']
+    assert chips(page) == ['What step-1-3 needs'] and matched(page) == ['analysis-1']
     page.locator('[data-wf-dir=down]').click()
-    assert chips(page) == ['Downstream of step-1-3'] and matched(page) == ['analysis-1', 'analysis-3']
+    assert chips(page) == ['What step-1-3 affects'] and matched(page) == ['analysis-1', 'analysis-3']
     assert 'filter-context' in page.locator('#nav-tree .task-node[data-path=""]').get_attribute('class'), 'the root is context'
     page.locator('[data-wf-dir=up]').click()
-    assert chips(page) == ['Upstream of step-1-3'] and matched(page) == ['analysis-1']
+    assert chips(page) == ['What step-1-3 needs'] and matched(page) == ['analysis-1']
     page.locator('[data-wf-dir=down]').click()
     page.keyboard.press('Escape')
     open_add(page)
     page.keyboard.type('Analysis 2')
     page.keyboard.press('Shift+Enter')
-    assert chips(page) == ['Downstream of step-1-3', 'Downstream of Analysis 2 with a readable research question']
+    assert chips(page) == ['What step-1-3 affects', 'What Analysis 2 with a readable research question affects']
 
     page.reload()
     page.wait_for_function('!!_reproData')
-    assert chips(page) == ['Downstream of step-1-3', 'Downstream of Analysis 2 with a readable research question']
+    assert chips(page) == ['What step-1-3 affects', 'What Analysis 2 with a readable research question affects']
     page.locator('.wf-clear').click()
     assert page.evaluate('location.hash').find('filters') == -1
     page.close()
@@ -777,7 +755,7 @@ def test_legacy_filter_hashes_load(browser, workspace):
     legacy = {'layout': 'tree', 'filters': {'statuses': ['revise'], 'tasks': None, 'lineage': {'anchors': [{'task': 'analysis-1'}], 'direction': 'up'}}}
     page.goto(workspace['url'] + '#/analysis-0?repro=' + quote(json.dumps(legacy)))
     page.wait_for_function('!!_reproData')
-    assert chips(page) == ['Status is revise', 'Upstream of Analysis 1 with a readable research question']
+    assert chips(page) == ['Status is revise', 'What Analysis 1 with a readable research question needs']
     everything_but_analysis_0 = ['', 'analysis-1', 'analysis-2', 'analysis-3']
     page.goto(workspace['url'] + '#/analysis-1?repro=' + quote(json.dumps({'layout': 'tree', 'filters': {'tasks': everything_but_analysis_0}})))
     page.wait_for_function('document.querySelectorAll(".wf-chip").length === 1')
@@ -794,7 +772,7 @@ def test_tree_row_menu_by_mouse_and_keyboard(browser, workspace):
     row.click(button='right')
     menu = page.locator('#row-menu[role=menu]')
     assert menu.locator('[role=menuitem]').all_text_contents() == ['⊂Show only this subtree', '⊄Hide this subtree',
-        '⇡Show what it depends onupstream', '⇣Show what depends on itdownstream', '⇅Show both directions', '↗View task']
+        '⇡What this needs', '⇣What this affects', '⇅What this needs and affects', '↗View task']
     assert page.evaluate('document.activeElement.dataset.rowAction') == 'in'
     page.keyboard.press('ArrowDown')
     assert page.evaluate('document.activeElement.dataset.rowAction') == 'out'
@@ -834,7 +812,7 @@ def test_tree_row_menu_by_mouse_and_keyboard(browser, workspace):
     for _ in range(2):
         page.keyboard.press('ArrowDown')
     page.keyboard.press('Enter')
-    assert chips(page) == ['Upstream of Analysis 1 with a readable research question']
+    assert chips(page) == ['What Analysis 1 with a readable research question needs']
     page.locator('.wf-clear').click()
 
     page.locator('#nav-tree .task-node[data-path=""] > .task-row').click(button='right')
@@ -966,19 +944,6 @@ def test_five_chips_never_overflow_the_page(browser, workspace):
             overflow = page.evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth')
             assert overflow <= 0, f'{width}px {theme}: {overflow}px horizontal overflow'
             page.close()
-
-def _tiny_pdf(draw=b'0 0 1 rg 20 20 160 60 re f'):
-    objs = [b'<< /Type /Catalog /Pages 2 0 R >>', b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-            b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R >>']
-    objs.append(b'<< /Length %d >>\nstream\n%s\nendstream' % (len(draw), draw))
-    out, offsets = bytearray(b'%PDF-1.4\n'), []
-    for i, body in enumerate(objs, 1):
-        offsets.append(len(out))
-        out += b'%d 0 obj\n%s\nendobj\n' % (i, body)
-    xref = len(out)
-    out += b'xref\n0 %d\n0000000000 65535 f \n' % (len(objs) + 1) + b''.join(b'%010d 00000 n \n' % o for o in offsets)
-    out += b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (len(objs) + 1, xref)
-    return bytes(out)
 
 
 def test_file_hover_preview(browser, workspace):
@@ -1145,18 +1110,30 @@ def test_project_markdown_resolves_against_its_own_folder(browser, workspace):
     page.close()
 
 
-def test_standalone_export_keeps_editor_links(browser, tmp_path):
+def test_standalone_export_links_only_files_it_can_show(browser, tmp_path):
+    """A file the graph declares opens its record; the words of any other link stay as text."""
     root = tmp_path / 'superRA'
     (root / 'a').mkdir(parents=True)
     (root / 'task.md').write_text('---\ntitle: Export\nstatus: in-progress\n---\n\n## Objective\n\nx\n')
-    (root / 'a' / 'task.md').write_text('---\ntitle: A\nstatus: in-progress\n---\n\n## Objective\n\n[table](../../figs/t.csv)\n')
+    (root / 'a' / 'task.md').write_text('---\ntitle: A\nstatus: in-progress\n---\n\n## Objective\n\n[table](../../figs/t.csv) [notes](../../notes.txt#L3)\n\n'
+                                       '## Reproduction\n\n```yaml\nsteps:\n  - name: table\n    cmd: echo table\n    outs: [figs/t.csv]\n```\n')
     out = _dashboard_export.generate_dashboard(root)
     page = browser.new_page()
     page.goto(out.as_uri() + '#/a')
-    link = page.locator('#active-node a:has-text("table")')
+    notes = page.locator('#active-node a:has-text("notes")')
+    notes.wait_for()
+    assert notes.get_attribute('href') is None
+    link = page.locator('#active-node a[data-ref-file="figs/t.csv"]')
     link.wait_for()
-    assert link.get_attribute('href').startswith('vscode://file/')
     assert link.get_attribute('data-file-page') is None and link.get_attribute('data-peek') is None
+    record = link.get_attribute('href')
+    link.press('Enter')
+    expect(page.locator('.repro-file-detail .repro-detail-name')).to_have_text('figs/t.csv')
+    page.close()
+    # The address also opens the record in a tab of its own.
+    page = browser.new_page()
+    page.goto(out.as_uri() + record)
+    expect(page.locator('.repro-file-detail .repro-detail-name')).to_have_text('figs/t.csv')
     page.close()
 
 
@@ -1201,7 +1178,7 @@ def test_selection_reuses_sidebar_badges_and_refresh_updates_both_views(browser,
     badge = '#task-analysis-0 .nav-repro-rollup'
     page.wait_for_selector(badge)
     page.evaluate("""() => {
-        window.originalGlyph = document.querySelector('#task-analysis-0 .nav-repro-rollup .repro-glyph');
+        window.originalGlyph = document.querySelector('#task-analysis-0 .nav-repro-rollup .rp-mark');
         setActive('analysis-1');
         return _lastSidebarUpdate;
     }""")
@@ -1209,9 +1186,9 @@ def test_selection_reuses_sidebar_badges_and_refresh_updates_both_views(browser,
     page.evaluate("showView('reproduction')")
     page.wait_for_selector('.rp-task')
     page.route('**/api/repro/status*', lambda route: route.fulfill(json={
-        'steps': [{'name': 'step-0-0', 'status': 'failed'}]
+        'steps': [{'name': 'step-0-0', 'status': 'failed'}], 'read_at': time.time(), 'build': None
     }))
-    page.evaluate("onReproUpdated()")
-    page.wait_for_selector('.rp-task[data-task="analysis-0"] .rp-failed')
-    assert page.locator(badge + ' .rp-failed').count() == 1
+    page.evaluate("() => { onReproUpdated(); }")
+    page.wait_for_selector('.rp-task[data-task="analysis-0"] .rp-count[data-state=failed]')
+    assert page.locator(badge + ' .rp-count[data-state=failed]').count() == 1
     page.close()

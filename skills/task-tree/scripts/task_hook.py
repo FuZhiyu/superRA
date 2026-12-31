@@ -23,15 +23,18 @@ explicit `superra dashboard export`. Always exits 0 — never blocks the agent.
 A call slower than `SLOW_CALL_SECONDS` logs its per-phase timings
 (`_log_slow_call`); past `TIME_BUDGET_SECONDS` it skips the advisory phases
 and says so in one line (`_over_budget`).
-A UserPromptSubmit event only seeds the session's edit baseline, so an edit in
-the session's first tool call is still seen; a PreToolUse Bash event seeds only
-task trees with no baseline yet. A task.md edit reports validation warnings for
-the edited task only. During an unfinished merge, cherry-pick, revert, or
-rebase, or when an edited task.md has conflict markers, it validates without
-writing. Validation warnings and non-fatal reconcile failures are injected through
-PostToolUse JSON on stdout; successful/ignored paths stay silent except in
-Codex empty-JSON mode, where no-feedback paths emit `{}` because Codex
-requires parseable hook JSON.
+A UserPromptSubmit event seeds the session's edit baseline, so an edit in the
+session's first tool call is still seen, and shows the agent the open dashboard
+comments and the approvals that the session has not seen (`_hook_notices`); a
+PreToolUse Bash event seeds only task trees with no baseline yet. A task.md
+edit reports validation warnings for the edited task only, and loses an
+`approved_by` line that no longer counts (`_drop_leftover_approvals`), also
+when it was edited between two messages. During an unfinished merge,
+cherry-pick, revert, or rebase, or when an edited task.md has conflict markers,
+it validates without writing. Validation warnings and non-fatal reconcile
+failures are injected through PostToolUse JSON on stdout; successful/ignored
+paths stay silent except in Codex empty-JSON mode, where no-feedback paths emit
+`{}` because Codex requires parseable hook JSON.
 
 PostToolUse stdin format:
   {
@@ -44,7 +47,6 @@ PostToolUse stdin format:
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -56,6 +58,16 @@ import warnings
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
+
+from _hook_markers import (
+    IMPLEMENTED_MARKER_KEY,
+    _clear_repro_markers,
+    _mentioned,
+    _record_mention,
+    _repro_marker_path,
+    _repro_session_key,
+    _touch_marker,
+)
 
 
 TASK_ROOT_DIRNAME = "superRA"
@@ -71,10 +83,6 @@ _CREATED: set[str] = set()
 # The task tree and the graphs built from it in this call, by (task root, kind);
 # `main` turns sharing on, and `_hook_wrote` drops what a write outdates.
 _SHARED: dict[tuple[Path, str], object] | None = None
-REPRO_MARKER_SUBDIR = "hook-markers"
-# The `implemented` reminder tracks a status transition rather than a session,
-# so its markers live under one fixed key instead of a per-session one.
-IMPLEMENTED_MARKER_KEY = "transitions"
 # A call slower than this appends one JSON line to SLOW_CALL_LOG in the state
 # folder (`superRA/.repro/local/`, or `.superra-repro/` before `migrate`;
 # beside `logs/`, never inside it), rotated to `<name>.1` past SLOW_CALL_LOG_BYTES.
@@ -212,54 +220,6 @@ def _repro_task_root_for_file(file_path: Path) -> Path | None:
         current = parent
 
 
-def _repro_session_key(data: dict) -> str:
-    """One key per session; a payload with no session id dedupes hourly instead.
-
-    Both Claude Code's and Codex's PostToolUse payloads carry `session_id`
-    (verified against Codex CLI 0.152.1's hook wire schema), so this is the
-    common case; the hourly fallback exists for a harness whose payload omits
-    it, so a marker still expires rather than suppressing forever.
-    """
-    session_id = data.get("session_id")
-    if session_id:
-        digest = hashlib.sha256(str(session_id).encode("utf-8")).hexdigest()[:16]
-        return f"session-{digest}"
-    return f"hour-{int(time.time() // 3600)}"
-
-
-def _repro_state_dir(project_root: Path) -> Path:
-    """This machine's reproduction state, wherever the project keeps it."""
-    _ensure_scripts_on_path()
-    from _repro_layout import state_dir
-    return state_dir(project_root)
-
-
-def _touch_marker(marker: Path) -> None:
-    """Write a reminder marker; the state directory it may create ignores itself in git."""
-    from _repro_layout import self_ignore
-    self_ignore(marker.parents[2])  # <state>/hook-markers/<session>/<digest>
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.touch()
-
-
-def _repro_marker_path(project_root: Path, session_key: str, resolved_path: str) -> Path:
-    digest = hashlib.sha256(resolved_path.encode("utf-8")).hexdigest()[:32]
-    return _repro_state_dir(project_root) / REPRO_MARKER_SUBDIR / session_key / digest
-
-
-def _mentioned(project_root: Path, session_key: str, text: str) -> bool:
-    """Whether *text* has already been shown in this session."""
-    return _repro_marker_path(project_root, session_key, text).exists()
-
-
-def _record_mention(project_root: Path, session_key: str, text: str) -> None:
-    marker = _repro_marker_path(project_root, session_key, text)
-    try:
-        _touch_marker(marker)
-    except OSError:
-        pass
-
-
 @contextmanager
 def _phase(name: str):
     """Add the time inside the block, less nested phases, to *name*."""
@@ -293,6 +253,7 @@ _SKIPPED_COMMANDS = {
     "validation": "superra task check",
     "implemented-coverage reminders": "superra task check",
     "reproduction reminders": "superra repro status .",
+    "unlisted-code warnings": "superra task check --category reproduction",
 }
 
 
@@ -321,9 +282,10 @@ def _log_slow_call() -> None:
         _ensure_scripts_on_path()
         import _checkout_scope
         import _edit_detect
+        import _repro_layout
         anchor = _checkout_scope.session_anchor(data)
         task_root = _edit_detect._task_root_above(anchor.resolve()) if anchor else None
-        state_dir = _repro_state_dir(task_root.parent) if task_root else None
+        state_dir = _repro_layout.state_dir(task_root.parent) if task_root else None
         if state_dir is None or not state_dir.is_dir():
             return
         log = state_dir / SLOW_CALL_LOG
@@ -419,6 +381,7 @@ def _hook_inputs(task_root: Path, graph) -> _HookInputs:
 
 # More reminders than this in one call (a checkout, a merge) collapse to one line.
 REPRO_REMINDER_CAP = 5
+UNLISTED_FILE_CAP = 3
 
 
 def _repro_message(graph, project_root: Path, rel: str, owners: list[str]) -> str:
@@ -442,7 +405,7 @@ def _repro_message(graph, project_root: Path, rel: str, owners: list[str]) -> st
             names = _repro_signals.downstream_steps(graph, owners)
             shown = names[:OUTPUT_CAP]
             durations = _repro_signals.step_durations(project_root, shown)
-            stales = "Stales " + _repro_signals.format_fan_out(shown, durations)
+            stales = "Not fresh: " + _repro_signals.format_fan_out(shown, durations)
             if len(names) > len(shown):
                 stales += f" and {len(names) - len(shown)} more"
                 truncated = True
@@ -535,7 +498,7 @@ def _reproduction_reminder(data: dict, file_paths: list[Path]) -> list[str]:
     if count > REPRO_REMINDER_CAP:
         return [
             f"Reproduction: {count} tracked files changed. Run "
-            "`superra repro status .` to see the steps they stale."
+            "`superra repro status .` to see the steps that are no longer fresh."
         ]
     return [
         _repro_soft_message(rel) if soft else _repro_message(graph, root, rel, owners)
@@ -543,26 +506,62 @@ def _reproduction_reminder(data: dict, file_paths: list[Path]) -> list[str]:
     ]
 
 
-def _clear_repro_markers(project_root: Path, resolved_paths: set[str]) -> None:
-    """Remove reminder markers for resolved_paths, across every session key."""
-    base = _repro_state_dir(project_root) / REPRO_MARKER_SUBDIR
-    if not base.is_dir():
-        return
-    digests = {
-        hashlib.sha256(p.encode("utf-8")).hexdigest()[:32] for p in resolved_paths
-    }
-    try:
-        session_dirs = [d for d in base.iterdir() if d.is_dir()]
-    except OSError:
-        return
-    for session_dir in session_dirs:
-        for digest in digests:
-            marker = session_dir / digest
-            if marker.exists():
-                try:
-                    marker.unlink()
-                except OSError:
-                    pass
+def _unlisted_code_warnings(data: dict, file_paths: list[Path]) -> list[str]:
+    """Warn about the project code that a step uses and does not list, once per session while the list is the same.
+
+    Looks at the steps of an edited task and the steps that list an edited code file. A code file that no step
+    lists is looked for in what every step loads. Names `UNLISTED_FILE_CAP` files for each of `REPRO_REMINDER_CAP`
+    steps, since one edit can touch many. Fails open.
+    """
+    edited: dict[Path, list[Path]] = {}
+    for file_path in file_paths:
+        task_root = _repro_task_root_for_file(file_path)
+        if task_root is not None:
+            edited.setdefault(task_root, []).append(file_path)
+    session = _repro_session_key(data)
+    lines: list[str] = []
+    for task_root, paths in edited.items():
+        try:
+            from _repro import _norm
+            from _repro_loads import is_code, unlisted_code, warn
+            base, code, tasks = task_root.parent.resolve(), set(), set()
+            for path in paths:
+                if path.name != "task.md":
+                    if is_code(path.name) and path.resolve().is_relative_to(base):
+                        code.add(_norm(path.resolve().relative_to(base).as_posix()))
+                elif (match := _task_path_from_file_path(path)) and _declares_steps(*match):
+                    tasks.add(match[1])
+            if not code and not tasks:
+                continue
+            graph = _hook_graph(task_root)
+            steps, unowned = {step.name for step in graph.steps if step.task_path in tasks}, set()
+            for rel in code:
+                owners = _hook_inputs(task_root, graph).owners(rel)
+                steps.update(owners)
+                unowned.update([] if owners else [rel])
+            if not graph.steps:
+                continue
+            found = unlisted_code(graph, base, task_root, None if unowned else steps)
+            found = [f for f in found if f.step in steps or f.path in unowned]
+            messages = [f.message for f in warn(found, UNLISTED_FILE_CAP, "")]
+        except Exception:
+            continue
+        for message in messages:
+            if not _mentioned(task_root.parent, session, message):
+                _record_mention(task_root.parent, session, message)
+                lines.append(f"Reproduction: {message}.")
+    rest = len(lines) - REPRO_REMINDER_CAP
+    shown = lines[:REPRO_REMINDER_CAP]
+    if rest > 0 or any(line.endswith(" more.") for line in shown):
+        shown.append((f"{rest} more step(s) use code that they do not list. " if rest > 0 else "")
+                     + "`superra task check --category reproduction --all` shows every step.")
+    return shown
+
+
+def _declares_steps(task_root: Path, task_path: str) -> bool:
+    import _repro
+    import _task_io
+    return bool(_repro.reproduction_sources(_task_io.parse_task(task_root / task_path / "task.md", task_root).body))
 
 
 def _clear_reproduction_markers_for_task(task_root: Path, task_path: str) -> None:
@@ -575,13 +574,9 @@ def _clear_reproduction_markers_for_task(task_root: Path, task_path: str) -> Non
     Best-effort: any problem reading the task or building the graph is
     silence, never a block.
     """
-    task_dir = task_root if task_path == "" else task_root / task_path
     _ensure_scripts_on_path()
     try:
-        import _task_io as task_io
-        import _repro
-        task = task_io.parse_task(task_dir / "task.md", task_root)
-        if not _repro.reproduction_sources(task.body):
+        if not _declares_steps(task_root, task_path):
             return
         graph = _hook_graph(task_root)
     except Exception:
@@ -650,22 +645,41 @@ def _implemented_coverage_reminder(task_root: Path, task_path: str) -> list[str]
     ]
 
 
+def _leftover_notice(data: dict, changed: list[Path]) -> str:
+    """Correct the task files that somebody edited since the last tool call, and say so, or "". Fails open."""
+    try:
+        from _hook_notices import _cut
+        edited: dict[Path, list[str]] = {}
+        for path in changed:
+            if match := _task_path_from_file_path(path):
+                edited.setdefault(match[0], []).append(match[1])
+        lines = [line for task_root, paths in edited.items() if not _writes_frozen(task_root, paths)
+                 for line in _drop_leftover_approvals(task_root, paths)]
+        if not lines:
+            return ""
+        _detected_paths(data, "", [])  # so that the next call does not report the correction as an edit
+        return "superRA corrected task files that changed since your last step:\n\n" + "\n".join(
+            f"- {_cut(line, 300)}" for line in lines)
+    except Exception:
+        return ""
+
+
+def _context_json(event: str, context: str) -> str:
+    """A hook payload. Codex rejects a top-level `additionalContext`, so it stays nested."""
+    return json.dumps(
+        {"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}},
+        separators=(",", ":"),
+    )
+
+
 def _feedback_json(feedback: list[str]) -> str:
-    """The PostToolUse payload. Codex rejects a top-level `additionalContext`, so it stays nested."""
-    context = (
+    """The PostToolUse payload."""
+    return _context_json(
+        "PostToolUse",
         "<IMPORTANT>Task-tree hook feedback:\n"
         + "\n".join(f"- {line}" for line in feedback)
         + "\n\nThe hook stayed non-blocking; apply any relevant action before proceeding."
-        + "</IMPORTANT>"
-    )
-    return json.dumps(
-        {
-            "hookSpecificOutput": {
-                "hookEventName": "PostToolUse",
-                "additionalContext": context,
-            },
-        },
-        separators=(",", ":"),
+        + "</IMPORTANT>",
     )
 
 
@@ -679,12 +693,14 @@ def _emit_empty_json_if_needed() -> None:
         print("{}")
 
 
-def _exit_success(feedback: list[str] | None = None) -> None:
+def _exit_success(feedback: list[str] | None = None, notice: str = "") -> None:
+    """Print the PostToolUse *feedback*, or the *notice* for a user's message, and end the call."""
     global _CALL
     _log_slow_call()
     _CALL = None
-    feedback = feedback or []
-    if feedback:
+    if notice:
+        print(_context_json("UserPromptSubmit", notice))
+    elif feedback:
         print(_feedback_json(feedback))
     else:
         _emit_empty_json_if_needed()
@@ -1155,11 +1171,6 @@ def _apply_patch_paths(command: str) -> list[str]:
     return patch_paths(command)
 
 
-def _cwd(data: dict) -> Path:
-    cwd = data.get("cwd")
-    return Path(cwd) if isinstance(cwd, str) and cwd else Path.cwd()
-
-
 def _tool_paths(data: dict, tool_name: str) -> list[Path]:
     """Files the tool call itself names as edited."""
     tool_input = data.get("tool_input", {}) or {}
@@ -1170,7 +1181,8 @@ def _tool_paths(data: dict, tool_name: str) -> list[Path]:
         raw_paths = _apply_patch_paths(command) if command else []
     else:
         raw_paths = []
-    cwd = _cwd(data)
+    import _checkout_scope
+    cwd = _checkout_scope.payload_cwd(data)
     paths: list[Path] = []
     for raw in raw_paths:
         if not isinstance(raw, str) or not raw:
@@ -1265,6 +1277,36 @@ def _detected_paths(
         return []
 
 
+def _drop_leftover_approvals(task_root: Path, task_paths: list[str]) -> list[str]:
+    """Take `approved_by` out of each edited task that is no longer approved, and out of the
+    tasks above it, which have a subtask. Fails open."""
+    dropped = []
+    chain = dict.fromkeys(p for path in task_paths
+                          for p in (path, *("/".join(path.split("/")[:n]) for n in range(path.count("/"), -1, -1))))
+    for task_path in chain:
+        try:
+            import _approval
+            if _approval.drop_leftover(task_root / task_path / "task.md", task_root):
+                dropped.append(f"{task_path or '(root)'}: removed `approved_by`, because it counts only on an "
+                               "approved task without subtasks.")
+        except Exception:
+            continue
+    if dropped:
+        _hook_wrote()
+    return _capped(dropped, "{n} more task(s) had the same line removed.")
+
+
+def _forget_dashboard_approvals(edited: list[Path]) -> None:
+    """After the agent's own edit of a status, the user's earlier change is no longer its cause. Fails open."""
+    for path in edited:
+        try:
+            if match := _task_path_from_file_path(path):
+                import _approval
+                _approval.forget(*match)
+        except Exception:
+            continue
+
+
 def _process_paths(data: dict, file_paths: list[Path]) -> list[str]:
     """Run every edit consumer over the changed files, whichever tool wrote them.
 
@@ -1295,6 +1337,8 @@ def _process_paths(data: dict, file_paths: list[Path]) -> list[str]:
         frozen = _writes_frozen(task_root, task_paths)
         if frozen:
             feedback.append(_frozen_note(task_root))
+        else:
+            feedback.extend(_drop_leftover_approvals(task_root, task_paths))
         # One edited task reconciles along its ancestor chain; several recompute
         # the whole tree once.
         feedback.extend(
@@ -1325,6 +1369,9 @@ def _process_paths(data: dict, file_paths: list[Path]) -> list[str]:
     if not _over_budget("reproduction reminders"):
         with _phase("repro"):
             feedback.extend(_reproduction_reminder(data, file_paths))
+    if not _over_budget("unlisted-code warnings"):
+        with _phase("unlisted-code"):
+            feedback.extend(_unlisted_code_warnings(data, file_paths))
     return feedback
 
 
@@ -1367,12 +1414,20 @@ def main() -> None:
                 _detected_paths(data, tool_name, [], seed_only=True)
         _exit_success()
     if data.get("hook_event_name") == "UserPromptSubmit":
-        # Seed the session's edit baseline so the first tool call is compared
-        # against it; never reports.
-        with _phase("detect"), warnings.catch_warnings():
+        with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            _detected_paths(data, "", [])
-        _exit_success()
+            with _phase("comments"):
+                from _hook_notices import NOTICE_CAP, _approval_notice, _comment_notice
+                approvals = _approval_notice(data, _writes_frozen)
+            # Seed the session's edit baseline so the first tool call is compared
+            # against it; an edit is never reported here.
+            with _phase("detect"):
+                changed = _detected_paths(data, "", [])
+            with _phase("comments"):
+                notices = [approvals, _leftover_notice(data, changed)]
+                used = sum(len(notice) + 2 for notice in notices if notice)
+                notices.append(_comment_notice(data, NOTICE_CAP - used))
+        _exit_success(notice="\n\n".join(filter(None, notices)))
     _CODEX_EMPTY_JSON_MODE = (
         _truthy_env(CODEX_EMPTY_JSON_ENV)
         or tool_name == "apply_patch"
@@ -1391,6 +1446,7 @@ def main() -> None:
             changed = _unique_paths(
                 tool_paths + _detected_paths(data, tool_name, tool_paths)
             )
+        _forget_dashboard_approvals(changed)
         _CALL["changed"] = len(changed)
         if tool_name == "Bash":
             with _phase("bash"):

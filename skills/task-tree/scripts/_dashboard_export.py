@@ -21,6 +21,7 @@ import _dashboard_state
 from _dashboard_state import WorktreeState
 import _artifacts as artifacts
 import _data_preview
+from _dashboard_redact import Redactor
 from _task_io import Task, prose_lines, collect_all_tasks, walk_tree
 
 router = APIRouter()
@@ -68,12 +69,13 @@ async def export_subtree(request: Request, root: str = ""):
 # (base.html + its partials); no duplicate template string.
 
 
-def _build_standalone_fragments(state: WorktreeState) -> dict[str, object]:
+def _build_standalone_fragments(state: WorktreeState, redact: Redactor) -> dict[str, object]:
     """Pre-render every fragment the standalone client fetches, keyed by the exact
-    URL it requests. Fragments equal the live routes' answers for *state*.
+    URL it requests. Fragments equal the live routes' answers for *state*, with
+    this computer's paths rewritten by *redact*.
     """
-    root_task = state.root_task
-    assert root_task is not None
+    assert state.root_task is not None
+    root_task = redact.tree(state.root_task)
     fragments: dict[str, object] = {}
 
     # /nav — the body-free sidebar tree (root-or-children logic, depth<3 inline).
@@ -97,9 +99,12 @@ def _build_standalone_fragments(state: WorktreeState) -> dict[str, object]:
             fragments[f"/nav/{task.path}"] = _dashboard_render._render_nav_children(task)
 
     # Reproduction view — a snapshot of the graph and of the freshness state at
-    # export time.
-    fragments["/api/repro/graph"] = _dashboard_repro._repro_graph_payload(state)
-    fragments["/api/repro/status"] = _dashboard_repro._repro_status_payload(state)
+    # export time, built from the tree as written: a rewritten step would read as changed.
+    fragments["/api/repro/graph"] = redact.data(_dashboard_repro._repro_graph_payload(state))
+    status = _dashboard_repro._repro_status_payload(state)
+    for key in ("read_at", "build", "known"):  # an export follows no build
+        status.pop(key, None)
+    fragments["/api/repro/status"] = redact.data(status)
 
     return fragments
 
@@ -277,6 +282,32 @@ def _standalone_image_artifact_keys(
     return keys
 
 
+# Stands in for a figure that names a folder in bytes the export cannot rewrite.
+_LEFT_OUT_IMAGE = "data:image/svg+xml;base64," + base64.b64encode(
+    b'<svg xmlns="http://www.w3.org/2000/svg" width="560" height="60"><text x="8" y="36" font-family="sans-serif" '
+    b'font-size="14" fill="#777">Figure left out: its file names a folder on the computer that made this copy.</text></svg>'
+).decode("ascii")
+
+
+def _redact_files(root: Task, images: dict[str, str], packed: dict, redact: Redactor) -> None:
+    """Rewrite the embedded files in place. One that cannot be rewritten is left out, with the reason."""
+    folders = {task.path: redact.folder(task) for task in [root, *collect_all_tasks(root)]}
+    for key, uri in images.items():
+        head, _, data = uri.partition(",")
+        clean = redact.file(base64.b64decode(data))
+        images[key] = _LEFT_OUT_IMAGE if clean is None else f"{head},{base64.b64encode(clean).decode('ascii')}"
+    for task_path, files in packed["contents"].items():
+        entries = {entry["path"]: entry for entry in packed["manifests"][task_path]["files"]}
+        for path, payload in list(files.items()):
+            base = (Path(folders[task_path]) / path).parent.as_posix()
+            clean = redact.file(base64.b64decode(payload["data"]), base)
+            if clean is None:
+                del files[path]
+                entries[path]["export"] = {"status": "omitted", "reason": "names-a-folder", "bytes": entries[path]["size"]}
+            else:
+                payload["data"] = base64.b64encode(clean).decode("ascii")
+
+
 # KaTeX @font-face blocks reference woff2 (and woff/ttf fallbacks) via url(...);
 # match a whole @font-face block so we can rewrite just its src to one data URI.
 _FONTFACE_RE = re.compile(r"@font-face\s*\{[^}]*\}", re.IGNORECASE)
@@ -331,7 +362,7 @@ def _table_destinations(body: str):
             yield target
 
 
-def _add_standalone_tables(root: Task, contents: dict) -> None:
+def _add_standalone_tables(root: Task, contents: dict, redact: Redactor) -> None:
     """Sample only explicitly embedded, already packed attachment bytes.
 
     A Markdown destination is only a lookup key, never a filesystem path.
@@ -365,10 +396,10 @@ def _add_standalone_tables(root: Task, contents: dict) -> None:
                     if size > remaining:
                         payload["tableError"] = "This export reached its table preview limit."
                         continue
-                    payload["table"] = sample
+                    payload["table"] = redact.data(sample)
                     remaining -= size
                 except _data_preview.PreviewError as exc:
-                    payload["tableError"] = str(exc)
+                    payload["tableError"] = redact.text(str(exc))
                 except (OSError, ValueError, subprocess.SubprocessError):
                     payload["tableError"] = "Table preview unavailable in this export."
 
@@ -428,6 +459,10 @@ def render_standalone_html(
     *doc_mode* renders the tree as documentation, without workflow chrome, and
     resolves file links from the repository root. *doc_local_links* names files
     published beside the site, whose links stay relative.
+
+    The file names nothing about this computer: `Redactor` rewrites every path in
+    the tree, the graph, the logs and the attachments, and the page's own roots are
+    relative to the project. Pass anything new that is embedded through it.
     """
     full_root = walk_tree(task_root)
     project_root = str(task_root.resolve().parent)
@@ -447,16 +482,19 @@ def render_standalone_html(
 
     state = WorktreeState(wt_id="", task_root=task_root, project_root=project_root, root_task=scoped_root)
 
+    redact = Redactor(task_root, _dashboard_repro._repro_graph(state), doc_mode)
+    fragments = _build_standalone_fragments(state, redact)
+    scoped_root = redact.tree(scoped_root)
     all_tasks = collect_all_tasks(scoped_root)
-    fragments = _build_standalone_fragments(state)
 
     # Where the embedded task tree sits relative to the dashboard file, so
     # standalone <img> sources resolve from a file:// open.  Tasks reference
     # figures relative to their dir, and re-based task paths are relative to the
     # subtree root, so the prefix is the subtree dir relative to the output file.
+    # A file written above the project gets none: the prefix would name its folder.
     standalone_tree_dir = ""
-    if output_path is not None:
-        output_parent = output_path.resolve().parent
+    output_parent = output_path.resolve().parent if output_path is not None else None
+    if output_parent is not None and output_parent.is_relative_to(project_root):
         try:
             tree_rel = subtree_dir.resolve().relative_to(output_parent)
             standalone_tree_dir = f"{tree_rel.as_posix()}/" if tree_rel.as_posix() != "." else ""
@@ -481,9 +519,10 @@ def render_standalone_html(
             standalone_images,
         ),
     )
+    _redact_files(scoped_root, standalone_images, standalone_artifacts, redact)
     for task_path, manifest in standalone_artifacts["manifests"].items():
         fragments[f"/api/artifacts?task={task_path}"] = manifest
-    _add_standalone_tables(scoped_root, standalone_artifacts["contents"])
+    _add_standalone_tables(scoped_root, standalone_artifacts["contents"], redact)
     # Only an export with a readable PDF needs the local renderer and worker.
     standalone_pdf = {}
     if any(entry["kind"] == "pdf" and entry["previewable"] and entry["export"]["status"] != "omitted"
@@ -503,14 +542,14 @@ def render_standalone_html(
     # XSS-safe: the embedded fragments and data are injected via Jinja's `| tojson`
     # filter, which escapes `<`, `>`, `&`, and line separators (so an embedded
     # `</script>` cannot prematurely close the <script> block).
-    # The resolved root every task-path -> file link resolves against is the dir
-    # paths are relative to: the subtree dir for a --root export (paths re-based
-    # to it), else the task root.  ``subtree_dir`` is exactly that dir.
-    resolved_root = str(subtree_dir.resolve())
+    # The page resolves file paths against the project root and the dir task paths
+    # are relative to: the subtree dir for a --root export (paths re-based to it),
+    # else the task root. An export has no disk to reach, so its project root is "".
+    resolved_root = "/" + "/".join(filter(None, [task_root.resolve().name, root]))
     return template.render(
         root_task=scoped_root,
         all_tasks=all_tasks,
-        project_root=project_root,
+        project_root="",
         resolved_root=resolved_root,
         root_prefix=Path(resolved_root).name,
         standalone=True,

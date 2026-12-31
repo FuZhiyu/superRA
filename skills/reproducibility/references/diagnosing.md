@@ -5,7 +5,7 @@ What invalidates a step: [task-file-contract.md §What invalidates a step](../..
 ## Common surprises
 
 - **`touch` reruns nothing;** force a rerun with `build --force`.
-- **An `include` the loader reports as unresolved, or a helper in another language:** declare it as a dep.
+- **An `include` the loader reports as unresolved, or [code that no warning covers](../../task-tree/references/task-file-contract.md#validation):** declare it as a dep.
 - **Repeated builds that disagree:** make the producer deterministic ([volatile bytes](designing-the-graph.md#declare-from-the-script-not-from-memory)).
 - **A downstream step stale despite an accepted producer:** acceptance stops staleness from propagating, but a step whose own inputs changed is still stale.
 - **A declaration or input edited while its step ran:** retry that step.

@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys
 
 from _repro import build_graph
+from _repro_render import display_reason, display_state
 from _repro_state import STALE_RULE
 from _task_dependencies import new_cycles, task_index, within
 from _task_io import compute_status, parse_task, walk_tree
@@ -145,10 +146,17 @@ def input_producers(graph, paths):
     return {e["producer"] for p in paths for e in deps.inputs(p) if e["from"] not in deps.archived}
 
 
-def format_input(row):
-    line = f"input {row['file']} from {row['producer']}: {row['state']}"
-    if row["reason"] and row["reason"] != row["state"]:
-        line += f" ({row['reason']})"
+def input_words(row, states):
+    """The state word and reason a reader sees; the row keeps the engine's for JSON."""
+    entry = states.get(row["producer"].rpartition("#")[2]) if row["build"] else None  # an archived producer has no build
+    return (display_state(entry), display_reason(entry)) if entry else (row["state"], row["reason"])
+
+
+def format_input(row, states):
+    state, reason = input_words(row, states)
+    line = f"input {row['file']} from {row['producer']}: {state}"
+    if reason and reason != state:
+        line += f" ({reason})"
     if row["state"] not in CURRENT:
         line += f" — {INPUT_NOTE}"
     return line
@@ -161,11 +169,11 @@ def input_footer(task="<task>"):
 
 
 def frontier_rows(graph, task_root):
-    """Ready tasks, each with the inputs whose producer is stale, missing, or failed."""
+    """Ready tasks, each with the inputs whose producer is stale, missing, or failed, and the producers' entries."""
     require_valid(graph)
     rows = graph.dependencies.frontier()
     states, unavailable = step_states(graph, task_root, input_producers(graph, [r["path"] for r in rows]))
     for row in rows:
         row["inputs"] = [i for i in task_inputs(graph, row["path"], states, unavailable)
                          if i["state"] not in CURRENT]
-    return rows
+    return rows, states

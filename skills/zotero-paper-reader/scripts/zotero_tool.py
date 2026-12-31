@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.11"
 # dependencies = [
-#     "pyzotero==1.13.0",
+#     "pyzotero==1.18.0",
 # ]
 #
 # [tool.uv]
-# exclude-newer = "2026-10-10T00:00:00Z"
+# exclude-newer = "2026-12-08T00:00:00Z"
 # # These two ship no wheel; build them even under a user-level no-build.
 # no-binary-package = ["bibtexparser", "sgmllib3k"]
 # build-constraint-dependencies = ["setuptools==84.0.0"]
 # ///
 """Unified pyzotero command surface for the zotero-paper-reader skill.
 
-Local-first reads through the Zotero Desktop local API, with the Zotero Web API
+Local-first access through the Zotero Desktop local API, with the Zotero Web API
 as a fallback. Every subcommand emits JSON on stdout for agent consumption.
+Writes need a key the user grants once (``authorize``); nothing here deletes.
 Credentials are read from the environment or a project-local ``Notes/.env`` and
 are never printed to stdout/stderr.
 
@@ -38,6 +39,8 @@ LOCAL_API_BASE = "http://localhost:23119/api"
 # The local API exposes the desktop's default user library at id 0.
 LOCAL_LIBRARY_ID = "0"
 PDF_MIN_BYTES = 1024
+STORAGE_DIR = Path.home() / "Zotero" / "storage"
+AUTHORIZE_TIMEOUT = 180.0
 
 # Better BibTeX is a local-only Zotero plugin (not the Web API / pyzotero). Its
 # JSON-RPC endpoint resolves BBT citekeys and exports BBT-keyed BibTeX.
@@ -151,13 +154,16 @@ def parse_library(spec: str | None) -> "tuple[str, str | None]":
     return "group", gid
 
 
-def make_client(prefer: str = "auto", library: str | None = "user"):
+def make_client(
+    prefer: str = "auto", library: str | None = "user", write: bool = False
+):
     """Construct a pyzotero client, choosing local or web mode and target library.
 
     ``prefer`` is one of ``auto`` (local if available, else web), ``local``,
     or ``web``. ``library`` is ``user`` (default), a numeric group id, or
-    ``group:<id>``. Raises RuntimeError with a credential-free message when the
-    requested mode cannot be constructed.
+    ``group:<id>``. ``write`` adds the stored local key, which local writes need.
+    Raises RuntimeError with a credential-free message when the requested mode
+    cannot be constructed.
     """
     from pyzotero.zotero import Zotero
 
@@ -165,13 +171,25 @@ def make_client(prefer: str = "auto", library: str | None = "user"):
     lib_type, group_id = parse_library(library)
 
     def build_local() -> "tuple[object, str]":
-        # pyzotero 1.13.0 requires library_id + library_type even in local mode.
         # The local API serves the desktop's default user library at id 0 and
         # each group library at its group id.
-        if lib_type == "group":
-            zot = Zotero(library_id=group_id, library_type="group", local=True)
-        else:
-            zot = Zotero(library_id=LOCAL_LIBRARY_ID, library_type="user", local=True)
+        key_args = {}
+        if write:
+            from pyzotero._helpers import load_local_key
+
+            server_id, local_key = load_local_key()
+            if not local_key:
+                raise RuntimeError(
+                    "Zotero has not granted write access yet: run the 'authorize' "
+                    "command and have the user choose 'Always Allow' in Zotero"
+                )
+            key_args = {"server_id": server_id, "local_api_key": local_key}
+        zot = Zotero(
+            library_id=group_id if lib_type == "group" else LOCAL_LIBRARY_ID,
+            library_type=lib_type,
+            local=True,
+            **key_args,
+        )
         return zot, "local"
 
     def build_web() -> "tuple[object, str]":
@@ -493,6 +511,204 @@ def sync_bib(bib_path: "Path", text: str) -> "tuple[list[str], list[str]]":
 
 
 # --------------------------------------------------------------------------- #
+# Shared helpers: collections, summaries, duplicate matching                  #
+# --------------------------------------------------------------------------- #
+
+
+def collection_paths(zot) -> dict[str, str]:
+    """Map each collection key to its "parent/child" path."""
+    data = {c["data"]["key"]: c["data"] for c in zot.everything(zot.collections())}
+    paths: dict[str, str] = {}
+    for key, coll in data.items():
+        names: list[str] = []
+        seen: set[str] = set()
+        current = coll
+        while current and current["key"] not in seen:
+            seen.add(current["key"])
+            names.append(current["name"])
+            current = data.get(current.get("parentCollection") or "")
+        paths[key] = "/".join(reversed(names))
+    return paths
+
+
+def resolve_collection(paths: dict[str, str], spec: str) -> str:
+    """Resolve a collection key, "parent/child" path, or unique name to its key."""
+    spec = spec.strip().strip("/")
+    if spec in paths:
+        return spec
+    want = spec.casefold()
+    matches = [k for k, p in paths.items() if p.casefold() == want]
+    if not matches:
+        matches = [k for k, p in paths.items() if p.rsplit("/", 1)[-1].casefold() == want]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        options = ", ".join(f"{paths[k]} ({k})" for k in matches)
+        raise RuntimeError(f"collection {spec!r} is ambiguous, give a path or key: {options}")
+    raise RuntimeError(
+        f"no collection matches {spec!r}; create it with 'create-collection'"
+    )
+
+
+def item_summary(item: dict, paths: dict[str, str]) -> dict:
+    """Reduce an item to the fields needed to screen and track a paper."""
+    data = item["data"]
+    out = {
+        "key": data["key"],
+        "itemType": data.get("itemType"),
+        "title": data.get("title"),
+        "creators": [
+            c.get("lastName") or c.get("name") for c in data.get("creators", [])
+        ],
+        "date": data.get("date"),
+        "DOI": item_doi(data) or None,
+        "citationKey": data.get("citationKey"),
+        "tags": [t["tag"] for t in data.get("tags", [])],
+        "collections": [paths.get(c, c) for c in data.get("collections", [])],
+    }
+    return {k: v for k, v in out.items() if v not in (None, "")}
+
+
+def normalise_doi(doi: str) -> str:
+    return re.sub(r"^(https?://(dx\.)?doi\.org/|doi:\s*)", "", doi.strip(), flags=re.I).lower()
+
+
+def item_doi(data: dict) -> str:
+    """Return an item's normalised DOI, from its DOI field or from Extra."""
+    if data.get("DOI"):
+        return normalise_doi(data["DOI"])
+    m = re.search(r"^\s*DOI:\s*(\S+)", data.get("extra") or "", re.I | re.M)
+    return normalise_doi(m.group(1)) if m else ""
+
+
+def title_key(title: str | None) -> str:
+    return "".join(ch for ch in (title or "").casefold() if ch.isalnum())
+
+
+def match_existing(new: dict, library: list[dict]) -> "tuple[str, list[dict]]":
+    """Find library items that ``new`` repeats.
+
+    Returns ``("exists", [item])`` for the same DOI, ``("possible_duplicate",
+    items)`` for the same title without the same DOI, else ``("new", [])``. A
+    title match stays a question for the caller: it can be the working paper of
+    a published article, or an unrelated paper with a common title.
+    """
+    doi = item_doi(new)
+    if doi:
+        for item in library:
+            if item_doi(item["data"]) == doi:
+                return "exists", [item]
+    want = title_key(new.get("title"))
+    same = [i for i in library if want and title_key(i["data"].get("title")) == want]
+    return ("possible_duplicate", same) if same else ("new", [])
+
+
+def merge_tags(tags: list[dict], add: list[str], remove: list[str]) -> list[dict]:
+    """Apply tag changes, keeping every other tag as it is."""
+    kept = [t for t in tags if t["tag"] not in remove]
+    present = {t["tag"] for t in kept}
+    return kept + [{"tag": t} for t in dict.fromkeys(add) if t not in present]
+
+
+def update_membership(
+    zot, item: dict, add: list[str], remove: list[str], tags: list[str] | None = None
+) -> bool:
+    """Change an item's collections, and add tags, in one write. True if changed."""
+    data = item["data"]
+    old_cols = data.get("collections", [])
+    new_cols = [c for c in old_cols if c not in remove or c in add]
+    new_cols += [c for c in dict.fromkeys(add) if c not in new_cols]
+    old_tags = data.get("tags", [])
+    new_tags = merge_tags(old_tags, tags or [], [])
+    if new_cols == old_cols and new_tags == old_tags:
+        return False
+    data["collections"], data["tags"] = new_cols, new_tags
+    zot.update_item(item)
+    return True
+
+
+def created_key(resp: dict, what: str) -> str:
+    """Return the key of the one object a create request made, or raise."""
+    if resp.get("success"):
+        return resp["success"]["0"]
+    failure = (resp.get("failed") or {}).get("0", {})
+    raise RuntimeError(f"Zotero rejected the {what}: {failure.get('message', resp)}")
+
+
+def attach_file(zot, item_key: str, path: Path, title: str | None = None) -> dict:
+    """Copy a file into Zotero as a child of an item, unless it is there already."""
+    import hashlib
+
+    checksum = hashlib.md5(path.read_bytes()).hexdigest()  # noqa: S324
+    for child in zot.children(item_key):
+        data = child.get("data", {})
+        if data.get("md5") == checksum:
+            return {"status": "exists", "attachment_key": child["key"]}
+    # The local API serves no item templates, so spell the attachment out.
+    template = {
+        "itemType": "attachment",
+        "linkMode": "imported_file",
+        "title": title or path.name,
+        "filename": str(path),
+        "note": "",
+        "tags": [],
+        "relations": {},
+    }
+    result = zot.upload_attachments([template], item_key)
+    done = result["success"] or result["unchanged"]
+    if not done:
+        raise RuntimeError(f"Zotero rejected the attachment: {result['failure']}")
+    return {"status": "attached", "attachment_key": done[0]["key"]}
+
+
+def attach_from_url(zot, item_key: str, url: str, name: str, title: str | None) -> dict:
+    """Download a PDF and attach it. Raises when the URL serves no PDF."""
+    import tempfile
+
+    from pyzotero._import import download_pdf
+
+    stem = re.sub(r"[^\w\- ]+", "", name)[:80].strip() or "paper"
+    with tempfile.TemporaryDirectory() as tmp:
+        path = download_pdf(url, Path(tmp) / f"{stem}.pdf")
+        return {"source": url, **attach_file(zot, item_key, path, title)}
+
+
+def attach_open_access(zot, item: dict, title: str | None = None) -> dict:
+    """Attach the open-access PDF known for an item's DOI, if there is one."""
+    from pyzotero._import import open_access_pdf_url
+
+    data = item["data"]
+    doi = item_doi(data)
+    if not doi:
+        raise RuntimeError("the item has no DOI to look up; pass --url or --file")
+    url = with_backoff(lambda: open_access_pdf_url(doi))
+    if not url:
+        raise RuntimeError("no open-access PDF is known for this DOI")
+    return attach_from_url(zot, data["key"], url, data.get("title") or doi, title)
+
+
+def with_backoff(call, waits: "tuple[int, ...]" = (2, 5, 10)):
+    """Retry a Semantic Scholar call while its shared keyless quota is used up."""
+    import time
+
+    from pyzotero.semantic_scholar import RateLimitError
+
+    for wait in waits:
+        try:
+            return call()
+        except RateLimitError:
+            time.sleep(wait)
+    return call()
+
+
+def read_text_arg(source: str) -> str:
+    """Read a file argument, with ``-`` for stdin."""
+    if source == "-":
+        return sys.stdin.read()
+    return Path(source).read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- #
 # Subcommand handlers                                                          #
 # --------------------------------------------------------------------------- #
 
@@ -630,7 +846,7 @@ def cmd_pdf(args: argparse.Namespace) -> int:
     key = args.attachment_key
 
     # 1. Local Zotero storage.
-    storage = Path.home() / "Zotero" / "storage" / key
+    storage = STORAGE_DIR / key
     if storage.is_dir():
         pdfs = sorted(storage.glob("*.pdf"))
         if pdfs:
@@ -857,6 +1073,390 @@ def cmd_bibliography(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_authorize(args: argparse.Namespace) -> int:
+    """Ask the user, in a Zotero dialog, for a key that permits local writes."""
+    import httpx2
+    from pyzotero._helpers import save_local_key
+    from pyzotero.zotero import Zotero
+
+    # The dialog waits for a person, so allow more time than a normal request.
+    client = httpx2.Client(
+        follow_redirects=True, timeout=AUTHORIZE_TIMEOUT, trust_env=False
+    )
+    zot = Zotero(LOCAL_LIBRARY_ID, "user", local=True, client=client)
+    eprint("waiting for the user to choose 'Always Allow' in Zotero...")
+    result = zot.authorize_local(args.app_name)
+    if not result["remember"]:
+        return fail(
+            "Zotero granted a single-use key, which was not kept; run 'authorize' "
+            "again and choose 'Always Allow'"
+        )
+    path = save_local_key(result["key"], zot.server_id)
+    emit({"authorized": True, "key_file": str(path)})
+    return 0
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    """List items compactly by collection and tag."""
+    if not (args.collection or args.tag):
+        return fail("narrow the list with --collection and/or --tag")
+    zot, mode = make_client(prefer=args.mode, library=args.library)
+    paths = collection_paths(zot)
+    items = items_in_scope(zot, paths, args.collection, args.recursive)
+    rows = []
+    for item in items:
+        tags = {t["tag"] for t in item["data"].get("tags", [])}
+        if tags.issuperset(args.tag) and not tags.intersection(args.without_tag):
+            rows.append(item_summary(item, paths))
+    emit({"mode": mode, "count": len(rows), "items": rows})
+    return 0
+
+
+def items_in_scope(
+    zot, paths: dict[str, str], collection: str | None, recursive: bool
+) -> list[dict]:
+    """Top-level papers in a collection (and its subcollections), or everywhere."""
+    if collection is None:
+        items = zot.everything(zot.top())
+    else:
+        root = resolve_collection(paths, collection)
+        keys = [root]
+        if recursive:
+            keys += [k for k, p in paths.items() if p.startswith(paths[root] + "/")]
+        items = [
+            i for k in keys for i in zot.everything(zot.collection_items_top(k))
+        ]
+    unique = {i["data"]["key"]: i for i in items}
+    return [
+        i for i in unique.values() if i["data"]["itemType"] not in ("attachment", "note")
+    ]
+
+
+def cmd_create_collection(args: argparse.Namespace) -> int:
+    """Create "parent/child" collection paths, reusing the parts that exist."""
+    zot, mode = make_client(prefer=args.mode, library=args.library, write=True)
+    paths = collection_paths(zot)
+    out = []
+    for spec in args.path:
+        parent, made, path = "", False, ""
+        for name in [p.strip() for p in spec.strip("/").split("/")]:
+            path = f"{path}/{name}" if path else name
+            found = [k for k, p in paths.items() if p.casefold() == path.casefold()]
+            if found:
+                parent = found[0]
+                continue
+            resp = zot.create_collections([{"name": name, "parentCollection": parent}])
+            parent, made = created_key(resp, "collection"), True
+            paths[parent] = path
+        out.append({"path": paths[parent], "key": parent, "created": made})
+    emit({"mode": mode, "collections": out})
+    return 0
+
+
+def cmd_add(args: argparse.Namespace) -> int:
+    """Add papers by identifier or from BibTeX, checking for duplicates."""
+    from pyzotero._bibtex import parse_bibtex
+    from pyzotero._import import bibtex_to_zotero, fit_to_schema, lookup_identifier
+    from pyzotero.errors import PyZoteroError
+
+    if not (args.identifier or args.bibtex):
+        return fail("give a DOI, arXiv ID or ISBN, and/or --bibtex FILE")
+    zot, mode = make_client(prefer=args.mode, library=args.library, write=True)
+    paths = collection_paths(zot)
+    cols = [resolve_collection(paths, c) for c in args.collection]
+    results: list[dict] = []
+    found: list[tuple[str, dict]] = []
+    for text in args.identifier:
+        try:
+            found.append((text, lookup_identifier(text)[2]))
+        except Exception as exc:  # noqa: BLE001
+            results.append({"source": text, "status": "failed", "error": str(exc)})
+    if args.bibtex:
+        entries = parse_bibtex(read_text_arg(args.bibtex))
+        if not entries:
+            return fail("no BibTeX entries found")
+        found += [(e.get("ID") or "bibtex", bibtex_to_zotero(e)) for e in entries]
+
+    library = zot.everything(zot.top())
+    for source, item in found:
+        try:
+            results.append(add_one(zot, paths, library, source, item, cols, args, fit_to_schema))
+        except (RuntimeError, PyZoteroError) as exc:
+            results.append({"source": source, "status": "failed", "error": str(exc)})
+    counts: dict[str, int] = {}
+    for r in results:
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+    emit({"mode": mode, "counts": counts, "items": results})
+    return 1 if counts.get("failed") else 0
+
+
+def add_one(zot, paths, library, source, item, cols, args, fit_to_schema) -> dict:
+    """Save one looked-up paper, or file the copy the library already has."""
+    item_type = item["itemType"]
+    fitted, dropped = fit_to_schema(
+        item,
+        {f["field"] for f in zot.item_type_fields(item_type)},
+        [c["creatorType"] for c in zot.item_creator_types(item_type)],
+    )
+    status, matches = match_existing(fitted, library)
+    if status == "exists":
+        fresh = zot.item(matches[0]["data"]["key"])
+        filed = update_membership(zot, fresh, cols, [], args.tag)
+        return {
+            "source": source,
+            "status": "exists",
+            "filed": filed,
+            **item_summary(zot.item(fresh["data"]["key"]), paths),
+        }
+    if status == "possible_duplicate" and not args.allow_duplicate:
+        return {
+            "source": source,
+            "status": "possible_duplicate",
+            "title": fitted.get("title"),
+            "matches": [item_summary(m, paths) for m in matches],
+        }
+    fitted["collections"] = cols
+    fitted["tags"] = merge_tags(fitted.get("tags", []), args.tag, [])
+    key = created_key(zot.create_items([fitted]), "item")
+    saved = zot.item(key)
+    library.append(saved)
+    result = {"source": source, "status": "created", **item_summary(saved, paths)}
+    if dropped:
+        result["dropped_fields"] = dropped
+    if args.pdf:
+        # The item exists by now, so a missing PDF is a detail, not a failure.
+        try:
+            result["pdf"] = attach_open_access(zot, saved)
+        except Exception as exc:  # noqa: BLE001
+            result["pdf"] = {"status": "none", "reason": str(exc)}
+    return result
+
+
+def cmd_attach(args: argparse.Namespace) -> int:
+    """Attach a local file, a PDF from a URL, or a known open-access PDF."""
+    zot, mode = make_client(prefer=args.mode, library=args.library, write=True)
+    if args.file:
+        path = Path(args.file).expanduser().resolve()
+        if not path.is_file():
+            return fail(f"no file at {args.file}")
+        result = attach_file(zot, args.item_key, path, args.title)
+    else:
+        item = zot.item(args.item_key)
+        if args.url:
+            name = item["data"].get("title") or args.item_key
+            result = attach_from_url(zot, args.item_key, args.url, name, args.title)
+        else:
+            result = attach_open_access(zot, item, args.title)
+    emit({"mode": mode, "item_key": args.item_key, **result})
+    return 0
+
+
+def cmd_tag(args: argparse.Namespace) -> int:
+    """Add and remove tags on items."""
+    if not (args.add or args.remove):
+        return fail("give --add and/or --remove")
+    zot, mode = make_client(prefer=args.mode, library=args.library, write=True)
+    out = []
+    for key in args.item_key:
+        item = zot.item(key)
+        old = item["data"].get("tags", [])
+        new = merge_tags(old, args.add, args.remove)
+        if new != old:
+            item["data"]["tags"] = new
+            zot.update_item(item)
+        out.append({"key": key, "changed": new != old, "tags": [t["tag"] for t in new]})
+    emit({"mode": mode, "items": out})
+    return 0
+
+
+def cmd_move(args: argparse.Namespace) -> int:
+    """Add items to and/or remove them from collections."""
+    if not (args.to or args.source):
+        return fail("give --to and/or --from")
+    zot, mode = make_client(prefer=args.mode, library=args.library, write=True)
+    paths = collection_paths(zot)
+    add = [resolve_collection(paths, c) for c in args.to]
+    remove = [resolve_collection(paths, c) for c in args.source]
+    out = []
+    for key in args.item_key:
+        item = zot.item(key)
+        changed = update_membership(zot, item, add, remove)
+        now = [paths.get(c, c) for c in item["data"].get("collections", [])]
+        out.append({"key": key, "changed": changed, "collections": now})
+    emit({"mode": mode, "items": out})
+    return 0
+
+
+def note_summary(note: dict) -> dict:
+    data = note["data"]
+    return {
+        "key": data["key"],
+        "item_key": data.get("parentItem"),
+        "version": data.get("version"),
+        "dateModified": data.get("dateModified"),
+        "tags": [t["tag"] for t in data.get("tags", [])],
+        "html": data.get("note", ""),
+    }
+
+
+def cmd_notes(args: argparse.Namespace) -> int:
+    """Read the notes attached to items."""
+    zot, mode = make_client(prefer=args.mode, library=args.library)
+    notes = [
+        note_summary(c)
+        for key in args.item_key
+        for c in zot.everything(zot.children(key))
+        if c["data"].get("itemType") == "note"
+    ]
+    emit({"mode": mode, "count": len(notes), "notes": notes})
+    return 0
+
+
+def cmd_note(args: argparse.Namespace) -> int:
+    """Create a child note, or replace one that is unchanged since it was read."""
+    html = read_text_arg(args.html).strip()
+    if not html.startswith("<"):
+        return fail("note content must be HTML, starting with a tag such as <h1>")
+    if args.replace and args.version is None:
+        return fail("--replace needs --version, as printed by 'notes'")
+    zot, mode = make_client(prefer=args.mode, library=args.library, write=True)
+    if args.replace:
+        note = zot.item(args.replace)
+        data = note["data"]
+        if data.get("itemType") != "note" or data.get("parentItem") != args.item_key:
+            return fail(f"{args.replace} is not a note of {args.item_key}")
+        if data.get("version") != args.version:
+            return fail(
+                f"note {args.replace} changed since version {args.version} was read; "
+                "read it again with 'notes' and redo the edit"
+            )
+        data["note"] = html
+        data["tags"] = merge_tags(data.get("tags", []), args.tag, [])
+        zot.update_item(note)
+        key = args.replace
+    else:
+        payload = {
+            "itemType": "note",
+            "parentItem": args.item_key,
+            "note": html,
+            "tags": [{"tag": t} for t in args.tag],
+        }
+        key = created_key(zot.create_items([payload]), "note")
+    saved = note_summary(zot.item(key))
+    del saved["html"]
+    emit({"mode": mode, "replaced": bool(args.replace), **saved})
+    return 0
+
+
+def cmd_grep(args: argparse.Namespace) -> int:
+    """Search the text Zotero extracted from papers, on this machine's disk."""
+    if not (args.collection or args.item_key):
+        return fail("limit the search with --collection and/or --item-key")
+    try:
+        pattern = re.compile(args.pattern, re.IGNORECASE)
+    except re.error as exc:
+        return fail(f"invalid pattern: {exc}")
+    zot, mode = make_client(prefer=args.mode, library=args.library)
+    papers = [zot.item(k) for k in args.item_key]
+    if args.collection:
+        papers += items_in_scope(
+            zot, collection_paths(zot), args.collection, args.recursive
+        )
+    hits, no_text = [], []
+    for paper in papers:
+        key, title = paper["data"]["key"], paper["data"].get("title")
+        # Zotero caches text only for PDFs and web pages, so read attached
+        # Markdown and plain text directly.
+        texts = [
+            (c["data"]["key"], path)
+            for c in zot.everything(zot.children(key))
+            if c["data"].get("itemType") == "attachment"
+            for name in (".zotero-ft-cache", "*.md", "*.txt")
+            for path in (STORAGE_DIR / c["data"]["key"]).glob(name)
+        ]
+        if not texts:
+            no_text.append({"key": key, "title": title})
+        for attachment, path in texts:
+            snippets, total = find_snippets(
+                path.read_text(encoding="utf-8", errors="replace"),
+                pattern,
+                args.context,
+                args.max_per_paper,
+            )
+            if total:
+                hits.append(
+                    {
+                        "key": key,
+                        "title": title,
+                        "attachment_key": attachment,
+                        "matches": total,
+                        "snippets": snippets,
+                    }
+                )
+    hits.sort(key=lambda h: -h["matches"])
+    emit(
+        {
+            "mode": mode,
+            "searched": len(papers) - len(no_text),
+            "without_text": no_text,
+            "hits": hits,
+        }
+    )
+    return 0
+
+
+def find_snippets(
+    text: str, pattern: "re.Pattern[str]", context: int, limit: int
+) -> "tuple[list[str], int]":
+    """Return up to ``limit`` matches with context, and the total match count."""
+    matches = [m for m in pattern.finditer(text) if m.group()]
+    snippets = [
+        " ".join(text[max(0, m.start() - context) : m.end() + context].split())
+        for m in matches[:limit]
+    ]
+    return snippets, len(matches)
+
+
+def cmd_citation_graph(args: argparse.Namespace) -> int:
+    """List papers citing, or cited by, a paper, marking those in the library."""
+    from pyzotero import semantic_scholar as s2
+    from pyzotero._import import classify_identifier
+
+    lookup = s2.get_citations if args.command == "citations" else s2.get_references
+    kind, value = classify_identifier(args.identifier)
+    try:
+        result = with_backoff(lambda: lookup(value, id_type=kind, limit=args.limit))
+    except TypeError:
+        # Semantic Scholar answers with null when a publisher withholds the list.
+        return fail(
+            f"Semantic Scholar has no {args.command} for this paper; try another "
+            "version's DOI, or read the reference list in the PDF"
+        )
+    zot, mode = make_client(prefer=args.mode, library=args.library)
+    by_doi = {
+        item_doi(i["data"]): i["data"]["key"]
+        for i in zot.everything(zot.top())
+        if item_doi(i["data"])
+    }
+    papers = []
+    for p in result["papers"]:
+        if (p.get("citationCount") or 0) < args.min_citations:
+            continue
+        row = {
+            "title": p.get("title"),
+            "authors": [a.get("name") for a in (p.get("authors") or [])][:4],
+            "year": p.get("year"),
+            "venue": p.get("venue"),
+            "doi": p.get("doi"),
+            "arxivId": p.get("arxivId"),
+            "citationCount": p.get("citationCount"),
+            "library_key": by_doi.get(normalise_doi(p.get("doi") or "")),
+        }
+        papers.append({k: v for k, v in row.items() if v not in (None, "")})
+    emit({"mode": mode, "count": len(papers), "papers": papers})
+    return 0
+
+
 # --------------------------------------------------------------------------- #
 # Argument parsing                                                            #
 # --------------------------------------------------------------------------- #
@@ -1057,12 +1657,112 @@ def build_parser() -> argparse.ArgumentParser:
     add_library_arg(p)
     p.set_defaults(func=cmd_bibliography)
 
+    # -- Listing, writing and searching ------------------------------------- #
+
+    def command(name: str, func, help_text: str) -> argparse.ArgumentParser:
+        cp = sub.add_parser(name, help=help_text)
+        add_mode_arg(cp)
+        add_library_arg(cp)
+        cp.set_defaults(func=func)
+        return cp
+
+    def repeatable(cp: argparse.ArgumentParser, flag: str, text: str, **kw) -> None:
+        cp.add_argument(flag, action="append", default=[], help=f"{text} (repeatable)", **kw)
+
+    p = sub.add_parser(
+        "authorize", help="ask the user in Zotero for permission to write (Zotero 10+)"
+    )
+    p.add_argument("--app-name", default="superRA Zotero tool")
+    p.set_defaults(func=cmd_authorize)
+
+    p = command("list", cmd_list, "list papers compactly by collection and tag")
+    p.add_argument("--collection", metavar="C", help="collection path, name or key")
+    p.add_argument("--recursive", action="store_true", help="include subcollections")
+    repeatable(p, "--tag", "keep items with this tag")
+    repeatable(p, "--without-tag", "drop items with this tag")
+
+    p = command("create-collection", cmd_create_collection, "create collections")
+    p.add_argument("path", nargs="+", help='path such as "Parent/Child"')
+
+    p = command("add", cmd_add, "add papers by DOI, arXiv ID, ISBN or BibTeX")
+    p.add_argument("identifier", nargs="*", help="DOI, arXiv ID or ISBN")
+    p.add_argument("--bibtex", metavar="FILE", help="BibTeX file, or - for stdin")
+    repeatable(p, "--collection", "file under this collection", metavar="C")
+    repeatable(p, "--tag", "add this tag")
+    p.add_argument("--pdf", action="store_true", help="attach an open-access PDF")
+    p.add_argument(
+        "--allow-duplicate",
+        action="store_true",
+        help="save even when the library has an item with the same title",
+    )
+
+    p = command("attach", cmd_attach, "attach a file or PDF to an item")
+    p.add_argument("item_key")
+    src = p.add_mutually_exclusive_group(required=True)
+    src.add_argument("--file", help="local file")
+    src.add_argument("--url", help="URL that serves a PDF")
+    src.add_argument(
+        "--open-access", action="store_true", help="look one up by the item's DOI"
+    )
+    p.add_argument("--title", help='title shown in Zotero, e.g. "2021 working paper"')
+
+    p = command("tag", cmd_tag, "add and remove tags on items")
+    p.add_argument("item_key", nargs="+")
+    repeatable(p, "--add", "tag to add", metavar="TAG")
+    repeatable(p, "--remove", "tag to remove", metavar="TAG")
+
+    p = command("move", cmd_move, "add items to and/or remove them from collections")
+    p.add_argument("item_key", nargs="+")
+    repeatable(p, "--to", "collection to add to", metavar="C")
+    repeatable(p, "--from", "collection to remove from", metavar="C", dest="source")
+
+    p = command("notes", cmd_notes, "read the notes attached to items")
+    p.add_argument("item_key", nargs="+")
+
+    p = command("note", cmd_note, "create or replace a note on an item")
+    p.add_argument("item_key")
+    p.add_argument("--html", required=True, metavar="FILE", help="HTML file, or - for stdin")
+    p.add_argument("--replace", metavar="NOTE_KEY", help="note to replace")
+    p.add_argument("--version", type=int, help="version of that note when you read it")
+    repeatable(p, "--tag", "add this tag to the note")
+
+    p = command("grep", cmd_grep, "search extracted paper text within a collection")
+    p.add_argument("pattern", help="regular expression, case-insensitive")
+    p.add_argument("--collection", metavar="C", help="collection path, name or key")
+    p.add_argument("--recursive", action="store_true", help="include subcollections")
+    repeatable(p, "--item-key", "search this paper", metavar="KEY")
+    p.add_argument("--context", type=int, default=150, help="characters around a match")
+    p.add_argument("--max-per-paper", type=int, default=3, help="snippets per paper")
+
+    for name, text in (
+        ("citations", "papers that cite a paper (Semantic Scholar)"),
+        ("references", "papers a paper cites (Semantic Scholar)"),
+    ):
+        p = command(name, cmd_citation_graph, text)
+        p.add_argument("identifier", help="DOI or arXiv ID")
+        p.add_argument("--limit", type=int, default=100)
+        p.add_argument("--min-citations", type=int, default=0)
+
     return parser
+
+
+def use_system_ca_file() -> None:
+    """Verify HTTPS against the system CA file instead of the macOS keychain.
+
+    pyzotero's HTTP client asks the macOS trust service by default, which agent
+    sandboxes block, so every lookup would fail there.
+    """
+    import ssl
+
+    ca_file = ssl.get_default_verify_paths().cafile
+    if sys.platform == "darwin" and ca_file:
+        os.environ.setdefault("SSL_CERT_FILE", ca_file)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    use_system_ca_file()
     try:
         return args.func(args)
     except RuntimeError as exc:

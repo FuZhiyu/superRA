@@ -33,6 +33,7 @@ Open the producer and list what it opens: its real reads are `deps`, its real wr
 
 - **Deps**
   - **Name files.** `[ADVISORY]` A script that reads a few named files declares those files, not their directory. Generated names or a large count: declare a glob by type (`data/raw/*.csv`).
+  - **Clear each unlisted-code warning from `task check`:** add the file to `deps`. Use `ignored_deps` only for code that no edit could make change an out, such as a progress printer.
   - **Stop at external inputs:** declare each as a dep that no step produces.
   - **Declare upstream code only when the step reads or executes it;** provenance alone is not a dependency.
 - **Outs**

@@ -29,6 +29,52 @@ md.core.ruler.push('repro-fences', function(state) {
   });
 });
 
+/* Only Markdown headings at document level can start task folds. Consume
+   the adjacent hint before it can become the next block's comment source. */
+var outlineHeadingAttr = 'data-heading-' + Math.random().toString(36).slice(2);
+md.core.ruler.push('task-headings', function(state) {
+  if (!state.env.taskHeadings) return;
+  var tokens = state.tokens;
+  state.tokens = tokens.filter(function(token, i) {
+    if (token.type === 'heading_open' && !token.level && /^#{3,6}$/.test(token.markup))
+      token.attrSet(outlineHeadingAttr, 'open');
+    if (token.type !== 'html_block' || token.level || token.content.trim() !== '<!-- superra:fold -->') return true;
+    /* An ATX heading is an open, inline and close token. */
+    var heading = tokens[i - 3];
+    if (!heading || !heading.attrGet(outlineHeadingAttr) || heading.map[1] !== token.map[0]) return true;
+    heading.attrSet(outlineHeadingAttr, 'fold');
+    return false;
+  });
+});
+
+/* The HTML of *text*, with a marker before each top-level block that holds its source up to the
+   first blank line or list item, where the reader of a comment (`split_into_blocks`) ends a
+   block. Rendering changes the text, so a comment is anchored to this. */
+var blockSourceAttr = 'data-source-' + Math.random().toString(36).slice(2);
+function renderWithSources(text, env) {
+  var lines = text.split('\n');
+  var tokens = md.parse(text, env).flatMap(function(token) {
+    if (token.level || token.nesting < 0 || !token.map) return [token];
+    var source = lines.slice(token.map[0], token.map[1]).join('\n').trim().split(/_list_open$/.test(token.type) ? '\n' : /\n\s*\n/)[0];
+    return [{type: 'html_block', content: '<span ' + blockSourceAttr + '="' + escapeAttr(source) + '"></span>'}, token];
+  });
+  return md.renderer.render(tokens, md.options, env);
+}
+/* Take the markers out again. The first of several belongs to the element that follows them. */
+function takeBlockSources(container) {
+  var sources = new Map(), source = null;
+  Array.from(container.children).forEach(function(child) {
+    if (child.hasAttribute(blockSourceAttr)) source = source === null ? child.getAttribute(blockSourceAttr) : source;
+    else { if (source) sources.set(child, source); source = null; }
+  });
+  container.querySelectorAll('[' + blockSourceAttr + ']').forEach(function(marker) { marker.remove(); });
+  return sources;
+}
+
+function headingSlug(text) {
+  return text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-');
+}
+
 function encodeRepoPath(path) {
   var splitAt = path.search(/[?#]/);
   var body = splitAt === -1 ? path : path.slice(0, splitAt);
@@ -145,7 +191,7 @@ function resolveInternalTaskPath(href, taskPath, contentBaseDir) {
 /**
  * Render markdown text via markdown-it, then post-process:
  * - In-tree task references -> internal hash navigation (#/<task-path>)
- * - Other relative file paths -> vscode://file/{resolved_root}/{task-rel path}
+ * - Other relative file paths -> the repository or the reading pane; plain text in an export with neither
  * - Image src -> /files/{src}
  * - Wrap each block-level element in a .commentable-block container
  *   with data-section and data-block attributes (when sectionName given)
@@ -157,9 +203,12 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
      default allowlist strips scripts/iframes/event handlers/javascript: URLs;
      ADD_ATTR keeps class/style so authored HTML can use inline styles and the
      dashboard CSS tokens. <details>/<summary> are on the default allowlist. */
-  var html = DOMPurify.sanitize(md.render(text), { ADD_ATTR: ['style', 'class'] });
+  var commentable = sectionName && !window.STANDALONE;
+  var env = {taskHeadings: !!sectionName};
+  var html = DOMPurify.sanitize(commentable ? renderWithSources(text, env) : md.render(text, env), { ADD_ATTR: ['style', 'class'] });
   var container = document.createElement('div');
   container.innerHTML = html;
+  var sources = commentable && takeBlockSources(container);
   /* Embed slots come only from placeEmbed below, never from authored markup. */
   container.querySelectorAll('.artifact-embed, [data-embed-state], [data-embed-file]').forEach(function(el) {
     el.classList.remove('artifact-embed');
@@ -170,7 +219,7 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
   /* Base directory for resolving relative paths within a task, derived from the
      resolved task root (any --root, not just `superRA`). Two bases:
      - taskDirRel: the task's dir relative to the resolved root (`taskPath/`),
-       prepended to RESOLVED_ROOT (absolute) for the local vscode://file link.
+       prepended to the root's name for the reading pane.
      - repoPathPrefix: the same path prefixed with the root's repo-relative name
        (ROOT_PREFIX), passed to repoFileHref for the GitHub branch. */
   var artifactPath = contentBase && contentBase.artifactPath;
@@ -181,20 +230,20 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
   var rootRel = ROOT_PREFIX ? ROOT_PREFIX + '/' : '';
   var repoPathPrefix = rootRel + contentDirRel;
   /* The GitHub-branch prefix uses the repo-root-relative root path (so a tree
-     below the repo root keeps its `docs/...` prefix); /files/ and vscode keep
-     ROOT_PREFIX / RESOLVED_ROOT. */
+     below the repo root keeps its `docs/...` prefix); /files/ keeps ROOT_PREFIX. */
   var repoRootRel = REPO_ROOT_PREFIX ? REPO_ROOT_PREFIX + '/' : '';
   var repoLinkPrefix = repoRootRel + contentDirRel;
   /* A project file in the reading pane resolves against its own folder under
      the project root, and none of its links name a task. */
   var projectDir = contentBase && contentBase.projectDir;
-  var fileRoot = RESOLVED_ROOT;
   if (projectDir != null) {
     contentDirRel = projectDir ? projectDir + '/' : '';
     rootRel = repoRootRel = '';
     repoPathPrefix = repoLinkPrefix = contentDirRel;
-    fileRoot = PROJECT_ROOT;
   }
+  /* A scoped export rebases task paths, but graph file paths stay project-relative. */
+  var graphRootRel = window.STANDALONE && RESOLVED_ROOT.startsWith(PROJECT_ROOT + '/')
+    ? RESOLVED_ROOT.slice(PROJECT_ROOT.length + 1) + '/' : rootRel;
 
   /* Preserve task and step navigation. Other relative links use the reader
      when the file is available here, including attachments in exports. */
@@ -210,10 +259,17 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
       linkReaderFile(a, taskPath, sourceFile, href);
       return;
     }
+    var fragment = !window.DOC_MODE && href && href.includes('#') ? href.slice(href.indexOf('#') + 1) : '';
+    var anchor = fragment ? '?anchor=' + encodeURIComponent(decodePathHref(fragment)) : '';
+    if (!sourceFile && sectionName && anchor && href.startsWith('#') && !href.startsWith('#/')) {
+      a.setAttribute('href', '#/' + taskPath + anchor);
+      a.classList.add('task-link');
+      return;
+    }
     if (href && isRelativeResource(href) && !href.startsWith('#')) {
       var internal = projectDir == null ? resolveInternalTaskPath(href, taskPath, contentBaseDir) : null;
       if (internal !== null) {
-        a.setAttribute('href', '#/' + internal);
+        a.setAttribute('href', '#/' + internal + anchor);
         a.removeAttribute('target');
         a.classList.add('task-link');
         if (!window.DOC_MODE) proseRecordRef(a, 'task', internal);
@@ -226,12 +282,9 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
           if (a.getAttribute('title') === 'embed') placeEmbed(a, taskPath, attachment, container);
           return;
         }
-        /* Preserve the original destination for modified clicks. Scoped
-           exports rebase task paths, but graph file paths stay project-relative. */
+        /* Preserve the original destination for modified clicks. */
         if (!window.DOC_MODE && !/[?#]/.test(href) && !a.querySelector('img')) {
-          var graphRoot = window.STANDALONE && RESOLVED_ROOT.startsWith(PROJECT_ROOT + '/')
-            ? RESOLVED_ROOT.slice(PROJECT_ROOT.length + 1) + '/' : rootRel;
-          a.dataset.refPath = normalizeProjectPath(graphRoot + contentDirRel + decodePathHref(href));
+          a.dataset.refPath = normalizeProjectPath(graphRootRel + contentDirRel + decodePathHref(href));
           if (a.title === 'embed' && /\.pdf$/i.test(a.dataset.refPath)) {
             placeEmbed(a, taskPath, attachment, container).dataset.pdfSource = a.dataset.refPath;
           } else if (a.title === 'embed' && (isTexFile(a.dataset.refPath) || readerTableType(a.dataset.refPath))) {
@@ -278,20 +331,34 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
           linkReaderFile(a, taskPath, '/' + fileRel, href);
           return;
         } else {
-          /* A standalone export cannot read unbundled files. Keep the editor
-             fallback, translating line fragments to its path:line:column form. */
-          var relHref = href;
-          var loc = '';
-          var lm = relHref.match(/#L(\d+)(?:C(\d+))?(?:-L?\d+(?:C\d+)?)?$/);
-          if (lm) {
-            loc = ':' + lm[1] + (lm[2] ? ':' + lm[2] : '');
-            relHref = relHref.slice(0, lm.index);
-          }
-          a.setAttribute('href', 'vscode://file/' + fileRoot + '/' + contentDirRel + relHref + loc);
+          /* An export cannot reach a file it does not hold: the words stay, as
+             plain text. One the graph declares opens its record (setProseFileState). */
+          a.removeAttribute('href');
+          a.removeAttribute('target');
+          if (_reproData) setProseFileState(a);
+          return;
         }
         a.setAttribute('target', '_blank');
       }
     }
+  });
+
+  /* A picture opens its own page: the record that names what made it when the
+     graph declares the file, else the page that shows it. An authored link around
+     the picture keeps its destination. */
+  if (!window.DOC_MODE) container.querySelectorAll('img[src]').forEach(function(img) {
+    var src = img.getAttribute('src');
+    if (!src || !isRelativeResource(src) || img.closest('a')) return;
+    var attachment = projectDir == null ? resolveArtifactRelativePath(artifactPath || '', src) : '';
+    var path = normalizeProjectPath(graphRootRel + contentDirRel + decodePathHref(src.replace(/[?#].*$/, '')));
+    var a = document.createElement('a');
+    a.className = 'figure-link';
+    a.dataset.figure = path;
+    if (attachment || !window.STANDALONE) linkReaderFile(a, taskPath, attachment || '/' + path, attachment || path);
+    a.removeAttribute('data-peek');  // the picture is already in view
+    img.replaceWith(a);
+    a.appendChild(img);
+    if (_reproData) setFigureRecord(a); else proseSteps = true;
   });
 
   /* Rewrite relative image sources. In server mode they resolve via the /files/
@@ -354,7 +421,8 @@ function renderMarkdown(text, sectionName, taskPath, contentBase) {
         container.insertBefore(wrapper, child);
         /* The comment "+" gutter button needs the server to persist a comment;
            in standalone mode there is no server, so omit it — no dead control. */
-        if (!window.STANDALONE) {
+        if (commentable) {
+          if (sources.has(child)) wrapper.dataset.source = sources.get(child);
           var btn = document.createElement('button');
           btn.className = 'comment-gutter-btn';
           btn.textContent = '+';
@@ -384,38 +452,56 @@ function proseRecordRef(a, kind, key) {
   a.classList.add('ref', 'ref-' + kind);
   if (kind === 'step') {
     a.dataset.refStep = key;
-    a.innerHTML = reproStepMark('unknown') + ' ';
+    a.innerHTML = reproRefLead('');
   } else {
     a.dataset.refTask = key;
-    a.innerHTML = reproTaskMark('') + ' ';
+    a.innerHTML = reproRefLead(reproTaskMark(), 'task');
   }
   a.appendChild(label);
   updateProseRecord(a);
 }
 function updateProseRecord(a) {
-  var mark = a.querySelector('.ref-mark'), label = a.querySelector('.ref-name[data-auto-title]');
+  var label = a.querySelector('.ref-name[data-auto-title]');
   if (a.dataset.refStep) {
     var name = a.dataset.refStep, index = workspaceStepIndex(), step = index?.byName[name];
     var state = index?.state[name] || 'unknown';
-    a.dataset.state = mark.dataset.state = state;
-    mark.textContent = REPRO_GLYPHS[state] || '?';
-    a.title = [step?.title, name, state, step?.description].filter(Boolean).join(' · ');
+    a.dataset.state = state;
+    var check = step?.kind === 'check';
+    /* The kind stays out until the step data says which it is. */
+    a.querySelector('.ref-lead').outerHTML = reproRefLead(reproStepMark(state, check), step && (check ? 'check' : 'step'));
+    a.classList.toggle('is-check', check);
     if (label) label.textContent = workspaceStepLabel(name);
+    a.title = [reproStepNote(name, a.querySelector('.ref-name').textContent), step?.description].filter(Boolean).join(' · ');
     a.classList.toggle('has-title', !!(label && step?.title));
   } else {
     var path = a.dataset.refTask, status = reproTaskStatus(path), title = workspaceTaskTitle(path);
-    a.dataset.status = mark.dataset.status = status;
-    a.title = [title, status].filter(Boolean).join(' · ');
+    a.dataset.status = status;
     if (label) label.textContent = title;
+    a.title = reproTaskNote(path, a.querySelector('.ref-name').textContent);
   }
 }
-/* A relative Markdown link can name a resolved file behind a logical
-   variable. Ambiguous aliases keep the ordinary link. */
-function setProseFileState(a) {
-  var files = reproFiles(), path = a.dataset.refPath;
-  if (!files) return;
+/* The declared file at a project path, or behind a logical variable that resolves
+   to it. An ambiguous alias is none. */
+function reproFileAt(path) {
+  var files = reproFiles();
+  if (!files) return null;
   var resolved = _reproFilesMemo.resolved;
-  var f = files[path] || (resolved.has(path) ? resolved.get(path) : resolved.get(PROJECT_ROOT + '/' + path));
+  return files[path] || (resolved.has(path) ? resolved.get(path) : resolved.get(PROJECT_ROOT + '/' + path));
+}
+function reproFileHref(f) {
+  return '#/' + activePath + '?repro=' + encodeURIComponent(JSON.stringify({ layout: 'tree', file: f.logical }));
+}
+function setFigureRecord(a) {
+  var f = reproFileAt(a.dataset.figure);
+  if (f) {
+    a.dataset.refFile = f.logical;
+    if (!a.hasAttribute('href')) a.href = reproFileHref(f);
+  } else delete a.dataset.refFile;
+  if (a.hasAttribute('href')) a.title = 'Open ' + a.dataset.figure.split('/').pop();
+}
+function setProseFileState(a) {
+  if (!reproFiles()) return;
+  var f = reproFileAt(a.dataset.refPath);
   if (a.dataset.refFile) {
     var label = a.querySelector(':scope > .ref-name');
     if (label) a.replaceChildren(...label.childNodes);
@@ -424,15 +510,20 @@ function setProseFileState(a) {
     delete a.dataset.state;
     if (a.dataset.refTitle) a.title = a.dataset.refTitle;
     else a.removeAttribute('title');
+    if (a.dataset.refRecord) { delete a.dataset.refRecord; a.removeAttribute('href'); }
   }
   if (!f) return;
   var state = reproFileState(f.logical), content = proseRefLabel(a);
   a.dataset.refTitle = a.title;
-  a.title = [a.title, f.logical, state.state === 'none' ? 'external input' : reproFileStateLabel(f, state)].filter(Boolean).join(' · ');
+  a.title = [reproFileNote(f, state), a.title].filter(Boolean).join(' · ');
   a.dataset.refFile = f.logical;
+  if (!a.hasAttribute('href')) {
+    a.dataset.refRecord = '';
+    a.href = reproFileHref(f);
+  }
   a.dataset.state = state.state;
   a.classList.add('ref', 'ref-file');
-  a.insertAdjacentHTML('afterbegin', reproFileTypeTag(f.type, state.state, 'ref-mark', state.cloud) + ' ');
+  a.insertAdjacentHTML('afterbegin', reproRefLead(reproFileTypeTag(f.type, state.state, 'ref-mark', state.cloud)));
   a.appendChild(content);
   a.insertAdjacentHTML('beforeend', reproFileTags(state));
 }
@@ -440,4 +531,5 @@ function refreshProseRefs() {
   document.querySelectorAll('a.ref-step[data-ref-step]').forEach(updateProseRecord);
   refreshTaskReferences();
   document.querySelectorAll('a[data-ref-path]').forEach(setProseFileState);
+  document.querySelectorAll('a[data-figure]').forEach(setFigureRecord);
 }

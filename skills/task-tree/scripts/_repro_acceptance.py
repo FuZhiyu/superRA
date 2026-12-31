@@ -9,18 +9,18 @@ import time
 from pathlib import Path
 
 from _online_only import is_online_only
-from _repro import step_errors
-from _repro_evidence import HashCache, select_steps, state_nodes, unread, unread_phrase
+from _repro import build_graph, step_errors
+from _repro_evidence import BLOCKING, HashCache, select_steps, state_nodes, unread, unread_phrase
 from _repro_layout import absolute
 from _repro_records import (
-    baseline, current_state, differences, identity, lock_digest, matching_receipt, portable_record,
-    read_ledger, read_receipt, receipt_path, source_signature, state_differences, state_paths,
-    supersede, unread_nodes, write_record,
+    ATTEMPT_KEYS, baseline, current_state, differences, identity, lock_digest, matching_receipt,
+    outputs_changed_by_run, portable_record, read_ledger, read_receipt, receipt_path, settled_run,
+    source_signature, state_differences, state_paths, supersede, unread_nodes, write_record,
 )
 from _repro_render import repro_command, unread_file_lines
 from _repro_scope import boundary_inputs
-from _repro_state import local_status
-from _repro_store import ReproStateError, atomic_json, lock_holder, mutation_lock, read_lock, read_run_record
+from _repro_state import compute_status, local_status
+from _repro_store import ReproStateError, RunRefused, atomic_json, few, lock_holder, mutation_lock, read_lock, read_run_record
 from _task_dependencies import dependency_order
 
 SNAPSHOT_LIMIT = 128 * 1024
@@ -50,31 +50,45 @@ def source_snapshots(step, paths, state):
     return snapshots
 
 
+def _refuse(files, why):
+    """Refuse the run over *files*, a few of which open the sentence that *why* ends."""
+    files = sorted(files)
+    raise RunRefused(few(files) + why, files)
+
+
+def _changed(files):
+    _refuse(files, ' changed while the step was running. Build it again.')
+
+
 def capture_receipt(graph, step, paths, before, cache):
-    """What a successful run read and wrote. Refuses when a dependency or saved input changed since *before*."""
+    """What a run that ended normally read and holds. Refuses when a dependency or saved input changed since *before*."""
     state = current_state(graph, step, paths, cache, entry=None)
     if state['deps'] != before['deps']:
-        raise ReproStateError(f'{step.name}: dependencies changed during execution; rerun')
-    if any(value is None for group in state.values() for value in group.values()):
-        raise ReproStateError(f'{step.name}: required input or output is missing after execution')
-    unhashed = unread_nodes(state)
+        _changed(name for name in state['deps'].keys() | before['deps'].keys()
+                 if state['deps'].get(name) != before['deps'].get(name))
+    missing = {name for group in state.values() for name, value in group.items() if value is None}
+    if missing:
+        _refuse(missing, (' is' if len(missing) == 1 else ' are') + ' missing although the step ended normally.')
+    unhashed = [name for name, _ in unread_nodes(state)]
     if unhashed:
-        raise ReproStateError(f'{step.name}: {unhashed[0][0]} cannot be hashed here after execution ({unhashed[0][1]})')
+        _refuse(unhashed, ' could not be read after the step ended.')
     receipt = {'state': state, 'snapshots': source_snapshots(step, paths, state),
                'spec': step.to_dict(), 'recorded_at': time.time(),
-               'run': dict(read_run_record(paths, step.name), outcome='success')}
+               'run': {key: value for key, value in dict(read_run_record(paths, step.name), outcome='success').items()
+                       if key not in ATTEMPT_KEYS}}
     scope = getattr(graph, '_execution_names', {s.name for s in graph.steps})
     boundary = boundary_inputs(graph, scope, paths, cache, consumers=[step])
     old_boundary = before.get('boundary_inputs', [])
     fingerprints = lambda rows: {(r['logical'], r['resolved']): r['digest'] for r in rows}
-    if fingerprints(boundary) != fingerprints(old_boundary):
-        raise ReproStateError(f'{step.name}: saved inputs changed during execution; rerun')
-    if any(item['digest'] is None for item in boundary):
-        raise ReproStateError(f'{step.name}: saved input is missing or unreadable after execution')
+    changed = fingerprints(boundary).items() ^ fingerprints(old_boundary).items()
+    if changed:
+        _changed({logical for (logical, _), _ in changed})
+    unread_inputs = {item['logical'] for item in boundary if item['digest'] is None}
+    if unread_inputs:
+        _refuse(unread_inputs, ' could not be read after the step ended.')
     receipt['boundary_inputs'] = boundary
     receipt['execution_scope'] = sorted(scope)
     receipt['id'] = identity(receipt)
-    atomic_json(receipt_path(paths, step.name), receipt)
     return receipt
 
 
@@ -133,6 +147,18 @@ class Heartbeat:
             print(f'accept: hashing {self.label}, {self.cache.bytes_read / 1e9:.1f} GB read', file=sys.stderr)
 
 
+def _refuse_unfinished(step, paths, cache):
+    """A failed run, or a stopped one that had started to change the outputs, leaves no result to accept."""
+    run = settled_run(read_run_record(paths, step.name))
+    if run.get('outcome') == 'failed':
+        raise ReproStateError(f'{step.name}: the last run failed, so there is no result to accept; '
+                              'fix the problem and build it')
+    changed = outputs_changed_by_run(step, paths, cache, run) if run.get('outcome') == 'stopped' else []
+    if changed:
+        raise ReproStateError(f'{step.name}: the last run was stopped after it started to change {changed[0]}, '
+                              'so the result is incomplete; build it')
+
+
 def preview(graph, paths, targets, reason, reviews, cache=None, progress=None):
     cache = cache or HashCache(paths.cache_file)
     names, unknown = select_steps(graph, targets, include_ancestors=False)
@@ -154,8 +180,7 @@ def preview(graph, paths, targets, reason, reviews, cache=None, progress=None):
         step = graph.step(name)
         if progress:
             progress.step(name, position, len(selected))
-        if read_run_record(paths, name).get('outcome') in ('failed', 'running', 'pending'):
-            raise ReproStateError(f'{name}: last execution did not succeed')
+        _refuse_unfinished(step, paths, cache)
         entry = lock.get(name)
         before = baseline(step, paths, entry, required=step.kind == 'check')
         state = current_state(graph, step, paths, cache, entry=entry)
@@ -196,14 +221,22 @@ def preview(graph, paths, targets, reason, reviews, cache=None, progress=None):
         record = None if unchanged else portable_record(
             {'lock': lock_digest(entry), 'state': state, 'boundary_inputs': boundary,
              'reason': reason, 'reviews': coverage})
-        rows.append({'step': name, 'changes': changes, 'record': record,
+        rows.append({'step': name, 'changes': changes, 'unwritten': local.unwritten, 'record': record,
                      'baseline_details': inspect_baseline(step, paths, entry, previous_record, state)})
     paths.settled()
     return {'steps': rows, 'reason': reason, 'ready': bool(reason.strip())}
 
 
-def accept(graph, paths, targets, reason, reviews, *, dry_run=False, cache=None, clock=time.monotonic):
+def review_token(result):
+    """Identifies the files a preview compared, whatever the reason given: an acceptance can require the same ones."""
+    return identity([{key: value for key, value in (row['record'] or {}).items() if key not in ('id', 'reason', 'reviews')}
+                     | {'step': row['step']} for row in result['steps']])
+
+
+def accept(graph, paths, targets, reason, reviews, *, dry_run=False, cache=None, clock=time.monotonic, expect=None):
     """Record the reviewed current state in one call; *dry_run* previews and writes nothing.
+
+    *expect* is the `review_token` of the preview the reviewer read; any other state is refused.
 
     Hashes come from the persisted size-and-mtime cache, as in `status`.
     """
@@ -215,6 +248,8 @@ def accept(graph, paths, targets, reason, reviews, *, dry_run=False, cache=None,
             result = preview(graph, paths, targets, reason, reviews, cache, progress)
             if dry_run:
                 return result
+            if expect is not None and review_token(result) != expect:
+                raise ReproStateError('The files changed after you read this list, so nothing was accepted.')
             if not result['ready']:
                 raise ReproStateError('acceptance requires --reason describing the reviewed current results')
             # Recheck every file immediately before writing; a changed size or mtime rehashes it.
@@ -228,6 +263,33 @@ def accept(graph, paths, targets, reason, reviews, *, dry_run=False, cache=None,
     finally:
         cache.tick = None
         cache.flush()
+
+
+def load_graph(task_root, project_root, *, bound=True):
+    """The current graph; when *bound*, tied to the declarations it was read from, as a build or an acceptance needs."""
+    signature = source_signature(task_root) if bound else None
+    graph = build_graph(task_root, project_root=project_root)
+    if bound:
+        bind_sources(graph, task_root, signature)
+    return graph
+
+
+def behind_selection(graph, paths, targets):
+    """Producers behind the targets that are stale, missing, or failed."""
+    report = compute_status(graph, paths, targets=targets, upstream=True, live_build=lock_holder(paths))
+    return [entry for entry in report.producers if entry.status in BLOCKING]
+
+
+def accept_targets(graph, paths, targets, reason, reviews, **options):
+    """`accept` plus the producers behind *targets* that are still stale, missing or failed.
+
+    The command line and the dashboard both record an acceptance here.
+    """
+    result = accept(graph, paths, targets, reason, reviews, **options)
+    behind = behind_selection(graph, paths, targets)
+    result.update(targets=targets,
+                  behind=[{'name': e.step.name, 'task': e.step.task_path, 'status': e.status} for e in behind])
+    return result, behind
 
 
 def revoke(graph, paths, targets):

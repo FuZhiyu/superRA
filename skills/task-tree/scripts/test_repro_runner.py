@@ -531,8 +531,8 @@ def test_status_and_explain_name_consumers_outside_the_owning_task(project, caps
 
     assert project.run("status", ".") == 1
     text = capsys.readouterr().out
-    assert re.search(r"build-a\s+missing\s+outside readers: 1", text)
-    assert re.search(r"build-x\s+missing\s+outside readers: 0", text)
+    assert re.search(r"build-a\s+never run\s+outside readers: 1", text)
+    assert re.search(r"build-x\s+never run\s+outside readers: 0", text)
     # A check with no cross-task consumer gets the fact, never a significance verdict.
     assert not re.search(r"task-local|\bshared\b", text)
 
@@ -551,7 +551,7 @@ def test_dry_run_reports_what_each_step_last_cost(project, capsys):
     assert "Would execute 4 step(s):" in output
     assert re.search(r"build-a\s+\d+\.\d+s", output)
     assert re.search(r"build-x\s+unknown", output)
-    assert re.search(r"Last recorded cost: \d+\.\d+s, plus 3 step\(s\) with no recorded duration\.", output)
+    assert re.search(r"At most about \d+\.\d+s, going by the last runs, plus 3 step\(s\) with no recorded duration\.", output)
     assert "superra repro explain" in output and "superra repro accept" in output
 
     assert project.run("build", ".") == 0
@@ -793,7 +793,8 @@ def test_a_sidecar_tracked_out_is_hashed_through_its_sidecar(project):
 
 def test_status_reads_only_the_lock_holders_steps_as_building(project, capsys):
     """An in-flight run record is executing only when the process holding the
-    mutation lock wrote it; any other in-flight record is an interrupted run."""
+    mutation lock wrote it; any other in-flight record is a run that never finished,
+    so the step reads as its files do."""
     import os
     from _repro_acceptance import lock_holder, mutation_lock
     from _repro_state import write_run_record
@@ -806,14 +807,14 @@ def test_status_reads_only_the_lock_holders_steps_as_building(project, capsys):
     project.run("build", *CHAIN)
     write_run_record(project.paths, "build-b", {"outcome": "running", "started_at": 1.0, "pid": 999999})
     assert lock_holder(project.paths) is None
-    assert project.states(*CHAIN)["build-b"] == "failed"
+    assert project.states(*CHAIN)["build-b"] == "fresh"
 
     with mutation_lock(project.paths):  # an unrelated build or acceptance
         assert lock_holder(project.paths) == os.getpid()
         stale = build_b()
         write_run_record(project.paths, "build-b", {"outcome": "running", "started_at": 1.0, "pid": os.getpid()})
         live = build_b()
-    assert stale["status"] == "failed" and stale["running"] is False
+    assert stale["status"] == "fresh" and stale["running"] is False
     assert live["running"] is True and live["started_at"] == 1.0
     assert live["reason"] == "building now" and live["status"] == "fresh"
     assert lock_holder(project.paths) is None
@@ -841,9 +842,10 @@ def test_status_json_matches_the_documented_shape(project, capsys):
         "name", "task", "kind", "cmd", "status", "reason", "changes",
         "duration", "last_run", "log", "deps", "outs", "acceptance",
         "local_status", "local_reason", "boundary_inputs", "external_consumers", "unavailable",
-        "running", "started_at", "origin", "files",
+        "running", "started_at", "origin", "files", "last_outcome", "failure", "unwritten", "incomplete",
     }
     assert step["running"] is False
+    assert (step["last_outcome"], step["incomplete"]) == ("success", False)
     assert step["origin"] is None
     size = lambda path: (project.root / path).stat().st_size
     assert step["files"] == [
@@ -1151,7 +1153,7 @@ def test_path_aliases_share_producer_nodes(project, sidecar):
     assert "${OUT}/a.txt" in lock["a-consumer"].depends_on
     assert "output/a.txt" not in lock["a-consumer"].depends_on
     before = project.run_times()
-    assert project.run("build", "02-b#check-b", "--upstream", "-j", "2") == 0
+    assert project.run("build", "02-b", "--upstream", "-j", "2") == 0
     assert project.run_times() == before
 
     project.write("Code/a.sh", "mkdir -p output\necho changed > output/a.txt\n")
@@ -1162,7 +1164,7 @@ def test_path_aliases_share_producer_nodes(project, sidecar):
         project.write("output/a.txt", "untracked bytes\n")
         before = project.run_times()
         assert project.status(*CHAIN).ok
-        assert project.run("build", "02-b#check-b", "--upstream", "-j", "2") == 0
+        assert project.run("build", "02-b", "--upstream", "-j", "2") == 0
         assert project.run_times() == before
 
 

@@ -2166,11 +2166,12 @@ class TestTaskReadReproduction:
         assert producer_view["feeds_on"] == []
         assert consumer_view["feeds_on"] == ["01-build"]
         assert consumer_view["feeds"] == []
+        states, _ = task_read.step_states(task_read.build_graph(root), root, {"build-panel"})
         human = task_read.render_human(
-            [], producer, [], show_ancestors=False, repro=producer_view
+            [], producer, [], show_ancestors=False, repro=producer_view, states=states
         )
         assert "feeds: 02-estimate" in human
-        assert "build-panel: missing — never built" in human
+        assert "build-panel: never run [outs:" in human
 
 
 # --- task_hook tests ---
@@ -3140,7 +3141,7 @@ class TestTaskHook:
         result = self._run_hook_result(payload, cwd=tmp_path)
         context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
         assert (
-            "Stales build-panel (12.4s), fit-model (3.0s), "
+            "Not fresh: build-panel (12.4s), fit-model (3.0s), "
             "make-figure (no recorded duration)"
         ) in context
 
@@ -4278,35 +4279,6 @@ class TestPropagateAll:
 # support (regression for the descend bug that dropped a leading segment when
 # <root>/task.md was absent).
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def forest_root(tmp_path):
-    """A rootless forest: a superRA/ dir with no umbrella task.md, holding two
-    independent top-level trees, each with descendants."""
-    root = tmp_path / "superRA"
-    root.mkdir()
-
-    # Tree A: 01-alpha with a child and grandchild.
-    a = root / "01-alpha"
-    a.mkdir()
-    _write_task_md(a / "task.md", "Alpha", "in-progress", objective="Alpha root.")
-    a1 = a / "01-model"
-    a1.mkdir()
-    _write_task_md(a1 / "task.md", "Alpha Model", "not-started", objective="Model.")
-    a1a = a1 / "01-derive"
-    a1a.mkdir()
-    _write_task_md(a1a / "task.md", "Derive", "not-started", objective="Derive it.")
-
-    # Tree B: 02-beta with a child.
-    b = root / "02-beta"
-    b.mkdir()
-    _write_task_md(b / "task.md", "Beta", "not-started", objective="Beta root.")
-    b1 = b / "01-data"
-    b1.mkdir()
-    _write_task_md(b1 / "task.md", "Beta Data", "not-started", objective="Data.")
-
-    return root
 
 
 class TestCanonicalPathBasisForest:

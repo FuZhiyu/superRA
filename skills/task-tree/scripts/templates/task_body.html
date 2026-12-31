@@ -14,10 +14,10 @@
   {% for name, content, start in body_sections(task.body or '') %}
   {% if content.strip() %}
   <div data-section="{{ name }}"{% if start is not none %} data-repro-section="Details" data-repro-start="{{ start }}"{% endif %}>
-    <div class="section-toggle" onclick="toggleSection(this, event)">
+    <div class="section-toggle">
       <span class="section-icon">&#9656;</span>
       <span class="section-label">{{ name }}</span>
-      <span class="section-preview">{{ content | replace('\n', ' ') | replace('#', '') | replace('*', '') | replace('`', '') | replace('>', '') | replace('-', '') | truncate(80) }}</span>
+      <span class="section-preview">{{ content | without_fold_hints | replace('\n', ' ') | replace('#', '') | replace('*', '') | replace('`', '') | replace('>', '') | replace('-', '') | truncate(80) }}</span>
     </div>
     <div class="section-content">
       <div class="rendered-md">

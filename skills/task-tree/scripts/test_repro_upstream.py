@@ -114,7 +114,7 @@ def test_a_default_build_reruns_a_stale_producer_and_skips_fresh_and_unverified_
     out = capsys.readouterr().out
     assert re.search(r"Also building 1 producer\(s\) the targets read:\n  p-stale  \d+\.\ds\n", out)
     assert "p-fresh" not in out  # fresh steps are only counted
-    assert "Execution scope: 4 step(s): 1 fresh; 2 stale (1 via upstream): p-stale, use; 1 unverified: p-unv" in out
+    assert "Execution scope: 4 step(s): 1 fresh; 1 stale: p-stale; 1 affected: use; 1 unverified: p-unv" in out
     assert "4 step(s): 2 executed, 1 unchanged, 1 unverified" in out
 
 
@@ -130,13 +130,12 @@ def test_force_reruns_the_targets_only(fan, capsys):
     assert "Execution scope: 4 step(s): 3 fresh; 1 forced: use" in capsys.readouterr().out
 
 
-def test_the_scope_line_names_failed_and_interrupted_steps_and_prints_on_a_dry_run(fan, capsys):
+def test_the_scope_line_names_failed_steps_and_prints_on_a_dry_run(fan, capsys):
     fan.write("Code/stale.sh", "exit 1\n")
     assert fan.run("build", "02-use") == 1
-    write_run_record(fan.paths, "p-fresh", {"outcome": "running", "pid": 0})  # an interrupted run
     capsys.readouterr()
     assert fan.run("build", "02-use", "--dry-run") == 0
-    assert ("Execution scope: 4 step(s): 1 fresh; 1 stale (1 via upstream): use; 2 failed: p-fresh, p-stale"
+    assert ("Execution scope: 4 step(s): 2 fresh; 1 failed: p-stale; 1 affected: use"
             in capsys.readouterr().out)
 
 
@@ -373,7 +372,7 @@ def test_a_dry_run_costs_the_steps_that_run_then_lists_the_blocked_files_and_exi
     assert fan.run_times() == before
     out = capsys.readouterr().out
     assert re.search(r"Would execute 1 step\(s\):\n  p-stale  \d+\.\ds\n"
-                     r"Last recorded cost: .*\n.*\n"
+                     r"At most about .*\n.*\n"
                      r"⊘ 1 step\(s\) cannot run here: 1 file\(s\) they read are not on this machine\. .*\n"
                      r"\s+Data/ext.csv\s+-\s+not on disk, and no step produces it  \(read by use\)$", out.strip())
     assert "✗" not in out
@@ -409,7 +408,7 @@ def test_accept_names_the_stale_producer_and_the_next_status_exits_3(fan, capsys
     assert fan.run("accept", "02-use", "--reason", "reviewed") == 0
     out = capsys.readouterr().out
     assert "Accepted 1 step(s)" in out
-    assert ("1 producer(s) behind the accepted step(s) are not fresh; the accepted step(s) read stale "
+    assert ("1 producer(s) behind the accepted step(s) are not fresh; the accepted step(s) read affected "
             "until they are built or accepted:\n  p-stale (stale)") in out
     assert fan.run("status", "02-use") == 3
 
@@ -430,13 +429,13 @@ def test_an_accepted_consumer_reruns_only_when_its_rebuilt_producer_changes_byte
 def test_the_frontier_flags_a_stale_producer_but_not_an_unverified_one(project, monkeypatch):
     assert project.run("build", *CHAIN) == 0
     project.write("Code/a.sh", project.read("Code/a.sh").replace("hello", "HELLO"))  # same size
-    rows = {row["path"]: row for row in frontier_rows(project.graph(), project.task_root)}
+    rows = {row["path"]: row for row in frontier_rows(project.graph(), project.task_root)[0]}
     assert [(i["producer"], i["state"], i["build"]) for i in rows["02-b"]["inputs"]] == [
         ("01-a#build-a", "stale", "superra repro build 02-b")]
     Offline(monkeypatch, project.root).evict("Code/a.sh")
     _clear_cache(project)
     assert project.status("01-a").entry("build-a").status == "unverified"
-    rows = {row["path"]: row for row in frontier_rows(project.graph(), project.task_root)}
+    rows = {row["path"]: row for row in frontier_rows(project.graph(), project.task_root)[0]}
     assert rows["02-b"]["inputs"] == []
 
 
@@ -461,8 +460,8 @@ def test_status_reports_unverified_producers_on_one_line_with_size_and_boundary(
     capsys.readouterr()
     assert project.run("status", "02-b#check-b") == 0
     out = capsys.readouterr().out
-    assert "2 producer(s) behind them: 1 fresh, 1 unverified" in out
-    assert f"○ 1 producer(s) unverified, {size} B online-only here; tracing stops at build-a" in out
+    assert "2 producer(s) behind them: 1 unverified, 1 fresh" in out
+    assert f"? 1 producer(s) unverified, {size} B online-only here; tracing stops at build-a" in out
     assert re.search(rf"Files this machine cannot check \(1\):\n\s+Code/a.sh\s+{size} B\s+online-only here\n"
                      + re.escape(DOWNLOAD_NOTES), out)
     assert project.run("status", "02-b#check-b", "--json") == 0
@@ -477,7 +476,7 @@ def test_unverified_producers_without_a_known_size_say_so(project, monkeypatch, 
     _clear_cache(project)
     capsys.readouterr()
     assert project.run("status", "02-b#check-b") == 0
-    assert ("○ 1 producer(s) unverified, 1 online-only file(s) of unknown size here; tracing stops at build-a"
+    assert ("? 1 producer(s) unverified, 1 online-only file(s) of unknown size here; tracing stops at build-a"
             in capsys.readouterr().out)
 
 
@@ -509,7 +508,7 @@ def test_default_status_and_build_output_stays_within_the_cap(tmp_path, capsys):
     assert chain.run("build", "02-end") == 0
     out = capsys.readouterr().out
     scope = next(line for line in out.splitlines() if line.startswith("Execution scope:"))
-    assert scope.startswith(f"Execution scope: {length} step(s): {length} missing: s01, ")
+    assert scope.startswith(f"Execution scope: {length} step(s): {length} never run: s01, ")
     assert scope.endswith(f"and {length - OUTPUT_CAP} more (`superra repro status 02-end --json` lists them)")
     preview = out.split("Also building")[1].split("✓")[0].strip().splitlines()
     assert preview[0] == f"{length - 1} producer(s) the targets read:"
@@ -521,8 +520,8 @@ def test_default_status_and_build_output_stays_within_the_cap(tmp_path, capsys):
     assert chain.run("status", "02-end") == 3
     text = capsys.readouterr().out
     assert len(text.strip().splitlines()) <= OUTPUT_CAP + 7  # + the stale-rule decision lines
-    assert f"{length - 1} producer(s) behind them: {length - 1} stale" in text
-    assert re.search(r"~ s01\s+stale\s+dependency Code/seed.sh changed", text)  # where staleness starts, first
+    assert f"{length - 1} producer(s) behind them: 1 stale, {length - 2} affected" in text
+    assert re.search(r"◐ s01\s+stale\s+dependency Code/seed.sh changed", text)  # where staleness starts, first
     assert (f"  … and {length - 1 - OUTPUT_CAP} more producer(s) not fresh; "
             "`superra repro status 02-end --json` lists them") in text
 
@@ -539,7 +538,7 @@ def test_default_status_and_build_output_stays_within_the_cap(tmp_path, capsys):
     assert chain.run("build", "02-end") == 0  # only s01 reruns; identical copies downstream rerun as inputs change
     out = capsys.readouterr().out
     assert "Also building 1 producer(s)" in out
-    assert f"Execution scope: {length} step(s): {length} stale ({length - 1} via upstream): s01, " in out
+    assert f"Execution scope: {length} step(s): 1 stale: s01; {length - 1} affected: s02, " in out
 
 
 def test_report_lookups_reuse_one_index_and_keep_the_first_match(project):

@@ -193,3 +193,32 @@ def tree_with_branches(tmp_path):
                    objective="Run model.")
 
     return root
+
+
+@pytest.fixture
+def forest_root(tmp_path):
+    """A rootless forest: a superRA/ dir with no umbrella task.md, holding two
+    independent top-level trees, each with descendants."""
+    root = tmp_path / "superRA"
+    root.mkdir()
+
+    # Tree A: 01-alpha with a child and grandchild.
+    a = root / "01-alpha"
+    a.mkdir()
+    _write_task_md(a / "task.md", "Alpha", "in-progress", objective="Alpha root.")
+    a1 = a / "01-model"
+    a1.mkdir()
+    _write_task_md(a1 / "task.md", "Alpha Model", "not-started", objective="Model.")
+    a1a = a1 / "01-derive"
+    a1a.mkdir()
+    _write_task_md(a1a / "task.md", "Derive", "not-started", objective="Derive it.")
+
+    # Tree B: 02-beta with a child.
+    b = root / "02-beta"
+    b.mkdir()
+    _write_task_md(b / "task.md", "Beta", "not-started", objective="Beta root.")
+    b1 = b / "01-data"
+    b1.mkdir()
+    _write_task_md(b1 / "task.md", "Beta Data", "not-started", objective="Data.")
+
+    return root

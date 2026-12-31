@@ -6,14 +6,14 @@
    each walking its own direction. */
 var WORKSPACE_STATUSES=['not-started','in-progress','implemented','revise','approved','archived','postponed'];
 var WORKSPACE_STATUS_GROUPS=[['Open',['not-started','in-progress','revise']],['In review',['implemented']],['Done',['approved']],['Shelved',['postponed','archived']]];
-var WORKSPACE_STEP_GROUPS=[['Needs attention',['stale','missing','failed']],['Up to date',['fresh']],['Other',['unverified','unknown']]];
+var WORKSPACE_STEP_GROUPS=[['Needs a rebuild',['stale','missing','failed','never-run','affected']],['No rebuild needed',['fresh','passed','accepted']],['Other',['running','unverified','unknown']]];
 var WORKSPACE_QUICK_FILTERS=[
   {label:'Active work',desc:'not-started, in-progress, revise',apply:function(f){f.status={neg:false,values:['in-progress','not-started','revise']};}},
   {label:'Awaiting review',desc:'implemented',apply:function(f){f.status={neg:false,values:['implemented']};}},
-  {label:'Needs a rebuild',desc:'steps stale, missing, or failed',apply:function(f){f.steps=['failed','missing','stale'];}},
+  {label:'Needs a rebuild',desc:'steps stale, missing, failed or never run, and those they affect',apply:function(f){f.steps=WORKSPACE_STEP_GROUPS[0][1].slice().sort();}},
   {label:'Hide shelved',desc:'status is not postponed or archived',apply:function(f){f.status={neg:true,values:['archived','postponed']};}}
 ];
-var LINEAGE_DIRECTIONS={both:'Dependencies of',up:'Upstream of',down:'Downstream of'};
+var LINEAGE_DIRECTIONS={both:'What this needs and affects',up:'What this needs',down:'What this affects'};
 var LINEAGE_ARROWS={up:'⇡',down:'⇣',both:'⇅'};
 function emptyWorkspaceFilters() { return {status:{neg:false,values:[]},steps:[],scope:{in:[],out:[]},lineage:[]}; }
 var _workspaceFilters=emptyWorkspaceFilters();
@@ -41,13 +41,19 @@ function workspaceScopeFromSelection(selected) {
   var a=form(false),b=form(true),best=b.misses<a.misses||(b.misses===a.misses&&b.paths.length<a.paths.length)?b:a;
   return best.neg?{in:[],out:best.paths}:{in:best.paths,out:[]};
 }
-/* Accepts the current hash shape and what v0.5 links carry: `statuses` and a `tasks`
-   selection. */
+/* A `steps` list from an older link names statuses that counted upstream trouble as
+   `stale` and every pass or review as `fresh`; it keeps matching the same steps. */
+var WORKSPACE_LINK_STATES={fresh:['fresh','passed','accepted'],stale:['stale','affected'],missing:['missing','never-run']};
+function workspaceStatesFromLink(list) {
+  return Array.isArray(list)?list.reduce(function(out,s){return out.concat(Object.hasOwn(WORKSPACE_LINK_STATES,s)?WORKSPACE_LINK_STATES[s]:[s]);},[]):[];
+}
+/* Accepts the current hash shape and what older links carry: `statuses`, a `tasks`
+   selection, and `steps`. */
 function normalizeWorkspaceFilters(value) {
   value=value&&typeof value==='object'?value:{};
   var out=emptyWorkspaceFilters(),status=value.status&&typeof value.status==='object'?value.status:{values:value.statuses},scope=value.scope&&typeof value.scope==='object'?value.scope:null;
   out.status={neg:status.neg===true,values:workspaceStrings(status.values,WORKSPACE_STATUSES)};
-  out.steps=workspaceStrings(value.steps,REPRO_STATES.map(function(s){return s.key;}));
+  out.steps=workspaceStrings(Array.isArray(value.states)?value.states:workspaceStatesFromLink(value.steps),REPRO_STATES.map(function(s){return s.key;}));
   if(scope)out.scope={in:workspaceScopeRoots(workspaceStrings(scope.in)),out:workspaceScopeRoots(workspaceStrings(scope.out))};
   else if(Array.isArray(value.tasks))out.scope=workspaceScopeFromSelection(workspaceStrings(value.tasks));
   if(!out.status.values.length)out.status.neg=false;
@@ -71,12 +77,12 @@ function workspaceFilterCount(f) {
   f=f||_workspaceFilters;
   return (f.status.values.length?1:0)+(f.steps.length?1:0)+(f.scope.in.length?1:0)+(f.scope.out.length?1:0)+f.lineage.length;
 }
-/* Only active facets enter the hash: {status:{neg,values}, steps, scope:{in,out}, lineage:[{task|step|file, direction}]}. */
+/* Only active facets enter the hash: {status:{neg,values}, states, scope:{in,out}, lineage:[{task|step|file, direction}]}. */
 function workspaceFiltersForHash(f) {
   if(!workspaceFilterCount(f))return undefined;
   var out={};
   if(f.status.values.length)out.status={neg:f.status.neg,values:f.status.values};
-  if(f.steps.length)out.steps=f.steps;
+  if(f.steps.length)out.states=f.steps;
   if(f.scope.in.length||f.scope.out.length)out.scope={in:f.scope.in,out:f.scope.out};
   if(f.lineage.length)out.lineage=f.lineage;
   return out;
@@ -117,23 +123,24 @@ function workspaceStepIndex() {
   if (!_reproData) return null;
   if (!_workspaceStepMemo || _workspaceStepMemo.data !== _reproData) {
     var statuses = reproStatusIndex(_reproData);
-    var state = Object.create(null), byTask = Object.create(null), byName = Object.create(null), counts = new Map();
+    var state = Object.create(null), byTask = Object.create(null), byName = Object.create(null), under = new Map();
     (_reproData.graph.steps || []).forEach(function(step) {
       byName[step.name] = step;
-      state[step.name] = reproChannels(statuses[step.name]).state;
+      state[step.name] = reproDisplayState(statuses[step.name], step.kind === 'check');
       (byTask[step.task] || (byTask[step.task] = [])).push(step.name);
       for (var path = step.task; ; path = parentPath(path)) {
-        counts.set(path, (counts.get(path) || 0) + 1);
+        if (under.has(path)) under.get(path).push(step.name); else under.set(path, [step.name]);
         if (!path) break;
       }
     });
-    _workspaceStepMemo = {data: _reproData, state: state, byTask: byTask, byName: byName, counts: counts};
+    _workspaceStepMemo = {data: _reproData, state: state, byTask: byTask, byName: byName, under: under};
   }
   return _workspaceStepMemo;
 }
 function workspaceStepLabel(name) { return workspaceStepIndex()?.byName[name]?.title || name; }
 function lineageAnchorLabel(anchor) { return anchor.file?reproLeaf(anchor.file):anchor.step?workspaceStepLabel(anchor.step):workspaceTaskTitle(anchor.task); }
-function lineageAnchorLead(anchor) { return LINEAGE_DIRECTIONS[anchor.direction]; }
+/* The filter chip's label: "What Build the panel needs". */
+function lineageAnchorText(anchor) { return LINEAGE_DIRECTIONS[anchor.direction].replace('this', lineageAnchorLabel(anchor)); }
 function workspaceTaskTitle(path) {
   // A live sidebar edit can arrive before the graph or search index refreshes.
   if (pathTitles[path] && navRowStatus(path)) return pathTitles[path];
@@ -262,8 +269,9 @@ function applyWorkspaceFilters(changed) {
   }
 }
 function workspaceSummarize(list, max) { return list.length<=max?list.join(', '):list.slice(0,max).join(', ')+' +'+(list.length-max); }
-function workspaceGlyphHTML(state) { return '<span class="wf-glyph">' + reproStepMark(state) + '</span>'; }
-function workspaceStateHTML(state) { return workspaceGlyphHTML(state)+state; }
+function workspaceGlyphHTML(state, check) { return '<span class="wf-glyph">' + reproStepMark(state, check) + '</span>'; }
+function workspaceStepGlyphHTML(name) { var index = workspaceStepIndex(); return workspaceGlyphHTML(index && index.state[name] || 'unknown', index && index.byName[name] && index.byName[name].kind === 'check'); }
+function workspaceStateHTML(state) { return workspaceGlyphHTML(state)+reproStateWord(state); }
 function workspaceChipHTML(key, inner, label) {
   return '<span class="wf-chip"><button type="button" class="wf-chip-edit" data-wf-edit="'+key+'" data-wf-key="edit:'+key+'" aria-haspopup="dialog" aria-label="Edit '+escapeAttr(label)+'">'+inner+'</button>'
     +'<button type="button" class="wf-chip-x" data-wf-remove="'+key+'" data-wf-key="remove:'+key+'" aria-label="Remove '+escapeAttr(label)+'">×</button></span>';
@@ -275,16 +283,16 @@ function renderWorkspaceFilterBar(visibility) {
   var f=_workspaceFilters,count=workspaceFilterCount(),focus=host.contains(document.activeElement)?document.activeElement.dataset.wfKey:null,chips='';
   if(f.status.values.length){var op=f.status.neg?'is not':f.status.values.length>1?'is any of':'is',values=workspaceSummarize(f.status.values,3);
     chips+=workspaceChipHTML('status','<span class="wf-k">Status</span><span class="wf-op">'+op+'</span><span class="wf-v">'+escapeHtml(values)+'</span>','Status '+op+' '+values);}
-  if(f.steps.length){var states=REPRO_STATES.map(function(s){return s.key;}).filter(function(s){return f.steps.includes(s);});
-    chips+=workspaceChipHTML('steps','<span class="wf-k">Steps</span><span class="wf-op">are</span><span class="wf-v">'+states.map(workspaceStateHTML).join(' ')+'</span>','Steps are '+states.join(', '));}
+  if(f.steps.length){var states=REPRO_OPEN_STATES.concat(REPRO_SETTLED).filter(function(s){return f.steps.includes(s);});
+    chips+=workspaceChipHTML('steps','<span class="wf-k">Steps</span><span class="wf-op">are</span><span class="wf-v">'+states.map(workspaceStateHTML).join(' ')+'</span>','Steps are '+states.map(reproStateWord).join(', '));}
   [['in','In'],['out','Not in']].forEach(function(list){
     if(!f.scope[list[0]].length)return;
     var titles=workspaceSummarize(f.scope[list[0]].map(workspaceTaskTitle),2);
     chips+=workspaceChipHTML('scope-'+list[0],'<span class="wf-k">'+list[1]+'</span><span class="wf-v">'+escapeHtml(titles)+'</span>',list[1]+' '+titles);
   });
   f.lineage.forEach(function(a,i){
-    var label=lineageAnchorLead(a)+' '+lineageAnchorLabel(a),index=a.step&&workspaceStepIndex(),glyph=a.file?reproFileTypeTag(reproFileType(a.file)):a.step?workspaceGlyphHTML(index&&index.state[a.step]||'unknown'):reproTaskMark(reproTaskStatus(a.task))+' ';
-    var directions=[['up','Upstream'],['both','Both'],['down','Downstream']].map(function(option){
+    var label=lineageAnchorText(a),glyph=a.file?reproFileTypeTag(reproFileType(a.file)):a.step?workspaceStepGlyphHTML(a.step):reproTaskMark()+' ';
+    var directions=[['up','Needs'],['both','Both'],['down','Affects']].map(function(option){
       return '<button type="button" data-wf-dir="'+option[0]+'" data-wf-key="dir:'+i+':'+option[0]+'" aria-pressed="'+(a.direction===option[0])+'">'+option[1]+'</button>';
     }).join('');
     chips+='<span class="wf-chip is-lineage" role="group" aria-label="'+escapeAttr(label)+'" data-lineage-index="'+i+'"><span class="wf-chip-label wf-v'+(a.step||a.file?' is-step':'')+'" title="'+escapeAttr(a.file||a.step||workspaceTaskTitle(a.task))+'">'+glyph+escapeHtml(lineageAnchorLabel(a))+'</span>'
@@ -418,8 +426,8 @@ function workspaceStepsView() {
   var selected=_workspaceFilters.steps,counts=workspaceFacetCounts('steps');
   if(!counts)return {label:'Step state',head:'<strong>Step state</strong>',body:'<p class="wf-empty">'+(_reproData?'':'Loading step states…')+'</p>'};
   return {label:'Step state',head:'<strong>Step state</strong>',
-    body:WORKSPACE_STEP_GROUPS.map(function(g){return workspaceGroupHTML('steps',g[0],g[1],selected,g[0]==='Needs attention')+g[1].map(function(v){return workspaceValueRowHTML('steps',v,selected.includes(v),workspaceStateHTML(v),counts[v]||0);}).join('');}).join(''),
-    foot:'A step matches on its reported state, as its Graph card shows it.'};
+    body:WORKSPACE_STEP_GROUPS.map(function(g){return workspaceGroupHTML('steps',g[0],g[1],selected,g[0]==='Needs a rebuild')+g[1].map(function(v){return workspaceValueRowHTML('steps',v,selected.includes(v),workspaceStateHTML(v),counts[v]||0);}).join('');}).join(''),
+    foot:'A step or check matches the word on its card.'};
 }
 /* Tasks in tree order with their depth. */
 function workspaceTaskOrder() {
@@ -436,7 +444,7 @@ function workspaceScopeView(q) {
   var list=_wfScopeList,paths=_workspaceFilters.scope[list],counts=workspaceFacetCounts('scope-'+list),rows=workspaceTaskOrder().filter(function(r){return !q||workspaceTaskText(r.task).includes(q);});
   return {label:'Task subtree',head:'<strong>Task subtree</strong>'+workspaceSegHTML('data-wf-scope-list',[['in','under'],['out','not under']],list),
     body:rows.map(function(r){var p=r.task.path,covered=paths.some(function(root){return root!==p&&reproWithin(p,root);});
-      return '<div class="wf-row'+(counts[p]?'':' is-zero')+'" style="--wf-depth:'+(q?0:r.depth)+'"><label class="wf-grow"><input type="checkbox" data-wf-scope="'+escapeAttr(p)+'" data-wf-key="scope:'+escapeAttr(p)+'"'+(covered||paths.includes(p)?' checked':'')+(covered?' disabled':'')+'><span class="wf-label">'+reproTaskMark(reproTaskStatus(p))+' '+escapeHtml(r.task.title||p||'Project root')+'<small>'+escapeHtml(p||'Project root')+'</small></span></label>'
+      return '<div class="wf-row'+(counts[p]?'':' is-zero')+'" style="--wf-depth:'+(q?0:r.depth)+'"><label class="wf-grow"><input type="checkbox" data-wf-scope="'+escapeAttr(p)+'" data-wf-key="scope:'+escapeAttr(p)+'"'+(covered||paths.includes(p)?' checked':'')+(covered?' disabled':'')+'><span class="wf-label">'+reproTaskMark()+' '+escapeHtml(r.task.title||p||'Project root')+'<small>'+escapeHtml(p||'Project root')+'</small></span></label>'
         +workspaceActsHTML('task',p,false)+'<span class="wf-cnt">'+(counts[p]||0)+'</span></div>';}).join('')||'<p class="wf-empty">No tasks match.</p>',
     foot:'Check a task to '+(list==='out'?'exclude':'include')+' its whole subtree.'};
 }
@@ -445,10 +453,10 @@ function workspaceDepsView(q) {
   workspaceTaskOrder().forEach(function(r){
     var t=r.task,hit=!q||workspaceTaskText(t).includes(q),steps=(index&&index.byTask[t.path]||[]).filter(function(n){return hit||scoreSearchRecord(stepSearchRecord(index.byName[n]),q)>0;}),depth=q?0:r.depth;
     if(!hit&&!steps.length)return;
-    if(t.path)out+='<button type="button" class="wf-row wf-pick" style="--wf-depth:'+depth+'" data-wf-pick="task|'+escapeAttr(t.path)+'" data-wf-key="pick:task|'+escapeAttr(t.path)+'"><span class="wf-label">'+(anchors.has('task:'+t.path)?'✓ ':'')+reproTaskMark(reproTaskStatus(t.path))+' '+escapeHtml(workspaceTaskTitle(t.path))+'<small>'+escapeHtml(t.path)+'</small></span></button>';
-    steps.forEach(function(n){out+='<button type="button" class="wf-row wf-pick is-step" style="--wf-depth:'+(depth+(t.path?1:0))+'" data-wf-pick="step|'+escapeAttr(n)+'" data-wf-key="pick:step|'+escapeAttr(n)+'">'+workspaceGlyphHTML(index.state[n])+'<span class="wf-label">'+(anchors.has('step:'+n)?'✓ ':'')+escapeHtml(workspaceStepLabel(n))+(index.byName[n].title?'<small>'+escapeHtml(n)+'</small>':'')+'</span></button>';});
+    if(t.path)out+='<button type="button" class="wf-row wf-pick" style="--wf-depth:'+depth+'" data-wf-pick="task|'+escapeAttr(t.path)+'" data-wf-key="pick:task|'+escapeAttr(t.path)+'"><span class="wf-label">'+(anchors.has('task:'+t.path)?'✓ ':'')+reproTaskMark()+' '+escapeHtml(workspaceTaskTitle(t.path))+'<small>'+escapeHtml(t.path)+'</small></span></button>';
+    steps.forEach(function(n){out+='<button type="button" class="wf-row wf-pick is-step" style="--wf-depth:'+(depth+(t.path?1:0))+'" data-wf-pick="step|'+escapeAttr(n)+'" data-wf-key="pick:step|'+escapeAttr(n)+'">'+workspaceStepGlyphHTML(n)+'<span class="wf-label">'+(anchors.has('step:'+n)?'✓ ':'')+escapeHtml(workspaceStepLabel(n))+(index.byName[n].title?'<small>'+escapeHtml(n)+'</small>':'')+'</span></button>';});
   });
-  return {label:'Dependencies of a task or step',head:'<strong>Dependencies of…</strong>'+workspaceSegHTML('data-wf-depdir',[['up','⇡ Up'],['down','⇣ Down'],['both','⇅ Both']],_wfDepDirection),
+  return {label:'Dependencies of a task or step',head:'<strong>Dependencies of…</strong>'+workspaceSegHTML('data-wf-depdir',[['up','⇡ Needs'],['down','⇣ Affects'],['both','⇅ Both']],_wfDepDirection),
     body:out||'<p class="wf-empty">'+(index||q?'Nothing matches.':'Loading steps…')+'</p>',foot:'Pick a task (its whole subtree) or a single step.'};
 }
 /* Declared files, code last, that match *q* on their path; best match first when typed. */
@@ -463,7 +471,7 @@ function workspaceFileRowHTML(f, anchors) {
   return reproFileTypeTag(f.type, '', '', reproFileState(f.logical).cloud)+'<span class="wf-grow wf-label">'+(anchors&&anchors.has('file:'+f.logical)?'✓ ':'')+escapeHtml(leaf)+'<small>'+escapeHtml(dir||'project root')+'</small></span><span class="wf-cnt" title="Steps that read it">'+f.readers.length+'</span>';
 }
 function workspaceFilesView(q) {
-  var head='<strong>Dependencies of…</strong>'+workspaceSegHTML('data-wf-depdir',[['up','⇡ Up'],['down','⇣ Down'],['both','⇅ Both']],_wfDepDirection);
+  var head='<strong>Dependencies of…</strong>'+workspaceSegHTML('data-wf-depdir',[['up','⇡ Needs'],['down','⇣ Affects'],['both','⇅ Both']],_wfDepDirection);
   if(!_reproData)return {label:'Dependencies of a file',head:head,body:'<p class="wf-empty">Loading files…</p>'};
   var anchors=new Set(_workspaceFilters.lineage.map(workspaceAnchorKey)),files=workspaceFileMatches(q),shown=files.slice(0,WORKSPACE_FILE_ROWS);
   return {label:'Dependencies of a file',head:head,
@@ -483,11 +491,11 @@ function workspaceAddView(q) {
   } else {
     var statusCounts=workspaceFacetCounts('status'),stepCounts=workspaceFacetCounts('steps'),index=workspaceStepIndex();
     WORKSPACE_STATUSES.filter(function(v){return v.includes(q);}).forEach(function(v){add('Task status','<span class="wf-grow">Status is <span class="badge badge-'+v+'">'+v+'</span></span><span class="wf-cnt">'+(statusCounts[v]||0)+'</span>',function(){var s=_workspaceFilters.status;_workspaceFilters.status=s.neg?{neg:false,values:[v]}:{neg:false,values:workspaceStrings(s.values.concat([v]))};done();});});
-    REPRO_STATES.filter(function(s){return s.key.includes(q);}).forEach(function(s){add('Step state','<span class="wf-grow">Steps are '+workspaceStateHTML(s.key)+'</span><span class="wf-cnt">'+(stepCounts?stepCounts[s.key]||0:'…')+'</span>',function(){_workspaceFilters.steps=workspaceStrings(_workspaceFilters.steps.concat([s.key]));done();});});
+    REPRO_STATES.filter(function(s){return reproStateWord(s.key).includes(q);}).forEach(function(s){add('Step state','<span class="wf-grow">Steps are '+workspaceStateHTML(s.key)+'</span><span class="wf-cnt">'+(stepCounts?stepCounts[s.key]||0:'…')+'</span>',function(){_workspaceFilters.steps=workspaceStrings(_workspaceFilters.steps.concat([s.key]));done();});});
     workspaceTasks().map(function(t){return {t:t,score:scoreSearchRecord({title:t.title||'',slug:t.path},q)};}).filter(function(x){return x.score>0;}).sort(function(a,b){return b.score-a.score;}).slice(0,6).forEach(function(x){var p=x.t.path;
-      add('Tasks',reproTaskMark(reproTaskStatus(p))+'<span class="wf-grow wf-label">'+escapeHtml(x.t.title||p||'Project root')+'<small>'+escapeHtml(p||'Project root')+'</small></span>'+workspaceActsHTML('task',p,true),function(){workspaceScopeAdd(p,'in');done();},p?function(){workspacePopClose(true);addLineageAnchor({task:p});}:null);});
+      add('Tasks',reproTaskMark()+'<span class="wf-grow wf-label">'+escapeHtml(x.t.title||p||'Project root')+'<small>'+escapeHtml(p||'Project root')+'</small></span>'+workspaceActsHTML('task',p,true),function(){workspaceScopeAdd(p,'in');done();},p?function(){workspacePopClose(true);addLineageAnchor({task:p});}:null);});
     if(index)(_reproData.graph.steps||[]).map(function(s){return {s:s,score:scoreSearchRecord(stepSearchRecord(s),q)};}).filter(function(x){return x.score>0;}).sort(function(a,b){return b.score-a.score;}).slice(0,6).forEach(function(x){var n=x.s.name;
-      add('Steps',workspaceGlyphHTML(index.state[n])+'<span class="wf-grow wf-label is-step">'+escapeHtml(workspaceStepLabel(n))+'<small>'+escapeHtml((x.s.title?n+' · ':'')+workspaceTaskTitle(x.s.task))+'</small></span>'+workspaceActsHTML('step',n,false),function(){workspacePopClose(true);addLineageAnchor({step:n});});});
+      add('Steps',workspaceStepGlyphHTML(n)+'<span class="wf-grow wf-label is-step">'+escapeHtml(workspaceStepLabel(n))+'<small>'+escapeHtml((x.s.title?n+' · ':'')+workspaceTaskTitle(x.s.task))+'</small></span>'+workspaceActsHTML('step',n,false),function(){workspacePopClose(true);addLineageAnchor({step:n});});});
     if(index)workspaceFileMatches(q).slice(0,6).forEach(function(f){add('Files',workspaceFileRowHTML(f),function(){workspacePopClose(true);addLineageAnchor({file:f.logical});});});
     if(!items.length)sections.push('<p class="wf-empty">Nothing matches “'+escapeHtml(q)+'”.</p>');
   }
@@ -550,11 +558,11 @@ function openRowMenu(path, owner, at) {
   closeRowMenu(false);
   var sheet=!!at.sheet,title=workspaceTaskTitle(path),el=document.createElement('div'),backdrop=null;
   var items=[['in','⊂','Show only this subtree'],['out','⊄','Hide this subtree']];
-  if(path)items.push(null,['up','⇡','Show what it depends on','upstream'],['down','⇣','Show what depends on it','downstream'],['both','⇅','Show both directions']);
+  if(path)items.push(null,['up','⇡',LINEAGE_DIRECTIONS.up],['down','⇣',LINEAGE_DIRECTIONS.down],['both','⇅',LINEAGE_DIRECTIONS.both]);
   items.push(null,['open','↗','View task']);
   el.className='row-menu'+(sheet?' is-sheet':'');el.id='row-menu';el.setAttribute('role','menu');el.setAttribute('aria-label','Filter options for '+title);
   el.innerHTML=(sheet?'<div class="row-menu-grab" aria-hidden="true"></div>':'')+'<div class="row-menu-title" aria-hidden="true">'+escapeHtml(title)+'</div>'+(sheet?'<div class="row-menu-path" aria-hidden="true">'+escapeHtml(path||'Project root')+'</div>':'')
-    +items.map(function(it){return it?'<button type="button" role="menuitem" tabindex="-1" data-row-action="'+it[0]+'"><span class="row-menu-ic" aria-hidden="true">'+it[1]+'</span>'+it[2]+(it[3]&&!sheet?'<span class="row-menu-kb">'+it[3]+'</span>':'')+'</button>':'<hr role="separator">';}).join('')
+    +items.map(function(it){return it?'<button type="button" role="menuitem" tabindex="-1" data-row-action="'+it[0]+'"><span class="row-menu-ic" aria-hidden="true">'+it[1]+'</span>'+it[2]+'</button>':'<hr role="separator">';}).join('')
     +(sheet?'<button type="button" role="menuitem" tabindex="-1" class="row-menu-cancel" data-row-action="cancel">Cancel</button>':'');
   if(sheet){backdrop=document.createElement('div');backdrop.className='row-menu-backdrop';backdrop.addEventListener('click',function(){if(!_rowPressDone)closeRowMenu(true);});document.body.appendChild(backdrop);}
   document.body.appendChild(el);
@@ -642,7 +650,7 @@ function initRowMenu() {
   },true);
 }
 function stepSearchRecord(s) {
-  return {kind:'Step',step:s.name,path:s.task,title:workspaceStepLabel(s.name),slug:s.name,text:s.description||''};
+  return {kind:s.kind==='check'?'Check':'Step',step:s.name,path:s.task,title:workspaceStepLabel(s.name),slug:s.name,text:s.description||''};
 }
 function workspaceSearchRecords() {
   var records=(SEARCH_INDEX||[]).slice();
@@ -652,7 +660,7 @@ function workspaceSearchRecords() {
   /* Index external inputs as well as outputs; file selection opens its direct neighborhood. */
   Object.keys(files).forEach(function(k){
     var f=files[k],step=f.producers[0]||f.readers[0];
-    records.push({kind:'File',step:step,file:k,path:owner[step],title:k,slug:k,text:(f.producers.length?f.producers.join(' '):'external input')+' '+f.readers.join(' ')+' '+reproTaskTitle(owner[step])});
+    records.push({kind:'File',step:step,file:k,path:owner[step],title:k,slug:k,text:(f.producers.length?f.producers.join(' '):reproSourceWord(f))+' '+f.readers.join(' ')+' '+reproTaskTitle(owner[step])});
   });
   return records;
 }
@@ -718,6 +726,13 @@ function runSearch(query) {
   return scored.slice(0, SEARCH_MAX_RESULTS).map(function(x) { return x.rec; });
 }
 
+/* The same mark the record wears elsewhere, before its title. */
+function searchResultMark(rec) {
+  if (rec.file) return reproFileTypeTag(reproFileType(rec.file), _reproData && reproFileState(rec.file).state, 'ref-mark');
+  if (rec.step) return workspaceStepGlyphHTML(rec.step);
+  return reproTaskMark();
+}
+
 function renderSearchResults(query) {
   var list = document.getElementById('search-palette-results');
   var input = document.getElementById('search-palette-input');
@@ -737,11 +752,11 @@ function renderSearchResults(query) {
   var q = query.trim().toLowerCase();
   list.innerHTML = _searchResults.map(function(rec, idx) {
     var snippet = searchSnippet(rec, q);
-    var pathLabel = (rec.kind||'Task')+' · '+(rec.kind==='Step'&&rec.step!==rec.title?rec.step+' · ':'')+(rec.path||'root')+(workspaceTaskMatches(rec.path||'')?'':' · Hidden by filters');
+    var pathLabel = (rec.kind||'Task')+' · '+((rec.kind==='Step'||rec.kind==='Check')&&rec.step!==rec.title?rec.step+' · ':'')+(rec.path||'root')+(workspaceTaskMatches(rec.path||'')?'':' · Hidden by filters');
     return '<li class="search-result" role="option" data-idx="' + idx + '"'
       + (idx === 0 ? ' aria-selected="true"' : '')
       + ' onmousedown="onSearchResultClick(event, ' + idx + ')">'
-      + '<span class="search-result-title">' + escapeHtml(rec.title || pathLabel) + '</span>'
+      + '<span class="search-result-title">' + searchResultMark(rec) + escapeHtml(rec.title || pathLabel) + '</span>'
       + '<span class="search-result-path">' + escapeHtml(pathLabel) + '</span>'
       + (snippet ? '<span class="search-result-snippet">' + snippet + '</span>' : '')
       + '</li>';
@@ -767,10 +782,15 @@ function highlightSearchResult(idx) {
 function chooseSearchResult(idx) {
   var rec = _searchResults[idx];
   if (!rec) return;
+  var query = document.getElementById('search-palette-input').value.trim().toLowerCase();
   closeSearchPalette();
   if(rec.file)inspectFile(rec.file,true);
   else if(rec.step)revealReproStep(rec.step);
-  else reproFollowTask(rec.path||'');
+  else {
+    var loaded = reproFollowTask(rec.path || ''), token = loadActiveNode._token;
+    if (![rec.title, rec.slug].some(s => (s || '').toLowerCase().includes(query)))
+      loaded.then(() => { if (token === loadActiveNode._token) taskOutline.find(query); });
+  }
 }
 
 function onSearchResultClick(event, idx) {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,8 +20,10 @@ import dashboard_jobs
 from dashboard_jobs import REPRO_LOG_TAIL_BYTES, _log_tail
 from _repro import build_graph, covers, graph_to_dict
 from _repro_layout import root_leftovers, state_dir as _repro_state_dir
-from _repro_evidence import STATUSES, select_steps
-from _repro_state import compute_status
+from _repro_loads import unlisted_code
+from _repro_evidence import STATUSES, declared_paths, select_steps, stamps
+from _repro_render import display_state
+from _repro_state import compute_status, known_status
 from _repro_store import ReproStateError, lock_holder, runner_paths
 from _task_io import collect_all_tasks
 
@@ -173,6 +176,38 @@ def _repro_graph(state: WorktreeState):
         return graph
 
 
+def _moved_at(paths) -> float:
+    """When a build or an acceptance last wrote a record."""
+    times = [0.0]
+    for path in (paths.lock_file, paths.last_run_file, paths.acceptance_dir, paths.runs_dir):
+        try:
+            times.append(path.stat().st_mtime)
+            if path == paths.runs_dir:
+                times += [entry.stat().st_mtime for entry in os.scandir(path)]
+        except OSError:
+            continue  # not written yet, or replaced in between
+    return max(times)
+
+
+def _known_states(state: WorktreeState) -> dict | None:
+    """Each step's state as far as the saved hashes tell, and the moment (`at`) it holds for; reads no declared file.
+
+    A page shows this instead of a status read that began before a record last `moved`, or while another
+    `build` ran. The answer is kept until either changes; the next check replaces one that a record overtook.
+    """
+    paths = runner_paths(Path(state.project_root), state.task_root)
+    at, holder, moved = time.time(), lock_holder(paths), _moved_at(paths)
+    if not state.known or state.known["build"] != holder or moved >= state.known["at"]:
+        try:
+            report, running = known_status(_repro_graph(state), paths, holder, at)
+        except ReproStateError:
+            return None
+        states = {entry.step.name: display_state(entry) for entry in report.entries}
+        state.known = {"at": at, "moved": moved, "build": holder, "states": states | dict.fromkeys(running, "running"),
+                       "started": running}
+    return state.known
+
+
 def _repro_graph_payload(state: WorktreeState) -> dict:
     graph = _repro_graph(state)
     payload = graph_to_dict(graph)
@@ -189,6 +224,12 @@ def _repro_graph_payload(state: WorktreeState) -> dict:
                 if out.path.logical != dep.logical
             }
     payload["file_matches"] = {key: paths for key, paths in matches.items() if paths}
+    unlisted: dict[str, list[dict]] = {}
+    for found in unlisted_code(graph, Path(state.project_root), state.task_root):
+        unlisted.setdefault(found.step, []).append({"path": found.path, "loaded_by": found.loader or ""})
+    for record in payload["steps"]:
+        if record["name"] in unlisted:
+            record["unlisted"] = unlisted[record["name"]]
     # Inherited defaults can include private values from unrelated projects.
     payload.pop("config", None)
     return payload
@@ -271,6 +312,13 @@ async def _repro_status_within_budget(state: WorktreeState) -> dict:
     return {**(slot.payload or _empty_status_payload(state)), "refreshing": True}
 
 
+def _changed_files(state: WorktreeState) -> tuple[list, float]:
+    """The declared files that differ from what the last status read found, and the processor seconds the check took."""
+    started, read = time.thread_time(), state.file_stamps or {}
+    found = stamps(read, runner_paths(Path(state.project_root), state.task_root))
+    return [key for key, stamp in found.items() if stamp != read[key]], time.thread_time() - started
+
+
 def _repro_status_payload(state: WorktreeState, run: _StatusRun | None = None) -> dict:
     """Runner state for every declared step, each with its log tail.
 
@@ -279,19 +327,28 @@ def _repro_status_payload(state: WorktreeState, run: _StatusRun | None = None) -
     reason in ``unavailable``, and leaves the view to read every step as
     ``unknown`` off the graph.
     """
+    started, read_at = time.monotonic(), time.time()
     project_root = Path(state.project_root)
     graph = _repro_graph(state)
     if run is not None:
         # A concurrent graph refresh can replace the cache while status reads.
         run.graph = graph
     paths = runner_paths(project_root, state.task_root)
+    build = lock_holder(paths)
+    build_id, left = dashboard_jobs.last_build(paths) or (None, {})  # before the states, which then are no older
+    state.file_stamps = stamps(declared_paths(graph), paths)  # so a file changed from here on differs from it
     try:
-        report = compute_status(graph, paths, upstream=True, live_build=lock_holder(paths))
+        report = compute_status(graph, paths, upstream=True, live_build=build)
         report.selected = {e.step.name for e in report.entries}
+        state.status_seconds = time.monotonic() - started
     except ReproStateError as exc:
         return {**_empty_status_payload(state), "unavailable": str(exc)}
     payload = report.to_dict()
     del payload["findings"]  # the graph payload carries them
+    now = {entry.step.name: display_state(entry) for entry in report.reported}
+    payload.update(read_at=read_at, build=build)  # a page can then tell whether a run started or ended after this
+    payload["known"] = _known_states(state) if _moved_at(paths) >= read_at or lock_holder(paths) != build else None
+    payload["outdated_build"] = build_id if any(now.get(name) != state for name, state in left.items()) else None
     for entry, assessment in zip(payload["steps"], report.reported):
         # After a review expires, changes compare with the review. The individual
         # file outcomes still compare with the last successful run, if any.
@@ -352,9 +409,17 @@ def _validate_build_target(graph, target) -> str:
     return target
 
 
+def _only_estimate(state: WorktreeState, graph, steps: list[dict], target: str) -> dict:
+    paths = runner_paths(Path(state.project_root), state.task_root)
+    report = compute_status(graph, paths, targets=[target], live_build=lock_holder(paths))
+    return build_plan.only_estimate(graph, report, steps, target)
+
+
 @router.get("/api/repro/estimate")
-async def repro_estimate(request: Request, target: str):
-    """Use the active worktree's last complete snapshot. Never trigger another scan."""
+async def repro_estimate(request: Request, target: str, only: bool = False):
+    """What building *target* would do, from the worktree's last complete status, so opening the Build panel
+    reads no file. *only* also compares the target's saved inputs, as `build --only` does.
+    """
     state = await _dashboard_state.resolve_worktree(request)
     slot = _repro_status_slots.get(state.wt_id)
     if (not _repro_actions_enabled() or not slot or not slot.graph or not slot.payload
@@ -363,8 +428,11 @@ async def repro_estimate(request: Request, target: str):
     graph, snapshot = slot.graph, slot.payload
     _validate_build_target(graph, target)
     try:
-        estimates = await asyncio.to_thread(build_plan.estimates, graph, snapshot["steps"], target)
-    except build_plan.CycleError:
+        if only:
+            estimates = {"only": await asyncio.to_thread(_only_estimate, state, graph, snapshot["steps"], target)}
+        else:
+            estimates = await asyncio.to_thread(build_plan.estimates, graph, snapshot["steps"], target)
+    except (build_plan.CycleError, ReproStateError):
         return {}
     if slot.payload is not snapshot or slot.payload_generation != slot.generation:
         return {}
@@ -376,6 +444,8 @@ async def repro_build_state(request: Request):
     """The worktree's running build, if any, and the page's last build."""
     state = await _dashboard_state.resolve_worktree(request)
     result = await asyncio.to_thread(dashboard_jobs._build_state_sync, state)
+    known = result["known"] = await asyncio.to_thread(_known_states, state)
+    result["running"] = result["running"] or bool(known) and known["build"] is not None  # one that started in between
     result["enabled"] = _repro_actions_enabled()
     _note_build_state(state.wt_id, bool(result.get("running")))
     return result
@@ -407,7 +477,7 @@ async def repro_build(request: Request):
 
 @router.post("/api/repro/build/stop")
 async def repro_build_stop(request: Request):
-    """Stop the build this page started; the runner records its stopped steps as failed."""
+    """Stop the build this page started; each stopped step then reads as its files do."""
     if not _repro_actions_enabled():
         raise HTTPException(status_code=403, detail="Builds are disabled on this server")
     body = await _dashboard_access._same_origin_json(request, _dashboard_access._is_trusted_authority)
@@ -417,6 +487,87 @@ async def repro_build_stop(request: Request):
         return await asyncio.to_thread(dashboard_jobs._stop_build_sync, state, body.get("id"))
     except ReproStateError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+
+
+# --- Routes: /api/repro/accept ---------------------------------------------
+#
+# The page records an acceptance through the function `superra repro accept`
+# calls, so both write the same record. The preview names the files it compared
+# (`review_token`), and an acceptance that sends that name back is refused once
+# any of them changed.
+
+
+def _repro_accept_sync(state: WorktreeState, target, reason: str, *, dry_run: bool, expect: str | None = None):
+    from _repro_acceptance import accept_targets, load_graph
+    project_root = Path(state.project_root)
+    graph = load_graph(state.task_root, project_root)
+    _validate_build_target(graph, target)
+    return accept_targets(graph, runner_paths(project_root, state.task_root), [target], reason, {},
+                          dry_run=dry_run, expect=expect)[0]
+
+
+async def _accept_request(request: Request) -> tuple[dict, WorktreeState]:
+    if not _repro_actions_enabled():
+        raise HTTPException(status_code=403, detail="Accept is disabled on this server")
+    body = await _dashboard_access._same_origin_json(request, _dashboard_access._is_trusted_authority)
+    state = await _dashboard_state.resolve_worktree(request)
+    if state.root_task is None:
+        raise HTTPException(status_code=500, detail="Task tree not initialized")
+    return body, state
+
+
+@router.post("/api/repro/accept/preview")
+async def repro_accept_preview(request: Request):
+    """Everything accepting the step would cover, read from the files as they are now, or why it cannot be accepted.
+
+    `seen` names exactly the state `changes` describes, so an acceptance that sends it back covers nothing else.
+    """
+    from _repro_acceptance import review_token
+    body, state = await _accept_request(request)
+    try:
+        result = await asyncio.to_thread(_repro_accept_sync, state, body.get("target"), "", dry_run=True)
+    except ReproStateError as exc:
+        return {"refusal": str(exc)}
+    if all(row["record"] is None for row in result["steps"]):
+        return {"refusal": "This result is already fresh, so there is nothing to accept."}
+    changes = [dict(change, accepted=bool(row["baseline_details"].get("reviewed") or row["baseline_details"].get("basis")))
+               for row in result["steps"] for change in row["changes"]]
+    try:
+        explained = await asyncio.to_thread(_repro_explain_sync, state, body.get("target"), True)
+    except HTTPException:
+        explained = {"steps": []}  # the list stands without its line-by-line differences
+    return {"seen": review_token(result), "behind": result["behind"], "changes": _with_diffs(changes, explained["steps"]),
+            "unwritten": [name for row in result["steps"] for name in row["unwritten"]]}
+
+
+def _with_diffs(changes: list[dict], explained: list[dict]) -> list[dict]:
+    """The preview's changes as status rows, each with its text difference when that compares the same two versions."""
+    diffs = {(row["node"], row["recorded"], row["current"]): row["diff"] for step in explained for row in step["rows"]}
+    spec = next((c["change"] for step in explained for c in step["changes"] if c["kind"] == "spec"), "changed")
+    return [{"node": change["node"].removesuffix("::boundary"), "kind": change["kind"], "accepted": change["accepted"],
+             "change": spec if change["kind"] == "spec" else "removed" if change["after"] is None
+             else "changed" if change["before"] is not None
+             else "unbaselined" if change["kind"] == "boundary" else "added",
+             "diff": diffs.get((change["node"], change["before"], change["after"]))} for change in changes]
+
+
+@router.post("/api/repro/accept")
+async def repro_accept(request: Request):
+    """Record the target's current result as reviewed, under the protections of a build, and only with a written reason."""
+    body, state = await _accept_request(request)
+    reason, seen = body.get("reason"), body.get("seen")
+    if not isinstance(reason, str) or not reason.strip():
+        raise HTTPException(status_code=400, detail="Write why the result still holds before you accept it.")
+    if not isinstance(seen, str) or not seen:
+        raise HTTPException(status_code=400, detail="Read what changed before you accept it.")
+    try:
+        result = await asyncio.to_thread(
+            _repro_accept_sync, state, body.get("target"), reason, dry_run=False, expect=seen)
+    except ReproStateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    _invalidate_repro_status(state.wt_id)
+    return {"accepted": [row["step"] for row in result["steps"] if row["record"] is not None],
+            "behind": result["behind"]}
 
 
 def _repro_explain_sync(state: WorktreeState, target: str, diff: bool = False) -> dict:

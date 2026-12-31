@@ -41,6 +41,19 @@ def allowed(root: Path) -> bool:
         return False
 
 
+def supported(host: str, doc_mode: bool) -> bool:
+    return not doc_mode and host == "127.0.0.1" and os.name == "posix" and os.environ.get("SUPERRA_DASHBOARD_LOCAL") != "1"
+
+
+def wanted(repo_id: str, pid: int) -> bool:
+    """Whether the running server serves other devices, or would once Tailscale allows it."""
+    try:
+        record = json.loads(descriptor(repo_id, pid).read_text())
+    except (OSError, ValueError):
+        return False
+    return not record.get("local") and record.get("reason") != "disabled by configuration"
+
+
 def _directory() -> Path:
     path = Path.home() / ".local/state/superra/listeners"
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -65,8 +78,15 @@ def _grants(record):
     return Grants(repo_id=record["scope"], **{k: record[k] for k in ("origin", "owner", "node_id", "run_id")})
 
 
-def announce(repo_id, pid, url, *, local=False, keep_alive=False, enabled=True, new=False, launch=True, link=False):
-    """A launch gets a link at a terminal or on request. A detached server never prints one."""
+def announce(repo_id, pid, url, *, local=False, keep_alive=False, enabled=True, new=False, launch=True, link=False, quiet=False):
+    """A launch gets a link at a terminal or on request. A detached server never prints one.
+
+    *quiet*: the launch has already said how to update this server, so no notice about its options follows.
+    """
+    def notice(text):
+        if not quiet:
+            print("Local only: " + text, file=sys.stderr)
+
     if os.name != "posix" or os.environ.get("SUPERRA_DASHBOARD_LOCAL") == "1":
         return 0
     try:
@@ -83,13 +103,13 @@ def announce(repo_id, pid, url, *, local=False, keep_alive=False, enabled=True, 
                       "Run superra dashboard stop, then superra dashboard.", file=sys.stderr)
                 return 1
             time.sleep(.1)
-        if keep_alive and not record.get("keep_alive"):
+        if keep_alive and not record.get("keep_alive") and not quiet:
             print("Running dashboard has an idle timeout. Stop it before using --keep-alive.", file=sys.stderr)
             return 1
         if enabled and not local and (record.get("local") or record.get("reason") == "disabled by configuration"):
-            print("Local only: the original launch disabled Serve. Stop and relaunch from this worktree.", file=sys.stderr)
+            notice("the original launch disabled Serve. Stop and relaunch from this worktree.")
         elif record.get("origin") and not enabled:
-            print("Local only: remote access disabled for this worktree", file=sys.stderr)
+            notice("remote access disabled for this worktree")
         elif record.get("origin"):
             destination = urlsplit(url)
             query = "?" + destination.query if destination.query else ""
@@ -107,7 +127,7 @@ def announce(repo_id, pid, url, *, local=False, keep_alive=False, enabled=True, 
                 else:
                     print("Restart the dashboard after upgrading, or pair locally with superra dashboard pair.")
         elif record.get("reason"):
-            print("Local only: " + record["reason"], file=sys.stderr)
+            notice(record["reason"])
         return 0
     except (OSError, ValueError):
         print("Dashboard settings unavailable. Check private state permissions.", file=sys.stderr)

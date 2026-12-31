@@ -392,7 +392,7 @@ def test_an_interrupted_build_stops_a_running_cleaner(fig_project):
         os.kill(int(pid_file.read_text()), 0)
     time.sleep(3.5)
     assert fig_project.read("output/stamp.txt") != "cleaned\n"
-    assert fig_project.states("01-fig")["make-fig"] == "failed"
+    assert fig_project.states("01-fig")["make-fig"] == "missing"
 
 
 @pytest.mark.parametrize("script, target", [

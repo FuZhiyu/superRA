@@ -243,6 +243,25 @@ class TestWatcherDecisionLogic:
         assert all(call.args[2] == state.wt_id for call in send.await_args_list)
         return [call.args[0] for call in send.await_args_list]
 
+    def test_every_row_that_is_sent_holds_the_current_subtasks(self, dashboard):
+        """An approval changes a task and the parents above it at once."""
+        leaves = [f"0{a}-part/0{b}-step" for a in (4, 5, 6) for b in (1, 2, 3)]
+        paths = ["", *sorted({leaf.rpartition("/")[0] for leaf in leaves}), *leaves]
+        for status in ("implemented", "approved"):
+            for path in paths:
+                (dashboard / path).mkdir(exist_ok=True)
+                _write_task_md(dashboard / path / "task.md", path or "Root", status)
+            if status == "implemented":
+                _dashboard_state.rebuild_tree()
+        from watchfiles import Change
+
+        with patch.object(_dashboard_state, "_broadcast", new_callable=AsyncMock) as send:
+            asyncio.run(_dashboard_live._rebuild_and_broadcast(
+                _launch_state(), {(Change.modified, str(dashboard / path / "task.md")) for path in paths}))
+        rows = {call.args[0]: call.args[1] for call in send.await_args_list if call.args[0].startswith("task:")}
+        assert set(rows) == {f"task:{path}" for path in paths}
+        assert [name for name, row in rows.items() if 'data-status="implemented"' in row] == []
+
     @pytest.mark.parametrize("parent", ["", "01-first"])
     def test_add_and_delete_reload_once(self, dashboard, parent):
         owner = dashboard / parent / "new"

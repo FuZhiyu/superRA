@@ -36,6 +36,20 @@ class ReproStateError(RuntimeError):
     """A runner-state operation that cannot proceed."""
 
 
+class RunRefused(ReproStateError):
+    """A step's command ended normally but its result cannot be kept. The text is a sentence for the reader."""
+
+    def __init__(self, text, files=()):
+        self.files = list(files)
+        super().__init__(text)
+
+
+def few(names):
+    """The first three *names*, and how many more."""
+    names = sorted(names)
+    return ', '.join(names[:3]) + (f' and {len(names) - 3} more' if len(names) > 3 else '')
+
+
 # ---------------------------------------------------------------------------
 # State directory
 # ---------------------------------------------------------------------------
@@ -55,7 +69,11 @@ class RunnerPaths:
 
     @property
     def runs_dir(self) -> Path:
-        return self.state_dir / "runs"
+        return self.state_dir / layout.RUNS_DIRNAME
+
+    @property
+    def last_run_file(self) -> Path:
+        return self.state_dir / "last-run.json"
 
     @property
     def stamps_dir(self) -> Path:
@@ -64,6 +82,11 @@ class RunnerPaths:
     @property
     def cache_file(self) -> Path:
         return self.state_dir / "hashes.json"
+
+    @property
+    def loads_file(self) -> Path:
+        """What each code file loads, for `_repro_loads`."""
+        return self.state_dir / "loads.json"
 
     @property
     def lock_file(self) -> Path:
@@ -259,6 +282,11 @@ def _same_file(handle, path) -> bool:
         return os.fstat(handle.fileno()).st_ino == os.stat(path).st_ino
     except OSError:
         return False
+
+
+def build_running(task_roots) -> bool:
+    """Whether a build or an acceptance holds the lock of any of these task trees."""
+    return any(lock_holder(runner_paths(root.resolve().parent, root)) is not None for root in task_roots)
 
 
 def lock_holder(paths) -> int | None:

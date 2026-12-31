@@ -729,11 +729,29 @@ class TestEdges:
         graph = _graph(tree)
         # The linker keeps the first owner, the build guard must see both.
         assert graph.step_edges == [("gen", "read", "out/x/data")]
-        for path in ("out", "out/x", "out/x/data", "out/sub", "out/sub/a.csv", "other", "out/**/*.csv"):
-            expected = sorted((s.name, o.path.resolved) for s in graph.steps for o in s.outs
-                              if overlaps(path, o.path.resolved))
-            matches = graph.outputs.matching(path, glob="*" in path)
-            assert sorted((s.name, o.path.resolved) for s, o in matches) == expected
+        for path in ("out", "out/x", "out/x/data", "out/sub", "out/sub/a.csv", "other",
+                     "out/**/*.csv", "out/x/data/*.csv", "out/x*", "*/sub/*", "**/*.csv", "other/*"):
+            expected = [(s.name, o.path.resolved) for s in graph.steps for o in s.outs
+                        if overlaps(path, o.path.resolved)]
+            matches = [(s.name, o.path.resolved) for s, o in graph.outputs.matching(path, glob="*" in path)]
+            if "*" in path:  # declaration order; a plain path lists the nearest cover first
+                assert matches == expected, path
+            else:
+                assert sorted(matches) == sorted(expected), path
+
+    def test_a_glob_is_compared_only_with_outs_near_its_folder(self, tmp_path, monkeypatch):
+        import _repro
+
+        tasks, compared, overlaps = 30, [], _repro.overlaps
+        tree = _tree(tmp_path)
+        for i in range(tasks):
+            _write_repro_task(tree / f"{i:02d}-task", f"Task {i}",
+                              f"steps:\n  - name: s{i}\n    cmd: true\n"
+                              f"    deps: ['code/*.py', 'data/t{i - 1}/*.csv']\n    outs: [data/t{i}/o.csv]\n")
+        monkeypatch.setattr(_repro, "overlaps", lambda *args, **kwargs: compared.append(args) or overlaps(*args, **kwargs))
+        graph = _graph(tree)
+        assert len(graph.step_edges) == tasks - 1
+        assert len(compared) <= tasks
 
     def test_step_and_task_edges_follow_the_files(self, tmp_path):
         graph = _graph(_two_task_pipeline(tmp_path))

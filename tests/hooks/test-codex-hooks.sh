@@ -278,6 +278,25 @@ case_codex_manifest_task_hook_invalid_status_feedback() {
   fi
 }
 
+case_codex_manifest_task_hook_comments() {
+  local name="Codex manifest command shows an open comment with the next message, once"
+  local work input out event context
+  work="$TMPROOT/task-hook-comments"
+  write_minimal_task_md "$work/superRA/task.md" "Root" "implemented"
+  printf '%s' '[{"id": 1, "author": "A", "timestamp": "2026-06-01T10:00:00", "resolved": false, "anchor": {"section": "Objective", "block_index": 0, "text_preview": "Test task."}, "body": "Use the monthly file."}]' >"$work/superRA/comments.yaml"
+  input=$(python3 -c 'import json; print(json.dumps({"session_id":"s","transcript_path":"","cwd":".","hook_event_name":"UserPromptSubmit","prompt":"go on"}))')
+  out=$(cd "$work" && run_codex_manifest_hook task-hook "$input" plugin 2>"$work/stderr")
+  assert_json "$name" "$out" || return
+  event=$(printf '%s' "$out" | json_get 'print(d.get("hookSpecificOutput", {}).get("hookEventName", ""))')
+  context=$(printf '%s' "$out" | json_get 'print(d.get("hookSpecificOutput", {}).get("additionalContext", ""))')
+  if [ "$event" != "UserPromptSubmit" ] || [[ "$context" != *"  > Use the monthly file."* ]]; then
+    record_fail "$name" "missing comment: $out stderr=$(cat "$work/stderr")"
+    return
+  fi
+  out=$(cd "$work" && run_codex_manifest_hook task-hook "$input" plugin 2>"$work/stderr")
+  assert_empty_json_object "$name" "$out" && record_pass "$name"
+}
+
 case_codex_manifest_missing_root_fails_open() {
   local name="Codex manifest command fails open without plugin root"
   local input out
@@ -377,6 +396,7 @@ case_codex_manifest_agent_model_guard
 case_codex_manifest_plan_stop_execution
 case_codex_manifest_task_hook_apply_patch
 case_codex_manifest_task_hook_invalid_status_feedback
+case_codex_manifest_task_hook_comments
 case_codex_manifest_missing_root_fails_open
 case_plan_stop_reminder
 case_plan_stop_accepts_proposed_plan_tag

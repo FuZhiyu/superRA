@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -16,7 +17,22 @@ from urllib.parse import quote
 
 import _dashboard_state
 import dashboard_remote
+from _repro_store import build_running
 from dashboard_jobs import _log_tail
+
+
+def _installed_version() -> str | None:
+    """The superRA version this code belongs to, or None outside a plugin."""
+    for manifest in (".claude-plugin", ".codex-plugin"):
+        try:
+            found = json.loads((Path(__file__).resolve().parents[3] / manifest / "plugin.json").read_text(encoding="utf-8"))
+            return str(found["version"])
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            continue
+    return None
+
+
+VERSION = _installed_version()  # read at start: an update replaces the file under a running server
 
 
 def _dashboard_url(
@@ -163,12 +179,8 @@ def _port_serving(port: int, probe_host: str = "localhost") -> bool:
         return s.connect_ex((probe_host, port)) == 0
 
 
-def _probe_dashboard(
-    port: int, timeout: float = 0.5, probe_host: str = "127.0.0.1"
-) -> tuple[int, bool, str | None] | None:
-    """``(pid, doc_mode, repo_id)`` of the superRA dashboard on *port*, or ``None``
-    when nothing or something else answers. *repo_id* is ``None`` for an older server.
-    """
+def _health(port: int, timeout: float = 0.5, probe_host: str = "127.0.0.1") -> dict | None:
+    """What the superRA dashboard on *port* says of itself, or ``None`` when nothing or something else answers."""
     import urllib.request
 
     try:
@@ -182,11 +194,26 @@ def _probe_dashboard(
         return None
     if not isinstance(payload, dict) or payload.get("service") != "superra-dashboard":
         return None
-    pid = payload.get("pid")
-    if not isinstance(pid, int):
+    return payload if isinstance(payload.get("pid"), int) else None
+
+
+def _probe_dashboard(
+    port: int, timeout: float = 0.5, probe_host: str = "127.0.0.1"
+) -> tuple[int, bool, str | None] | None:
+    """``(pid, doc_mode, repo_id)`` of the superRA dashboard on *port*, or ``None``
+    when nothing or something else answers. *repo_id* is ``None`` for an older server.
+    """
+    payload = _health(port, timeout, probe_host)
+    if payload is None:
         return None
-    repo_id = payload.get("repo_id") or None
-    return pid, bool(payload.get("doc_mode", False)), repo_id
+    return payload["pid"], bool(payload.get("doc_mode", False)), payload.get("repo_id") or None
+
+
+def _older(version: str | None, than: str | None) -> bool:
+    """Whether a server of *version* predates *than*. One that reports no version does."""
+    def parts(text):
+        return [int(part) for part in re.findall(r"\d+", text)[:3]]
+    return bool(than) and (not version or parts(version) < parts(than))
 
 
 def _wait_for_dashboard(
@@ -268,19 +295,22 @@ def serve_background(
     There is one server per repository. The PID file finds it first. Otherwise each
     candidate port is probed: our own dashboard is reused and its PID file repaired,
     another repository's or a foreign process is passed over, and the first free
-    port gets the new server. If a concurrent launch wins that port, this one's
-    child is terminated and the winner reused.
+    port gets the new server. A server of an older superRA is replaced on its own
+    port when nothing but its version would change and no build is running;
+    otherwise it stays and one line says how to update it. If a concurrent launch
+    wins that port, this one's child is terminated and the winner reused.
     """
     pid_path = _pid_file(task_root, git_common_dir)
     log_path = _log_file(task_root, git_common_dir)
     repo_id = _repo_id(git_common_dir, task_root)
     probe_host = _probe_host(host)
+    left_older = False
 
     def _remote_status(pid, url, bound_host, *, new=False):
         if doc_mode or bound_host != "127.0.0.1":
             return 0
         return dashboard_remote.announce(repo_id, pid, url, local=local, keep_alive=idle_timeout == 0,
-                                         enabled=dashboard_remote.allowed(task_root), new=new, link=link)
+                                         enabled=dashboard_remote.allowed(task_root), new=new, link=link, quiet=left_older)
 
     def _announce_reuse(reuse_pid: int, reuse_port: int, reuse_host: str) -> int:
         reuse_url = _dashboard_url(reuse_port, task_root, reuse_host, route)
@@ -293,6 +323,23 @@ def serve_background(
         if open_browser:
             webbrowser.open(reuse_url)
         return 0
+
+    def _replaced(old_pid: int, old_port: int, old_host: str) -> bool:
+        """Stop our server when it is of an older superRA and this launch would start it the same way."""
+        nonlocal left_older
+        serving = _health(old_port, probe_host=_probe_host(old_host))
+        if serving is None or serving["pid"] != old_pid or not _older(serving.get("version"), VERSION):
+            return False
+        building = build_running({task_root, *_dashboard_state._discovered_worktree_map().values()})
+        remote = dashboard_remote.supported(host, doc_mode) and not local and dashboard_remote.allowed(task_root)
+        if (not building and old_host == host
+                and serving.get("options") == {"idle_timeout": idle_timeout, "local": local}
+                and dashboard_remote.wanted(repo_id, old_pid) == remote):
+            return _terminate(old_pid)
+        left_older = True
+        print("This dashboard runs an older superRA. To update it, run `superra dashboard stop`"
+              f"{' after the build ends' if building else ''}, then open the dashboard the way you usually do.")
+        return False
 
     def _report_mode_conflict(
         conflict_port: int, conflict_host: str, existing_doc_mode: bool
@@ -419,6 +466,8 @@ def serve_background(
             # file is stale.  Drop it and fall through to the collision walk.
             pid_path.unlink(missing_ok=True)
         elif probed_doc == doc_mode:
+            if _replaced(existing_pid, existing_port, existing_host):
+                return _spawn(existing_port)
             return _announce_reuse(existing_pid, existing_port, existing_host)
         else:
             # Report against the recorded interface. Falling through to the
@@ -437,6 +486,8 @@ def serve_background(
             is_our_repo = probed_repo == repo_id or (probed_repo is None and index == 0)
             if is_our_repo:
                 if probed_doc == doc_mode:
+                    if _replaced(probed_pid, candidate, host):
+                        return _spawn(candidate)
                     _write_pid_port(pid_path, probed_pid, candidate, host)
                     return _announce_reuse(probed_pid, candidate, host)
                 # Our repo already serves this port in the other mode; the PID

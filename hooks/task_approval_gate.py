@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse gate for approved tasks with blocking review findings."""
+"""PreToolUse gate for approvals with blocking review findings, or with the record of an earlier check."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from gate_common import (
-    deny, empty, ensure_scripts_on_path, is_task_md, proposed_write, resolve, task_patches, tool_call,
+    deny, disk_text, empty, ensure_scripts_on_path, is_task_md, proposed_write, resolve, task_patches, tool_call,
 )
 
 
@@ -31,6 +31,27 @@ def _deny_unverifiable(path: Path) -> None:
         "`## Review Notes` still carries `[BLOCKING]`. Clear the blocking findings "
         "first, or split the status flip from the notes edit so the result is checkable."
     )
+
+
+def _approver_problem(before: str, after: str) -> str:
+    try:
+        ensure_scripts_on_path()
+        from _task_validate import approver_problem
+
+        return approver_problem(before, after)
+    except Exception:
+        return ""
+
+
+def _checked(path: Path, before: str, after: str) -> bool:
+    """Deny the edit of *path* from *before* to *after* if its approval cannot stand; True when denied."""
+    if _approved_with_blocking_review_notes(after):
+        _deny_violation(path)
+        return True
+    if problem := _approver_problem(before, after):
+        deny(f"Cannot approve {path}: {problem}")
+        return True
+    return False
 
 
 def _approved_with_blocking_review_notes(text: str) -> bool:
@@ -61,8 +82,7 @@ def _review_notes_have_blocking(path: Path) -> bool:
 def _handle_apply_patch(command: str, cwd: Path) -> None:
     for patch, source, target, result in task_patches(command, cwd, include_moves=True):
         if result is not None:
-            if _approved_with_blocking_review_notes(result):
-                _deny_violation(target)
+            if _checked(target, disk_text(source), result):
                 return
             continue
         # Fail closed: the result cannot be reconstructed, so deny when the
@@ -87,6 +107,11 @@ def _handle_bash(command: str, cwd: Path) -> None:
         if is_task_md(path) and _review_notes_have_blocking(path):
             _deny_unverifiable(path)
             return
+        if is_task_md(path) and "approved_by" not in command:
+            # As if the command changed the status alone, which would revive an old record.
+            text = disk_text(path)
+            if _checked(path, text, re.sub(r"(?m)^([ \t]*status[ \t]*:).*$", r"\1 approved", text, count=1)):
+                return
     empty()
 
 
@@ -95,8 +120,7 @@ def main() -> None:
         tool_name, tool_input, cwd = tool_call(json.load(sys.stdin))
         if tool_name in ("Edit", "Write"):
             edit = proposed_write(tool_name, tool_input, cwd)
-            if edit and _approved_with_blocking_review_notes(edit[1]):
-                _deny_violation(edit[0])
+            if edit and _checked(edit[0], disk_text(edit[0]), edit[1]):
                 return
         command = tool_input.get("command")
         if isinstance(command, str) and command:

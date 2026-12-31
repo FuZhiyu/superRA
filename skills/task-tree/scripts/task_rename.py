@@ -399,8 +399,8 @@ def rename_task(task_root: Path, from_path: str, to_path: str) -> None:
     )
     if touched:
         print(
-            f"  Rewritten paths changed {len(touched)} step(s), so they and anything "
-            f"downstream read stale until rebuilt or accepted: "
+            f"  Rewritten paths changed {len(touched)} step(s), so they read stale "
+            f"and anything downstream reads affected until rebuilt or accepted: "
             f"{_capped(touched, 'superra repro status .')}"
         )
     print_edit_notes(graph)

@@ -53,6 +53,7 @@ function initProjectMenu() {
   toggle.onclick=function(){
     info.querySelector('.project-title').textContent=document.getElementById('header-title').textContent;
     toggle.setAttribute('aria-expanded',String(!expanded()));
+    if(expanded())fetchWorktrees();
   };
   function dismiss(e){if(expanded()&&!info.contains(e.target)&&!toggle.contains(e.target))close();}
   document.addEventListener('pointerdown',dismiss);
@@ -162,28 +163,6 @@ function recapForCollapse(el) {
   el.style.maxHeight = '';
 }
 
-/* ── Section expand/collapse (inside task body) ── */
-function toggleSection(toggleEl, event) {
-  event.stopPropagation();
-  var content = toggleEl.nextElementSibling;
-  var icon = toggleEl.querySelector('.section-icon');
-  var preview = toggleEl.querySelector('.section-preview');
-
-  scheduleEmbedWatch();
-  var wasOpen = content.classList.contains('open');
-
-  if (wasOpen) {
-    /* Collapse */
-    icon.classList.remove('expanded');
-    recapForCollapse(content);
-    if (preview) preview.style.display = '';
-  } else {
-    var taskNode = toggleEl.closest('.task-node');
-    revealCardSection(toggleEl.parentElement, taskNode ? taskNode.dataset.path : '');
-    if (taskNode) loadComments(taskNode.dataset.path);
-  }
-}
-
 /* ════════════════════════════════════════════════════════════════════════
    activePath hash router — the single source of truth for navigation.
    ──────────────────────────────────────────────────────────────────────
@@ -284,7 +263,7 @@ function setActive(path, artifactPath, anchor) {
   activePath = path;
   activeArtifactPath = artifactPath || '';
   if (restoring) anchor = readerParams(location.hash).get('anchor');
-  activeArtifactAnchor = activeArtifactPath ? anchor || '' : '';
+  activeArtifactAnchor = anchor || '';
 
   if (!restoring) {
     var hash = reproHash();
@@ -311,6 +290,12 @@ function setActive(path, artifactPath, anchor) {
      overlay and close the narrow-screen drawer. */
   onNavigationChrome();
   renderWorkspaceFilterBar();
+  if (anchor && !activeArtifactPath) {
+    var token = loadActiveNode._token;
+    loading.then(function() {
+      if (token === loadActiveNode._token) taskOutline.link(anchor);
+    });
+  }
   return loading;
 }
 
@@ -377,7 +362,12 @@ document.addEventListener('click',function(e){
   if(!link||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
   var href=link.getAttribute('href');if(!href||!href.startsWith('#/'))return;
   e.preventDefault();var parts=href.slice(2).split('?'),params=new URLSearchParams(parts.slice(1).join('?'));
-  if(params.has('step'))revealReproStep(params.get('step'),parts[0]);else reproFollowTask(parts[0]);
+  if (params.has('step')) revealReproStep(params.get('step'), parts[0]);
+  else if (params.has('anchor')) {
+    if (parts[0] === activePath && !activeArtifactPath && !_reproSelected && !_reproFile)
+      taskOutline.link(params.get('anchor'));
+    else reproFollowTask(parts[0], params.get('anchor'));
+  } else reproFollowTask(parts[0]);
 });
 
 /* Leave a draft attached to its original paragraph. Once the last editor
@@ -398,18 +388,13 @@ function deferForComment(card) {
   return true;
 }
 
-/* Active-node card: the focused detail view for the current task. Fetch the
-   body-only /node/<path> partial and wrap it in a `.task-node[data-path]` so
-   the existing section + comment pipeline (toggleSection, loadComments,
-   updateSectionBadges, the comment forms) works byte-for-byte as in the old
-   tree body — every one of those walks up to `.task-node[data-path]`. The
-   breadcrumb already shows the path, so the card header is just title + status.
-   Sections default to EXPANDED here (this is the detail view, not a tree row). */
+/* The task card owns the original Markdown blocks and their comment anchors. */
 async function loadActiveNode(path) {
   var region = document.getElementById('active-node');
   if (!region) return;
   var card = region.querySelector('.active-node-body');
   if (card && (card._wt !== ACTIVE_WT || card.dataset.path !== path || _moveFocusOnLoad)) card = null;
+  if (card) paintTaskStatus(path);
   if (card && deferForComment(card)) return;
   resetArtifactPreview();
 
@@ -448,43 +433,38 @@ async function loadActiveNode(path) {
     var title = pathTitles[path] || slug || rootTitle;
     /* The tab names this task; at the root the tree's own name is that name. */
     setTabTitle(path ? title : SITE_TITLE);
-    var status = navRowStatus(path);
+    var status = navRowStatus(path), row = document.getElementById(navNodeId(path)), by = row && row.dataset.approvedBy || '';
     var pane = document.getElementById('task-preview');
     var top = pane.scrollTop;
-    var folded = new Set();
-    if (card) {
-      if (card._source === body && card._title === title && card._status === status) {
-        loadComments(path);
-        return;
-      }
-      card.querySelectorAll(':scope > [data-section]').forEach(function(section) {
-        if (!section.querySelector(':scope > .section-content.open')) folded.add(section.dataset.section);
-      });
+    if (card && card._source === body && card._title === title && card._status === status && card._by === by) {
+      loadComments(path);
+      return;
     }
+    var restorePlace = card && taskOutline.savePlace();
     /* With the local-open route the button hands task.md to whatever application
-       this machine uses for markdown; a standalone export keeps the vscode://
-       deep link.  A live page on another machine has nothing to open it with,
-       and the card already shows it, so it gets no button. */
+       this machine uses for markdown.  An export without a repository, or a live
+       page on another machine, has nothing to open it with, and the card already
+       shows it, so it gets no button. */
     var openNative = window.LOCAL_OPEN && !REPO_FILE_BASE;
-    var fileButtonTitle = REPO_FILE_BASE ? 'Open task.md on GitHub'
-      : (openNative ? 'Open task.md in the default application' : 'Open task.md in VS Code');
-    var fileButtonLabel = REPO_FILE_BASE ? 'GitHub' : (openNative ? 'Open' : 'VS Code');
+    var fileButtonTitle = REPO_FILE_BASE ? 'Open task.md on GitHub' : 'Open task.md in the default application';
+    var fileButtonLabel = REPO_FILE_BASE ? 'GitHub' : 'Open task.md';
     var fileButtonIcon = openNative ? OPEN_ICON : EDITOR_ICON;
 
     /* Doc mode hides workflow chrome: no kind label, slug, or badge. */
     region.innerHTML =
       readerHeadHTML(window.DOC_MODE ? '' : 'Task', title, window.DOC_MODE ? '' : path,
-        (status && !window.DOC_MODE) ? '<span class="badge badge-' + status + '">' + status + '</span>' : '', { cls: 'active-node-head', titleCls: 'active-node-title' })
+        window.DOC_MODE ? '' : '<span class="task-state"></span>', { cls: 'active-node-head', titleCls: 'active-node-title' })
       + '<div class="reader-actions active-node-actions">'
       /* Open this task's task.md in the configured file target. */
-      + ((openNative || REPO_FILE_BASE || window.STANDALONE) ? '<a class="open-btn reader-btn" target="_blank" title="' + fileButtonTitle + '">'
-      + fileButtonIcon + '<span>' + fileButtonLabel + (openNative?' task.md':'') + '</span></a>' : '')
+      + ((openNative || REPO_FILE_BASE) ? '<a class="open-btn reader-btn" target="_blank" title="' + fileButtonTitle + '">'
+      + fileButtonIcon + '<span>' + fileButtonLabel + '</span></a>' : '')
       /* Share/Export: download this node's subtree as a standalone HTML file.
          Server-backed (/export), so it is omitted in standalone mode — a
          downloaded file has no server to re-export from. */
       + (window.STANDALONE ? '' :
          '<button class="share-btn reader-btn" type="button" title="Download this subtree as a standalone HTML file">Share</button>')
-      + ((path && !window.DOC_MODE) ? '<button class="share-btn lineage-btn reader-btn" type="button" title="Show only this task and what depends on it; the filter chip changes direction">Filter to dependencies</button>' : '')
+      + ((path && !window.DOC_MODE) ? readerDependencyButtons('lineage-task', path) : '')
+      + (reproActionsOn() ? '<span class="task-approval"></span>' : '')
       + '</div>'
       /* Wrap the body in a real .task-node so the comment/section helpers,
          which all resolve via `.task-node[data-path]`, find their context. */
@@ -499,6 +479,7 @@ async function loadActiveNode(path) {
     else bodyNode.append(readerSubtasks);
     actions.onclick = function(e) { if (e.target.closest('[data-rp-action]')) onReproClick(e); };
     readerTaskBuild(actions, path);
+    paintTaskStatus(path);
     renderSubtasks();
 
     /* Set the title via textContent (avoids HTML injection from titles). In
@@ -520,10 +501,8 @@ async function loadActiveNode(path) {
 
     /* Wire the Share button via a closure over `path` — an inline onclick can't
        carry the path safely (a quoted path breaks the double-quoted attribute). */
-    var shareBtn = region.querySelector('.share-btn:not(.lineage-btn)');
+    var shareBtn = region.querySelector('.share-btn');
     if (shareBtn) shareBtn.onclick = function() { shareSubtree(path); };
-    var lineageBtn = region.querySelector('.lineage-btn');
-    if (lineageBtn) lineageBtn.onclick = function() { addLineageAnchor({ task: path }); };
 
     /* a11y: on a user-initiated navigation, move focus to the new heading so
        keyboard/SR users land on the freshly-loaded content. Consume the flag so
@@ -535,15 +514,15 @@ async function loadActiveNode(path) {
 
     var taskNode = region.querySelector('.task-node[data-path]');
     if (taskNode) {
-      Object.assign(taskNode, {_wt:ACTIVE_WT, _source:body, _title:title, _status:status});
+      Object.assign(taskNode, {_wt:ACTIVE_WT, _source:body, _title:title, _status:status, _by:by});
       taskNode.querySelectorAll(':scope > [data-section]').forEach(function(wrapper) {
-        if (folded.has(wrapper.dataset.section)) return;
-        /* A live replacement must have its final height before restoring scroll. */
-        if (card) wrapper.querySelector('.section-content').classList.add('uncapped');
-        revealCardSection(wrapper, path);
+        renderCardSection(wrapper, path);
       });
-      renderTaskGraph(taskNode, _reproData);
+      renderTaskGraph(taskNode, _reproData, card?.querySelector(':scope > .task-graph'));
+      taskOutline.mount(taskNode);
+      taskNode.querySelectorAll('.rendered-md').forEach(function(body) { hydrateEmbeds(body, card); });
       if (card) pane.scrollTop = top;
+      restorePlace?.();
       loadComments(path);
     }
 
@@ -578,32 +557,17 @@ function shareSubtree(path) {
   document.body.removeChild(a);
 }
 
-/* Open one section in the active-node card: mirror toggleSection's expand
-   branch (open + uncap + lazy-render the x-markdown payload) without the toggle
-   event, since the card opens sections programmatically rather than on click. */
-function revealCardSection(wrapper, taskPath) {
-  var content = wrapper.querySelector(':scope > .section-content');
-  var toggle = wrapper.querySelector(':scope > .section-toggle');
-  if (!content) return;
-  var icon = toggle ? toggle.querySelector('.section-icon') : null;
-  var preview = toggle ? toggle.querySelector('.section-preview') : null;
-  var sectionName = wrapper.getAttribute('data-section') || '';
-
-  content.classList.add('open');
-  if (icon) icon.classList.add('expanded');
-  uncapAfterTransition(content);
-  if (preview) preview.style.display = 'none';
-
-  var renderedMd = content.querySelector('.rendered-md');
-  if (renderedMd && !renderedMd.dataset.rendered) {
-    var tmpl = renderedMd.querySelector('script[type="text/x-markdown"]');
-    if (tmpl) {
-      renderedMd.innerHTML = renderMarkdown(tmpl.textContent, sectionName, taskPath);
-      renderedMd.dataset.rendered = 'true';
-      hydrateEmbeds(renderedMd);
-    }
-    if (sectionName === REPRO_SECTION || wrapper.hasAttribute('data-repro-start')) renderReproCards(renderedMd, taskPath);
-  }
+/* Render even a closed major section so its headings are destinations.
+   The outline groups blocks only after source anchors have been assigned. */
+function renderCardSection(wrapper, taskPath) {
+  var renderedMd = wrapper.querySelector('.rendered-md');
+  var tmpl = renderedMd.querySelector('script[type="text/x-markdown"]');
+  if (!tmpl) return;
+  var section = wrapper.dataset.section;
+  renderedMd.innerHTML = renderMarkdown(tmpl.textContent, section, taskPath);
+  renderedMd.dataset.rendered = 'true';
+  if (section === REPRO_SECTION || wrapper.hasAttribute('data-repro-start')) renderReproCards(renderedMd, taskPath);
+  if (window.DOC_MODE) wrapper.querySelector('.section-content').classList.add('open', 'uncapped');
 }
 
 /* Status of a task from its sidebar row, when that row is in the DOM (the
@@ -622,26 +586,17 @@ function navRowStatus(path) {
 function patchCardBadgeWhenReady(path, token) {
   _lastSidebarUpdate.then(function() {
     if (token !== loadActiveNode._token || window.DOC_MODE) return;        /* navigated away; doc mode shows no badge */
-    var status = navRowStatus(path);
-    var head = document.querySelector('#active-node .active-node-head');
-    if (status && head && !head.querySelector('.badge')) {
-      var badge = document.createElement('span');
-      badge.className = 'badge badge-' + status;
-      badge.textContent = status;
-      var meta = head.querySelector('.reader-meta');
-      if (!meta) { meta = document.createElement('p'); meta.className = 'reader-meta'; head.appendChild(meta); }
-      meta.appendChild(badge);
-    }
+    paintTaskStatus(path);
   });
 }
-/* The task reader's Build menu trigger, once the graph says the task has steps. */
+/* The task reader's Build button, once the graph says the task has steps. */
 function readerTaskBuild(actions, path) {
   if (!reproActionsOn()) return;
   var token = loadActiveNode._token;
   loadReproData(false).then(function(data) {
     if (token !== loadActiveNode._token || !actions.isConnected || actions.querySelector('.rp-build-chip')) return;
     if ((data.graph.steps || []).some(function(s) { return reproWithin(s.task, path); }))
-      actions.insertAdjacentHTML('beforeend', reproChipHTML(reproTaskTarget(path), '▶ Build', 'reader-btn rp-build-chip-reader', reproTaskTitle(path)));
+      actions.querySelector('.task-approval').insertAdjacentHTML('beforebegin', reproChipHTML(reproTaskTarget(path), '▶ Build', 'reader-btn rp-build-chip-reader', reproTaskTitle(path)));
   }).catch(function() {});
 }
 
@@ -661,18 +616,20 @@ function patchTabTitleWhenReady(path, token) {
 var readerSubtasks = document.getElementById('task-subtasks');
 function refreshTaskReferences() {
   document.querySelectorAll('a.ref-task[data-ref-task]').forEach(updateProseRecord);
-  document.querySelectorAll('button.record-task,button.ref-task').forEach(function(button) {
+  document.querySelectorAll('button.record-task,.ref-task[role=button]').forEach(function(button) {
     var path = button.dataset.value, status = reproTaskStatus(path), title = workspaceTaskTitle(path);
-    var label = button.querySelector('.record-title,.ref-name');
-    if (label.textContent === title && button.dataset.status === status) return;
+    var label = button.querySelector('.record-title,.ref-name'), shown = button.dataset.refLabel || title;
+    if (button.classList.contains('ref')) button.title = reproTaskNote(path, shown);
+    if (label.textContent === shown && button.dataset.status === status) return;
     var template = document.createElement('template');
     template.innerHTML = button.classList.contains('record-task')
-      ? taskCardButton(path, button.classList.contains('fn-task')) : reproTaskLink(path);
+      ? taskCardButton(path, button.classList.contains('fn-task')) : reproTaskLink(path, button.dataset.refLabel);
     var next = template.content.firstElementChild;
     button.dataset.status = status;
     if (next.title) button.title = next.title;
     button.replaceChildren(...next.childNodes);
   });
+  syncTaskCounts();
 }
 function renderSubtasks() {
   var host = readerSubtasks;

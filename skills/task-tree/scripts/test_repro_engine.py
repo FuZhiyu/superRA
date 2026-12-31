@@ -217,7 +217,7 @@ def test_parallel_build_orders_steps_skips_after_failure_and_keeps_every_entry(p
     assert project.run("build", ".", "-j", "3") == 1
     times = project.run_times()
     b = json.loads(project.paths.run_file("build-b").read_text())
-    assert times["build-a"] <= b["ended_at"] - b["duration"]  # a producer finishes before its consumer starts
+    assert times["build-a"] <= b["started_at"]  # a producer finishes before its consumer starts
     assert "check-b" not in times  # a failed producer skips its descendants
     assert {"build-x", "build-y"} <= set(times)  # unrelated branches still run
     assert set(read_lock(project.paths.lock_file)) == {"build-a", "build-x", "build-y"}
@@ -281,18 +281,18 @@ def _interrupt_build(project, sig, *argv):
     _, err = process.communicate(timeout=15)
     assert process.returncode == 1
     assert time.time() - started < 10
-    assert "Interrupted" in err
+    assert "Build stopped" in err
     step_pid = int(project.read("pid.txt"))
     with pytest.raises(ProcessLookupError):
         os.kill(step_pid, 0)
 
 
 @pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
-def test_an_interrupt_stops_running_steps_and_records_them_failed(project, sig):
+def test_an_interrupt_stops_running_steps(project, sig):
     project.write("Code/x.sh", "echo $$ > pid.txt\nsleep 30\n")
     _interrupt_build(project, sig, "03-x")
-    assert json.loads(project.paths.run_file("build-x").read_text())["outcome"] == "failed"
-    assert project.states()["build-x"] == "failed"
+    assert not project.paths.run_file("build-x").exists()
+    assert project.states()["build-x"] == "missing"
 
 
 # ---------------------------------------------------------------------------
@@ -369,7 +369,7 @@ def test_scoped_status_exits_3_for_a_fresh_selection_behind_a_producer_that_is_n
     assert project.run("status", "02-b") == 3
     out = capsys.readouterr().out
     assert "1 producer(s) behind them: 1 stale" in out
-    assert re.search(r"~ build-a\s+stale\s+dependency Code/a.sh changed", out)
+    assert re.search(r"◐ build-a\s+stale\s+dependency Code/a.sh changed", out)
     assert project.run("status", "02-b", "--only") == 3
     assert ("1 producer(s) behind the selection not fresh; drop --only to assess them: build-a (stale)"
             in capsys.readouterr().out)

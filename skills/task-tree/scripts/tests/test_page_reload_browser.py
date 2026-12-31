@@ -3,10 +3,9 @@
 uv run --script tests/run_tests.py \
   skills/task-tree/scripts/tests/test_page_reload_browser.py
 """
+import re
 import shutil
-import socket
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -16,56 +15,29 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import _write_task_md  # noqa: E402
 
 pytest.importorskip('playwright.sync_api')
-from playwright.sync_api import sync_playwright  # noqa: E402
 import _dashboard_live  # noqa: E402
 import _dashboard_state  # noqa: E402
 import plan_dashboard as dashboard  # noqa: E402
-import uvicorn  # noqa: E402
+from dashboard_fixtures import _free_port, _reset_worktrees, _start_app, browser  # noqa: E402,F401
 
 STREAM = "document.querySelector('.main-content')['htmx-internal-data'].sseEventSource"
-
-
-@pytest.fixture(scope='module')
-def browser():
-    with sync_playwright() as pw:
-        chrome = Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
-        try:
-            browser = pw.chromium.launch(**({'executable_path': str(chrome)} if chrome.exists() else {}))
-        except Exception as exc:
-            pytest.skip(f'Chromium unavailable: {exc}')
-        yield browser
-        browser.close()
 
 
 class Server:
     """The dashboard app on one fixed port, stoppable and restartable."""
 
     def __init__(self, root: Path):
-        with socket.socket() as sock:
-            sock.bind(('127.0.0.1', 0))
-            self.port = sock.getsockname()[1]
+        self.port = _free_port()
         self.url = f'http://127.0.0.1:{self.port}'
         self.previous = _dashboard_state.TASK_ROOT
         _dashboard_state.TASK_ROOT = root
 
     def start(self):
-        for registry in (_dashboard_state._worktree_cache, _dashboard_state._worktree_clients,
-                         _dashboard_state._worktree_watchers, _dashboard_state._worktree_locks):
-            registry.clear()
-        self.server = uvicorn.Server(uvicorn.Config(
-            dashboard.app, host='127.0.0.1', port=self.port, log_level='error',
-            timeout_graceful_shutdown=1))
-        self.thread = threading.Thread(target=self.server.run, daemon=True)
-        self.thread.start()
-        deadline = time.monotonic() + 15
-        while not self.server.started:
-            assert time.monotonic() < deadline, 'server did not start'
-            time.sleep(.05)
+        _reset_worktrees()
+        _, self.stop_app = _start_app(self.port, timeout_graceful_shutdown=1)
 
     def stop(self):
-        self.server.should_exit = True
-        self.thread.join(10)
-        assert not self.thread.is_alive(), 'server did not stop'
+        assert self.stop_app(10), 'server did not stop'
 
 
 @pytest.fixture
@@ -283,6 +255,117 @@ def test_refresh_keeps_a_draft_below_a_collapsed_lazy_branch(browser, served):
     draft.press('Escape')
     _write_task_md(root / 'a/b/c/d/task.md', 'Edited', 'not-started', objective='Still live')
     page.wait_for_selector('#active-node p:text("Still live")')
+    page.close()
+
+
+# Each block has words in capitals of its own, all in the part that the agent sees.
+BLOCKS = r"""A plain PARAGRAPH.
+
+**Bold FORMULA** with $x_t = \frac{a}{b}$, *slanted* words and `code`.
+
+- Item with $\beta_1$ in a LIST.
+  - A nested item with $\gamma$.
+- **Second** item.
+
+1. NUMBERED with $$z^2$$ inside.
+2. Next.
+
+* INDENTED code
+  ```
+  x = 1
+  ```
+
++ A LOOSE item.
+
+  More of it with $y$.
+
+| Name | $\beta$ |
+| --- | --- |
+| a | FIRST |
+
+| Name | $\beta$ |
+| --- | --- |
+| a | SECOND |
+
+```python
+first = 1
+```
+
+```python
+y = "CODE"
+```
+
+A [LINK](https://example.org/a_b) to a page, and [the build](#step-make-it) of a step.
+
+> Quoted **QUOTE** with $q$.
+
+### A heading with $h$ and *HEADING*
+
+<table><tr><td>RAW</td></tr></table>
+
+<div>
+
+Inside a layout.
+
+</div>
+
+The LAST & "quoted" <b>one</b>.
+"""
+
+
+def test_a_comment_from_the_page_reaches_the_agent_with_its_block(browser, served):
+    from _comments import anchored_block, load_comments
+    from _task_io import parse_task
+    server, root = served
+    _write_task_md(root / 'a/task.md', 'A', 'not-started', objective='First', results=BLOCKS)
+    page, _ = open_page(browser, server.url)
+    page.evaluate("setActive('a')")
+    section = page.locator('#active-node [data-section="Results"] .rendered-md')
+    section.locator('.katex').first.wait_for(state='attached')
+    assert 'data-source-' not in section.evaluate('e => e.innerHTML')
+    blocks = section.locator('.commentable-block')
+    words = [re.findall(r'\b[A-Z]{3,}\b', text) for text in blocks.evaluate_all(
+        "all => all.map(b => { const c = b.cloneNode(true); c.querySelectorAll('.katex').forEach(k => k.remove()); return c.textContent; })")]
+    assert sorted(sum(words, [])) == sorted(re.findall(r'\b[A-Z]{3,}\b', BLOCKS))
+    for index in range(blocks.count()):
+        blocks.nth(index).locator('.comment-gutter-btn').evaluate('b => b.click()')
+        page.locator('.comment-form textarea').fill(f'on {index}')
+        page.get_by_role('button', name='Comment', exact=True).click()
+        page.wait_for_selector(f'.comment-body:text-is("on {index}")')
+    body = parse_task(root / 'a/task.md').body
+    found = {c.body: anchored_block(c, body) for c in load_comments(root / 'a')}
+    for index, expected in enumerate(words):
+        block = found[f'on {index}']
+        assert block and all(word in block for word in expected), (index, expected, block)
+    page.close()
+
+
+def test_a_comment_stays_beside_its_paragraph(browser, served):
+    server, root = served
+    def write(*blocks):
+        _write_task_md(root / 'a/task.md', 'A', 'not-started', objective='First', results='\n\n'.join(blocks))
+    target, other = 'The premium is $\\alpha = 2$ here.', 'Another paragraph.'
+    write(target, other)
+    page, _ = open_page(browser, server.url)
+    page.evaluate("setActive('a')")
+    block = page.locator('#active-node [data-section="Results"] .commentable-block')
+    block.first.locator('.comment-gutter-btn').evaluate('b => b.click()')
+    page.locator('.comment-form textarea').fill('of the premium')
+    page.get_by_role('button', name='Comment', exact=True).click()
+    beside = page.locator('.commentable-block:has(.comment-body:text-is("of the premium"))')
+    beside.wait_for()
+    dashboard.add_comment(task_dir=root / 'a', section='Results', block_index=0, text_preview='The premium is',
+                          body='an older comment', author='Reviewer')  # these saved the start of the shown text
+    for blocks in ([target, other], ['Added above.', target, other], [other, 'Added too.', 'And this.', target]):
+        write(*blocks)
+        page.reload()
+        page.wait_for_function('n => document.querySelectorAll(\'#active-node [data-section="Results"] .commentable-block\').length === n', arg=len(blocks))
+        beside.wait_for()
+        assert 'The premium is' in beside.inner_text() and 'an older comment' in beside.inner_text(), blocks
+    write(other, 'Added too.')
+    page.reload()
+    page.wait_for_selector('.comment-orphan-warning')
+    assert beside.count() == 0
     page.close()
 
 

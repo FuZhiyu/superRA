@@ -6,7 +6,7 @@ depends_on:  []
 
 ## Objective
 
-IMPLEMENT works through the **frontier** — every task whose dependencies are satisfied — and records each result in its `task.md` as it lands. By default the agent does the work itself, with you; on request it runs autonomously. Watch progress on the [dashboard](#/03-utility-skills/01-task-tree) rather than in the chat.
+IMPLEMENT works through the **frontier** — every task whose dependencies are satisfied — and records each result in its `task.md` as it lands. By default the agent does the work itself, with you; on request it runs autonomously. Watch progress on the [dashboard](#/02-dashboard) rather than in the chat.
 
 ## Work a task together (default)
 
@@ -19,7 +19,7 @@ Work @superRA/showcase-analysis/01-data.
 The agent co-edits the task file with you, executes it, checks its own work, commits, and pauses often for feedback. This is **interactive mode** (`direct` is an alias), owned by [interactive-mode.md](skills/using-superra/references/interactive-mode.md).
 
 - **Your edit is the instruction.** Edit the task file alongside the agent and it applies the change without asking again; a passing remark in chat that would change scope gets confirmed first.
-- **Explore first, write up after.** Say "write up what I just did" and the agent records the work as a task: results first, then `approved` if verified or `implemented` if review is still open. Exploratory scripts and figures go in the task's [`attachments/`](#/03-utility-skills/01-task-tree).
+- **Explore first, write up after.** Say "write up what I just did" and the agent records the work as a task: results first, then `approved` if verified or `implemented` if review is still open. Exploratory scripts and figures go in the task's [`attachments/`](#/06-utility-skills/01-task-tree).
 
 ## Choose review per task
 
@@ -31,7 +31,7 @@ When a task lands, the agent asks whether to run an **independent review** — n
 - **Depth and focus:** `quick` (a careful read) or `thorough` (re-derives numbers, traces values to artifacts); focus on `correctness`, `scope-fidelity`, or `results-writing`. Owned by [review-task](skills/review-task/SKILL.md).
 - **When to take one:** a load-bearing result, a task the plan marked high-stakes, or an agent reporting uncertainty.
 - **Skip it:** the agent verifies the work itself and marks the task `approved`.
-- **The commit records which happened**, so you can later see what review each result got. INTEGRATE reviews all accumulated work once regardless.
+- **The dashboard shows who checked each approved task:** you, a separate reviewer or the agent only. You can also [approve a task there yourself](#/09-reference/01-controls-and-marks). INTEGRATE reviews all accumulated work once regardless.
 
 ## Hand off a broad frontier: `superimplement`
 
@@ -43,7 +43,7 @@ Say `superimplement` and the agent works the frontier without stopping for you: 
 
 ## Closing the phase
 
-When every task is approved, the agent verifies the work is committed, recorded, and reproducible: it rebuilds cheap stale steps and asks you before a costly rerun ([reproducibility](#/03-utility-skills/02-reproducibility)). Then it asks what to do next:
+When every task is approved, the agent verifies the work is committed, recorded, and reproducible: it rebuilds cheap stale steps and asks you before a costly rerun ([reproducibility](#/06-utility-skills/02-reproducibility)). Then it asks what to do next:
 
 1. Proceed with integration
 2. Change the task tree

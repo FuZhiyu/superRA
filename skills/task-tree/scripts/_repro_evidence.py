@@ -32,9 +32,9 @@ BLOCKING = ("stale", "missing", "failed")
 class Unread:
     """An existing file or directory this machine cannot hash without downloading it.
 
-    *why* is ``online-only`` or ``unreadable`` (a read failed). *size* is the
-    file's size, known only for an `SF_DATALESS` file; a legacy placeholder's
-    zero size and a directory carry none.
+    *why* is ``online-only`` or ``unreadable`` (a read failed); `HashCache.known`
+    adds ``not-read``. *size* is the file's size, known only for an
+    `SF_DATALESS` file; a legacy placeholder's zero size and a directory carry none.
     """
 
     why: str
@@ -49,7 +49,7 @@ HASH_THREADS_ENV = "SUPERRA_HASH_THREADS"
 MAX_HASH_THREADS = 8
 PARALLEL_BYTES = 16 << 20  # below this much uncached content, a thread pool costs more than it saves
 _MISS = object()
-_PEEK = "not-read"  # a readable file a `HashCache.peeker` did not read
+_PEEK = "not-read"  # a readable file a view of a `HashCache` did not read
 
 
 def hash_threads() -> int:
@@ -83,16 +83,12 @@ class HashCache:
         self._dirty = False
         self._fresh: set[str] = set()  # stored here since the file was last read or written
         self._saved: tuple | None = None  # the file's (size, mtime_ns) when last read or written
-        self._peek = False  # a `peeker` view: answers without reading a byte
-        self._peeked: dict[tuple, object] = {}  # a peeker's answers, by (path, glob)
+        self._peek: str | Unread | None = None  # a view's answer for a file it would have to read
+        self._peeked: dict[tuple, object] = {}  # a view's answers, by (path, glob)
+        self._held: list[str] = []  # files whose saved hash a view takes, whatever is on disk
+        self.unsure = 0  # answers of a `known` view that miss a file's content
         # superRA's own records and state, which every build rewrites, are never part of a dependency.
-        # The cache sits in the state folder, which is `<task root>/.repro/local` or `<project>/.superra-repro`;
-        # either way the task root's `.repro` is left out, since a branch switch can leave one beside root-level records.
-        self._own = None
-        if path is not None:
-            state = path.parent
-            in_tree = state.name == layout.LOCAL_DIRNAME and state.parent.name == layout.REPRO_DIRNAME
-            self._own = os.path.realpath(state.parent if in_tree else layout.repro_home(state.parent))
+        self._own = None if path is None else _own_records(path.parent)
         self._flush_lock = threading.Lock()
         self._read_lock = threading.Lock()  # hashing threads share the byte count and the tick
         if path is not None:
@@ -127,7 +123,8 @@ class HashCache:
         if info.st_size == 0 and _online_only.has_placeholder_xattr(path):
             return Unread("online-only")  # never an empty file's hash
         cached = self._entries.get(str(path))
-        if cached and cached[0] == info.st_size and cached[1] == info.st_mtime_ns:
+        if cached and (cached[0] == info.st_size and cached[1] == info.st_mtime_ns
+                       or any(str(path) == held or str(path).startswith(held + os.sep) for held in self._held)):
             return cached[2]
         if _online_only.file_flags(info) & SF_DATALESS:
             return Unread("online-only", info.st_size)
@@ -161,8 +158,30 @@ class HashCache:
     def _hashed(self, path: Path, info: os.stat_result) -> str | Unread | None:
         value = self._known(path, info)
         if value is _MISS and self._peek:
-            return _PEEK if os.access(path, os.R_OK) else Unread("unreadable")
+            return self._peek if os.access(path, os.R_OK) else Unread("unreadable")
         return self._store(path, info, self._digest(path)) if value is _MISS else value
+
+    def derived(self, path: Path, by: object, part: str, make):
+        """What *make* finds in a file's text, kept as the entry's *part* while the file's size and time and *by* stay the same.
+
+        *by* is the version of *make*. None for a file that is absent or cannot be read here, and when *make* gives
+        None, which is not kept. An entry that is no mapping, as another version may write, counts as none.
+        """
+        try:
+            info = path.stat()
+            kept = self._known(path, info)
+            if not stat.S_ISREG(info.st_mode) or unread(kept):
+                return None
+            if not isinstance(kept, dict) or kept.get("by") != by:
+                kept = {"by": by}
+            if part not in kept:
+                found = make(path.read_bytes().decode("utf-8", "replace").replace("\r\n", "\n"))
+                if found is None:
+                    return None
+                kept = self._store(path, info, {**kept, part: found})
+            return kept[part]
+        except OSError:
+            return None
 
     def peeker(self) -> "HashCache":
         """A view that answers what hashing would find without reading a byte, and stores nothing.
@@ -171,10 +190,22 @@ class HashCache:
         answer (absent, online-only, unreadable, a broken link in a folder or a glob) comes from
         the code that hashes, so it cannot disagree with a build.
         """
+        return self._view(_PEEK)
+
+    def known(self, held: Iterable[Path] = ()) -> "HashCache":
+        """A view that reads no file: one whose hash nothing has saved is `Unread`, and counted in `unsure`.
+
+        *held* files and folders, which a running step may be writing, count as they last were.
+        """
+        view = self._view(Unread(_PEEK))
+        view._held = [str(path) for path in held]
+        return view
+
+    def _view(self, answer: str | Unread) -> "HashCache":
         view = HashCache()
         view._entries = self._entries
         view._own = self._own
-        view._peek = True
+        view._peek = answer
         return view
 
     def warm(self, files: Iterable[tuple[Path, os.stat_result]]) -> None:
@@ -274,6 +305,7 @@ class HashCache:
         key = (str(path), glob)
         if key not in self._peeked:
             self._peeked[key] = self._path_state(path, glob)
+        self.unsure += self._peeked[key] == Unread(_PEEK)
         return self._peeked[key]
 
     def _path_state(self, path: Path, glob: bool | None = None) -> str | Unread | None:
@@ -450,6 +482,43 @@ def _save_lock(path: Path):
         finally:
             if held:
                 fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def _own_records(state: Path) -> str:
+    """The real path of the project's `.repro`, from its state folder: `<task root>/.repro/local` or
+    `<project>/.superra-repro`. A branch switch can leave a `.repro` beside root-level records.
+    """
+    in_tree = state.name == layout.LOCAL_DIRNAME and state.parent.name == layout.REPRO_DIRNAME
+    return os.path.realpath(state.parent if in_tree else layout.repro_home(state.parent))
+
+
+def declared_paths(graph: Graph) -> set[tuple[str, bool]]:
+    """Every declared input, script and output, with whether it is a glob; an output's sidecar too."""
+    return {(ref.resolved, ref.glob) for step in graph.steps
+            for ref in (*step.deps, *(ref for out in step.outs for ref in (out.path, out.sidecar) if ref))}
+
+
+def stamps(declared: Iterable[tuple[str, bool]], paths: "RunnerPaths") -> dict[tuple[str, bool], object]:
+    """Size and modification time of each path, or of every file in a folder or a glob; None when absent.
+
+    Opens no file and never lists an online-only folder, so it downloads nothing.
+    """
+    skip = _own_records(paths.state_dir)
+
+    def stamp(name: str, glob: bool):
+        path = absolute(paths.project_root, name)
+        try:
+            base, pattern = glob and glob_split(path) or (path, None)
+            info = os.stat(base)
+            if not stat.S_ISDIR(info.st_mode):
+                return info.st_size, info.st_mtime_ns
+            if _online_only.file_flags(info) & SF_DATALESS:
+                return "online-only"
+            return hash(tuple(found.why if unread(found) else (str(found[0]), found[1].st_size, found[1].st_mtime_ns)
+                              for found in _tree_files(base, [], pattern, skip)))
+        except OSError:
+            return None
+    return {key: stamp(*key) for key in declared}
 
 
 def _tree_files(path: Path, unreadable: list[OSError], glob: str | None = None, skip: str | None = None):

@@ -16,20 +16,23 @@ Load when changing the task-tree scripts, hooks or record formats, or when migra
 | Concern | Owner |
 |---|---|
 | Parse, write and walk task files; move rewrites | `_task_io.py` |
-| Status values, rollup, the approval rule | `_task_status.py` |
+| Status values, rollup, the approval rule, who can check | `_task_status.py` |
 | Finding shape, `OUTPUT_CAP`, tree validation | `_task_validate.py`; `task_check.py` is the command |
 | Dependency composition, readiness, cycles | `_task_dependencies.py` (pure); `_task_snapshot.py` adapts it to files and step states |
 | User and project settings, the YAML subset | `_config.py` |
 | Step declarations and the reproduction graph | `_repro.py` |
 | Hashes, node identities, target selection | `_repro_evidence.py` |
 | Step freshness | `_repro_state.py` |
+| Code that a step loads and does not list | `_repro_loads.py`, for `task check`, the hook and the dashboard |
 | Record locations; the move between them; paths, locks and atomic writes | `_repro_layout.py`; `_repro_migrate.py`; `_repro_store.py` |
 | Acceptance and receipts | `_repro_records.py` (read, write, validate), `_repro_acceptance.py` (capture, review, revoke, impact) |
 | Saved inputs outside a build, build guards | `_repro_scope.py` |
 | Evidence behind `explain` | `_repro_provenance.py` |
 | Which steps a build runs | `build_plan.py`, shared by the runner and the dashboard estimate |
 | Task comments on disk | `_comments.py` |
+| Approve and Undo on the dashboard, and what the agent hears of them | `_approval.py` |
 | Changed-file detection; which checkout a path belongs to | `_edit_detect.py`; `_checkout_scope.py` |
+| What the hook has told a session; the notices with a user's message | `_hook_markers.py`; `_hook_notices.py` |
 | Finding the installed scripts | `wrapper_resolver.py`, which renders both `superRA/superra` and `hooks/task-hook` |
 
 Tests sit beside the scripts and in `scripts/tests/`, named for the module they cover. Hook gate tests are under `tests/hooks/`.
@@ -63,22 +66,23 @@ The manifests `hooks/hooks.json` (Claude Code) and `hooks/hooks-codex.json` sele
 
 | Event | Entry | Can block |
 |---|---|---|
-| PreToolUse | `guard-task-approval`: `status: approved` beside a `[BLOCKING]` note | Yes |
+| PreToolUse | `guard-task-approval`: `status: approved` beside a `[BLOCKING]` note, or with an old or second `approved_by` | Yes |
 | PreToolUse | `guard-task-cycles`: an edit that adds a [task-level cycle](task-file-contract.md#effective-dependencies) | Yes |
 | PreToolUse | `ensure-communicate`: a main-thread Markdown edit before `communicate` is loaded | Yes |
 | UserPromptSubmit, PreToolUse:Bash | `task-hook`: seeds the edit baseline | No |
+| UserPromptSubmit | `task-hook` → `_hook_notices.py`: shows approvals changed on the dashboard and open comments new to the session | No |
 | PostToolUse | `task-hook` → `task_hook.py`: reconcile, checks and reminders | No |
 
 **Gates** share payload parsing, responses and edit reconstruction in `hooks/gate_common.py`.
 
 - **Cycle gate** — covers `Edit`, `Write` and `apply_patch`, is off during an unfinished merge, rebase, cherry-pick or revert, and passes whatever it cannot reconstruct. A loop that lands is a `task check` warning, repeated once per session to a task inside it.
-- **Approval gate** — also covers Bash, and refuses an approval it cannot reconstruct when the file on disk holds a blocker.
+- **Approval gate** — also covers Bash, and refuses an approval it cannot reconstruct when the file on disk holds a blocker or, for Bash, an `approved_by` from an earlier approval.
 
 **`task_hook.py`** always exits 0. One call runs in this order:
 
 1. **Detect.** `_edit_detect.detect` compares the watched files with the session's baseline, so an edit through any tool counts. It never infers a change from the command text.
 2. **Structural Bash.** A command that names a task root and moves, copies, removes or makes a path reconciles the whole tree. A same-parent rename first gets the `depends_on` and Markdown-link rewrites of `task move`; tracked source files stay unrewritten. A cross-parent move or a delete only warns.
-3. **Process each changed file** (`_process_paths`) — Markdown reminder and render check, rollup and validation, then the reproduction reminders.
+3. **Process each changed file** (`_process_paths`) — Markdown reminder and render check, removal of an `approved_by` that no longer counts, there and on the parents, rollup and validation, then the reproduction reminders and the unlisted-code warnings.
 4. **Detect again** when the hook wrote a task file, discarding the result, so its own writes never read as an edit.
 
 Invariants across those phases:
@@ -88,6 +92,9 @@ Invariants across those phases:
 - **Detection stops at the session's own repository,** any worktree included. A file the tool call names, or a structural Bash command, is reconciled wherever it is.
 - **Conflicted trees are read-only.** During an unfinished merge, rebase, cherry-pick or revert, or with conflict markers in the edited file, the hook validates without writing.
 - **State** — `hook-baseline/<session>.json`, `hook-markers/<session>/<digest>` and `slow-calls.log` in the [state folder](#layout). A payload without a session ID uses an hourly key. The `implemented` coverage reminder is keyed to the task, and clears when the task leaves that status.
+- **Comments** — the notice reads the task roots of the session anchor and the payload `cwd`, and marks each comment by its text and its last reopening, those past the cap included. The marks are kept in the state folder and in the git folder, which all worktrees share, so a comment is told once per repository. It quotes what a person wrote under the author's name, never as the hook's own instruction. A comments file that is not JSON (the hook has no `pyyaml`), cannot be opened or is online only is named instead.
+- **Size** — approvals and comments of one message share `NOTICE_CAP`, and the newest that fit are shown.
+- **Approvals** — the dashboard logs each change in `approvals.json` in the state folder, with the status in the last commit. A change is told only while the task has the status it set and no commit has touched the status since. An open session is compared with the status it knew, a new one (no baseline yet, so the notice runs before the baseline is seeded) with the last commit. An agent's edit or `superra task update` that sets another status drops the task's log (`forget`), and nothing is told during an unfinished merge or rebase.
 - **Time budget** — a call past `TIME_BUDGET_SECONDS` skips validation and reminders and names the commands that run them. Rollup and the second detection still run.
 - **Payload** — feedback goes only in `hookSpecificOutput.additionalContext`. Codex rejects a top-level copy, and needs `{}` where Claude Code gets silence.
 - **A new check** caps its output with `_capped`, takes its graph from `_hook_graph` so no `shell:` command runs, and, when the budget can skip it, has an entry in `_SKIPPED_COMMANDS`.
@@ -163,7 +170,7 @@ Each step's last successful build, one line per step entry, so that two branches
 
 - **Freshness reads `spec`, `deps` and `outs`.** `sizes` can only make an online-only file read changed, never matching.
 - **A build drops entries of steps no longer declared,** but none while any task's declaration fails to register.
-- **Hash cache** — `hashes.json` in the state folder maps an absolute path to `[size, mtime_ns, sha256]`. Status, builds and acceptance share it, so a rewrite that keeps both size and mtime goes unseen.
+- **Hash cache** — `hashes.json` in the state folder maps an absolute path to `[size, mtime_ns, sha256]`. Status, builds and acceptance share it, so a rewrite that keeps both size and mtime goes unseen. `loads.json` beside it keeps what each code file loads by the same rule, until `_repro_loads.py` itself changes.
 
 ### Acceptance records
 
@@ -179,7 +186,7 @@ One file per step, sealed by its `id`. A record whose `id` does not match, after
 | `reason`, `reviews` | Required overall rationale and optional per-node notes |
 
 - **Two checkouts accepting one state write identical bytes.** Keep resolved paths, user and host names, and times out of the record.
-- **An acceptance covers only what is on disk and valid:** no graph error in the selection, no missing input or output, no failed or unfinished last run.
+- **An acceptance covers only what is on disk and valid:** no graph error in the selection, no missing input or output, no failed last run, no stopped one that changed an out.
 - **The legacy `repro-acceptance.json` ledger** (`version: 1`) reads with its `baseline.lock` bound as `lock`.
 
 ### Successful receipts and saved-input baselines
@@ -202,8 +209,11 @@ One file per step, sealed by its `id`. A record whose `id` does not match, after
 
 `repro_run.py` runs steps in dependency order, on threads under `-j`.
 
-- **One rule decides freshness.** A build checks each step with `compute_status` as it starts, with the whole selection as `scope`, the rule `status` reports. A dry run decides the same way and records nothing.
-- **`fresh`, a valid acceptance included, skips; `unverified` skips unless forced.** Any other step first needs every input on disk, not online-only.
-- **Success is recorded last:** verify the outs, capture the receipt, then write the lock entry. A dependency that changed during the run fails the step. Running supersedes the step's acceptance.
+- **One rule decides freshness.** A build checks each step with `compute_status` as it starts, with the whole selection as `scope`, the rule `status` reports. `build_plan.plan` applies it to one status, for the dry run and the dashboard's Build panel.
+- **`fresh`, a valid acceptance included, and `unverified` skip unless forced.** Any other step first needs every input on disk, not online-only.
+- **Success is recorded last:** verify the outs, capture the receipt, then write the lock entry. A dependency that changed during the run fails the step. Running supersedes the step's acceptance. A stop with the outs untouched restores the earlier run record and acceptance.
+- **An unwritten out lives only in the run record,** `runs/<step>.json` in the state folder. The lock entry and the receipt stay those of the last complete run, so the state is local to the checkout.
+  - `unwritten` — the logical paths. `_file_marks` compares each file's times, size and inode before the command and right after it, ahead of the cleaners.
+  - `owed` — those of them that restoring the inputs of the last complete run does not clear, because a run on these inputs, or a failed forced one, speaks against that run. `lock` is the digest of its lock entry. The rule stands above `UNWRITTEN_KEYS` in `_repro_records.py`.
 - **Two locks** — `mutation_lock` excludes other processes that build, accept, revoke, normalize or migrate; `RECORD_LOCK` serializes record writes among one build's threads.
 - **Parallel hashing names only files the serial code will hash** (`HashCache.warm`), so it adds no reads for a never-built step.

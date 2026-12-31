@@ -7,13 +7,14 @@ body sections and can be resolved/toggled by agents and humans.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from _task_io import _SECTION_ALIASES, parse_body_sections
+from _task_io import _SECTION_ALIASES, ATTACHMENTS_DIRNAME, parse_body_sections
 
 
 # ---------------------------------------------------------------------------
@@ -35,7 +36,7 @@ class LegacyCommentFormatError(RuntimeError):
 class CommentAnchor:
     section: str            # ## heading name
     block_index: int        # 0-indexed block within section
-    text_preview: str       # first ~60 chars for fuzzy re-anchoring
+    text_preview: str       # start of the block's Markdown source, to find it again
 
 
 @dataclass
@@ -47,6 +48,7 @@ class Comment:
     anchor: CommentAnchor
     body: str
     orphaned: bool = field(default=False, repr=False)
+    reopened: str = ""      # ISO 8601, when a resolved comment was last opened again
 
 
 # ---------------------------------------------------------------------------
@@ -65,6 +67,7 @@ def _comment_to_dict(c: Comment) -> dict:
             "text_preview": c.anchor.text_preview,
         },
         "body": c.body,
+        **({"reopened": c.reopened} if c.reopened else {}),
     }
 
 
@@ -81,6 +84,7 @@ def _dict_to_comment(d: dict) -> Comment:
         resolved=d["resolved"],
         anchor=anchor,
         body=d["body"],
+        reopened=d.get("reopened", ""),
     )
 
 
@@ -167,6 +171,19 @@ def split_into_blocks(section_content: str) -> list[str]:
 # Core sidecar I/O
 # ---------------------------------------------------------------------------
 
+def commented_tasks(task_root: Path) -> list[Path]:
+    """Task folders with a ``comments.yaml``, from one directory walk that opens no file."""
+    found = []
+    for parent, dirnames, filenames in os.walk(task_root):
+        if "task.md" not in filenames and Path(parent) != task_root:
+            dirnames.clear()  # not a task, so nothing below it is one
+            continue
+        dirnames[:] = sorted(d for d in dirnames if d != ATTACHMENTS_DIRNAME)
+        if "comments.yaml" in filenames:
+            found.append(Path(parent))
+    return found
+
+
 def load_comments(task_dir: Path) -> list[Comment]:
     """Read ``comments.yaml`` from *task_dir*; [] if absent.
 
@@ -204,16 +221,17 @@ def load_comments(task_dir: Path) -> list[Comment]:
 
 def save_comments(task_dir: Path, comments: list[Comment]) -> None:
     """Write *comments* to ``comments.yaml`` in *task_dir* as JSON, which is also
-    valid YAML.
+    valid YAML. The replace is atomic, because the dashboard and the hook read the
+    file at any moment.
     """
     import json
 
-    path = task_dir / "comments.yaml"
+    from _repro_store import atomic_text
+
     data = [_comment_to_dict(c) for c in comments]
-    path.write_text(
-        json.dumps(data, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    if not task_dir.is_dir():  # atomic_text would create the folder of a task just removed
+        raise FileNotFoundError(task_dir)
+    atomic_text(task_dir / "comments.yaml", json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
 # ---------------------------------------------------------------------------
@@ -272,6 +290,8 @@ def resolve_comment(task_dir: Path, comment_id: int) -> Comment | None:
     for c in comments:
         if c.id == comment_id:
             c.resolved = not c.resolved
+            if not c.resolved:
+                c.reopened = datetime.now().isoformat()  # so the hook tells the agent again
             target = c
             break
     if target is None:
@@ -329,17 +349,9 @@ def _reanchor(comment: Comment, sections: dict[str, str]) -> tuple[list[str], in
     blocks = split_into_blocks(section_content)
     preview = anchor.text_preview.strip()
 
-    # Check current index
-    if (
-        0 <= anchor.block_index < len(blocks)
-        and preview in blocks[anchor.block_index]
-    ):
-        comment.orphaned = False
-        return blocks, anchor.block_index
-
-    # Scan for the preview elsewhere in the section
-    for idx, block in enumerate(blocks):
-        if preview in block:
+    # The block at the saved index, else the nearest one that holds the preview.
+    for idx in sorted(range(len(blocks)), key=lambda i: abs(i - anchor.block_index)):
+        if preview in blocks[idx]:
             anchor.block_index = idx
             comment.orphaned = False
             return blocks, idx

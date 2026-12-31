@@ -17,8 +17,11 @@ import pytest
 import _online_only
 import _repro_evidence
 from _repro_acceptance import accept, current_state, inspect_baseline
+from _repro_render import display_state
 from _repro_scope import _bytes_verified
-from _repro_state import DOWNLOAD_NOTES, SF_DATALESS, HashCache, ReproStateError, Unread, read_lock
+from _repro_state import (
+    DOWNLOAD_NOTES, SF_DATALESS, HashCache, ReproStateError, Unread, known_status, read_lock,
+)
 from test_repro_acceptance import review
 from test_repro_runner import CHAIN, TASK_A, Project, _use_a_sidecar, project  # noqa: F401
 
@@ -265,7 +268,8 @@ def test_failed_never_built_and_passed_elsewhere_outrank_an_online_only_input(pr
     assert project.status(*CHAIN).entry("check-b").status == "unverified"
     write_run_record(project.paths, "build-b", {"outcome": "failed", "log": "x.log"})
     assert project.status(*CHAIN).entry("build-b").status == "failed"
-    write_run_record(project.paths, "build-b", {"outcome": "running", "pid": 999999})
+    write_run_record(project.paths, "build-b", {"outcome": "running", "pid": 999999,
+                                                "previous": {"outcome": "failed", "log": "x.log"}})
     assert project.status(*CHAIN).entry("build-b").status == "failed"
 
     project.write("superRA/01-a/task.md", TASK_A.replace("build-a", "build-a2"))
@@ -298,6 +302,21 @@ def test_an_unverified_producer_lifts_nothing_and_a_stale_one_lifts_an_unverifie
     project.write("Code/a.sh", "mkdir -p output\necho changed > output/a.txt\n")
     check = project.status(*CHAIN).entry("check-b")
     assert (check.status, check.local_status, check.origin) == ("stale", "unverified", "build-a")
+
+
+def test_the_saved_hashes_tell_an_unverified_step_from_one_with_an_unread_file(project, offline):
+    assert project.run("build", ".") == 0
+    offline.evict("output/b.txt")
+    _clear_cache(project)
+    project.write("Code/a.sh", project.read("Code/a.sh") + "# again\n")
+    project.status()
+    assert project.run("build", "01-a") == 0
+    known = known_status(project.graph(), project.paths, None, 0)[0]
+    for name, state in {"build-a": "fresh", "build-b": "unverified", "check-b": "unverified"}.items():
+        assert display_state(known.entry(name)) == display_state(project.status().entry(name)) == state
+    project.write("Code/b.sh", project.read("Code/b.sh") + "# again\n")
+    known = known_status(project.graph(), project.paths, None, 0)[0]
+    assert [display_state(known.entry(name)) for name in ("build-b", "check-b")] == ["unknown", "unknown"]
 
 
 def test_build_never_runs_an_unverified_step(project, offline, capsys):
@@ -425,6 +444,31 @@ def test_an_acceptance_over_uncached_online_only_files_reads_unverified_not_inva
     entry = project.status(*CHAIN).entry("build-a")
     assert entry.status == "unverified" and entry.acceptance_invalid is None
     assert entry.reason == "reviewed baseline; Code/a.sh is online-only here"
+
+
+def test_every_command_prints_the_words_status_prints(project, offline, capsys):
+    from task_query import show_frontier
+    from task_read import read_task
+    def printed(command, *args):
+        capsys.readouterr()
+        command(*args)
+        return capsys.readouterr().out
+    assert project.run("build", *CHAIN) == 0
+    project.write("Code/a.sh", "mkdir -p output\necho hello > output/a.txt\n# comment\n")
+    assert "  - build-b: affected — by build-a [outs:" in printed(read_task, project.task_root, "02-b")
+    assert "from 01-a#build-a: stale (" in printed(show_frontier, project.task_root)
+    assert "build-b  [affected]  by build-a" in printed(project.run, "explain", "02-b#build-b")
+    review(project)
+    accepted = printed(read_task, project.task_root, "01-a")
+    assert "  - build-a: accepted — not run on the current files; reason given:" in accepted
+    assert "input(s): 1 accepted" in printed(read_task, project.task_root, "02-b")
+    assert printed(project.run, "explain", "01-a#build-a").splitlines()[0] == "build-a  [accepted]"
+    offline.evict("Code/a.sh")
+    _clear_cache(project)
+    unread = printed(project.run, "explain", "01-a#build-a").splitlines()[0]
+    assert unread == "build-a  [unverified]  accepted; Code/a.sh is online-only here"
+    assert "  - build-a: unverified — accepted; Code/a.sh is online-only here [outs:" in printed(read_task, project.task_root, "01-a")
+    assert "input(s): 1 unverified" in printed(read_task, project.task_root, "02-b")
 
 
 def test_a_sidecar_read_never_opens_an_online_only_sidecar(project, offline):

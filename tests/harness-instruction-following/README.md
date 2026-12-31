@@ -46,7 +46,7 @@ This matrix maps **every** load-contract entry LC001–LC024 from [load_contract
 - **Codex cannot report stage/domain loads by name.** Those rows retain structured manifest and artifact identity coverage but make no live Codex body-load claim.
 - **Loading ≠ rule-compliance.** The suite checks load events and other structural evidence, not generated prose or full rule-following.
 - **Sub-reference routing is static-only.** The load contract records routes such as Proofread, Polish, Draft, and Review for `academic-writing`, Beamer layout for `slide-design`, and author/reviewer mode for `semantic-merge`. Live by-name assertions check the domain or stage load.
-- **No LC0xx is uncovered.** All 23 entries carry at least static or fixture coverage; the rows where a layer is static/proxy-only (LC016 act-on-comment, LC019 live hook feedback, sub-reference routing) are marked explicitly above rather than left as silent omissions.
+- **No LC0xx is uncovered.** All 24 entries carry at least static or fixture coverage; the rows where a layer is static/proxy-only (LC016 act-on-comment, LC019 live hook feedback, sub-reference routing) are marked explicitly above rather than left as silent omissions.
 
 [load_contract.json](load_contract.json) is the compact source-of-truth audit behind this matrix: each entry lists source paths, triggers, expected evidence, `classification` (`ci_safe_static`, `ci_safe_fixture`, `manual_live_*`), and the `covered_by` mapping. Its `static_findings` block records terminology and boundary drift (SF001–SF004) that should become lint or follow-up issues rather than live-agent assertions.
 

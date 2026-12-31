@@ -31,6 +31,7 @@ from typing import Callable
 
 if __package__:
     from ._task_io import (
+        APPROVERS,
         TASK_ROOT_DIRNAME,
         VALID_STATUSES,
         resolve_path,
@@ -48,6 +49,7 @@ if __package__:
 else:  # pragma: no cover - exercised by direct script users, not package imports
     sys.path.insert(0, str(Path(__file__).parent))
     from _task_io import (
+        APPROVERS,
         TASK_ROOT_DIRNAME,
         VALID_STATUSES,
         resolve_path,
@@ -285,6 +287,7 @@ def _run_update(args: argparse.Namespace) -> None:
         task_path=args.path,
         status=args.status,
         title=args.title,
+        approved_by=args.approved_by,
     )
 
 
@@ -295,6 +298,7 @@ def _run_status_cascade(args: argparse.Namespace) -> None:
         task_path=args.path,
         status=args.status,
         cascade=True,
+        approved_by=args.approved_by,
     )
 
 
@@ -441,7 +445,7 @@ def build_parser(*, server_child: bool = False) -> argparse.ArgumentParser:
         ),
     )
     dashboard.add_argument("--local", action="store_true", help="Use only the local dashboard, without Tailscale Serve")
-    dashboard.add_argument("--keep-alive", action="store_true", help="Disable the five-minute idle shutdown")
+    dashboard.add_argument("--keep-alive", action="store_true", help="Never stop on its own; by default the server stops after twelve hours with no open page and no build running")
     dashboard.add_argument("--no-open", action="store_true", help="Skip auto-opening the browser")
     dashboard.add_argument("--route", type=_dashboard_route, help="Open a dashboard fragment such as '#/01-sample' after pairing")
     dashboard.add_argument("--link", action="store_true",
@@ -610,6 +614,7 @@ def build_parser(*, server_child: bool = False) -> argparse.ArgumentParser:
     update.add_argument("path", help="Task path relative to the task root")
     _add_root(update)
     update.add_argument("--status", choices=VALID_STATUSES, help="Set task status")
+    update.add_argument("--approved-by", choices=APPROVERS, help="Record who checked an approved task")
     update.add_argument("--title", help="Set task title")
     _set_runner(update, _run_update)
 
@@ -619,6 +624,7 @@ def build_parser(*, server_child: bool = False) -> argparse.ArgumentParser:
     cascade.add_argument("path", help="Branch task path")
     _add_root(cascade)
     cascade.add_argument("--status", required=True, choices=VALID_STATUSES, help="Status to cascade")
+    cascade.add_argument("--approved-by", choices=APPROVERS, help="Record who checked the approved tasks")
     _set_runner(cascade, _run_status_cascade)
     propagate = status_sub.add_parser("propagate", help="Propagate parent statuses from children")
     _add_root(propagate)

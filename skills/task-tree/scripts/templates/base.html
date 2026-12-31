@@ -61,9 +61,11 @@
           onclick="toggleDrawer()">&#9776;</button>
   <div class="project-name">
     {% include "summary_bar.html" %}
+    {% if not doc_mode %}<span class="header-count" id="header-count"></span>{% endif %}
+    {% if not standalone and not doc_mode %}<span class="header-worktree" id="header-worktree" hidden></span>{% endif %}
     <button id="project-toggle" type="button" aria-label="Project details" aria-controls="project-info" aria-expanded="false"></button>
   </div>
-  {% if standalone and not doc_mode %}<span class="offline-copy">Offline copy</span>{% endif %}
+  {% if standalone and not doc_mode %}<span class="offline-copy">Offline<span> copy</span></span>{% endif %}
   <div id="project-info">
     <strong class="project-title"></strong>
     {%- if not standalone %}
@@ -119,15 +121,6 @@
 
 <!-- ── Content ── -->
 <div class="main-content"{% if not standalone %} hx-ext="sse" sse-connect="/events{% if wt_id %}?wt={{ wt_id | urlencode }}{% endif %}"{% endif %}>
-  {% if not standalone %}
-  <div hidden sse-swap="summary-updated" hx-target="#header-title" hx-swap="outerHTML"></div>
-  {#- Hidden element to catch full-reload SSE events -#}
-  <div id="sse-full-reload" sse-swap="full-reload" hx-swap="none" style="display:none;"></div>
-  {#- A build rewrote the reproduction lock: refresh the freshness the
-      Reproduction view and the task-page step cards show. -#}
-  <div id="sse-repro-updated" sse-swap="repro-updated" hx-swap="none" style="display:none;"></div>
-  {% endif %}
-
   {#- Master-detail workspace: persistent sidebar nav-tree + drill-down main panel.
       Region content is loaded client-side by the activePath router (sidebar-nav
       fills #nav-tree; main-panel fills #active-node). -#}
@@ -171,9 +164,30 @@
       <div class="reader-topline">
         <div id="reader-back" onclick="onReproClick(event)"></div>
         <nav id="crumbs" class="crumbs" aria-label="Breadcrumb"></nav>
+        <button class="ro-trigger" type="button" aria-label="Contents" aria-controls="ro-nav" aria-expanded="false" title="Contents" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11"/></svg>
+          <span>Contents</span>
+        </button>
+        <nav id="ro-nav" class="ro-tray" aria-label="Contents of this {{ 'page' if doc_mode else 'task' }}" hidden>
+          <div class="ro-head">
+            <strong>Contents</strong>
+            <button type="button" class="ro-pin" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5M9 9V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4l2 3v2H7v-2Z"/></svg>
+              <span>Pin</span>
+            </button>
+            <button type="button" class="ro-icon ro-top-link" aria-label="Back to the title" title="Back to the title">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l7-7 7 7M12 5v15"/></svg>
+            </button>
+            <button type="button" class="ro-icon ro-close" aria-label="Close contents" title="Close contents">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+            </button>
+          </div>
+          <ol class="ro-items"></ol>
+        </nav>
         <div id="dag-reader-controls" class="hidden" onclick="onReproClick(event)"></div>
       </div>
-      <section id="repro-edge-detail" aria-label="Connection details" onclick="onReproClick(event)"></section>
+      <dialog class="ro-sheet" aria-label="Contents"></dialog>
+      <section id="repro-edge-detail" aria-label="Files passed between steps" onclick="onReproClick(event)"></section>
       <aside id="repro-detail" aria-label="Step details" onclick="onReproClick(event)"></aside>
       <div id="active-node" class="active-node">
         <details id="dag-task-relations" data-reader-section="connections" onclick="onReproClick(event)" hidden>
@@ -239,7 +253,9 @@ window.REPRO_ACTIONS = {{ 'true' if repro_actions else 'false' }};
    via --root / auto-detect), and its basename. Every task-path -> file href is
    built from these instead of a hardcoded `superRA/` under PROJECT_ROOT, so
    links resolve for an arbitrary --root and a rootless forest. RESOLVED_ROOT
-   follows the active worktree in fetchWorktrees, like PROJECT_ROOT. #}
+   follows the active worktree in fetchWorktrees, like PROJECT_ROOT. An export
+   names no folder of its sender: PROJECT_ROOT is "" and RESOLVED_ROOT starts at
+   the project, as in `/superRA`. #}
 var PROJECT_ROOT = {{ project_root | tojson }};
 var RESOLVED_ROOT = {{ resolved_root | default('') | tojson }};
 var ROOT_PREFIX = {{ root_prefix | default('') | tojson }};

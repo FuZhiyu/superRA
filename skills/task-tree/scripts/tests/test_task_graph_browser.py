@@ -6,8 +6,10 @@ from urllib.parse import quote
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_readable_staleness_browser import browser, build_fixture, serve
+from dashboard_fixtures import browser
+from test_readable_staleness_browser import build_fixture, serve
 import _dashboard_export
 
 
@@ -201,8 +203,8 @@ def test_simultaneous_graphs(browser, site):
     assert local.locator('.rp-task').count() == 1
     for graph in (local, project):
         child = graph.locator('.rp-task[data-task="study/sub"]')
-        assert child.locator('.rp-task-summary').inner_text() == '○ missing'
-        assert child.locator('.rp-task-freshness').get_attribute('title') == '○ missing'
+        assert child.locator('.rp-task-summary').inner_text() == '1 step · 1 never run'
+        assert child.locator('.rp-task-freshness').get_attribute('title') == '1 step · 1 never run'
     assert local.locator('.rp-task-fold').get_attribute('aria-expanded') == 'false'
     assert page.evaluate("""() => [...document.querySelectorAll('.task-graph [id]')].every(
         n => document.querySelectorAll('#' + CSS.escape(n.id)).length === 1)""")
@@ -244,7 +246,7 @@ def test_simultaneous_graphs(browser, site):
     page.close()
 
 
-def test_a_press_during_a_refresh_waits_for_it(browser, site):
+def test_a_press_during_a_refresh_acts_at_once_and_survives_it(browser, site):
     page = browser.new_page(viewport={'width': 1400, 'height': 900})
     visit(page, site['url'], 'graph')
     local = page.locator('.task-graph')
@@ -255,21 +257,24 @@ def test_a_press_during_a_refresh_waits_for_it(browser, site):
     held = []
     page.route('**/api/repro/graph*', lambda route: held.append(route))
 
-    def press_while_loading(control):
-        held.clear()
-        page.evaluate('onReproUpdated(false)')
-        control.press('Enter')
-        page.wait_for_function('!_reproData')
+    def loading():
         for _ in range(200):
             if held:
-                return held[0]
+                return held.pop()
             page.wait_for_timeout(20)
         raise AssertionError('the refresh never asked for the graph')
 
+    def press_while_loading(control):
+        page.evaluate('() => { onReproUpdated(false); }')
+        route = loading()
+        control.press('Enter')
+        return route
+
     route = press_while_loading(fold)
-    assert fold.get_attribute('aria-expanded') == 'false'
+    assert fold.get_attribute('aria-expanded') == 'true'
     route.continue_()
-    local.locator('[data-step=child]').wait_for()
+    page.wait_for_function('!_reproPending')
+    assert local.locator('[data-step=child]').count() == 1
     assert local.locator('.rp-task-fold').get_attribute('aria-expanded') == 'true'
     page.evaluate('document.querySelector("task-graph-view").draw()')
     assert local.locator('.rp-task-fold:focus').count() == 1, 'a redraw keeps keyboard focus'
@@ -281,24 +286,20 @@ def test_a_press_during_a_refresh_waits_for_it(browser, site):
     kept = [e for e in graph['step_edges'] if (e['from'], e['to']) != ('count', 'record')]
     assert len(kept) < len(graph['step_edges'])
     route.fulfill(response=response, json={**graph, 'step_edges': kept})
-    local.locator('.rp-wire[aria-pressed=true]').wait_for()
+    page.wait_for_function('!_reproPending')
+    assert local.locator('.rp-wire[aria-pressed=true]').count() == 1
     assert pressed.get_attribute('aria-pressed') == 'true'
     folded = 'v => document.querySelector(".task-graph .rp-task-fold")?.getAttribute("aria-expanded") === v && !_reproPending'
-    # Pressing again while waiting does not undo the first press.
     page.wait_for_function(folded, arg='true')
-    route = press_while_loading(fold)
-    fold.press('Enter')
-    route.continue_()
+    press_while_loading(fold).continue_()
     page.wait_for_function(folded, arg='false')
-    # A failed load hands the press to the newer one.
-    press_while_loading(fold)
-    page.evaluate('onReproUpdated(false)')
-    for _ in range(200):
-        if len(held) == 2:
-            break
-        page.wait_for_timeout(20)
-    held[0].abort()
-    held[1].continue_()
+    # A failed load that a newer one follows takes nothing away.
+    route = press_while_loading(fold)
+    page.evaluate('() => { onReproUpdated(false); }')
+    page.wait_for_timeout(500)
+    assert not held, 'the next read waits for this one'
+    route.abort()
+    loading().continue_()
     page.wait_for_function(folded, arg='true')
     title = local.locator('.rp-task-title').first
     title.focus()
@@ -351,18 +352,23 @@ def test_reader_scroll_refresh_and_worktree_boundary(browser, site):
     page.wait_for_function("old => document.querySelector('#task-preview').scrollTop > old", arg=before)
     page.locator('#step-count [data-rp-action=locate-step]').click()
     canvas.press('+')
-    saved = page.evaluate("""() => {
-      const view = document.querySelector('task-graph-view');
-      window.originalLayout = view.layout;
-      const transform = view.plot.style.transform;
+    # One call, so that no refresh from the server falls between the two looks.
+    seen = page.evaluate("""() => {
+      const look = () => {
+        const view = document.querySelector('task-graph-view');
+        return {layout: view.layout, signature: view.signature, transform: view.plot.style.transform};
+      };
+      const before = look();
       const status = _reproData.status.steps.find(e => e.name === 'count');
       status.status = status.local_status = 'failed';
       refreshReproCards();
-      return transform;
+      const after = look(), same = after.layout === before.layout;
+      delete before.layout; delete after.layout;
+      return {before, after, same,
+              failed: document.querySelectorAll('.task-graph .is-selected.rp-failed[data-step=count]').length};
     }""")
-    assert graph.locator('.is-selected.rp-failed[data-step=count]').count() == 1
-    assert page.evaluate("document.querySelector('task-graph-view').layout === originalLayout")
-    assert graph.locator('.repro-plot').evaluate('p => p.style.transform') == saved
+    assert seen['after'] == seen['before']
+    assert seen['same'] and seen['failed'] == 1, seen
     # Reproduce a jump from the previous card while a graph reload is pending.
     page.evaluate("""async () => {
       const snapshot = _reproData;
@@ -410,4 +416,41 @@ def test_layout_only_visits_this_task(browser, site):
     }""")
     assert result['collapsed'] == 0 and result['layouts'] == [['clean']], result
     print('Task graph timings in ms', result)
+    page.close()
+
+
+def test_a_save_of_the_open_task_leaves_its_graph_as_it_is(browser, site):
+    """A step that goes takes only the selection with it, and the graph is fitted anew, as at every
+    change of its steps. The last test, because it changes the task that the others open."""
+    page = browser.new_page(viewport={'width': 1300, 'height': 800})
+    visit(page, site['url'])
+    graph, file = page.locator('.task-graph'), site['root'] / 'study/task.md'
+    page.locator('#step-count [data-rp-action=locate-step]').click()
+    graph.locator('.rp-task-fold').click()
+    graph.locator('[data-rp-action=enlarge]').click()
+    page.evaluate('() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
+    canvas = graph.locator('.repro-canvas')
+    canvas.press('+')
+    canvas.press('ArrowRight')
+
+    def look():
+        return page.evaluate("""() => {
+          const view = document.querySelector('task-graph-view');
+          return {selected: view.plot.querySelector('.is-selected')?.dataset.step, open: [...view.expanded],
+                  enlarged: view.dialog.matches(':modal'), transform: view.plot.style.transform};
+        }""")
+
+    def save(text, topic):
+        file.write_text(text.replace('Study the sample.', f'Study the {topic}.'))
+        page.locator('.active-node-body', has_text=f'Study the {topic}.').wait_for()
+        page.wait_for_function('!_reproNext && !_reproPending')
+        return look()
+
+    text, before = file.read_text(), look()
+    assert (before['selected'], before['open'], before['enlarged']) == ('count', ['study/sub'], True)
+    assert save(text, 'panel') == before
+    start = text.index('```repro\n# Count only once.')
+    after = save(text[:start] + text[text.index('Then check the count.'):], 'rest')
+    assert graph.locator('[data-step=count]').count() == 0
+    assert (after['selected'], after['open'], after['enlarged']) == (None, ['study/sub'], True)
     page.close()

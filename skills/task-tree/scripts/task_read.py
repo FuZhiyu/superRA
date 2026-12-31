@@ -10,7 +10,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from _comments import LegacyCommentFormatError, anchored_block, load_comments
 from _repro import build_graph, reproduction_sources
-from _task_snapshot import CURRENT, format_input, input_footer, input_producers, step_states, task_inputs
+from _repro_render import display_reason, display_state
+from _task_snapshot import CURRENT, format_input, input_footer, input_producers, input_words, step_states, task_inputs
 from _task_io import (
     Task,
     iter_child_task_dirs,
@@ -204,7 +205,7 @@ def _open_comments(target_task: Task) -> list[dict]:
 def _render_frontmatter_readable(fm: dict) -> str:
     """Render frontmatter dict as readable key: value lines."""
     lines = []
-    field_order = ["title", "status", "depends_on"]
+    field_order = ["title", "status", "approved_by", "depends_on"]
     # Stale fields removed from the data model — suppress in output even if
     # still present in old task files.
     _STALE_FIELDS = {
@@ -238,18 +239,19 @@ def _render_frontmatter_readable(fm: dict) -> str:
     return "\n".join(lines)
 
 
-def _render_reproduction_human(repro: dict) -> list[str]:
-    """Render the ``=== Reproduction ===`` block from a `_reproduction_view` dict."""
+def _render_reproduction_human(repro: dict, states: dict) -> list[str]:
+    """Render the ``=== Reproduction ===`` block from a `_reproduction_view` dict.
+
+    States read in the words `repro status` prints; the dict keeps the engine's for JSON.
+    """
     lines = ["=== Reproduction ===\n"]
     if repro["steps"]:
         lines.append("steps:")
         for row in repro["steps"]:
             outs = ", ".join(row["outs"]) if row["outs"] else "(none)"
-            lines.append(
-                f"  - {row['name']}: {row['status']} — {row['reason']} [outs: {outs}]"
-            )
-            if row.get('local_status') and row['local_status'] != row['status']:
-                lines.append(f"    own state: {row['local_status']} — {row['local_reason']}")
+            entry = states.get(row['name'])
+            state, reason = (display_state(entry), display_reason(entry)) if entry else (row['status'], row['reason'])
+            lines.append(f"  - {row['name']}: {state}{f' — {reason}' if reason else ''} [outs: {outs}]")
             for boundary in row.get('boundary_inputs') or []:
                 lines.append(f"    saved input: {boundary['logical']} ({boundary['provenance']}; producer {boundary['producer']})")
     else:
@@ -267,6 +269,7 @@ def render_human(
     focused_tree: str = "",
     repro: dict | None = None,
     readiness: dict | None = None,
+    states: dict | None = None,
 ) -> str:
     parts: list[str] = []
 
@@ -342,18 +345,19 @@ def render_human(
         elif not readiness["ready"]:
             parts.append(f"Not ready: {readiness['reason']}")
         pending = [row for row in readiness["inputs"] if row["state"] not in CURRENT]
-        current = len(readiness["inputs"]) - len(pending)
+        current = [input_words(row, states or {})[0] for row in readiness["inputs"] if row["state"] in CURRENT]
         if pending:
             parts.append("")
             parts.append("=== Inputs Not Fresh ===\n")
-            parts.extend(f"- {format_input(row)}" for row in pending)
+            parts.extend(f"- {format_input(row, states or {})}" for row in pending)
             parts.append(input_footer(shlex.quote(target_task.path or ".")))
         if current:
-            parts.append(f"{current} {'other ' if pending else ''}input(s) fresh")
+            parts.append(f"{len(current)} {'other ' if pending else ''}input(s): "
+                         + ", ".join(f"{current.count(word)} {word}" for word in dict.fromkeys(current)))
 
     if repro is not None:
         parts.append("")
-        parts.extend(_render_reproduction_human(repro))
+        parts.extend(_render_reproduction_human(repro, states or {}))
 
     return "\n".join(parts)
 
@@ -496,7 +500,7 @@ def read_task(task_root: Path, path: str, *, show_ancestors: bool = True, as_jso
         print(json.dumps(payload, indent=2))
     else:
         print(render_human(ancestors, target_task, dep_pairs, show_ancestors=show_ancestors,
-                           focused_tree=focused_tree, repro=repro, readiness=readiness))
+                           focused_tree=focused_tree, repro=repro, readiness=readiness, states=states))
         for finding in graph.findings:
             print(finding.to_text())
 

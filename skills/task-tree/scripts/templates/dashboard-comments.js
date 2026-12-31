@@ -1,5 +1,26 @@
 /* ── Comment UI functions ── */
 
+function commentBlocks(taskNode, section) {
+  return Array.from(taskNode.querySelectorAll('.commentable-block[data-section="' + CSS.escape(section) + '"]'));
+}
+/* The start of a block's source: 60 characters, or more if another block holds the same. */
+function commentPreview(block, blocks) {
+  var source = block.dataset.source, end = 60;
+  if (!source) {
+    var content = block.querySelector('p, ul, ol, pre, blockquote, table, h1, h2, h3, h4, h5, h6');
+    return content ? content.textContent.substring(0, 60) : '';
+  }
+  while (end < source.length && blocks.some(b => b !== block && (b.dataset.source || '').includes(source.slice(0, end)))) end += 60;
+  return source.slice(0, end);
+}
+/* The block of a comment: the nearest to its saved number that holds the saved text, as
+   `_reanchor` finds it for the agent. Older comments saved the start of the rendered text. */
+function commentBlock(taskNode, anchor) {
+  var preview = anchor.text_preview.trim(), away = b => Math.abs(b.dataset.block - anchor.block_index);
+  return commentBlocks(taskNode, anchor.section).sort((a, b) => away(a) - away(b))
+    .find(b => (b.dataset.source || '').includes(preview) || b.textContent.includes(preview));
+}
+
 function showCommentForm(btn) {
   var block = btn.closest('.commentable-block');
   /* If a form already exists in this block, just focus it */
@@ -19,11 +40,8 @@ function showCommentForm(btn) {
 
     var section = block.getAttribute('data-section');
     var blockIndex = parseInt(block.getAttribute('data-block'), 10);
-    /* Extract text preview: first 60 chars of the block's text */
-    var blockContent = block.querySelector('p, ul, ol, pre, blockquote, table, h1, h2, h3, h4, h5, h6');
-    var textPreview = blockContent ? blockContent.textContent.substring(0, 60) : '';
-
     var taskNode = block.closest('.task-node');
+    var textPreview = commentPreview(block, commentBlocks(taskNode, section));
     var taskPath = taskNode ? taskNode.dataset.path : '';
 
     /* Remember which sections are open before reloading comments */
@@ -70,6 +88,7 @@ function showCommentForm(btn) {
   form.appendChild(ta);
   form.appendChild(submitBtn);
   form.appendChild(cancelBtn);
+  if (!window.DOC_MODE) form.insertAdjacentHTML('beforeend', '<p class="comment-meta">The agent receives your comment with your next message.</p>');
   block.appendChild(form);
   ta.focus();
 }
@@ -96,20 +115,14 @@ function loadComments(taskPath) {
       taskNode.querySelectorAll('.comment-thread').forEach(function(t) { t.remove(); });
       taskNode.querySelectorAll('.comment-orphan-warning').forEach(function(w) { w.remove(); });
 
-      /* Group comments by section + block_index */
+      /* Group comments by block */
       var grouped = {};
       var orphaned = [];
       for (var i = 0; i < comments.length; i++) {
         var c = comments[i];
-        var key = c.anchor.section + '::' + c.anchor.block_index;
-        /* Check if the target block exists. CSS.escape guards against a
-           section name (task-file content, e.g. a `##` header) containing a
-           `"` — unescaped, that throws and aborts comment loading for the
-           whole task. */
-        var block = taskNode.querySelector(
-          '.commentable-block[data-section="' + CSS.escape(c.anchor.section) + '"][data-block="' + CSS.escape(String(c.anchor.block_index)) + '"]'
-        );
+        var block = commentBlock(taskNode, c.anchor);
         if (block) {
+          var key = c.anchor.section + '::' + block.dataset.block;
           if (!grouped[key]) grouped[key] = { block: block, comments: [] };
           grouped[key].comments.push(c);
         } else {
@@ -136,7 +149,7 @@ function loadComments(taskPath) {
         }
         for (var secName in orphanBySection) {
           var sectionDiv = taskNode.querySelector('[data-section="' + CSS.escape(secName) + '"] .section-content');
-          if (sectionDiv && sectionDiv.classList.contains('open')) {
+          if (sectionDiv) {
             var warning = document.createElement('div');
             warning.className = 'comment-orphan-warning';
             warning.textContent = 'Orphaned comments (anchor lost):';
@@ -149,6 +162,7 @@ function loadComments(taskPath) {
 
       /* Update section header badges with unresolved counts */
       updateSectionBadges(taskPath, comments);
+      taskOutline.comments();
     });
 }
 

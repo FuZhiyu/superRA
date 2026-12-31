@@ -2,19 +2,30 @@
 
 from __future__ import annotations
 
+import base64
+import io
 import json
+import os
 import re
 import subprocess
+import tarfile
+import unicodedata
+import zipfile
+from html import escape
+from pathlib import Path
+from urllib.parse import quote, quote_plus
 
 import pytest
 
 import dashboard_artifact_workflow
 import _dashboard_export
+import _dashboard_repro
 import _dashboard_state
 import plan_dashboard
 import cli
+from _repro_store import runner_paths
 from conftest import _write_task_md, _write_tiny_png
-from dashboard_fixtures import task_root, require_chromium, _export_page
+from dashboard_fixtures import task_root, require_chromium, _browser_page, _client_for, _export_page
 
 
 # ---------------------------------------------------------------------------
@@ -124,7 +135,8 @@ class TestDashboard:
         assert 'var REPO_ROOT_PREFIX = "" || ROOT_PREFIX;' in out.read_text("utf-8")
 
     def test_build_standalone_fragments_match_server_routes(self, task_root):
-        """Pre-rendered fragments are byte-identical to the live route output."""
+        """Pre-rendered fragments are byte-identical to the live route output for
+        a tree that names no path of this computer."""
         pytest.importorskip("httpx")
         from fastapi.testclient import TestClient
 
@@ -138,7 +150,8 @@ class TestDashboard:
             project_root=str(task_root.resolve().parent),
             root_task=_dashboard_state.walk_tree(task_root),
         )
-        fragments = _dashboard_export._build_standalone_fragments(state)
+        redact = _dashboard_export.Redactor(task_root, _dashboard_repro._repro_graph(state))
+        fragments = _dashboard_export._build_standalone_fragments(state, redact)
 
         with TestClient(plan_dashboard.app) as c:
             assert fragments["/nav"] == c.get("/nav").text
@@ -234,6 +247,275 @@ class TestDashboard:
             task_root, output_dir / "b.html", root=None
         )
         assert a.read_text("utf-8") == b.read_text("utf-8")
+
+
+def _everything_in(blob: bytes):
+    """*blob*, and what its base64 payloads and zip members hold, however deep."""
+    yield blob
+    if blob.startswith(b"PK"):
+        with zipfile.ZipFile(io.BytesIO(blob)) as packed:
+            for name in packed.namelist():
+                yield name.encode("utf-8")
+                yield from _everything_in(packed.read(name))
+    for match in re.finditer(rb"[A-Za-z0-9+/]{40,}={0,2}", blob):
+        text = match[0]
+        if len(text) % 4 == 0:
+            yield from _everything_in(base64.b64decode(text))
+
+
+class TestExportNamesNoFolder:
+    """An export reveals nothing about where the project sits on the sender's computer."""
+
+    LAB, STUDY = "Quillfeather R&D (WashU)", "quillfeather_study"
+
+    @staticmethod
+    def _escaped(path):
+        """*path* as shells, documents and web addresses write it."""
+        return [
+            re.sub(r"([ &()])", r"\\\1", path),  # printf %q
+            re.sub(r"([_&])", r"\\\1", path),  # LaTeX, Markdown
+            path.replace("&", "&amp;"), path.replace("&", "&#38;"),
+            path.replace(" ", "%20"),  # a link that leaves the rest as it is
+            quote(path), quote(path, safe=""), quote(quote(path, safe="")), quote_plus(path),
+            path.replace("/", r"\/"), path.replace("&", r"\u" "0026"),  # JSON
+            path.lower(),
+            path.replace(" ", "&nbsp;"), path.replace("/", r"\x2f"),
+            path[1:],  # zip and tar
+        ]
+
+    @pytest.fixture
+    def private_tree(self, tmp_path):
+        """A project, inside a folder with a recognisable name, that writes its own path
+        everywhere a project can."""
+        project = tmp_path / self.LAB / self.STUDY
+        vendor = tmp_path / self.LAB / "Vendor Data"
+        root = project / "superRA"
+        task = root / "01-estimate"
+        files = task / "attachments"
+        files.mkdir(parents=True)
+        (project / "code").mkdir()
+        (project / "code/run.py").write_text("print(1)\n")
+        vendor.mkdir()
+        (vendor.parent / "old copy").mkdir()
+        (vendor / "prices.csv").write_text("a\n1\n")
+        (root / "config.yaml").write_text(
+            f"reproduction:\n  vars:\n    VENDOR: {vendor}\n    BROKEN:\n      shell: 'ls \"{project}/absent\"'\n")
+        _write_task_md(root / "task.md", f"Study in {project}", "in-progress", objective="Root.")
+        _write_task_md(
+            task / "task.md", "Estimate", "in-progress",
+            objective=f"Run [the script]({project}/code/run.py) in {project}. Data are in `{vendor}/prices.csv`, "
+                      f"copied from {vendor.parent}/old copy/prices.csv.\n\n"
+                      "![Chart](attachments/chart.svg)\n\n![Scan](attachments/scan.png)\n\n"
+                      '[Runs](attachments/runs.csv "embed")',
+            reproduction="steps:\n  - name: estimate\n    cmd: python3 code/run.py \"${VENDOR}/prices.csv\"\n"
+                         f"    deps: [code/run.py, '${{VENDOR}}/prices.csv', '{vendor}/rates.csv']\n"
+                         "    outs: [out/estimate.csv]",
+        )
+        log = runner_paths(project, root).log_file("estimate")
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(f"Activating {project}\nFile \"{project}/code/run.py\", line 3\nread {vendor}/prices.csv\n"
+                       f"read {vendor}/2020/prices.csv\nwrote {project}/out/estimate.csv.\n")
+        escaped = [s for path in (project, vendor.parent) for s in self._escaped(str(path))]
+        (files / "escaped.txt").write_text("".join(f"at {s}\nin {s}/code/run.py\n" for s in escaped))
+        with zipfile.ZipFile(files / "bundle.zip", "w") as bundle:
+            bundle.writestr(f"{project}/out/fit.txt", "1")
+        with tarfile.open(files / "bundle.tar", "w") as bundle:
+            bundle.add(project / "code/run.py", f"{str(project)[1:]}/code/run.py")
+        with zipfile.ZipFile(files / "comment.zip", "w") as bundle:
+            bundle.writestr("fit.txt", "1")
+            bundle.comment = str(project).encode()
+        (files / "notes.md").write_text(f"See [log]({project}/out/run.log).\n")
+        (files / "fit.ipynb").write_text(json.dumps({"cells": [], "metadata": {"cwd": str(project)}}))
+        (files / "runs.csv").write_text(f"run,source\n1,{vendor}/prices.csv\n")
+        (files / "chart.svg").write_text(f'<svg xmlns="http://www.w3.org/2000/svg"><desc>{escape(str(project))}</desc></svg>')
+        _write_tiny_png(files / "scan.png")
+        (files / "scan.png").write_bytes((files / "scan.png").read_bytes() + str(project).encode())
+        (files / "noise.bin").write_bytes(b"\xff ~/x /tmp/a/b /var/c \xff")  # chance bytes, no folder
+        (files / "paper.pdf").write_bytes(b"%PDF-1.4 \xff" + str(project).encode("utf-16-be"))
+        with zipfile.ZipFile(files / "table.xlsx", "w", zipfile.ZIP_DEFLATED) as book:
+            book.writestr("xl/workbook.xml", f'<absPath url="{escape(str(project))}/"/>')
+            book.writestr("xl/sheet1.xml", "<v>42</v>")
+        broken = root / "02-broken"
+        broken.mkdir()
+        (broken / "task.md").write_bytes(b"\xff")
+        return root
+
+    def _assert_private(self, html):
+        """The names appear neither in the page nor inside any file packed in it."""
+        for part in _everything_in(html.encode("utf-8")):
+            for form in (part, part.replace(b"\0", b"")):
+                assert b"uillfeather" not in form, form[max(0, form.find(b"uillfeather") - 120):][:200]
+
+    @pytest.mark.parametrize("subtree", ["", "01-estimate"])
+    def test_no_folder_name_in_the_exported_file(self, private_tree, subtree):
+        # Written above the project, so a link from the file to the tree would name its folder.
+        out = private_tree.parents[2] / "dashboard.html"
+        html = _dashboard_export.generate_dashboard(private_tree, out, root=subtree or None).read_text("utf-8")
+        self._assert_private(html)
+        assert 'var PROJECT_ROOT = "";' in html
+        assert f'var RESOLVED_ROOT = "{"/superRA/01-estimate" if subtree else "/superRA"}";' in html
+
+    def test_no_folder_name_in_the_shared_file(self, private_tree):
+        with _client_for(private_tree) as client:
+            self._assert_private(client.get("/export").text)
+
+    def test_the_files_still_say_what_they_said(self, private_tree):
+        html = _dashboard_export.render_standalone_html(private_tree)
+        fragments = json.loads(re.search(r"var STANDALONE_FRAGMENTS = (\{.*?\});\n", html, re.S)[1])
+        body = fragments["/node/01-estimate"]
+        assert "Run [the script](../../code/run.py) in ./." in body
+        assert "`${VENDOR}/prices.csv`" in body and "copied from …/prices.csv" in body
+
+        [step] = fragments["/api/repro/status"]["steps"]
+        assert step["log_tail"].splitlines() == [
+            "Activating ./", 'File "code/run.py", line 3', "read ${VENDOR}/prices.csv",
+            "read …/prices.csv", "wrote out/estimate.csv."]
+        [declared] = fragments["/api/repro/graph"]["steps"]
+        assert [d["resolved"] for d in declared["deps"]] == ["code/run.py", "${VENDOR}/prices.csv", "…/rates.csv"]
+
+        packed = json.loads(re.search(r"var STANDALONE_ARTIFACTS = (\{.*?\});\n", html, re.S)[1])
+        contents = packed["contents"]["01-estimate"]
+        book = zipfile.ZipFile(io.BytesIO(base64.b64decode(contents["attachments/table.xlsx"]["data"])))
+        assert book.read("xl/sheet1.xml") == b"<v>42</v>"
+        left_out = {f["path"]: f["export"].get("reason") for f in packed["manifests"]["01-estimate"]["files"]}
+        assert {path for path, reason in left_out.items() if reason} == {
+            f"attachments/{name}" for name in ("paper.pdf", "bundle.zip", "bundle.tar", "comment.zip")}
+        assert "attachments/paper.pdf" not in contents and "attachments/noise.bin" in contents
+        notes = base64.b64decode(contents["attachments/notes.md"]["data"]).decode()
+        assert notes == "See [log](../../../out/run.log).\n"
+        images = json.loads(re.search(r"var STANDALONE_IMAGES = (\{.*?\});\n", html, re.S)[1])
+        assert images["01-estimate/attachments/scan.png"] == _dashboard_export._LEFT_OUT_IMAGE
+
+    @staticmethod
+    def _graph(root):
+        return _dashboard_repro._repro_graph(_dashboard_state.WorktreeState(
+            wt_id="", task_root=root, project_root=str(root.parent), root_task=_dashboard_state.walk_tree(root)))
+
+    @pytest.mark.parametrize("form", ["NFC", "NFD"])
+    def test_an_accented_folder_is_found_however_it_is_written(self, tmp_path, form):
+        project = tmp_path / unicodedata.normalize(form, "Zoë Quillfeather") / "study"
+        (project / "superRA").mkdir(parents=True)
+        _write_task_md(project / "superRA/task.md", "Study", "in-progress")
+        redact = _dashboard_export.Redactor(project / "superRA", self._graph(project / "superRA")).text
+        for path in (unicodedata.normalize(f, str(project)) for f in ("NFC", "NFD")):
+            octal = "".join(chr(b) if b < 128 else f"\\{b:o}" for b in path.encode())  # git
+            entities = path.encode("ascii", "xmlcharrefreplace").decode()
+            for spelled in (path, quote(path), json.dumps(path)[1:-1], octal, entities):
+                assert redact(f"in {spelled}/code/run.py") == "in code/run.py"
+
+    def test_other_ways_to_the_project_folder(self, private_tree, tmp_path):
+        project = private_tree.parent
+        (tmp_path / "Cloud").symlink_to(project.parent)
+        redact = _dashboard_export.Redactor(private_tree, self._graph(private_tree)).text
+        assert redact(f"cd {tmp_path}/Cloud/{self.STUDY} && ls") == "cd … && ls"
+        assert redact(f"cd {project}.worktrees && ls") == "cd ….worktrees && ls"
+        assert redact(f"cd {project}.worktrees/fix && ls") == "cd …/fix && ls"
+
+    @pytest.fixture
+    def redactor_at_home(self, private_tree, monkeypatch):
+        """For a project that is not in a temporary folder, where /var also matches inside private/var."""
+        monkeypatch.setenv("HOME", "/Users/someone")
+        root = Path(f"/Users/someone/{self.LAB}/{self.STUDY}/superRA")
+        return _dashboard_export.Redactor(root, self._graph(private_tree))
+
+    def test_a_path_without_its_first_slash_is_found(self, redactor_at_home):
+        """zip and tar drop the slash from the names they store and print."""
+        lab = f"Users/someone/{self.LAB}"
+        for text, shown in {
+            f"  adding: {lab}/{self.STUDY}/code/run.py (deflated 5%)": "  adding: code/run.py (deflated 5%)",
+            f"a {lab}/{self.STUDY}": "a ./",
+            f"x {lab}/other/run.py": "x …/run.py",
+            "x Users/someone/notes.txt": "x …/notes.txt",
+            "Users and home/data stay": "Users and home/data stay",
+        }.items():
+            assert redactor_at_home.text(text) == shown
+        tar, bundle = io.BytesIO(), io.BytesIO()
+        with tarfile.open(fileobj=tar, mode="w") as packed:
+            packed.addfile(tarfile.TarInfo(f"{lab}/run.py"))
+        with zipfile.ZipFile(bundle, "w") as packed:
+            packed.writestr("run.py", "1")
+            packed.comment = f"from {lab}".encode()
+        assert redactor_at_home.file(tar.getvalue()) is None
+        assert redactor_at_home.file(bundle.getvalue()) is None
+
+    def test_a_missing_folder_is_looked_up_once(self, redactor_at_home, monkeypatch):
+        """macOS takes long to answer for each path below /home."""
+        asked, isdir = [], os.path.isdir
+        monkeypatch.setattr(os.path, "isdir", lambda path: asked.append(str(path)) or isdir(path))
+        log = "".join(f"read /home/nobody-here/proj/out{i}/file{i}.csv from a/b\n" for i in range(200))
+        assert redactor_at_home.text(log) == "".join(f"read …/file{i}.csv from a/b\n" for i in range(200))
+        assert len(asked) == len(set(asked)) <= 3
+
+    def test_only_the_path_is_removed(self, private_tree):
+        """What follows a path in a line of a notebook, a log or a command stays."""
+        redact = _dashboard_export.Redactor(private_tree, self._graph(private_tree)).text
+        warning = ":12: DtypeWarning: columns (3) have mixed types; the ratio debt/assets is NaN in 412 rows"
+        for text, shown in {
+            f'"{Path.home()}/.venv/lib/pandas/io.py{warning}"': f'"…/io.py{warning}"',
+            f'"/home/someone/.venv/lib/pandas/io.py{warning}"': f'"…/io.py{warning}"',
+            f'"a\\n/home/someone/io.py{warning}\\n"': f'"a\\n…/io.py{warning}\\n"',
+            "`~/bin/fit --out results/a.csv --alpha 0.5`": "`…/fit --out results/a.csv --alpha 0.5`",
+            '"~/bin/fit results/a.csv"': '"…/fit results/a.csv"',
+            "'/home/someone/notes say debt/assets is high'": "'…/notes say debt/assets is high'",
+            "&quot;/home/someone/a.py&quot;, line 3 of b/c": "&quot;…/a.py&quot;, line 3 of b/c",
+            "?p=%2Fhome%2Fsomeone%2Fa.csv&q=x/y": "?p=…/a.csv&q=x/y",
+            "?p=/home/someone/a.csv&q=x/y": "?p=…/a.csv&q=x/y",
+            "/home/someone/a.html?q=x/y": "…/a.html?q=x/y",
+            "/home/someone/a.csv&&b/c": "…/a.csv&&b/c",
+        }.items():
+            assert redact(text) == shown
+
+    def test_web_addresses_and_system_paths_stay(self, private_tree, redactor_at_home):
+        address = "https://api.github.com/users/someone/repos"
+        assert redactor_at_home.text(address) == address
+        graph = self._graph(private_tree)
+        graph.config.variables["SHARED"] = "/usr/local/share/prices"
+        redact = _dashboard_export.Redactor(private_tree, graph).text
+        for text in ('<a href="/home/index.html">', '<img src="/media/fig.png">', "/usr/local/bin/python3"):
+            assert redact(text) == text
+        (private_tree / "03-raw").mkdir()
+        _write_task_md(private_tree / "03-raw/task.md", "Raw", "in-progress", reproduction=(
+            "steps:\n  - name: raw\n    cmd: echo\n    deps: [/data/raw/prices.csv]\n    outs: [raw.txt]"))
+        declared = _dashboard_export.Redactor(private_tree, self._graph(private_tree)).text
+        assert declared("code/data/raw/prices.csv and data/raw/prices.csv") == "code/data/raw/prices.csv and data/raw/prices.csv"
+        assert declared("in /data/raw/prices.csv") == "in …/prices.csv"
+        short = _dashboard_export.Redactor(Path("/workspaces/superRA/superRA"), graph).text
+        assert short("https://github.com/workspaces/superRA/x") == "https://github.com/workspaces/superRA/x"
+        assert short("in /workspaces/superRA/x") == "in x"
+
+    def test_paths_from_any_computer_are_shortened(self, private_tree):
+        """A synced log or an old note can hold another machine's folders."""
+        redact = _dashboard_export.Redactor(private_tree, self._graph(private_tree)).text
+        for path, shown in {
+            "/Users/someone/Dropbox/Project/fit.jl:12": "…/fit.jl:12",
+            "'/home/someone/My Project/a b.csv'": "'…/a b.csv'",
+            "file:///Users/someone/x/y.html": "file://…/y.html",
+            "/Users/someone": "…",
+            "~/Dropbox/Project/fit.jl": "…/fit.jl",
+            # The same on every computer, or no folder at all.
+            "/usr/bin/python3": "/usr/bin/python3",
+            "~/.config/superra/config.yaml": "~/.config/superra/config.yaml",
+            "/tmp/changes.json": "/tmp/changes.json",
+            "https://example.com/home/x and ../data/raw or 1/2": "https://example.com/home/x and ../data/raw or 1/2",
+        }.items():
+            assert redact(path) == shown
+
+    def test_no_control_that_needs_the_senders_computer(self, private_tree, require_chromium):
+        out = private_tree.parents[2] / "dashboard.html"
+        _dashboard_export.generate_dashboard(private_tree, out)
+        with _browser_page(out.as_uri() + "#/01-estimate", offline=True) as page:
+            # An absolute link to a declared file opens its record.
+            page.locator('#active-node a[data-ref-file="code/run.py"]', has_text="the script").wait_for()
+            for route in ("#/01-estimate", "#/01-estimate?attachment=attachments%2Fruns.csv",
+                          "#/01-estimate?repro=" + json.dumps({"layout": "tree", "file": "code/run.py"}),
+                          "#/01-estimate?step=estimate"):
+                page.evaluate("route => { location.hash = route; }", route)
+                page.locator(".reader-actions, .artifact-actions").first.wait_for()
+                assert page.locator(':is(a, area)[href^="vscode"], [data-open-path], .open-btn').count() == 0
+                assert not {"VS Code", "Open", "Open file", "Share"} & set(
+                    page.locator("a:visible, button:visible").all_inner_texts())
+            page.evaluate("location.hash = '#/01-estimate?attachment=attachments%2Fpaper.pdf'")
+            page.get_by_text("Left out — this file names a folder").first.wait_for()
 
 
 class TestDashboardArtifactWorkflow:

@@ -22,12 +22,15 @@ doc-page authors inherit it via `task read` of any node under this root.
   as the page). Use `## ` subheadings within a page for structure — doc-mode renders every
   `## ` section as a plain heading. Do not add `## Results` / `## Review Notes` to doc
   nodes; those are task-workflow sections, not doc content.
+- Folds: a case that most readers will not meet can start folded. Put it under a `### `
+  heading with the fold hint from skills/communicate/references/markdown.md. What every
+  reader needs stays in view; `## ` sections never fold.
 - Ordering: numeric directory prefixes (01-, 02-, ...) set display order; they are
   display-only (doc nodes carry no real dependencies). Number each level
   contiguously from 01-; the welcome content lives on this root node.
 - Cross-page links: hash links #/<path> where <path> is the doc-tree-relative node path,
-  e.g. [the domain skills](#/02-domain-skills); a nested page uses its full directory
-  path, e.g. #/02-domain-skills/01-econ-data-analysis. The export's nav already
+  e.g. [the domain skills](#/05-domain-skills); a nested page uses its full directory
+  path, e.g. #/05-domain-skills/01-econ-data-analysis. The export's nav already
   shows the descent, so link a page to its parent only where the prose hands the reader
   back up, not on every page by rote.
 - Repo-file links: to cite a skill/agent/source file as authority, write a normal
@@ -38,7 +41,8 @@ doc-page authors inherit it via `task read` of any node under this root.
   instead of being rebased.
 - Figures/screenshots: committed under docs/site/<page>/attachments/ and embedded with
   ![caption](attachments/<file>); the export base64-inlines images, so node-relative
-  paths are correct. Prefer a live mermaid diagram over a raster where a diagram suffices.
+  paths are correct. A crop of the screen uses <img src alt width=...> with its real
+  width on the screen, because Markdown images show at their pixel size. Prefer a live mermaid diagram over a raster where a diagram suffices.
 - Public-repo hygiene: all examples use placeholder or hypothetical research content —
   no personal data, real group names, real paths, or private query results.
 - Authority, not paraphrase: doc pages teach the human journey and link to the canonical
@@ -46,28 +50,28 @@ doc-page authors inherit it via `task read` of any node under this root.
   agent-facing behavior.
 -->
 
-**superRA turns AI agents into research assistants whose work you can see, steer, and reproduce.** It brings a plan–implement–integrate workflow, domain discipline, and a reproduction graph that traces every table and figure to the code that made it. A live dashboard ties them together: every task, decision, and result is a committed file, so you see where the work stands and which results are current. It runs on Claude Code and Codex.
+**superRA turns AI agents into research assistants whose work you can see, steer and reproduce.** You and the agent plan, carry out and finish the work together. The project lives in files that both of you read and edit, and a live dashboard lets you follow the work and step in at any point. superRA runs on Claude Code and Codex.
 
 [Explore an example project →](showcase-analysis-tree.html)
 
-![The superRA dashboard: the live Graph view of an asset-pricing study after an edit to the analysis script. The data step reads fresh; the analysis step reads stale, with a hover card naming the changed file; its downstream check is stale through it. The selected task's results and figures sit beside the graph.](01-quickstart/attachments/showcase-graph.webp)
+![The dashboard on an asset-pricing study, just after an edit to the analysis script. On the left, the graph of its scripts, with one step marked stale and those after it marked affected. On the right, the analysis task with its goal and its buttons.](02-dashboard/attachments/workspace.webp)
 
 ## Why superRA?
 
-Research is exploratory, rarely testable in advance, and judged by people, so the researcher has to stay in the loop. Agent work makes that hard because it lives in the chat, not in a record. The reasoning vanishes when the session ends, the project's stage is invisible, and nothing logs which script and inputs produced each result, so no one can tell whether a table still comes from the current code and data.
+**superRA is designed to keep you in the loop.** Research is exploratory, can rarely be tested in advance, and is judged by people. Frameworks such as [Superpowers](https://github.com/obra/superpowers) target software, where unit tests verify the work and the goal is to take the human out of the loop. In research, the sample, the specification and the reading of a result remain your decisions, and you answer for them.
 
-Frameworks such as [Superpowers](https://github.com/obra/superpowers) target software, where unit tests verify the work and the goal is to take the human out of the loop. superRA keeps you in it: the project lives where you and the agent both see it.
+**Agents make it hard to stay in the loop.** Their work lives in the chat. The reasoning vanishes when the session ends, the stage of the project is invisible, and nothing logs which script and inputs produced each result. They write more code than anyone reviews. They can drop half the sample before a regression and report that everything looks good.
+
+**superRA puts the project where you and the agent both see it.** Every goal, decision, result and review is a file in the project. The dashboard is built for you to act on them: read the plan and shape it, comment on any paragraph, see which tables an edit has made stale, and approve what you have checked.
 
 ## What you get
 
-- **[A dashboard for the whole project.](#/03-utility-skills/01-task-tree)** This site is one.
-  - **Persistent history.** Each task's objective, decisions, results, and reviews are committed files. Any session or coauthor resumes from them; one exported HTML file shares them.
-  - **Task management.** A task tree with status, dependencies, and what is ready next. Pin a comment to a task to steer it.
-  - **The project's stage at a glance.** Status rolls up the tree: planned, in progress, awaiting your call, done.
-- **[Know which results are current.](#/03-utility-skills/02-reproducibility)** Each table and figure traces to the script that made it. After an edit, the Graph view marks what went stale and rebuilds only that.
-- **[An agent that works with you.](#/04-workflows)** It edits the task file with you as a live canvas, pauses for feedback, and asks before spending on a review. Autonomous runs on request.
-- **Discipline as the work goes.** [Domain skills](#/02-domain-skills) for data analysis, theory, writing, and slides; independent review where it earns its cost; an integration step that lands the work as clean, protected code.
-- **Quality-of-life utilities.** [Utility skills](#/03-utility-skills) that read and cite papers from Zotero, convert PDFs to Markdown, merge branches by intent, and sync data across worktrees.
+- **[An agent that works with you.](#/04-workflows)** It asks you about decisions that the project does not settle, works on the task file with you, and pauses for feedback. You choose which results a second agent reviews and which ones you keep. It runs on its own when you ask for that.
+- **[A dashboard for the whole project.](#/02-dashboard)** It shows every task with its goal, results, status and dependencies. A comment that you pin to a paragraph reaches the agent with your next message. A new session or a coauthor resumes from the same files, and one exported HTML file shares them.
+- **[Results that you can trace and rebuild.](#/03-reproduction)** superRA records which script read which data to make each table and figure, in Stata, R, Python, Julia or any other language. After an edit, you see which results are stale, meaning that they may no longer match the code and data. You then rebuild them, or accept them with a reason.
+- **[Data and exhibits that you can look into.](#/02-dashboard)** Preview data sets, tables, PDFs and figures beside the script that made them, and ask for interactive exhibits when a fixed figure is not enough.
+- **[Discipline as the work goes.](#/05-domain-skills)** Domain skills for data analysis, theory, writing and slides tell the agent what to check, so that a merge that duplicates rows is caught at the step that caused it.
+- **[Tools for the daily work.](#/06-utility-skills)** They find, read, save and cite papers in Zotero, convert PDFs to Markdown, merge branches by intent, and keep data in sync across worktrees.
 
 ## How it works
 
@@ -119,36 +123,32 @@ Frameworks such as [Superpowers](https://github.com/obra/superpowers) target sof
 </svg>
 </div>
 
-- **[PLAN](#/04-workflows/01-plan)** — the agent scopes your request into a *task tree*: a directory of small `task.md` files, one per unit of work, that you review before execution starts.
-- **[IMPLEMENT](#/04-workflows/02-implement)** — the agent works each task with you, self-reviews, and asks whether to run an independent review now, later, or not at all. On request, autonomous mode hands the tasks to implementer and reviewer subagents.
-- **[INTEGRATE](#/04-workflows/03-integrate)** — you choose which results enter the permanent record and how they are protected. The agent syncs with your base branch, writes the record, and proposes one refactoring task; once you approve, it executes and ships.
+*Each box is a phase. The dashed lines show that a change of plan leads back to planning from any point.*
 
-Research is rarely this linear. Each phase also runs alone; a surprise mid-implementation or a later scope change routes back to PLAN; and exploratory work can be recorded as tasks after the fact.
+- **[Plan.](#/04-workflows/01-plan)** You describe the question. The agent asks about the open decisions, each with a recommended answer, and splits the work into tasks that you can read and change at any time.
+- **[Implement.](#/04-workflows/02-implement)** The agent does each task with you, writes the results into the task's file, and asks whether you want an independent review.
+- **[Integrate.](#/04-workflows/03-integrate)** You choose which results to keep and how to protect them. The agent merges the work into your project and writes the lasting record. It tidies the code once you have approved how.
+
+Research is rarely this linear. Each phase also runs alone, and a surprise in the results or a referee's question leads back to planning, where only the tasks it touches are reopened.
 
 ## Get started
 
-In Claude Code v2.1+:
+You need git and [uv](https://docs.astral.sh/uv/). superRA is built and tested on macOS. Linux should mostly work; Windows is untested.
+
+**Claude Code,** version 2.1 or later:
 
 ```bash
 claude plugin marketplace add FuZhiyu/superRA
 claude plugin install superRA@superRA
 ```
 
-Restart Claude Code, then in a project ask:
+**Codex:**
 
-```text
-Use superRA to onboard this project and show me the dashboard.
+```bash
+codex plugin marketplace add FuZhiyu/superRA
+codex plugin add superra@superra
 ```
 
-Onboarding builds a task tree and reproduction graph for the work already there, and changes nothing outside `superRA/` until you approve. For new work, the [Quickstart](#/01-quickstart) runs one study end to end. Codex setup, updating, and upgrading are in the [README](README.md).
+In Codex, then run `/hooks` and trust the superRA hooks ([more on Codex](docs/README.codex.md)).
 
-## Start here
-
-| You want to | Go to |
-|---|---|
-| Try one analysis end to end, or bring in an existing project | [Quickstart](#/01-quickstart) |
-| Learn the task tree, the dashboard, and the reproduction graph | [task-tree](#/03-utility-skills/01-task-tree) |
-| Know which tables and figures are out of date after an edit | [Reproducibility](#/03-utility-skills/02-reproducibility) |
-| Understand one phase and what you decide in it | [Workflows](#/04-workflows) |
-| Pick the discipline for your work | [Domain Skills](#/02-domain-skills) |
-| See an example task tree | [Showcase](#/06-showcase) |
+**Start a new session and follow the [Quickstart](#/01-quickstart).** It begins with a project that you already have, or with a new question, and shows you the dashboard along the way.

@@ -138,24 +138,20 @@ class TestFileLinkConsistency:
         body_target = Path(v["RESOLVED_ROOT"]) / "01-alpha/01-model" / "run.py"
         assert body_target.parent.is_dir()  # the dir the relative link resolves into
 
-    @pytest.mark.parametrize("options,folder,button,line", [
-        ({}, "vscode://file/{root}", "VS Code", ":5"),
-        ({"repo_file_base": "https://github.com/owner/repo/blob/abc123", "repo_root_prefix": "docs/tasks"},
-         "https://github.com/owner/repo/blob/abc123/docs/tasks", "GitHub", "#L5"),
-    ])
-    def test_export_links_files_under_the_task_root(self, nondefault_root, require_chromium, options, folder, button, line):
-        """The task-file button and a body link name the same folder, whatever the
-        root is called. A line anchor becomes VS Code's :line form."""
-        folder = folder.format(root=nondefault_root.resolve())
+    def test_export_links_files_under_the_task_root(self, nondefault_root, require_chromium):
+        """The task-file button and a body link name the same repository folder,
+        whatever the root is called."""
+        folder = "https://github.com/owner/repo/blob/abc123/docs/tasks"
         _write_task_md(nondefault_root / "01-alpha" / "task.md", "Alpha", "in-progress")
-        with _export_page(nondefault_root, "#/", **options) as page:
+        with _export_page(nondefault_root, "#/", repo_file_base="https://github.com/owner/repo/blob/abc123",
+                          repo_root_prefix="docs/tasks") as page:
             link = page.locator("#active-node a", has_text="code/main.py:5")
             link.wait_for()
-            assert link.get_attribute("href") == f"{folder}/code/main.py{line}"
+            assert link.get_attribute("href") == f"{folder}/code/main.py#L5"
             page.evaluate("location.hash = '#/01-alpha/01-model'")
             deep = page.locator('#active-node:has([data-path="01-alpha/01-model"]) .active-node-actions .open-btn')
             deep.wait_for()
-            assert deep.inner_text() == button
+            assert deep.inner_text() == "GitHub"
             assert deep.get_attribute("href") == f"{folder}/01-alpha/01-model/task.md"
 
     # --- Forest render / route / link -------------------------------------
@@ -195,7 +191,8 @@ class TestFileLinkConsistency:
     def test_subtree_export_resolved_root_is_subtree_dir(self, task_root):
         """A --root subtree export re-bases paths to the subtree, so RESOLVED_ROOT
         must be the subtree dir (not the full task root) — else re-based links
-        drop the subtree segment and point at missing files."""
+        drop the subtree segment and point at missing files. An export names it
+        from the project root."""
         _dashboard_render._jinja_env = None
         # Give the subtree a child so a re-based deep path exists.
         sub = task_root / "01-first" / "01-leaf"
@@ -203,9 +200,10 @@ class TestFileLinkConsistency:
         _write_task_md(sub / "task.md", "Leaf", "not-started", objective="x.")
         html = _dashboard_export.render_standalone_html(task_root, root="01-first")
         v = _injected_root_vars(html)
-        assert v["RESOLVED_ROOT"] == str((task_root / "01-first").resolve())
+        assert v["PROJECT_ROOT"] == ""
+        assert v["RESOLVED_ROOT"] == "/superRA/01-first"
         # Re-based "01-leaf/task.md" resolves under the subtree dir, on disk.
-        built = Path(v["RESOLVED_ROOT"]) / "01-leaf" / "task.md"
+        built = Path(f"{task_root.parent}{v['RESOLVED_ROOT']}") / "01-leaf" / "task.md"
         assert built.resolve() == (sub / "task.md").resolve()
         assert built.is_file()
 
@@ -605,38 +603,3 @@ console.log(JSON.stringify([
         assert json.loads(proc.stdout) == [
             "superRA/output/fig.png", "superRA/a/c.md", "superRA/../../etc/hosts", "my file.md", "100%.md",
         ]
-
-
-# ---------------------------------------------------------------------------
-# Canonical path basis: paths are relative to the resolved root, with forest
-# support (regression for the descend bug that dropped a leading segment when
-# <root>/task.md was absent).
-# ---------------------------------------------------------------------------
-
-@pytest.fixture
-def forest_root(tmp_path):
-    """A rootless forest: a superRA/ dir with no umbrella task.md, holding two
-    independent top-level trees, each with descendants."""
-    root = tmp_path / "superRA"
-    root.mkdir()
-
-    # Tree A: 01-alpha with a child and grandchild.
-    a = root / "01-alpha"
-    a.mkdir()
-    _write_task_md(a / "task.md", "Alpha", "in-progress", objective="Alpha root.")
-    a1 = a / "01-model"
-    a1.mkdir()
-    _write_task_md(a1 / "task.md", "Alpha Model", "not-started", objective="Model.")
-    a1a = a1 / "01-derive"
-    a1a.mkdir()
-    _write_task_md(a1a / "task.md", "Derive", "not-started", objective="Derive it.")
-
-    # Tree B: 02-beta with a child.
-    b = root / "02-beta"
-    b.mkdir()
-    _write_task_md(b / "task.md", "Beta", "not-started", objective="Beta root.")
-    b1 = b / "01-data"
-    b1.mkdir()
-    _write_task_md(b1 / "task.md", "Beta Data", "not-started", objective="Data.")
-
-    return root

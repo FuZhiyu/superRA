@@ -11,6 +11,7 @@ import shutil
 import socket
 import subprocess
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -89,6 +90,21 @@ def require_chromium():
             pytest.skip(f"Chromium unavailable: {exc}")
 
 
+@pytest.fixture(scope="module")
+def browser():
+    """One browser for a test file: Chrome where it is installed, else playwright's Chromium."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        chrome = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+        try:
+            browser = pw.chromium.launch(**({"executable_path": str(chrome)} if chrome.exists() else {}))
+        except Exception as exc:
+            pytest.skip(f"Chromium unavailable: {exc}")
+        yield browser
+        browser.close()
+
+
 def _free_port():
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.bind(("localhost", 0))
@@ -117,6 +133,36 @@ def _stop_live(thread):
     if _dashboard_live._server is not None:
         _dashboard_live._server.should_exit = True
     thread.join(timeout=5.0)
+
+
+def _start_app(port=None, **config):
+    """Serve the app as the test has set it up, on *port* or a free one. Returns its
+    URL, and a function that stops it and tells whether it has ended."""
+    import uvicorn
+
+    port = port or _free_port()
+    server = uvicorn.Server(uvicorn.Config(
+        plan_dashboard.app, host="127.0.0.1", port=port, log_level="error", **config))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 15
+    while not server.started:
+        assert time.monotonic() < deadline, "server did not start"
+        time.sleep(.05)
+
+    def stop(timeout=5):
+        server.should_exit = True
+        thread.join(timeout)
+        return not thread.is_alive()
+
+    return f"http://127.0.0.1:{port}", stop
+
+
+def _reset_worktrees():
+    """Forget the worktrees, their pages and their watchers."""
+    for registry in (_dashboard_state._worktree_cache, _dashboard_state._worktree_clients,
+                     _dashboard_state._worktree_watchers, _dashboard_state._worktree_locks):
+        registry.clear()
 
 
 @contextmanager
@@ -224,6 +270,7 @@ function makeEl(tag) {
             _src: val, dataset: {},
             getAttribute: function (n) { return n === 'src' ? this._src : null; },
             setAttribute: function (n, v) { if (n === 'src') this._src = v; },
+            closest: function () { return {}; },  // as if already linked: only the src is under test
           });
         })(im[1]);
       }
@@ -310,3 +357,18 @@ def _client_for(task_root, base_url: str | None = None, peer: str | None = None)
     if peer:
         kwargs["client"] = (peer, 50000)
     return TestClient(plan_dashboard.app, raise_server_exceptions=True, **kwargs)
+
+
+def _tiny_pdf(draw=b'0 0 1 rg 20 20 160 60 re f'):
+    """A PDF of one page, 200 by 100 points, with this drawing on it."""
+    objs = [b'<< /Type /Catalog /Pages 2 0 R >>', b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R >>']
+    objs.append(b'<< /Length %d >>\nstream\n%s\nendstream' % (len(draw), draw))
+    out, offsets = bytearray(b'%PDF-1.4\n'), []
+    for i, body in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b'%d 0 obj\n%s\nendobj\n' % (i, body)
+    xref = len(out)
+    out += b'xref\n0 %d\n0000000000 65535 f \n' % (len(objs) + 1) + b''.join(b'%010d 00000 n \n' % o for o in offsets)
+    out += b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (len(objs) + 1, xref)
+    return bytes(out)

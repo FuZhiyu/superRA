@@ -6,7 +6,7 @@ import shlex
 import time
 from typing import TYPE_CHECKING, Iterable
 
-from _repro_evidence import BLOCKING, STATUSES, select_steps
+from _repro_evidence import BLOCKING, select_steps
 from _task_validate import OUTPUT_CAP
 
 if TYPE_CHECKING:
@@ -17,13 +17,85 @@ DOWNLOAD_NOTES = ("Before downloading, read references/online-only-files.md "
                   "in the superRA:reproducibility skill.")
 
 
+# The dashboard's words and marks (`reproDisplayState` in dashboard-repro.js): a
+# step's mark is round, a check's is a box, and both mean the same inside.
+DISPLAY_STATES = ("failed", "stale", "missing", "never run", "affected", "running", "unverified", "unknown", "accepted",
+                  "fresh", "passed")
 _MARKS = {
-    "fresh": "✓",
-    "stale": "~",
-    "missing": "?",
+    "fresh": "●",
+    "stale": "◐",
+    "affected": "○",
     "failed": "✗",
-    "unverified": "○",
+    "accepted": "⊖",
+    "missing": "⊘",
+    "never run": "◌",
+    "running": "▷",
+    "unverified": "?",
+    "unknown": "…",
 }
+_CHECK_MARKS = {
+    "passed": "☑",
+    "stale": "◧",
+    "affected": "☐",
+    "failed": "☒",
+    "accepted": "⊟",
+}
+
+
+def display_state(entry: StepStatus) -> str:
+    """The word a reader sees for *entry*; `status` in the JSON keeps its own values.
+
+    Its own failure, missing output or change comes first. `affected` is a step
+    whose `status` counts a producer's trouble while its `local_status` finds
+    nothing changed here. `reproDisplayState` in the dashboard is the same rule.
+    """
+    if entry.running:
+        return "running"
+    if entry.unsure:
+        return "unknown"
+    own = entry.local_status or entry.status
+    if own in ("failed", "stale"):
+        return own
+    if own == "missing":
+        return "missing" if entry.changes else "never run"
+    if own not in ("fresh", "unverified"):
+        return "unknown"
+    if entry.status in ("stale", "missing", "failed"):
+        return "affected"
+    if "unverified" in (own, entry.status):
+        return "unverified"
+    if entry.status != "fresh":
+        return "unknown"
+    return "accepted" if entry.acceptance else "passed" if entry.step.kind == "check" else "fresh"
+
+
+def state_mark(entry: StepStatus) -> str:
+    state = display_state(entry)
+    return (_CHECK_MARKS.get(state) if entry.step.kind == "check" else None) or _MARKS[state]
+
+
+def state_counts(entries: Iterable[StepStatus]) -> str:
+    """`1 stale, 4 affected`; a failed check is counted as one, since its result may be wrong."""
+    counts: dict[str, int] = {}
+    for entry in entries:
+        state = display_state(entry)
+        word = "check failed" if state == "failed" and entry.step.kind == "check" else state
+        counts[word] = counts.get(word, 0) + 1
+    if counts.get("check failed", 0) > 1:
+        counts["checks failed"] = counts.pop("check failed")
+    order = ("failed", "check failed", "checks failed", *DISPLAY_STATES[1:])
+    return ", ".join(f"{counts[word]} {word}" for word in order if word in counts)
+
+
+def display_reason(entry: StepStatus) -> str:
+    state = display_state(entry)
+    if state == "affected":
+        by = f"by {entry.origin}"
+        return f"{by}; not verified here: {entry.local_reason}" if entry.local_status == "unverified" else by
+    if state == "accepted":
+        given = " ".join((entry.acceptance.get("reason") or "").split())
+        return "not run on the current files" + (f"; reason given: {given[:77] + '…' if len(given) > 78 else given}" if given else "")
+    return "" if state == "never run" and not entry.incomplete else entry.reason.replace("reviewed baseline", "accepted")
 
 
 def format_size(size: int | None) -> str:
@@ -79,6 +151,13 @@ def repro_command(verb: str, targets: Iterable[str], *flags: str) -> str:
     return " ".join(["superra repro", verb, *(shlex.quote(t) for t in (list(targets) or ["."])), *flags])
 
 
+def unwritten_exits(target: str) -> str:
+    """The four ways out for a step whose last run left an output as it was."""
+    return ("Correct the script, or take the file off the step's `outs`. If the file is right as it is, accept it: "
+            f"`superra repro accept {shlex.quote(target)} --reason '…'`. If the command skips an unchanged file on purpose, "
+            "add `may_skip: true` to that output.")
+
+
 def unverified_boundary(report: StatusReport) -> list[str]:
     """The first `unverified` producer on each path back from the selection."""
     by_name = report.by_name
@@ -103,15 +182,8 @@ def _status_line(entry: StepStatus, width: int, readers: bool = True) -> str:
     duration = f"  {entry.duration:.1f}s" if entry.duration else ""
     count = f"outside readers: {len(entry.external_consumers)}"
     middle = f"{count:<19}  " if readers else ""
-    return f"{_MARKS[entry.status]} {entry.step.name:<{width}}  {entry.status:<10}  {middle}{entry.reason}{duration}"
-
-
-def _counts(entries: list[StepStatus]) -> str:
-    return ", ".join(
-        f"{sum(1 for e in entries if e.status == name)} {name}"
-        for name in STATUSES
-        if any(e.status == name for e in entries)
-    )
+    return (f"{state_mark(entry)} {entry.step.name:<{width}}  {display_state(entry):<10}  "
+            f"{middle}{display_reason(entry)}{duration}").rstrip()
 
 
 def format_status(report: StatusReport) -> str:
@@ -126,12 +198,12 @@ def format_status(report: StatusReport) -> str:
         scope = "for every registered step"
     else:
         scope = f"for {', '.join(report.targets)}" + ("" if report.upstream else " (--only)")
-    lines.append(f"{len(entries)} step(s) {scope}: {_counts(entries)}")
+    lines.append(f"{len(entries)} step(s) {scope}: {state_counts(entries)}")
 
     producers = report.producers
     if producers:
-        lines.append(f"{len(producers)} producer(s) behind them: {_counts(producers)}")
-        # Where staleness starts first, then the steps it lifts.
+        lines.append(f"{len(producers)} producer(s) behind them: {state_counts(producers)}")
+        # The steps that changed first, then the ones they affect.
         blocking = sorted((e for e in producers if e.status in BLOCKING),
                           key=lambda e: (e.local_status or e.status) not in BLOCKING)
         if blocking:
@@ -176,6 +248,10 @@ def format_status(report: StatusReport) -> str:
     if errors:
         lines.append("")
         lines.append(f"{len(errors)} graph error(s); run `superra task check`.")
+    unwritten = [f"{e.step.task_path or '.'}#{e.step.name}" for e in report.entries if e.unwritten]
+    if unwritten:
+        lines.append("A run that does not write every output leaves its step stale. "
+                     + unwritten_exits(unwritten[0] if len(unwritten) == 1 else "<step>"))
     stale = {e.step.name for e in entries if e.status != "fresh"}
     pointed = [t for t in (report.targets or ["."]) if stale & set(select_steps(report.graph, [t])[0])]
     if pointed:

@@ -1,10 +1,13 @@
 """Task-scoped execution and concurrent declaration edits, using real commands."""
 import json
+import time
 
 import pytest
 
-from _repro_state import compute_status, read_run_record, select_steps
+from _repro_state import compute_status, known_status, read_run_record, select_steps
 from _repro_acceptance import receipt_path
+from _repro_render import display_state
+from test_repro_acceptance import review
 from test_repro_runner import CHAIN, project, TASK_X  # noqa: F401
 
 
@@ -80,6 +83,7 @@ def test_receipt_history_and_current_lock_evidence_are_distinct(project):
 
 def test_task_reader_preserves_global_freshness_and_local_evidence(project):
     from task_read import _reproduction_view, _render_reproduction_human
+    from _task_snapshot import step_states
     project.write('output/a.txt', 'saved\n')
     assert project.run('build', '02-b', '--only') == 0
     graph = project.graph()
@@ -89,7 +93,8 @@ def test_task_reader_preserves_global_freshness_and_local_evidence(project):
     assert row['status'] == 'stale'
     assert row['local_status'] == 'fresh'
     assert row['boundary_inputs'][0]['provenance'] == 'no successful build recorded'
-    assert 'own state: fresh' in '\n'.join(_render_reproduction_human(view))
+    states, _ = step_states(graph, project.root / 'superRA', {'build-b'})
+    assert '- build-b: affected — by build-a [outs:' in '\n'.join(_render_reproduction_human(view, states))
 
 
 def test_saved_input_mutation_during_execution_rejects_receipt(project):
@@ -191,3 +196,67 @@ def test_relevant_declaration_change_during_execution_is_rejected(project, chang
     assert project.run('build', '01-a') == 1
     assert not receipt_path(project.paths, 'build-a').exists()
 
+
+def _known(project):
+    """The state words of all steps bar build-x as far as the saved hashes tell."""
+    report, running = known_status(project.graph(), project.paths, None, time.time())
+    assert not running
+    return {entry.step.name: display_state(entry) for entry in report.entries if entry.step.name != 'build-x'}
+
+
+def _words(project):
+    report = compute_status(project.graph(), project.paths, upstream=True)
+    return {entry.step.name: display_state(entry) for entry in report.entries}
+
+
+SAME, NEW = '# again\n', 'echo new >> output/a.txt\n'
+
+
+@pytest.mark.parametrize('before, a, after, b, check', [
+    (None, NEW, '', 'stale', 'affected'),
+    (None, SAME, '', 'fresh', 'passed'),
+    ('stale', SAME, '', 'stale', 'affected'),
+    ('stale', NEW, '', 'stale', 'affected'),
+    ('failed', SAME, '', 'failed', 'affected'),
+    ('failed', NEW, '', 'failed', 'affected'),
+    ('missing', NEW, '', 'missing', 'stale'),
+    ('accepted', SAME, '', 'accepted', 'passed'),
+    ('accepted', NEW, '', 'stale', 'affected'),
+    ('never run', NEW, '', 'never run', 'never run'),
+    ('changed input', '', '', 'fresh', 'passed'),
+    (None, SAME, 'declaration', 'stale', 'affected'),
+])
+def test_after_a_build_the_saved_hashes_tell_every_state_as_a_full_read_finds_it(project, before, a, after, b, check):
+    first, script = project.read('Code/a.sh'), project.read('Code/b.sh')
+    assert project.run('build', '01-a' if before == 'never run' else '.') == 0
+    if before in ('stale', 'accepted'):
+        project.write('Code/b.sh', script + '# edited\n')
+    if before == 'accepted':
+        review(project, ('02-b#build-b',))
+    if before == 'failed':
+        project.write('Code/b.sh', 'exit 1\n')
+        assert project.run('build', '02-b') == 1
+    if before == 'missing':
+        (project.root / 'output/b.txt').unlink()
+    if before == 'changed input':
+        project.write('Code/a.sh', first + NEW)
+        assert project.run('build', '01-a') == 0 and _known(project)['build-b'] == 'stale'
+    _words(project)
+    if after == 'declaration':
+        project.write('later.md', project.read('superRA/02-b/task.md').replace('/a.txt"\n', '/a.txt"\n      - Code/x.sh\n'))
+        a += 'cp later.md superRA/02-b/task.md\n'
+    project.write('Code/a.sh', first + a)
+    assert project.run('build', '01-a') == 0
+    assert _known(project) == {'build-a': 'fresh', 'build-b': b, 'check-b': check}
+    assert _known(project).items() <= _words(project).items()
+
+
+@pytest.mark.parametrize('a, b, check', [(SAME, 'unknown', 'unknown'), (NEW, 'stale', 'affected')])
+def test_a_file_that_nothing_has_read_makes_a_step_unknown_when_that_matters(project, reads, a, b, check):
+    assert project.run('build', '.') == 0
+    project.write('Code/a.sh', project.read('Code/a.sh') + a + "echo '# edited' >> Code/b.sh\n")
+    assert project.run('build', '01-a') == 0
+    reads.clear()
+    assert _known(project) == {'build-a': 'fresh', 'build-b': b, 'check-b': check}
+    assert not reads
+    assert _words(project)['build-b'] == 'stale'

@@ -7,8 +7,8 @@ from _repro import build_graph, is_glob
 from _online_only import is_online_only
 from _repro_evidence import Change, HashCache, spec_hash, state_nodes, unread, unread_phrase
 from _repro_layout import absolute
-from _repro_records import baseline, identity, lock_digest, matching_receipt, receipt_path, source_signature
-from _repro_store import ReproStateError, atomic_json, read_lock, read_run_record
+from _repro_records import baseline, identity, lock_digest, matching_receipt, receipt_path, settled_run, source_signature
+from _repro_store import ReproStateError, RunRefused, atomic_json, few, read_lock, read_run_record
 
 
 def boundary_sources(graph, names, consumers=None):
@@ -75,7 +75,7 @@ def _boundary_row(dep, producer, outs, paths, cache, lock, baselines):
                 **({'here': here} if here else {}),
                 task=producer.task_path, digest=None if here else digest, provenance=provenance,
                 sidecar=any(out.sidecar is not None for out in outs),
-                consumers=[], producer_outcome=read_run_record(paths, producer.name).get('outcome'))
+                consumers=[], producer_outcome=settled_run(read_run_record(paths, producer.name)).get('outcome'))
 
 
 def _bytes_verified(graph, paths, item):
@@ -198,6 +198,6 @@ class BuildGuard:
             updated = _execution_contract(current, self.names)
             changed = [name for name in self.contract if self.contract[name] != updated.get(name)]
             if changed:
-                raise ReproStateError('selected execution declarations or configuration changed: '
-                                      + ', '.join(changed) + '; retry affected work')
+                names = [name for name in changed if name != '_duplicates']
+                raise RunRefused(f"The declaration or configuration of {few(names) or 'a step'} changed during the build. Build it again.")
             self.signature = signature

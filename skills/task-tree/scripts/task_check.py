@@ -2,7 +2,8 @@
 
 Checks:
 1. Status validity — all status values in valid enum, no approved task retains
-   blocking review findings, flags stale review_status / integration_status fields.
+   blocking review findings, an approved_by record is one that counts, flags stale
+   review_status / integration_status fields.
 2. Dependency integrity — all depends_on resolve to existing siblings,
    no cycles, flags dependencies on archived tasks.
 3. Rollup consistency — stored parent status matches compute_status()
@@ -14,7 +15,8 @@ Checks:
    _repro.build_graph and _repro.check_external_globs. Never-built steps are runner state, not a
    finding, so a fresh clone still checks clean. Plus an advisory warning per
    generated-looking file a task's ## Results links that no step produces or
-   reads; see _repro_signals.check_results_coverage.
+   reads; see _repro_signals.check_results_coverage. And one per step
+   that uses project code it does not list; see _repro_loads.
 
 Exit code 0 if clean, 1 if issues found.
 """
@@ -28,6 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from _repro import build_graph, check_external_globs
+from _repro_loads import unlisted_code, warn
 from _repro_signals import check_results_coverage
 from _step_links import check_step_links
 from _task_io import (
@@ -41,6 +44,8 @@ from _task_validate import (
     OUTPUT_CAP,
     Finding,
     invalid_status_message,
+    leftover_approver,
+    validate_approved_by,
     validate_review_notes,
 )
 
@@ -76,11 +81,26 @@ def _check_status_recursive(
             message=message,
         ))
 
+    for message in validate_approved_by(task):
+        findings.append(Finding(
+            task_path=task.path,
+            category="status",
+            severity="warning",
+            message=message,
+        ))
+
     # Check for stale review_status / integration_status in raw frontmatter
     task_md = task.dir_path / "task.md"
     if task_md.exists():
         text = task_md.read_text(encoding="utf-8", errors="replace")
         fm, _ = parse_frontmatter(text)
+        if leftover_approver(text):
+            findings.append(Finding(
+                task_path=task.path,
+                category="status",
+                severity="warning",
+                message=f"approved_by is left over from an earlier approval, and the task is {task.status}; remove the line",
+            ))
         stale_fields = {"review_status", "integration_status"}
         for field_name in sorted(stale_fields & fm.keys()):
             value = fm[field_name]
@@ -218,6 +238,7 @@ def run_checks(
             project_root = task_root.resolve().parent
             findings.extend(check_external_globs(graph, project_root))
             findings.extend(check_results_coverage(graph, root, project_root))
+            findings.extend(warn(unlisted_code(graph, project_root, task_root)))
         if category is None or category == "links":
             findings.extend(check_step_links(task_root, graph))
 

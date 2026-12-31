@@ -87,6 +87,8 @@ function filePeekShow(anchor, touch) {
   var logical = anchor.dataset.refFile || (anchor.dataset.rpAction === 'file-open' && anchor.dataset.value);
   var file = logical && _reproData && reproFiles()[logical];
   if (file && !reproFileState(logical).cloud) card.firstChild.insertAdjacentHTML('beforebegin', readerFileState(file));
+  var writer = file && file.producers.length && workspaceStepIndex().byName[file.producers[0]];
+  if (writer) card.querySelector('.rp-float-head').insertAdjacentHTML('afterend', '<p class="file-peek-owner">Output' + escapeHtml(reproInTask(writer.task)) + '</p>');
   (anchor.closest('dialog[open]') || document.body).appendChild(card);
   filePeekPlace(card, anchor);
   readerPeek(path, card._abort.signal).then(function(peek) {
@@ -417,6 +419,26 @@ function renderDataPreview(body, status, data, hover, format) {
   scroll.appendChild(table);
   body.appendChild(scroll);
 }
+/* The browser shows a title on hover only. A chip reached with the keyboard
+   shows it too, unless the file preview says the same. Screen readers read the
+   title itself, so the note stays out of their way. */
+function hideRefNote() { var note = document.getElementById('ref-note'); if (note) note.remove(); }
+function showRefNote(anchor) {
+  hideRefNote();
+  if (!anchor.title || anchor.dataset.peek) return;
+  var note = document.createElement('div');
+  note.id = 'ref-note';
+  note.setAttribute('aria-hidden', 'true');
+  note.textContent = anchor.title;
+  (anchor.closest('dialog[open]') || document.body).appendChild(note);
+  var a = anchor.getBoundingClientRect();
+  placeFloat(note, { left: a.left, below: a.bottom + 6, above: a.top - 6 }, windowBox());
+}
+document.addEventListener('focusin', function(e) { if (e.target.matches('.ref:focus-visible')) showRefNote(e.target); else hideRefNote(); });
+document.addEventListener('focusout', hideRefNote);
+document.addEventListener('scroll', hideRefNote, {capture:true, passive:true});
+document.addEventListener('keydown', function(e) { if (e.key === 'Escape') hideRefNote(); }, true);
+
 /* Keep a tap as the direct path into the reader. On file buttons only,
    a still finger gets the desktop preview and can lift to read it. */
 (function() {
@@ -435,7 +457,7 @@ function renderDataPreview(body, status, data, hover, format) {
     if (e.target.closest('#file-peek.is-touch-peek')) return;
     dismiss();
     if (e.pointerType !== 'touch' || !e.isPrimary || e.button !== 0) return;
-    var anchor = e.target.closest('button[data-peek]:enabled');
+    var anchor = e.target.closest('button[data-peek]:enabled,.ref[role=button][data-peek]');
     if (!anchor) return;
     filePeekClose();
     pending = {id:e.pointerId, anchor:anchor, x:e.clientX, y:e.clientY, timer:setTimeout(function() {
@@ -455,7 +477,7 @@ function renderDataPreview(body, status, data, hover, format) {
   window.addEventListener('resize', dismiss);
   document.addEventListener('keydown', cancel, true);
   document.addEventListener('contextmenu', function(e) {
-    var anchor = e.target.closest('button[data-peek]');
+    var anchor = e.target.closest('button[data-peek],.ref[role=button][data-peek]');
     if (anchor && (pending && pending.anchor === anchor || held === anchor && e.pointerType === 'touch')) e.preventDefault();
   }, true);
   document.addEventListener('click', function(e) {
@@ -492,9 +514,18 @@ function linkReaderFile(a, task, path, href) {
   if (!window.STANDALONE) a.dataset.peek = project ? file : taskRelOpenPath(task, file);
 }
 
+/* The link that names an embedded table or PDF, for a click on the page or table
+   itself. Its page controls, and text being selected, keep the click. */
+function embedSourceLink(target) {
+  var slot = target.closest('.artifact-embed[data-table-source],.artifact-embed[data-pdf-source]');
+  if (!slot || target.closest('a,button,input,select,summary') || String(window.getSelection())) return null;
+  var path = slot.dataset.tableSource || slot.dataset.pdfSource;
+  return Array.from(slot.closest('#active-node')?.querySelectorAll('a[data-ref-path]') || []).find(function(a) { return a.dataset.refPath === path; });
+}
 function openFilePageLink(e) {
-  var link = e.target.closest && e.target.closest('a[data-file-page],a[data-attachment-page],a[data-ref-file]');
-  if (!link || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  if (!e.target.closest || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  var link = e.target.closest('a[data-file-page],a[data-attachment-page],a[data-ref-file]');
+  if (!link) { embedSourceLink(e.target)?.click(); return; }
   e.preventDefault();
   filePeekClose();
   if (link.dataset.refFile) inspectFile(link.dataset.refFile, true);
@@ -760,6 +791,7 @@ function formatArtifactBytes(value) {
 
 function artifactUnavailableReason(entry) {
   if (entry.previewable) return '';
+  if ((entry.export || {}).reason === 'names-a-folder') return standaloneOmittedReason(entry);
   if (!entry.download_only) return 'Preview unavailable — file exceeds the preview limit.';
   return 'Download only — active or unsupported content is never rendered.';
 }
@@ -791,7 +823,8 @@ function addArtifactAction(row, label, target) {
 
 function addArtifactOpen(row, taskPath, entry) {
   var href = entry.url || artifactOpenHref(taskPath, entry.path);
-  if (!href || href === '#') return;
+  // A browser refuses to open embedded bytes in a tab of their own; Download serves them.
+  if (!href || href === '#' || href.startsWith('data:')) return;
   var label = entry.kind === 'html' && !window.STANDALONE ? 'Open in new tab' : 'Open';
   var open = addArtifactAction(row, label, href);
   open.target = '_blank';
@@ -801,9 +834,29 @@ function addArtifactOpen(row, taskPath, entry) {
   }
 }
 
+function attachmentProjectPath(taskPath, path) {
+  if (!window.STANDALONE || !RESOLVED_ROOT.startsWith(PROJECT_ROOT + '/')) return taskRelOpenPath(taskPath, path);
+  return RESOLVED_ROOT.slice(PROJECT_ROOT.length + 1) + '/' + (taskPath ? taskPath + '/' : '') + path;
+}
+/* A file the graph declares offers what made it and what uses it, wherever its
+   page was opened from. The buttons appear once the graph has loaded. */
+function addArtifactLineage(row, path) {
+  if (window.DOC_MODE) return;
+  loadReproData(false).then(function() {
+    var file = reproFileAt(path);
+    if (!file || !row.isConnected) return;
+    var slot = document.createElement('span');
+    slot.className = 'artifact-lineage';
+    slot.onclick = onReproClick;
+    slot.innerHTML = readerDependencyButtons('file-filter', file.logical);
+    row.firstElementChild.after(slot);
+  }).catch(function() {});
+}
+
 function buildArtifactActions(taskPath, entry) {
   var actions = artifactActionRow();
   addArtifactAction(actions, 'Back to task', function() { setActive(taskPath); });
+  addArtifactLineage(actions, entry.url ? entry.path.slice(1) : attachmentProjectPath(taskPath, entry.path));
   if (entry.url) {
     if (entry.size != null && !entry.online_only) {
       if (window.LOCAL_OPEN && entry.kind !== 'html') addArtifactOpen(actions, taskPath, entry);
@@ -1027,7 +1080,7 @@ function loadAttachmentBranches(nodes) {
    ordinary Markdown heading fragments without putting document IDs into the app. */
 function revealArtifactAnchor(body, anchor, focus) {
   var target = Array.from(body.querySelectorAll('h1,h2,h3,h4,h5,h6')).find(function(h) {
-    var slug = h.textContent.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-');
+    var slug = headingSlug(h.textContent);
     return h.id === anchor || slug === anchor.toLowerCase();
   });
   /* Source links use #L42 or #L42C3. Place a marker in the existing text
@@ -1191,9 +1244,10 @@ async function openHtmlFrame(taskPath, entry, title) {
 }
 
 function standaloneOmittedReason(entry) {
-  return (entry.export || {}).reason === 'total-byte-limit'
-    ? 'Not embedded — this export reached its total size limit.'
-    : 'This file was not embedded in the export.';
+  return {
+    'total-byte-limit': 'Not embedded — this export reached its total size limit.',
+    'names-a-folder': 'Left out — this file names a folder on the computer that made this copy.',
+  }[(entry.export || {}).reason] || 'This file was not embedded in the export.';
 }
 
 function artifactStateNote(text) {
@@ -1323,8 +1377,15 @@ if (!window.STANDALONE) {
   new MutationObserver(scheduleEmbedWatch).observe(reader, {childList:true});
 }
 
-function hydrateEmbeds(root) {
+/* A refresh replaces the card *before*. A picture that it showed comes back at
+   once, in the version already loaded, so the text below does not move. */
+function hydrateEmbeds(root, before) {
+  var shown = new Map();
+  before?.querySelectorAll('img[data-embed-src]').forEach(img => {
+    if (img.naturalWidth) shown.set(img.dataset.embedSrc, img._embedVersion);
+  });
   root.querySelectorAll('img[data-embed-file][data-embed-src]').forEach(img => {
+    if (shown.has(img.dataset.embedSrc)) img._embedVersion = shown.get(img.dataset.embedSrc);
     startEmbeddedFile(img, () => loadEmbeddedImage(img));
   });
   root.querySelectorAll('.artifact-embed:not([data-embed-state])').forEach(function(slot) {

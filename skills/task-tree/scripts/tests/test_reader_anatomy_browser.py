@@ -20,9 +20,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _dashboard_export  # noqa: E402
 import repro_run  # noqa: E402
-from test_dag_workspace_browser import _tiny_pdf  # noqa: E402
+from dashboard_fixtures import _tiny_pdf, browser  # noqa: E402,F401
 from test_readable_staleness_browser import (  # noqa: E402,F401
-    TASKS, at_file, at_step, browser, build_fixture, serve)
+    TASKS, at_file, at_step, build_fixture, serve)
 
 VIEWPORTS = {'wide': (1400, 900), 'narrow': (390, 844)}
 EXPANDED = list(TASKS) + ['06-figure']
@@ -107,7 +107,7 @@ def test_screenshots(browser, site, theme, viewport, layout):
         assert page.locator('#repro-detail .rp-fresh-evidence').is_hidden()
         page.wait_for_timeout(300)
         page.screenshot(path=str(out / f'file-reader-{name}-{suffix}.png'))
-    # An output's Freshness: the writer and each reader once, with its own evidence.
+    # An output's Steps and checks: the writer and each reader once, with its own evidence.
     page.evaluate("inspectFile('out/clean.csv', true)")
     at_file(page, 'out/clean.csv')
     assert page.locator('#repro-detail .rp-fresh-evidence').is_hidden()
@@ -186,17 +186,17 @@ def test_readers_share_one_header_action_row_and_section_style(browser, site, la
         assert one(card['button']) == button
         title = one(seen['step']['title'])
         assert one(card['title']) == {k: title[k] for k in ('fontFamily', 'fontWeight', 'color')}
-        assert page.locator('#rp-explain-card .reader-meta .repro-step-state').inner_text().split() == ['◐', 'stale', '·', 'upstream']
+        assert page.locator('#rp-explain-card .reader-meta .repro-step-state').inner_text().split() == ['affected', '·', 'online-only']
         page.close()
 
 
-# Every step name Freshness shows, outside the writer's causes and the hash evidence.
+# Every step name that Steps and checks shows, outside the writer's causes and the hash evidence.
 FRESHNESS_NAMES = r"""() => [...document.querySelectorAll('#repro-detail .repro-freshness :is(.fn-step, [data-rp-action=related])')]
   .filter(e => !e.closest('.fn-causes, .rp-fresh-evidence')).map(e => e.dataset.value)"""
 
 
 def test_file_page_states_each_fact_once(browser, site):
-    """Header, actions, Preview, Freshness; the writer and every reader listed once, inside Freshness."""
+    """Header, actions, Preview, Steps and checks; the writer and every reader listed once, inside the last."""
     page = open_page(browser, site['url'], '02-model')
     page.wait_for_selector('#active-node .repro-steps')
     for path, writers, readers in [('out/clean.csv', ['clean'], ['merge', 'vendor-join']),
@@ -206,7 +206,7 @@ def test_file_page_states_each_fact_once(browser, site):
         page.evaluate("document.querySelectorAll('#repro-detail details').forEach(d => d.open = true)")
         order = page.evaluate("""() => [...document.querySelector('#repro-detail article').children].map(e =>
           e.matches('header') ? 'header' : e.matches('.reader-actions') ? 'actions' : (e.querySelector('.reader-section-title') || {}).textContent)""")
-        assert order[:4] == ['header', 'actions', 'Preview', 'Freshness'], order
+        assert order[:4] == ['header', 'actions', 'Preview', 'Steps and checks'], order
         steps = page.locator('#repro-detail .fn-step').evaluate_all('els => els.map(e => e.dataset.value)')
         assert sorted(steps) == sorted(writers + readers) and len(steps) == len(set(steps)), steps
         assert page.locator('#repro-detail .fn-in .fn-step').evaluate_all('els => els.map(e => e.dataset.value)') == writers
@@ -550,7 +550,7 @@ def test_prose_record_chips_preserve_authored_labels_and_follow_title_changes(br
     box = page.locator('#citations')
     assert box.locator('a.ref-task .ref-name').all_inner_texts() == ['Draw the figure', 'the figure']
     assert box.locator('a.ref-task em').inner_text() == 'figure'
-    assert box.locator('a.ref-task .ref-status[data-status=in-progress]').count() == 2
+    assert box.locator('a.ref-task[data-status=in-progress] .rp-task-mark').count() == 2
     assert box.locator('a.ref-step .ref-name').all_inner_texts() == ['Plot A & B', 'our results']
     page.evaluate("""() => {
       workspaceStepIndex().byName.plot.title = 'A revised figure';
@@ -565,7 +565,7 @@ def test_prose_record_chips_preserve_authored_labels_and_follow_title_changes(br
 
 def test_press_and_hold_previews_a_file_and_tap_still_opens_it(browser, site):
     page = open_page(browser, site['url'], '06-figure', 'dark', 'narrow', touch=True)
-    chip = page.locator('#step-plot button[data-peek="Data/guide.pdf"]')
+    chip = page.locator('#step-plot .ref[data-peek="Data/guide.pdf"]')
     chip.wait_for()
     page.evaluate('document.fonts.ready')
     chip.scroll_into_view_if_needed()
@@ -640,12 +640,14 @@ def test_arrow_link_aligns_and_caches_a_small_hover_sample(browser, site):
     page.evaluate('document.fonts.ready')
     # Measure actual text, without inserting a probe that can change the line box.
     delta = link.evaluate("""link => {
-        const top = node => {
+        const pen = document.createElement('canvas').getContext('2d');
+        const baseline = node => {
             const range = document.createRange();
             range.selectNodeContents(node);
-            return range.getBoundingClientRect().top;
+            pen.font = getComputedStyle(node.nodeType === 3 ? node.parentElement : node).font;
+            return range.getBoundingClientRect().top + pen.measureText('x').fontBoundingBoxAscent;
         };
-        return top(link.previousSibling) - top(link.querySelector('.ref-name'));
+        return baseline(link.previousSibling) - baseline(link.querySelector('.ref-name'));
     }""")
     assert abs(delta) <= 1
     requests = []
@@ -731,14 +733,14 @@ def test_leaving_slow_hover_releases_reader_and_discards_result(browser, site, m
     page.close()
 
 
-def test_online_only_file_uses_dashes_without_decoding(browser, site):
+def test_online_only_file_shows_a_cloud_without_decoding(browser, site):
     page = open_page(browser, site['url'], '02-model')
     requests = []
     page.on('request', lambda req: requests.append(req.url))
     link = page.locator('a.ref-file[data-ref-file="Data/vendor.csv"]')
     for el in [link, page.locator('#step-vendor-join .file-target[data-value="Data/vendor.csv"]')]:
-        icon = el.locator('.rp-ft[data-online-only] path:first-child')
-        assert icon.evaluate('e => getComputedStyle(e).strokeDasharray') != 'none'
+        assert el.locator('.repro-cloud').count() == 1
+        assert el.locator('.rp-ft path').first.evaluate('e => getComputedStyle(e).strokeDasharray') == 'none'
     assert not page.locator('a.ref-file[data-ref-file="out/clean.csv"] [data-online-only]').count()
     link.hover()
     page.locator('#file-peek .repro-hint:has-text("Online-only here")').wait_for()

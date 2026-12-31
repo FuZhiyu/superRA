@@ -322,7 +322,7 @@ def test_output_names_rewritten_files_and_stale_steps(project, capsys):
     move(project)
     out = capsys.readouterr().out
     assert "in 2 project file(s): Code/read.py," in out
-    assert "changed 2 step(s), so they and anything downstream read stale" in out
+    assert "changed 2 step(s), so they read stale and anything downstream reads affected" in out
     assert out.rstrip().endswith("build, read")
 
 

@@ -45,7 +45,7 @@ Run the committed `./superRA/superra` wrapper created above — contributors ins
 
 **Missing Tailscale URL?** Check `./superRA/superra dashboard --help` for `pair`. A project plugin can override the user version. Check `dashboard.tailscale` and whether the server started with `--local`.
 
-**Server predates an upgrade?** Old processes can serve mismatched graph scripts. Coordinate `./superRA/superra dashboard stop` and relaunch from the intended worktree. All worktrees in the repository share the server.
+**Coordinate `./superRA/superra dashboard stop`:** all worktrees in the repository share the server.
 
 ## Task File Format
 
@@ -78,7 +78,7 @@ Field-by-field anatomy and body-section ownership: `references/task-file-contrac
 | To do X | See |
 |---|---|
 | Create / rename / link / move tasks; bulk status propagation; append results programmatically | `references/commands.md` |
-| Read or resolve task comments (the read/resolve loop; comments also surface via `superra task read`) | `references/commands.md §Comments` |
+| List task comments (they also surface via `superra task read`) | `references/commands.md §Comments` |
 | Validate tree structure, fix status inconsistencies, diagnose orphaned `depends_on` entries | `references/commands.md §Diagnostics` |
 | Rebuild steps, inspect change impact, or accept reviewed results | [commands.md §Reproduction](references/commands.md#reproduction) |
 | Task-file anatomy, fields, status/dependencies, inherited context, results shape, stale-content, figure embedding | `references/task-file-contract.md` |

@@ -14,15 +14,16 @@ from urllib.parse import quote
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from dashboard_fixtures import browser  # noqa: E402,F401
 from test_dag_workspace_browser import UNLINKED_NAMES  # noqa: E402
 from test_readable_staleness_browser import (  # noqa: E402,F401
-    SENTENCES, at_file, at_step, browser, site)
+    SENTENCES, at_file, at_step, site)
 import _dashboard_export  # noqa: E402
 
 VIEWPORTS = {'wide': (1400, 900), 'narrow': (390, 844)}
 REFERENCE_ACTIONS = ('related', 'file-open', 'file-step', 'back-to-file')
-CLOUD = chr(0x2601) + chr(0xFE0E)
 
 # Contrast, height and baseline of every visible chip; each probe is an empty
 # inline-block, whose bottom edge sits on its line's baseline.
@@ -31,12 +32,10 @@ CHIP_AUDIT = r"""async () => {
   const selector = '#task-preview .ref, #rp-explain-card .ref';
   await Promise.allSettled([...document.querySelectorAll(selector)].flatMap(
     chip => chip.getAnimations().map(animation => animation.finished)));
-  const hex = h => 'rgb(' + [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).join(',') + ')';
   const lum = c => { const v = c.match(/[\d.]+/g).slice(0, 3).map(Number).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; });
     return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
-  const ink = m => { const s = getComputedStyle(m), ft = s.getPropertyValue('--ft-ink').trim();
-    return m.classList.contains('rp-ft') ? (ft.startsWith('#') ? hex(ft) : ft) : m.classList.contains('ref-status') ? s.backgroundColor : s.color; };
+  const ink = m => { const s = getComputedStyle(m); return s.color; };
   const probe = () => { const p = document.createElement('span'); p.style.cssText = 'display:inline-block;width:0;height:0'; return p; };
   const out = [];
   document.querySelectorAll(selector).forEach(chip => {
@@ -45,12 +44,16 @@ CHIP_AUDIT = r"""async () => {
     const row = { name: chip.querySelector('.ref-name').textContent, kind: chip.className, text: ratio(s.color, s.backgroundColor),
       mark: ratio(ink(mark), s.backgroundColor), tag: tag ? ratio(getComputedStyle(tag).color, getComputedStyle(tag).backgroundColor) : null };
     const parent = chip.parentElement, line = parseFloat(getComputedStyle(parent).lineHeight);
-    row.height = chip.getBoundingClientRect().height; row.line = isNaN(line) ? null : line;
+    // A link in prose has one box per line it wraps over; a button is one block of lines.
+    const boxes = [...chip.getClientRects()], own = parseFloat(s.lineHeight);
+    const rows = s.display === 'inline' ? boxes.length : Math.max(1, Math.round((chip.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom)) / own));
+    row.height = s.display === 'inline' ? Math.max(...boxes.map(b => b.height)) : chip.getBoundingClientRect().height - (rows - 1) * own;
+    row.line = isNaN(line) ? null : line;
     // Compare against a probe in the surrounding text on the chip's own line.
     const box = chip.getBoundingClientRect(), name = chip.querySelector('.ref-name'), b = probe();
     name.insertBefore(b, name.firstChild);
     [chip.previousSibling, chip.nextSibling].forEach((text, i) => {
-      if (row.baseline != null || !text || text.nodeType !== 3 || !text.textContent.trim()) return;
+      if (row.baseline != null || rows > 1 || !text || text.nodeType !== 3 || !text.textContent.trim()) return;
       const a = probe(); parent.insertBefore(a, i ? chip.nextSibling : chip);
       const y = a.getBoundingClientRect().bottom;
       if (y > box.top && y < box.bottom) row.baseline = y - b.getBoundingClientRect().bottom;
@@ -95,7 +98,7 @@ def audit(page, names=True):
     reference_buttons = ','.join(f'#task-preview .hc-btn[data-rp-action="{a}"]' for a in REFERENCE_ACTIONS)
     assert page.locator(reference_buttons).count() == 0
     assert page.locator('#task-preview .hc-btn[data-rp-action=task]:not(#reader-back *)').count() == 0
-    assert page.evaluate("""() => [...document.querySelectorAll('#task-preview button.ref')].filter(b =>
+    assert page.evaluate("""() => [...document.querySelectorAll('#task-preview .ref[role=button]')].filter(b =>
       !['related', 'file-open', 'task', 'back-to-file'].includes(b.dataset.rpAction)
       || b.classList.contains('ref-step') && b.dataset.rpAction === 'related'
          && (workspaceStepIndex().byName[b.dataset.value].title || b.dataset.value) !== b.querySelector('.ref-name').textContent).length""") == 0
@@ -136,7 +139,7 @@ STEP_KINDS = """() => {
     const data = JSON.parse(JSON.stringify(saved)), entry = data.status.steps.find(e => e.name === 'merge');
     entry.status = entry.local_status = state; _reproData = data;
     const box = document.createElement('div'); box.innerHTML = reproStepLink('merge');
-    const chip = box.firstChild; out[state] = [chip.dataset.state, chip.querySelector('.ref-glyph').textContent, chip.textContent];
+    const chip = box.firstChild; out[state] = [chip.dataset.state, chip.querySelector('.ref-glyph').dataset.state, chip.title];
   });
   _reproData = saved;
   return out;
@@ -149,8 +152,9 @@ FILE_KINDS = r"""paths => paths.map(p => { const box = document.createElement('d
 def test_each_kind_shows_its_marker_and_state(browser, site):
     page = open_page(browser, site['url'], '02-model')
     page.wait_for_selector('#active-node .repro-steps')
-    assert page.evaluate(STEP_KINDS) == {state: [state, glyph, glyph + ' merge'] for state, glyph in [
-        ('fresh', '●'), ('stale', '◐'), ('missing', '○'), ('failed', '✕'), ('unverified', CLOUD)]}
+    assert page.evaluate(STEP_KINDS) == {status: [state, state, f'Step in 02-model · {word}'] for status, state, word in [
+        ('fresh', 'fresh', 'fresh'), ('stale', 'stale', 'stale'), ('missing', 'never-run', 'never run'),
+        ('failed', 'failed', 'failed'), ('unverified', 'unverified', 'unverified')]}
     files = page.evaluate(FILE_KINDS, ['out/archive-rows.txt', 'out/clean.csv', 'out/tables.txt', 'out/appendix.txt',
                                        'Data/survey.csv', 'Data/notes.csv', 'Data/gone.csv', 'Data/vendor.csv'])
     assert [f[1:6] for f in files] == [
@@ -163,30 +167,35 @@ def test_each_kind_shows_its_marker_and_state(browser, site):
         ['missing', 'data', 'gone.csv', 'missing', False],      # a deleted external input
         ['none', 'data', 'vendor.csv', '', True],               # online-only keeps its cloud
     ]
-    assert all(f[6] == f[0] and f[7] == 'Show ' + f[0] for f in files)
+    assert [f[6].removesuffix(' · ' + f[0]) for f in files] == [
+        'File in 05-cloud · fresh', 'File in 01-clean · stale', 'File in 03-archive · missing', 'File in 03-archive · missing',
+        'File · stale · changed', 'File · external input', 'File · missing', 'File · external input · online-only']
+    assert all(f[7] == 'Show ' + f[0] for f in files)
     open_details(page)
     task = page.locator('#task-preview .rp-dep-task .ref-task').first
     task.wait_for()
-    assert task.get_attribute('data-status') == 'in-progress' and task.locator('.ref-status[data-status=in-progress]').count() == 1
+    assert task.get_attribute('data-status') == 'in-progress' and task.locator('.rp-task-mark svg').count() == 1
     # A step citation in task prose renders as a step chip that keeps its link.
     prose = page.evaluate("""() => { const box = document.createElement('div');
       box.innerHTML = renderMarkdown('See [the merge](#step-merge).', 'Objective', '02-model'); const a = box.querySelector('a');
-      return [a.className, a.getAttribute('href'), a.dataset.state, a.querySelector('.ref-glyph').textContent, a.querySelector('.ref-name').textContent]; }""")
-    assert prose == ['task-link ref ref-step', '#/02-model?step=merge', 'stale', '◐', 'the merge']
+      return [a.className, a.getAttribute('href'), a.dataset.state, a.querySelector('.ref-glyph').dataset.state, a.querySelector('.ref-name').textContent]; }""")
+    assert prose == ['task-link ref ref-step', '#/02-model?step=merge', 'affected', 'affected', 'the merge']
     page.close()
 
 
 FILE_REDO = r"""() => {
   const saved = _reproData, path = 'out/archive-rows.txt', writer = reproFiles()[path].producers[0], out = {};
-  const run = (state, row) => {
+  const run = (state, row, own, accepted) => {
     const data = JSON.parse(JSON.stringify(saved)), entry = data.status.steps.find(e => e.name === writer);
-    entry.status = entry.local_status = state;
+    entry.status = state; entry.local_status = own || state; entry.acceptance = accepted ? { reason: 'Label edit' } : null;
     if (row) entry.files = (entry.files || []).filter(r => r.node !== path).concat([Object.assign({ node: path, role: 'output' }, row)]);
     _reproData = data; const s = reproFileState(path); return [s.state, !!s.cloud];
   };
   out.unverifiedWriter = run('unverified', { outcome: 'matches', online_only: false });
+  out.acceptedThenUnread = run('unverified', { outcome: 'matches', online_only: false }, 'unverified', true);
   out.unreadOutput = run('unverified', { outcome: 'unknown', online_only: true, size: 10 });
   out.staleWriter = run('stale', { outcome: 'matches', online_only: false });
+  out.affectedWriter = run('stale', { outcome: 'matches', online_only: false }, 'fresh');
   out.failedWriter = run('failed');
   _reproData = saved;
   return out;
@@ -194,28 +203,129 @@ FILE_REDO = r"""() => {
 
 
 def test_file_state_says_whether_a_build_would_redo_it(browser, site):
-    """An output reads its writer's state only when a build rewrites it; otherwise its own check."""
+    """An output reads its writer's state, and never fresh when its writer cannot be checked here."""
     page = open_page(browser, site['url'], '02-model')
     page.wait_for_selector('#active-node .repro-steps')
     assert page.evaluate(FILE_REDO) == {
-        'unverifiedWriter': ['fresh', False],    # checked here, and a build leaves it as it is
+        'unverifiedWriter': ['unverified', False],  # the output matches its record, its step cannot be checked
+        'acceptedThenUnread': ['unverified', False],
         'unreadOutput': ['unverified', True],    # the output itself is online-only
         'staleWriter': ['stale', False],         # matches its record, but a build rewrites it
+        'affectedWriter': ['affected', False],   # unchanged itself, and never called fresh
         'failedWriter': ['failed', False],
     }
     page.close()
 
 
-def test_long_names_truncate_inside_a_narrow_reader(browser, site):
+LONG = 'A title long enough to need three or four lines inside a narrow reader'
+WRAPPED = """([label, prose]) => {
+  const host = document.createElement('div'); host.className = 'rendered-md'; host.style.width = '180px';
+  workspaceTaskIndex().byPath['sample'] = {status: 'in-progress', title: label};
+  if (prose) { host.innerHTML = '<p>See <a href="task.md"></a>, and more.</p>'; const a = host.querySelector('a'); a.textContent = label; }
+  else host.innerHTML = '<p>See ' + reproTaskLink('sample') + ', and more.</p>';
+  document.getElementById('active-node').append(host);
+  if (prose) proseRecordRef(host.querySelector('a'), prose, prose === 'step' ? 'merge' : 'sample');
+  const chip = host.querySelector('.ref'), after = document.createRange(), text = chip.nextSibling;
+  after.setStart(text, 0); after.setEnd(text, 1);
+  const comma = after.getBoundingClientRect(), boxes = [...chip.getClientRects()], last = boxes.at(-1), box = host.getBoundingClientRect();
+  const got = { lines: Math.round(chip.getBoundingClientRect().height / parseFloat(getComputedStyle(chip).lineHeight)),
+    inside: boxes.every(b => b.right <= box.right + 1), cut: chip.scrollWidth > chip.clientWidth + 1 && getComputedStyle(chip).display !== 'inline',
+    shown: chip.innerText.replace(/\\s+/g, ' ').trim(), joined: comma.bottom <= last.bottom + 4 && comma.top >= last.bottom - 30 && comma.left >= last.right - 2,
+    commaInside: comma.right <= box.right + 8, comma: [comma.left, comma.top, comma.bottom], last: [last.right, last.top, last.bottom], host: box.right };
+  host.remove(); return got; }"""
+
+
+@pytest.mark.parametrize('prose', ['', 'task', 'step'])
+def test_a_long_name_wraps_and_keeps_its_punctuation(browser, site, prose):
     page = open_page(browser, site['url'], '02-model', viewport='narrow')
     page.wait_for_selector('#active-node .repro-steps')
-    got = page.evaluate("""() => { const host = document.createElement('p'); host.style.width = '160px';
-      workspaceTaskIndex().byPath['sample'] = {status:'in-progress',title:'A task title long enough to need an ellipsis in a narrow reader'};
-      host.innerHTML = 'See ' + reproTaskLink('sample');
-      document.getElementById('task-preview').appendChild(host); const chip = host.querySelector('.ref');
-      const r = [chip.getBoundingClientRect().width <= 160, chip.scrollWidth > chip.clientWidth, getComputedStyle(chip).textOverflow, chip.title];
-      host.remove(); return r; }""")
-    assert got == [True, True, 'ellipsis', 'A task title long enough to need an ellipsis in a narrow reader · in-progress']
+    got = page.evaluate(WRAPPED, [LONG, prose])
+    assert got['lines'] >= 3 and not got['cut'], got
+    assert got['shown'] == ('Step: ' if prose == 'step' else 'Task: ') + LONG
+    assert got['inside'] and got['joined'] and got['commaInside'], json.dumps(got)
+    page.close()
+
+
+def test_a_mark_never_parts_from_its_name(browser, site):
+    page = open_page(browser, site['url'], '02-model')
+    page.wait_for_selector('#active-node .repro-steps')
+    parted = page.evaluate("""() => {
+      const host = document.createElement('div'), parted = []; document.getElementById('active-node').prepend(host);
+      const chips = [reproTaskLink('01-clean', 'clean'), reproStepLink('clean'), reproFileLink('out/clean.csv'), reproFileLink('out/archive-rows.txt')];
+      const first = n => { const r = document.createRange(); r.setStart(n.firstChild, 0); r.setEnd(n.firstChild, 1); return r.getBoundingClientRect(); };
+      for (let w = 120; w <= 420; w += 7) for (const chip of chips) {
+        host.style.width = w + 'px'; host.innerHTML = 'Affected by some step: ' + chip + ', then more.';
+        const m = host.querySelector('.ref-mark').getBoundingClientRect(), c = first(host.querySelector('.ref-name'));
+        if (Math.abs((m.top + m.bottom) / 2 - (c.top + c.bottom) / 2) > 8) parted.push([w, host.innerText]);
+      }
+      host.remove(); return parted; }""")
+    assert parted == []
+    page.close()
+
+
+def chips(page):
+    """One chip of each kind in prose, with its border, radius and surface."""
+    return page.evaluate("""() => {
+      const box = document.createElement('p'); box.id = 'kinds'; box.className = 'rendered-md';
+      _reproData.graph.steps.find(s => s.name === 'wide-1').kind = 'check'; _workspaceStepMemo = null;
+      box.innerHTML = [reproTaskLink('01-clean'), reproStepLink('clean'), reproStepLink('merge'), reproStepLink('wide-1'),
+        reproFileLink('out/clean.csv'), reproFileLink('out/merged.csv'), reproFileLink('out/archive-rows.txt')].join(' ');
+      document.getElementById('active-node').prepend(box);
+      return [...box.children].map(c => { const s = getComputedStyle(c), n = c.querySelector('.ref-state');
+        return { text: c.innerText.replace(/\\s+/g, ' ').trim(), title: c.title, left: s.borderLeftWidth, top: s.borderTopWidth, radius: s.borderTopLeftRadius,
+          edge: s.borderLeftColor, hairline: s.borderTopColor, fill: s.backgroundColor, cue: n && n.dataset.state }; }); }""")
+
+
+def test_each_kind_has_its_own_word_and_shape(browser, site):
+    page = open_page(browser, site['url'], '02-model')
+    page.wait_for_selector('#active-node .repro-steps')
+    task, step, affected, check, stale_file, affected_file, fresh_file = chips(page)
+    assert [c['text'].split(':')[0] for c in (task, step, affected, check)] == ['Task', 'Step', 'Step', 'Check']
+    assert not any(word in c['text'] for c in (stale_file, affected_file, fresh_file) for word in ('Task:', 'Step:', 'Check:', 'File:'))
+    assert (task['left'], step['left'], check['left']) == ('1px', '3px', '1px')
+    assert task['edge'] == task['hairline'] and step['edge'] != step['hairline'] and check['edge'] == check['hairline'] == step['edge']
+    assert float(check['radius'][:-2]) > 10 and task['radius'] == step['radius'] == '4px'
+    assert task['title'].startswith('Task 01-clean · ') and step['title'] == 'Step in 01-clean · stale'
+    assert check['title'].startswith('Check in 04-wide · ')
+    # Color never carries a file's state alone, and an affected file has no tint.
+    assert [f['cue'] for f in (stale_file, affected_file, fresh_file)] == ['stale', 'affected', None]
+    assert len({f['fill'] for f in (stale_file, affected_file, fresh_file)}) == 3
+    page.close()
+
+
+def test_focus_says_what_hover_says(browser, site):
+    page = open_page(browser, site['url'], '02-model')
+    page.wait_for_selector('#active-node .repro-steps')
+    chips(page)
+    chip = page.locator('#kinds .ref-step').first
+    page.evaluate("document.querySelector('#kinds').previousElementSibling?.focus()")
+    chip.focus()
+    page.keyboard.press('Shift+Tab')
+    page.keyboard.press('Tab')
+    note = page.locator('#ref-note')
+    assert note.inner_text() == chip.get_attribute('title') == 'Step in 01-clean · stale'
+    ring = chip.evaluate("c => { const s = getComputedStyle(c); return [s.outlineStyle, s.outlineColor, getComputedStyle(document.body).getPropertyValue('--accent')]; }")
+    assert ring[0] == 'solid' and ring[1] == chip.evaluate('c => { const p = document.createElement("i"); p.style.color = "var(--text)"; c.append(p); const v = getComputedStyle(p).color; p.remove(); return v; }')
+    # The browser gives a screen reader the visible text as the name and the title as the description.
+    snapshot = page.context.new_cdp_session(page).send('Accessibility.getFullAXTree')['nodes']
+    node = next(n for n in snapshot if n.get('role', {}).get('value') == 'button'
+                and n.get('description', {}).get('value') == 'Step in 01-clean · stale')
+    assert ' '.join(node['name']['value'].split()) == 'Step: clean'
+    page.keyboard.press('Escape')
+    assert note.count() == 0
+    page.close()
+
+
+def test_chips_keep_shape_and_state_in_forced_colors(browser, site):
+    page = open_page(browser, site['url'], '02-model')
+    page.emulate_media(forced_colors='active')
+    page.wait_for_selector('#active-node .repro-steps')
+    task, step, affected, check, stale_file, affected_file, fresh_file = chips(page)
+    assert all(c['left'] != '0px' for c in (task, step, check, stale_file)) and step['left'] == '3px'
+    assert [f['cue'] for f in (stale_file, affected_file, fresh_file)] == ['stale', 'affected', None]
+    marks = page.locator('#kinds .rp-mark').evaluate_all("ms => ms.map(m => [m.getBoundingClientRect().width > 5, getComputedStyle(m).color])")
+    canvas = page.evaluate("() => { const p = document.createElement('i'); p.style.cssText = 'forced-color-adjust:none;color:Canvas'; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; }")
+    assert marks and all(wide and color != canvas for wide, color in marks)
     page.close()
 
 

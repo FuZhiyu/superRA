@@ -24,12 +24,12 @@ superra task create 01-data/03-filter \
 
 ```bash
 superra task status propagate
-superra task status cascade 01-data --status approved
+superra task status cascade 01-data --status approved --approved-by researcher
 superra task status fix
 ```
 
-- `status propagate` — flips stale branch statuses to their computed rollup.
-- `status cascade` — sets all descendant leaves to the given status (`approved`, `not-started`, `archived`, `postponed`).
+- `status propagate` — flips stale branch statuses to their computed rollup, and removes each `approved_by` that no longer counts.
+- `status cascade` — sets all descendant leaves to the given status (`approved`, `not-started`, `archived`, `postponed`). `--approved-by` records [who checked](task-file-contract.md#task-anatomy) and keeps a stronger check. An open `[BLOCKING]` finding on a task that would get a new approval or check refuses the whole call.
 - `status fix` — rewrites branch frontmatter `status` in place to match `compute_status()` from children, leaving leaves untouched.
 
 ## Append a result programmatically
@@ -76,7 +76,7 @@ It also re-points each literal `superRA/<task-path>` to the new path, in these f
 - **Kept as written** — a variable prefix counts as this project's root, and a moved file's own prefix of only `.` and `..` steps is rebuilt from its new directory. A file whose other file-relative prefix (`x/../../`) would stop reaching the project after a depth change is named in the `Left` line.
 - **Named for a hand search** — online-only files, which are never downloaded, files that are not UTF-8, and each file still citing the old path after the rewrite, such as a path relative to a `cd` in a command.
 
-Steps then read `stale`: a rewritten path changes a step's definition, and a rewritten script changes its dep. The move names the steps it changed directly, and `repro status` lists everything downstream; [the stale rule](../../reproducibility/references/rerun-or-accept.md#the-stale-rule) decides whether to rebuild or accept. A failed write rolls the whole move back.
+Steps then read `stale`: a rewritten path changes a step's definition, and a rewritten script changes its dep. The move names the steps it changed directly, and `repro status` lists everything downstream as `affected`; [the stale rule](../../reproducibility/references/rerun-or-accept.md#the-stale-rule) decides whether to rebuild or accept. A failed write rolls the whole move back.
 
 Authored `depends_on` is sibling-only. Inferred dependencies are recomputed from step ownership after a proposed move; the move is refused before filesystem writes if it adds a `depends_on` error or a task-level cycle. Same-parent rename: sibling `depends_on: old-slug` cascades to `new-slug`. Cross-parent move: each edge that no longer resolves under the new parent is dropped with a warning — an old sibling's edge to the moved slug, or the moved task's edge to a slug absent from the destination. Re-add a dropped edge that should still hold with `superra task dep add`.
 
@@ -120,11 +120,11 @@ superra repro dag --mermaid               # the step graph
 
 Every target is a task path, a `task#step` selector, or a unique bare step name; multiple targets select the deduplicated union. A task path includes its own and descendant steps. Paths are task-root-relative; `.` selects the whole active tree and `.#step` selects a root-owned step. A task path wins over a step of the same name. `build` and `status` require at least one target.
 
-`build`, `status`, and `build --dry-run` also assess each target's transitive producer chain, never unrelated steps in the producers' tasks. `--only` restricts them to the targets: files from producers outside them are saved inputs, existing files used without a successful baseline or override, and a missing saved input blocks and names its producer. `--upstream` is a hidden alias for the default. `--force` reruns the targets' own steps; an added producer runs only when its state calls for it. `accept` and `revoke` act on the named steps only.
+`build`, `status`, and `build --dry-run` also assess each target's transitive producer chain, never unrelated steps in the producers' tasks. `--only` restricts them to the targets: files from producers outside them are saved inputs, existing files used without a successful baseline or override, and a missing saved input blocks and names its producer. `--upstream` is a hidden alias for the default. `--force` reruns the targets' own steps; an added producer runs only when its state calls for it. A check named as `task#step` always runs, as if forced. `accept` and `revoke` act on the named steps only.
 
-`build` runs each `stale`, `missing`, `failed`, or forced step as one subprocess from the project root, in dependency order; `-j N` runs up to N at once. It never runs an `unverified` step and uses its outputs as they are. A step stale only through a producer reruns only if its inputs changed once that producer ran. Before executing, `build` prints the added producers that will run, with their last recorded durations. It prints a line for each step that executes or fails; steps that do not run are counted in the closing line. A failed step skips its descendants while unrelated steps continue, and `build` exits 1; Ctrl-C, SIGTERM, or SIGHUP stops running steps and records them failed; steps not yet started keep their records and acceptance. `build --dry-run` lists each step it would execute, every step below one included, with its last recorded duration; the total is an upper bound. Every command runs on Python 3.10+; reading a legacy `pytask.lock` needs Python 3.11, and the runner re-execs itself under `uv` for it.
+`build` runs each `stale`, `missing`, `failed`, or forced step as one subprocess from the project root, in dependency order; `-j N` runs up to N at once. It never runs an `unverified` step and uses its outputs as they are. A step stale only through a producer reruns only if its inputs changed once that producer ran. Before executing, `build` prints the added producers that will run, with their last recorded durations. It prints a line for each step that executes or fails; steps that do not run are counted in the closing line. A failed step, or an `unwritten` one ([an out the run did not write](task-file-contract.md#what-invalidates-a-step)), skips its descendants while unrelated steps continue, and `build` exits 1; Ctrl-C, SIGTERM, or SIGHUP stops running steps. [A stopped step](task-file-contract.md#what-invalidates-a-step) reads as its outputs do; steps not yet started keep their records and acceptance. `build --dry-run` lists the steps that will execute and those that may, if the files they read change, each with its last recorded duration; the total is an upper bound. Every command runs on Python 3.10+; reading a legacy `pytask.lock` needs Python 3.11, and the runner re-execs itself under `uv` for it.
 
-**Download gate.** A step that will run but reads a file not on disk, online-only or absent with no producer, that no step in the build writes first is `blocked`: `build` leaves it as it is, with no run record, and exits 1. Before running anything, `build` lists those files with their sizes and points to the `superRA:reproducibility` download notes. The rest of the build runs: a step that reads a blocked step's outputs uses them as they sit on disk, and reads `stale` through that producer while the producer is itself `stale`, `missing`, or `failed`. A blocked step whose last run failed counts as failed and skips its descendants. `build --dry-run` prints its plan with recorded costs for the steps that would run, then the same file list, and exits 1. The same check runs when each step starts, because a step can turn stale after its producers run.
+**Download gate.** A step that will run but reads a file not on disk, online-only or absent with no producer, that no step in the build writes first is `blocked`: `build` leaves it as it is, with no run record, and exits 1. Before running anything, `build` lists those files with their sizes and points to the `superRA:reproducibility` download notes. The rest of the build runs: a step that reads a blocked step's outputs uses them as they sit on disk, and reads `affected` while that producer is itself `stale`, `missing`, or `failed`. A blocked step whose last run failed counts as failed and skips its descendants. `build --dry-run` prints its plan with recorded costs for the steps that would run, then the same file list, and exits 1. The same check runs when each step starts, because a step can turn stale after its producers run.
 
 `status` prints one line per selected step, then its producers: their counts per state, each `stale`, `missing`, or `failed` producer by name, and the `unverified` ones on one line with their total online-only size and where tracing stops, the first `unverified` producer on each path back from the selection. Files the `unverified` steps cannot check here follow, with their sizes. It counts the steps outside the owning task that read a step's outs (`outside readers: N`); `explain` names them. Exit codes:
 
@@ -138,15 +138,17 @@ Default text output lists at most `OUTPUT_CAP` items per list; the rest collapse
 
 Status JSON records `targets`, `upstream` (false under `--only`), `steps` (the selected steps), `producers` (every assessed producer, uncapped), `ok` (every assessed step is `fresh` or `unverified`), and `summary` (selected-step counts per state, with producer counts under `producers`). It also records `boundary_inputs` (the saved inputs: paths, producer, fingerprints, provenance, consumers), under `--only` `behind` (each producer behind the selection that is `stale`, `missing`, or `failed`, with `name`, `task`, `status`), and per step `external_consumers`. Each step carries its reported `status`/`reason` and its own `local_status`/`local_reason` from before a producer lifts it. While another process's build holds the runner lock, a step it is executing reads reason `building now`, with `running: true` and `started_at`, instead of an interrupted run's `failed`.
 
-`task read <path>` lists prerequisites (`depends_on`, own or inherited) apart from inputs (file, producer, state), and a registered task's owned-step states, with each step's own state when a producer lifts it. Its JSON adds the dependency snapshot, global findings, and `readiness` (`ready`, `blockers`, `inputs`). `task frontier --json` rows carry the `inputs` whose producer is `stale`, `missing`, or `failed`. `task dag [subtree]` renders child groups alongside own steps; `--json` returns the complete dependency snapshot.
+`task read <path>` lists prerequisites (`depends_on`, own or inherited) apart from inputs (file, producer, state), and a registered task's owned-step states. Its JSON adds the dependency snapshot, global findings, and `readiness` (`ready`, `blockers`, `inputs`). `task frontier --json` rows carry the `inputs` whose producer is `stale`, `missing`, or `failed`. `task dag [subtree]` renders child groups alongside own steps; `--json` returns the complete dependency snapshot.
 
 | State | Meaning |
 |---|---|
-| `fresh` | Inputs and outputs match the successful build or the current reviewed baseline. Bytes matching the successful build stay fresh when an acceptance no longer validates; the reason names it and the `revoke` that clears it. A check whose lock entry matches its current inputs but has no local stamp is fresh with the reason `passed at these inputs in lock <rev> on <platform>; not run here`, unless it last failed here. |
-| `stale` | A dep, an out, or the step definition changed; or a producer is `stale`, `missing`, or `failed`, and the reason names the furthest-upstream such step, JSON `origin`. |
+| `fresh` | Inputs and outputs match the successful build or the accepted result. Bytes matching the successful build stay fresh when an acceptance no longer validates; the reason names it and the `revoke` that clears it. A check whose lock entry matches its current inputs but has no local stamp is fresh with the reason `passed at these inputs in lock <rev> on <platform>; not run here`, unless it last failed here. |
+| `stale` | A dep, an out, or the step definition changed; the last run did not write an out, JSON `unwritten`; or a producer is `stale`, `missing`, or `failed`, and the reason names the furthest-upstream such step, JSON `origin`. |
 | `missing` | Never built, or an out is gone. |
 | `failed` | The last or interrupted run did not succeed and the step still has work to do; the reason names its log. Restoring inputs can clear an ordinary failure. |
 | `unverified` | A file cannot be checked here: online-only and not in this machine's hash cache, unreadable, or absent with no step producing it. `build` never runs the step; its outputs are used as they are. |
+
+`status`, `explain`, `task read`, and `task frontier` print [the dashboard's words](../../reproducibility/SKILL.md#the-graph) for these states.
 
 A step takes the first state its own evidence supports, in the order `failed`, `missing`, `stale`, `unverified`, `fresh`; `local_status` keeps it when a producer lifts it to `stale`. No check downloads a file: an online-only file (`SF_DATALESS`, or a legacy Dropbox placeholder) is never opened, and one whose size differs from the lock's reads changed. Each step's JSON `files` lists every dep and out with its `outcome` (`matches`, `changed`, `absent`, `unknown`, or null for a never-built step's file on disk), `online_only`, and `size`. Its `unavailable` lists each input not on this machine with `why` and the `producers` that write it, empty when no step does.
 
@@ -158,7 +160,7 @@ A step takes the first state its own evidence supports, in the order `failed`, `
 
 ### Reviewed acceptance
 
-`accept <step-or-task...> --reason '…'` records the current inputs, specification, and outputs as the reviewed baseline in one call. It supports first registration, harmless changes, and changed outputs from direct runs. A task expands to its owned and descendant steps.
+`accept <step-or-task...> --reason '…'` records the current inputs, specification, and outputs as accepted in one call. It supports first registration, harmless changes, and changed outputs from direct runs. A task expands to its owned and descendant steps.
 
 ```bash
 superra repro accept 02-merge --reason 'Ran interactively and reviewed the current results'
@@ -168,9 +170,9 @@ superra repro revoke 02-merge --json
 
 `--reason` is required to accept; cite any evidence file in it. Optional `--review NODE=RATIONALE` adds a per-node note; repeat it for several.
 
-The call runs every consistency check, rechecks hashes and declarations immediately before writing, and writes each changed step's record atomically. A selected step whose own `status` reads fresh keeps its evidence; no record is written for it. Invalid graphs, missing declared inputs/outputs, files this machine cannot hash (listed with their sizes), concurrent edits, and failed or interrupted runs reject acceptance. After recording, and in `--dry-run`, it names the `stale`, `missing`, or `failed` producers behind the accepted steps (JSON `behind`): the accepted steps read stale until those are built or accepted. `explain` and JSON `acceptance` show the reason, optional notes, and `basis: reviewed`.
+The call runs every consistency check, rechecks hashes and declarations immediately before writing, and writes each changed step's record atomically. A selected step whose own `status` reads fresh keeps its evidence; no record is written for it. Invalid graphs, missing declared inputs/outputs, files this machine cannot hash (listed with their sizes), concurrent edits, and failed or interrupted runs reject acceptance. After recording, and in `--dry-run`, it names the `stale`, `missing`, or `failed` producers behind the accepted steps (JSON `behind`): the accepted steps read `affected` until those are built or accepted. `explain` and JSON `acceptance` show the reason, optional notes, and `basis: reviewed`.
 
-Forced execution bypasses acceptance within the target scope; beginning a real attempt removes that step's record, including when the attempt fails. Revoke removes selected records; a downstream acceptance keeps its own reviewed state, and `status` reports it stale while the revoked producer is not fresh.
+Forced execution bypasses acceptance within the target scope; beginning a real attempt removes that step's record, including when the attempt fails. Revoke removes selected records; a downstream acceptance keeps its own reviewed state, and `status` prints it as `affected` while the revoked producer is `stale`, `missing`, or `failed`.
 
 ### Explain
 
@@ -191,13 +193,13 @@ A missing out, a failed run, an upstream step, and a check that passed elsewhere
 
 ## Comments
 
-Researchers pin comments to `task.md` blocks via the dashboard. `superra task read <path>` already shows unresolved comments with their anchored blocks (`using-superra/SKILL.md §Task Interface`), so use these only for the standalone read/resolve loop:
+Researchers pin comments to `task.md` blocks via the dashboard. `superra task read <path>` already shows unresolved comments with their anchored blocks (`using-superra/SKILL.md §Task Interface`), so use these only to list comments on their own:
 
 ```bash
 superra task comment list <task>           # unresolved comments on a task, each with its full anchored block
 superra task comment list <task> --all     # include resolved comments
 superra task comment tree                  # unresolved-comment counts across the whole tree
-superra task comment resolve <task> <id>   # toggle a comment's resolved state
+superra task comment resolve <task> <id>   # toggle a comment's resolved state, when the researcher asks
 ```
 
-A comment stays **unresolved** until toggled; `resolve` flips it both ways. A comment whose anchored block was edited or moved away renders `[ORPHANED]` with the stored preview. `--json` on `list` / `tree` for scripted consumption.
+**Only the researcher marks a comment as resolved.** Say in your reply what you did about it. A comment whose anchored block was edited or moved away renders `[ORPHANED]` with the stored preview. `--json` on `list` / `tree` for scripted consumption.

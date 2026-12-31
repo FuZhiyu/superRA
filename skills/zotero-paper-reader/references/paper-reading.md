@@ -181,54 +181,20 @@ Read `path` from the JSON output — the PDF path for the next step.
 
 ---
 
-## Step 6: Convert to markdown
+## Step 6: Read the PDF
 
-Invoke the `mistral-pdf-to-markdown` skill (bundled at `skills/mistral-pdf-to-markdown`) by capability name with the PDF path from Step 5. Do not implement PDF conversion yourself — delegate entirely to that skill. It needs a Mistral API key (`MISTRAL_API_KEY`) — see that skill's "API Key Setup".
+Read the PDF at the path from Step 5 directly, in page ranges: abstract and introduction first, then the sections the question needs. Cite the page printed on the paper; when only the PDF page is known, write "PDF p. 12".
 
-Save the resulting markdown to:
+**Cannot open PDFs directly:** `fulltext ATTACHMENT_KEY` returns the text Zotero extracted, without page numbers.
 
-```
-Notes/PaperInMarkdown/Author_Year_ShortTitle.md
-```
+**Scans and garbled equations or tables:** convert with the `mistral-pdf-to-markdown` skill, which bills per page. Check `children` first for a `text/markdown` attachment from an earlier conversion. Attach a new one with `attach ITEM_KEY --file FILE.md`, so no project pays for it twice; without write access, keep it in `Notes/PaperInMarkdown/`. Keep converted papers out of git: they are the full copyrighted text.
 
-**Filename convention:** spaces to underscores, no special characters, long titles truncated to ~5 words.
-
-Examples:
-- `Smith_2021_Short_Descriptive_Title.md`
-- `Jones_Lee_2019_Another_Paper_Title.md`
-- `AuthorA_et_al_2020_Truncated_Long_Title.md`
-
-The conversion places extracted images in an `images/` subfolder next to the markdown file. A project-local `Notes/PaperInMarkdown/` convention overrides this default.
-
----
-
-## Step 7: Read and analyze
-
-Converted papers are long. Read strategically — never load the whole file into context.
-
-```python
-# Start with abstract and introduction (first ~500 lines)
-Read(file_path="Notes/PaperInMarkdown/FILENAME.md", offset=1, limit=500)
-```
-
-Then report to the user:
+Unless the user asked something specific, report:
 - Paper metadata (authors, year, venue, DOI)
 - Abstract summary (2-4 sentences)
 - Main contribution and findings
-- Section outline (list headers you observed)
+- Section outline
 - Offer to read specific sections
-
-For later sections, use `offset` and `limit` to read only the relevant part, finding the line number first with `grep -n "Section Title" file`.
-
-```bash
-# Find a section by heading keyword
-grep -n "Empirical" Notes/PaperInMarkdown/FILENAME.md
-```
-
-```python
-# Then read from that line
-Read(file_path="Notes/PaperInMarkdown/FILENAME.md", offset=LINE_NUMBER, limit=300)
-```
 
 ---
 
@@ -252,7 +218,7 @@ Zotero may be running with the local API off — `health` distinguishes that fro
 
 **Symptom:** `children` output has no child with `data.contentType == "application/pdf"`.
 
-**Action:** Inform the user — the paper may be a metadata-only record with no stored PDF. They can attach a PDF in Zotero Desktop; with a DOI present, you can search the web for an open-access copy.
+**Action:** Inform the user — the paper may be a metadata-only record with no stored PDF. With a DOI present, try `attach ITEM_KEY --open-access`; otherwise find an open copy on the web and use `attach ITEM_KEY --url URL`.
 
 ### Missing local file (PDF not in local storage)
 

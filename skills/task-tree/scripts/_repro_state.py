@@ -19,7 +19,9 @@ from _repro_evidence import (
 )
 from _repro_layout import absolute
 from _repro_provenance import check_elsewhere_reason
-from _repro_records import apply_acceptance, read_ledger
+from _repro_records import (
+    apply_acceptance, outputs_changed_by_run, owed_outs, read_ledger, run_failure, settled_run,
+)
 from _repro_render import (
     DOWNLOAD_NOTES, STALE_RULE, capped, capped_join, format_size, format_status, render_dag,
     repro_command, unread_file_lines, unverified_boundary,
@@ -39,7 +41,7 @@ from _task_validate import OUTPUT_CAP
 class StepStatus:
     step: Step
     status: str = "fresh"
-    reason: str = "up to date"
+    reason: str = "nothing changed"
     changes: list[Change] = field(default_factory=list)
     duration: float | None = None
     last_run: float | None = None
@@ -56,6 +58,11 @@ class StepStatus:
     files: list[dict] = field(default_factory=list)  # per dep and out: node, role, outcome, online_only, size
     origin: str | None = None  # a lifted step: the furthest-upstream producer whose own state is blocking
     unavailable: list[dict] = field(default_factory=list)  # per input not on this machine: node, why, producers
+    last_outcome: str | None = None  # how the last run ended: success, failed or stopped
+    failure: dict | None = None  # `run_failure` of a failed step
+    unwritten: list[str] = field(default_factory=list)  # the outs the last finished run did not write, which make it stale
+    incomplete: bool = False  # a stopped run had started to change the outputs, so nothing may be built on them
+    unsure: bool = False  # assessed through `HashCache.known`: a file it did not read could change the state
 
     def to_dict(self) -> dict:
         return {
@@ -75,6 +82,10 @@ class StepStatus:
             "changes": [c.to_dict() for c in self.changes],
             "duration": self.duration,
             "last_run": self.last_run,
+            "last_outcome": self.last_outcome,
+            "failure": self.failure,
+            "unwritten": self.unwritten,
+            "incomplete": self.incomplete,
             "running": self.running,
             "started_at": self.started_at,
             "log": self.log,
@@ -222,8 +233,13 @@ def compute_status(
     # carries it for every step, from one peeker so that steps sharing an input share its scan.
     peek = cache.peeker() if completed_locks is None else None
     for step in steps:
+        unsure = cache.unsure
         entry = local_status(graph, step, paths, cache, lock.get(step.name), ledger["steps"].get(step.name),
                              by_consumer.get(step.name, []), memo=memo, live_build=live_build)
+        # A change or a missing output that was seen stands, whatever the unread files hold.
+        entry.unsure = cache.unsure > unsure and (
+            entry.local_status not in ("stale", "missing") or bool(entry.acceptance_invalid)
+            or entry.last_outcome in ("failed", "stopped"))
         entry.external_consumers = sorted(readers.get(step.name, ()))
         if peek is not None:
             entry.unavailable = _unavailable(graph, step, paths, peek)
@@ -236,6 +252,24 @@ def compute_status(
     cache.flush()
     paths.settled()  # again: one may have started while this hashed
     return report
+
+
+def known_status(graph: Graph, paths: RunnerPaths, live_build: int | None, at: float) -> tuple[StatusReport, dict]:
+    """Every step as far as the saved hashes tell, reading no declared file, and when each running step started.
+
+    A step is `unsure` where the hashes do not tell. One that ended after *at* still counts as running, and
+    files that a running step may be writing count as they were when it started.
+    """
+    running = {}
+    for name in graph.by_name if live_build else ():
+        record = read_run_record(paths, name)
+        if record.get("pid") == live_build and (
+                record.get("outcome") in ("running", "pending") or record.get("ended_at", 0) > at):
+            running[name] = record.get("started_at")
+    writing = [absolute(paths.project_root, ref.resolved) for name in running for out in graph.by_name[name].outs
+               for ref in (out.path, out.sidecar) if ref is not None]
+    cache = HashCache(paths.cache_file).known(writing)
+    return compute_status(graph, paths, cache=cache, completed_locks={}, live_build=live_build), running
 
 
 def _external_consumers(graph: Graph, names: set[str]) -> dict[str, set[str]]:
@@ -270,7 +304,9 @@ def _cascade(report: StatusReport) -> None:
     origins = {}
     for name in dependency_order(parents):
         entry = by_name[name]
-        blocked = next((p for p in parents[name] if by_name[p].status in BLOCKING), None)
+        blocked = next((p for p in parents[name] if by_name[p].status in BLOCKING and not by_name[p].unsure), None)
+        if not blocked and entry.status not in BLOCKING and any(by_name[p].unsure for p in parents[name]):
+            entry.unsure = True
         if blocked and entry.status in ('fresh', 'unverified'):
             entry.origin = origins.get(blocked, blocked)
             origin = by_name[entry.origin]
@@ -292,6 +328,13 @@ def _classify(
     """The step's own state: failed, missing, stale, unverified, fresh — the first its evidence supports."""
     result = StepStatus(step=step)
     record = read_run_record(paths, step.name)
+    live = live_build and record.get("outcome") in ("running", "pending") and record.get("pid") == live_build
+    if live:
+        result.running = True
+        result.started_at = record.get("started_at")
+    else:
+        record = settled_run(record)
+        result.last_outcome = record.get("outcome")
     result.duration = record.get("duration")
     result.last_run = record.get("ended_at")
     if record.get("log"):
@@ -305,14 +348,22 @@ def _classify(
     else:
         elsewhere = _compare(result, step, entry, paths, cache, outputs, externals, memo, outcomes)
 
-    if record.get("outcome") in ("running", "pending"):
-        if live_build and record.get("pid") == live_build:
-            result.running = True
-            result.started_at = record.get("started_at")
-            result.reason = "building now"
-        else:
-            result.status = "failed"
-            result.reason = "previous execution was interrupted; rerun required"
+    if live:
+        result.reason = "building now"
+    elif record.get("outcome") == "stopped" or (record.get("outcome") == "failed" and any(o.sidecar for o in step.outs)):
+        changed = outputs_changed_by_run(step, paths, cache, record)
+        # The comparison above read a sidecar, which still describes the output as it was before the run.
+        unseen = [out.path.logical for out in step.outs if out.sidecar and out.path.logical in changed]
+        if unseen and result.status in ("fresh", "unverified"):
+            result.status = "stale"
+            result.reason = _plural(f"output {unseen[0]} changed", len(unseen) - 1)
+            result.changes = [Change(name, "output", "changed") for name in unseen]
+            outcomes.update(dict.fromkeys(unseen, "changed"))
+        if record["outcome"] == "stopped" and changed and result.status not in ("fresh", "unverified"):
+            result.incomplete = True
+            result.reason += f"; the last run was stopped after it started to change {_plural(changed[0], len(changed) - 1)}"
+    if not live and record.get("outcome") != "failed":
+        _judge_unwritten(result, step, entry, record, paths)
 
     # Restoring inputs can clear an ordinary failure. A forced failure must be
     # retried even with unchanged bytes: it invalidates the cached success. A
@@ -325,10 +376,32 @@ def _classify(
         result.status = "failed"
         # Keep whatever moved since that run — a dep edited after the failure is
         # the trigger a rerun answers to, and the log is where the last one died.
-        log_ref = result.log or paths.log_ref(step.name)
-        result.reason = f"{result.reason}; last run failed, see {log_ref}"
+        result.failure = run_failure(record)
+        cause = f": {result.failure['text']}" if result.failure else f", see {result.log or paths.log_ref(step.name)}"
+        result.reason = f"{result.reason}; last run failed{cause}"
     result.files = _file_rows(step, paths, cache, outputs, externals, outcomes)
     return result
+
+
+def _judge_unwritten(result: StepStatus, step: Step, entry: LockEntry | None, record: dict, paths: RunnerPaths) -> None:
+    """Hold against the step what its last finished run did not write, by the rule at `UNWRITTEN_KEYS`."""
+    held = record.get("unwritten", ())
+    if held and entry is None:  # `_compare` looks for the outs of a step that has a saved build
+        absent = [out.path.logical for out in step.outs if not absolute(paths.project_root, out.path.resolved).exists()]
+        if absent:
+            result.reason = _plural(f"output {absent[0]} is missing", len(absent) - 1)
+            result.changes = [Change(node=name, kind="output", change="missing") for name in absent]
+            return
+    elif result.status in ("fresh", "unverified"):
+        held = owed_outs(step, record, entry)
+    unwritten = [out.path.logical for out in step.outs if not out.may_skip and out.path.logical in held]
+    if not unwritten or result.status == "missing" and entry is not None:
+        return
+    result.unwritten = unwritten
+    text = (f"the last run {'' if record['outcome'] == 'success' else 'that finished '}did not write "
+            + _plural(", ".join(unwritten[:OUTPUT_CAP]), len(unwritten) - OUTPUT_CAP))
+    result.reason = f"{result.reason}; {text}" if result.status == "stale" else text
+    result.status = "stale"
 
 
 def _compare(

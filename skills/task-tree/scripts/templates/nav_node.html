@@ -4,7 +4,12 @@
     comment badge, the filter menu's ⋯ button) and the recursive children container, but NO
     task body / no `## ` sections — the sole row-rendering path. Keeps the per-node
     attributes the rest of the system keys off: id="task-<path-id>", data-path,
-    data-status, and sse-swap="task:<path>" so SSE row swaps keep working.
+    data-status, data-approved-by (who checked an approved leaf), and sse-swap="task:<path>" so SSE row swaps keep working.
+
+    The swap settles at once (settle:0ms). By default htmx waits 20 ms, then puts the class
+    and style the server sent back on every element with an id: that folded the branches the
+    page had just reopened and showed the rows a filter had just hidden. New rows also hear
+    no event before they settle.
 
     Inlines children to depth 2; depth >=3 children are left as an empty
     .task-children container marked for lazy load via GET /nav/{path}.
@@ -22,12 +27,13 @@
 <div class="task-node"
      data-path="{{ task.path }}"
      data-status="{{ eff_status }}"
+     {% if task.checked_by %}data-approved-by="{{ task.checked_by }}"{% endif %}
      {% if attachment_directory(task.dir_path) %}data-attachments{% endif %}
      {% if has_children and depth >= 3 %}data-needs-load="true"{% endif %}
      {% if task.parse_error %}data-parse-error="true"{% endif %}
      id="task-{{ path_id }}"
      sse-swap="task:{{ task.path }}"
-     hx-swap="outerHTML">
+     hx-swap="outerHTML settle:0ms">
 
   {#- Navigation row (always visible) -#}
   <div class="task-row" role="treeitem" tabindex="-1"
@@ -35,9 +41,9 @@
        {% if has_children %}aria-expanded="false"{% endif %}>
     <span class="task-toggle{{ '' if has_children else ' leaf' }}">&#9656;</span>
     {% if task.slug %}
-    <span class="task-slug">{{ task.slug }}</span>
+    <span class="task-slug" title="{{ task.slug }}">{{ task.slug }}</span>
     {% endif %}
-    <span class="task-title-text">{{ task.title }}</span>
+    <span class="task-title-text" title="{{ task.title }}">{{ task.title }}</span>
     {% if task.parse_error %}
     <span class="badge badge-error" title="task.md failed to parse: {{ task.parse_error }}">parse error</span>
     {% endif %}

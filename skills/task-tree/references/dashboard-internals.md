@@ -1,6 +1,6 @@
 # Dashboard Internals
 
-Load when changing the dashboard's server, page, offline export or remote access. [Card and interaction rules](../../../docs/dashboard-cards.md) own what a reader sees and does; [user instructions](../../../docs/site/03-utility-skills/01-task-tree/task.md#the-dashboard-is-a-live-view-of-the-tree) own how to run it.
+Load when changing the dashboard's server, page, offline export or remote access. [Card and interaction rules](../../../docs/dashboard-cards.md) own what a reader sees and does; [user instructions](../../../docs/site/09-reference/task.md) own how to run it.
 
 - [Module map](#module-map)
 - [Server and worktrees](#server-and-worktrees)
@@ -23,7 +23,7 @@ Load when changing the dashboard's server, page, offline export or remote access
 | `_dashboard_live.py` | Event stream, file watchers, idle shutdown |
 | `_dashboard_repro.py`, `dashboard_jobs.py` | Graph, status and build routes; the build process |
 | `_dashboard_files.py`, `_artifacts.py`, `_data_preview.py` | Project files; task attachments; table samples |
-| `_dashboard_export.py`, `dashboard_artifact_workflow.py` | Offline export; the GitHub workflow that publishes one |
+| `_dashboard_export.py`, `_dashboard_redact.py`, `dashboard_artifact_workflow.py` | Offline export; the paths it rewrites; the GitHub workflow that publishes one |
 | `dashboard_remote.py`, `dashboard_tailscale.py`, `dashboard_auth.py`, `pairing/` | Serve listener; route guard; grants; browser side of pairing |
 
 **Read `_dashboard_state` values through the module,** never as imported names: a copy misses later changes.
@@ -37,15 +37,17 @@ Load when changing the dashboard's server, page, offline export or remote access
 | `dashboard-reader.js`, `dashboard-build.js` | Reader records and step cards; build menu and explain card |
 | `dashboard-markdown.js`, `dashboard-files.js`, `dashboard-tables.js` | Markdown and links; previews and embeds; LaTeX tables |
 | `dashboard-comments.js` | Comments and their badges |
+| `dashboard-approval.js` | The open task's status, who checked it, Approve and Undo |
+| `dashboard-outline.js` | Task folds, tab preferences and [Contents](../../../docs/dashboard-cards.md#task-headings-and-contents) |
 
 `_CLIENT_SCRIPTS` in `_dashboard_render.py` joins them into one script, in load order. Functions can call across files; a value set at load is ready only for later files. A script or library served on its own needs its own entry in `_STATIC_ASSET_TYPES` or `_VENDOR_ASSET_TYPES`, and in the export.
 
 ## Server and Worktrees
 
-- **One server per repository.** Its port (8100–8999, the next free one on a collision), PID and log follow the git common directory. A launch reuses the server that `/healthz` identifies as this repository's.
-- **Every request names its worktree with `?wt=`;** without it, the launch worktree answers. There is no server-side switch. The client adds the selector with `wtUrl()`.
+- **One server per repository.** Its port (8100–8999, the next free one on a collision), PID and log follow the git common directory. A launch reuses the server that `/healthz` identifies as this repository's. It replaces one of an older version only when options and remote access would stay the same and no worktree has a build running.
+- **Every request names its worktree with `?wt=`;** without it, the launch worktree answers. There is no server-side switch. The client adds the selector with `wtUrl()`, and never rewrites the list while its picker may be open.
 - **One `WorktreeState` per worktree, refreshed in place,** so handlers and the watcher hold the same object.
-- **The server exits after five minutes without an `/events` connection,** unless `--keep-alive`. Only the stream's own teardown may unregister a client, or the count goes wrong.
+- **The server exits after 12 hours without an `/events` connection** and never during a build, unless `--keep-alive`. Only the stream's own teardown may unregister a client, or the count goes wrong.
 - **Stop a watcher through its event,** not by cancelling the task.
 
 ## Who May Do What
@@ -54,7 +56,7 @@ Load when changing the dashboard's server, page, offline export or remote access
 |---|---|
 | Pages, tree and graph | The listener itself: loopback, or a paired browser |
 | Project files | `_project_path`: a path walked down from the project root, symlinks followed, or one the reproduction graph declares; `..` is refused |
-| Post a comment, sample a table, watch embeds, build | Same-origin JSON and a trusted `Host` (`_same_origin_json`) |
+| Post a comment, approve, sample a table, watch embeds, build | Same-origin JSON and a trusted `Host` (`_same_origin_json`) |
 | Edit, resolve or delete a comment | Trusted `Host` and no cross-site `Sec-Fetch-Site` (`_same_origin_headers`) |
 | Open a file on the host | Same-origin JSON from a browser on this machine, never in doc mode or a paired browser (`_is_local_viewer`) |
 
@@ -83,24 +85,27 @@ A worktree's watcher runs while it has a client. A client registers before the w
 |---|---|---|
 | `task:<path>` | One `task.md` or `comments.yaml` changed | Swaps the sidebar row, reloads the open task |
 | `full-reload` | Tasks were added or removed, or the watcher restarted on a changed tree | Refreshes sidebar and reader in place; a deleted selection falls back to its nearest ancestor |
-| `repro-updated` | The lock, a task-root acceptance, settings, a declaration, or a task's title, status or `depends_on` changed; or a slow status finished | Refetches graph and status |
+| `repro-updated` | The lock, a step's run record, a task-root acceptance, settings, a declaration, a file a step declares, or a task's title, status or `depends_on` changed; or a slow status finished | Refetches graph and status, one read at a time; events close together share a read |
 | `artifacts:<path>` | An attachment changed | Carries the new manifest |
 | `embed-channel`, `embeds` | The stream opened; an embedded file changed | Subscribes; reloads only that embed |
 | `summary-updated` | The stream opened, or the tree changed | Updates the title |
 
-- **The watcher ignores the state folder,** which status checks write.
+- **In the state folder the watcher follows only the run records and `last-run.json`.** Status checks rewrite the rest.
+- **The system can leave a change unreported,** so every `FILE_CHECK_INTERVAL` the watcher compares modification times and sizes: task and comment files, attachments, acceptance records and settings (`_tree_marks`). A late report of a change the clients have is dropped.
+- **Declared files are polled,** since they can lie anywhere: every 1.5 s their sizes and times are compared with what the last status read found (`stamps`). Each changed file refreshes the page at once. A later change to the same file waits 5 s, or ten times the last status read if that is longer. The check opens no file.
 - **The lock sits outside a root-layout task tree and is replaced by rename,** so the watcher rearms on it.
 - **Local tabs share one stream per worktree and asset version** through the shared worker, leaving HTTP/1.1 connections for content. Paired tabs keep their own stream, so the service worker can authenticate it.
 - **An embed subscription carries a revision.** `POST /api/embeds` replaces the list only for a newer one.
 
 ## Reproduction Status and Builds
 
-**Payloads.** `/api/repro/graph` holds declarations, edges, `file_matches` and all findings; `/api/repro/status` holds step states and log tails. Each fact travels once, and the client derives task edges from `step_edges`. Neither route creates runner state.
+**Payloads.** `/api/repro/graph` holds declarations, edges, `file_matches`, each step's `unlisted` code and all findings; `/api/repro/status` holds step states and log tails. Each fact travels once, and the client derives task edges from `step_edges`. Neither route creates runner state.
 
 **Status is one computation per worktree.** `_repro_status_within_budget` shares it between requests.
 
 - **Slow** — a request past `REPRO_STATUS_BUDGET` returns the previous result with `refreshing: true`; `repro-updated` announces the finish.
 - **Stale** — call `_invalidate_repro_status` whenever runner state moves; a request joins only a computation of the current generation.
+- **Overtaken** — `known` in the build poll, and in a status that a run record overtook, states every step at one moment from saved hashes, opening no declared file; `unknown` where they do not tell. `reproSettle` shows it instead of a status whose read began (`read_at`) before a run last started or ended, until a later read answers.
 - **Stuck** — one computation reads at a time, so a read that never returns blocks later ones in that worktree until the server restarts.
 
 **Graph cache.** `_repro_graph` reuses a build for `REPRO_GRAPH_TTL` seconds, keyed on task files, settings, the state folder and root-level records. The window stays short because environment variables are in no key.
@@ -108,10 +113,11 @@ A worktree's watcher runs while it has a client. A client registers before the w
 **A build outlives the server.** `dashboard_jobs.py` runs in its own process group with the login shell's environment.
 
 - **Running** — the mutation lock decides, after a short grace period for a job just started. `dashboard-build.json` in the state folder tracks the page's own job.
-- **Outcome** — `dashboard-result.json`, accepted only with the matching launch ID.
+- **Outcome** — `dashboard-result.json`, accepted only with the matching launch ID. It holds the state each step of the build had at the end. `outdated` in the poll (a later run started, by `last-run.json`) or `outdated_build` in the status (a state differs) hides the message, as does **Dismiss**, which the browser stores per worktree.
 - **Stop** — sends the displayed job ID; the server signals only a live job with that ID.
-- **Client** — retry a status read, never a launch. Each worktree keeps its own pending request and job.
-- **Estimate** — `/api/repro/estimate` prices from the last complete status and never starts one.
+- **Accept** — `/api/repro/accept` calls `accept_targets`, as the CLI does. `/api/repro/accept/preview` reads the files as they are, lists every change, and returns a token for that state; a save with any other state is refused.
+- **Client** — retry a status read, never a launch. A read with no answer after `REPRO_READ_LIMIT_MS` is dropped and the next one starts. Each worktree keeps its own pending request and job.
+- **Estimate** — `/api/repro/estimate` plans from the last complete status and reads no file; `only=1` also compares the target's saved inputs, which no full status does.
 
 ## Page State
 
@@ -152,5 +158,6 @@ A worktree's watcher runs while it has a client. A client registers before the w
 
 - **One template.** `base.html` runs in standalone mode with the sidebar, tasks, attachment manifests, graph and status embedded. `standaloneFetch` in `dashboard-live.js` answers `fetch` from that map, keyed by the URL before `wtUrl`. A route the page adds needs an embedded answer, a stub there, or a hidden control.
 - **It reads only embedded bytes.** Attachments and table samples have separate budgets; figures in task bodies have none. PDF.js and the LaTeX renderer ship only when an attachment needs them.
+- **It names no folder on the sender's computer.** Pass new embedded content through `Redactor`: `tree` before rendering, `data` for payloads, `file` for bytes. Build the graph from the unredacted tree, or every rewritten step reads as changed. In the page, `PROJECT_ROOT` is empty and `RESOLVED_ROOT` starts at the project.
 - **Exports are explicit.** Only `superra dashboard export` and the page's Share button make one; no hook or task command does.
 - **The GitHub workflow** (`superra dashboard artifact setup`) replaces its branch's previous artifact. Keep the slug rule in `dashboard_artifact_workflow.py` and in the workflow template equal.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import socket
 import time
@@ -15,6 +16,9 @@ import cli
 import plan_dashboard
 from conftest import _serve_tree
 from dashboard_fixtures import task_root, _free_port
+
+OLDER = ("This dashboard runs an older superRA. To update it, run `superra dashboard stop`{}, "
+         "then open the dashboard the way you usually do.")
 
 
 class TestRuntimeFileKeying:
@@ -407,6 +411,100 @@ class TestBackgroundLaunch:
             assert _dashboard_launch._pid_alive(pid1)
         finally:
             _dashboard_launch.stop_background(task_root, str(common))
+
+    def test_a_launch_replaces_an_older_server_unless_a_build_is_running(self, tmp_path, monkeypatch, capsys):
+        pytest.importorskip("uvicorn")
+        from _repro_store import ensure_state_dir, mutation_lock, runner_paths
+        task_root = _serve_tree(tmp_path)
+        common = tmp_path / "common.git"
+        common.mkdir()
+        port = _free_port()
+        monkeypatch.setattr(_dashboard_state, "_discovered_worktree_map", lambda: {})
+
+        def launch():
+            assert _dashboard_launch.serve_background(task_root, port, str(common), open_browser=False) == 0
+            pid, bound, _ = _dashboard_launch._read_pid_port(_dashboard_launch._pid_file(task_root, str(common)))
+            assert bound == port and _dashboard_launch._health(port)["pid"] == pid
+            return pid, capsys.readouterr().out
+
+        try:
+            first, _ = launch()
+            assert _dashboard_launch._health(port)["version"] == _dashboard_launch.VERSION
+            assert launch()[0] == first, "the same version is reused, from whichever worktree it is launched"
+            monkeypatch.setattr(_dashboard_launch, "VERSION", "999.0.0")
+            paths = runner_paths(task_root.parent, task_root)
+            ensure_state_dir(paths)
+            with mutation_lock(paths):
+                pid, said = launch()
+                assert pid == first and OLDER.format(" after the build ends") in said
+            pid, said = launch()
+            assert pid != first and not _dashboard_launch._pid_alive(first) and "Dashboard running at" in said
+        finally:
+            _dashboard_launch.stop_background(task_root, str(common))
+
+    @pytest.mark.parametrize("record, expected", [
+        ({"origin": "https://host.example.ts.net:8443"}, True), ({"reason": "Tailscale is not running"}, True),
+        ({"reason": "disabled by configuration"}, False), ({"local": True, "reason": ""}, False), (None, False)])
+    def test_a_running_server_says_whether_other_devices_may_open_it(self, tmp_path, monkeypatch, record, expected):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        remote = _dashboard_launch.dashboard_remote
+        if record is not None:
+            remote.descriptor("0" * 16, 1).write_text(json.dumps(record))
+        assert remote.wanted("0" * 16, 1) is expected
+
+    def test_an_older_server_stays_when_this_launch_would_start_it_differently(self, tmp_path, monkeypatch, capsys):
+        pytest.importorskip("uvicorn")
+        task_root = _serve_tree(tmp_path)
+        common = tmp_path / "common.git"
+        common.mkdir()
+        port = _free_port()
+        monkeypatch.setattr(_dashboard_state, "_discovered_worktree_map", lambda: {})
+
+        def launch(**options):
+            assert _dashboard_launch.serve_background(task_root, port, str(common), open_browser=False, **options) == 0
+            return _dashboard_launch._health(port)["pid"], capsys.readouterr().out.splitlines()[0]
+
+        try:
+            first, _ = launch(idle_timeout=0)
+            monkeypatch.setattr(_dashboard_launch, "VERSION", "999.0.0")
+            for options in ({}, {"idle_timeout": 0, "local": True}):
+                assert launch(**options) == (first, OLDER.format(""))
+            # Remote access is off in tests, so stand in for what the running server and this worktree allow.
+            for running, here in ((True, False), (False, True)):
+                with monkeypatch.context() as patch:
+                    patch.setattr(_dashboard_launch.dashboard_remote, "wanted", lambda *_: running)
+                    patch.setattr(_dashboard_launch.dashboard_remote, "supported", lambda *_: here)
+                    patch.setattr(_dashboard_launch.dashboard_remote, "allowed", lambda *_: here)
+                    assert launch(idle_timeout=0) == (first, OLDER.format(""))
+            health = _dashboard_launch._health
+            with monkeypatch.context() as patch:  # a version that reports no options
+                patch.setattr(_dashboard_launch, "_health", lambda *a, **k: {
+                    key: value for key, value in health(*a, **k).items() if key != "options"})
+                assert launch(idle_timeout=0) == (first, OLDER.format(""))
+            pid, said = launch(idle_timeout=0)
+            assert pid != first and "older superRA" not in said
+        finally:
+            _dashboard_launch.stop_background(task_root, str(common))
+
+    @pytest.mark.parametrize("record, launch, notice", [
+        ({"reason": "disabled by configuration"}, {"keep_alive": True}, "idle timeout"),
+        ({"reason": "disabled by configuration"}, {}, "Local only"), ({"reason": "Tailscale is not running"}, {}, "Local only"),
+        ({"origin": "https://host.example.ts.net:8443"}, {"enabled": False}, "Local only")])
+    def test_the_line_about_an_older_server_is_the_only_notice(self, tmp_path, monkeypatch, capsys, record, launch, notice):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.delenv("SUPERRA_DASHBOARD_LOCAL")
+        remote = _dashboard_launch.dashboard_remote
+        remote.descriptor("0" * 16, 1).write_text(json.dumps(record))
+        remote.announce("0" * 16, 1, "http://127.0.0.1:8100/", **launch)
+        assert notice in capsys.readouterr().err
+        assert remote.announce("0" * 16, 1, "http://127.0.0.1:8100/", quiet=True, **launch) == 0
+        assert capsys.readouterr() == ("", "")
+
+    @pytest.mark.parametrize("running,installed,older", [
+        (None, "0.7.0", True), ("0.6.9", "0.7.0", True), ("0.9.0", "0.10.0", True),
+        ("0.7.0", "0.7.0", False), ("0.8.0", "0.7.0", False), (None, None, False)])
+    def test_only_an_older_server_is_replaced(self, running, installed, older):
+        assert _dashboard_launch._older(running, installed) is older
 
     def test_lost_race_terminates_child_and_reuses_winner(self, tmp_path, monkeypatch):
         """A launch that loses the concurrent bind race reuses the winner and

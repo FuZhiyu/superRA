@@ -197,6 +197,7 @@ class TestServerRoutes:
         assert body["pid"] == os.getpid()
         assert body["doc_mode"] is doc_mode
         assert body["repo_id"] == "abc123repoid"
+        assert re.fullmatch(r"\d+\.\d+\.\d+\S*", body["version"])
 
     def test_index_contains_workspace_shell(self, client):
         # The master-detail workspace renders an empty shell server-side; the
@@ -943,6 +944,11 @@ class TestComments:
     def test_load_comments_empty_for_missing(self, tmp_path):
         assert load_comments(tmp_path) == []
 
+    def test_a_comment_on_a_removed_task_fails(self, tmp_path):
+        with pytest.raises(FileNotFoundError):
+            add_comment(tmp_path / "gone", "Objective", 0, "p", "text", author="u")
+        assert not (tmp_path / "gone").exists()
+
     def test_add_comment_auto_increment(self, tmp_path):
         c1 = add_comment(tmp_path, "Objective", 0, "preview1", "body1", author="user")
         c2 = add_comment(tmp_path, "Objective", 1, "preview2", "body2", author="user")
@@ -1044,7 +1050,7 @@ class TestTemplateRendering:
         task = _launch_state().task_index["01-first"]
         html = _dashboard_render._render_nav_node(task)
         assert 'sse-swap="task:01-first"' in html
-        assert 'hx-swap="outerHTML"' in html
+        assert 'hx-swap="outerHTML settle:0ms"' in html  # a later settle folds the reopened branches
         assert "badge-approved" in html
         assert 'data-path="01-first"' in html
 
@@ -1727,6 +1733,21 @@ class TestSidebarStatePreservation:
                 page.wait_for_timeout(300)
                 assert page.evaluate(self.IN_VIEW), name
 
+    def test_top_task_shows_its_title_and_follows_a_change(self, tmp_path):
+        root = _nested_tree(tmp_path)
+        with _live_page(root, "#/") as page:
+            heading = "title => document.querySelector('#active-node .active-node-title')?.textContent.trim() === title"
+            page.wait_for_function(heading, arg="Title x", timeout=5000)
+            page.wait_for_function("_sseSource && _sseSource.readyState === 1")
+            _write_task_md(root / "task.md", "Saved", "in-progress", objective="Text.")
+            page.wait_for_function(heading, arg="Saved", timeout=5000)
+            # The graph brings the titles of all tasks, which must not outlive a change either.
+            page.evaluate("showView('reproduction')")
+            page.wait_for_function("!!_reproData")
+            page.evaluate("showView('workspace')")
+            _write_task_md(root / "task.md", "Saved again", "in-progress", objective="Text.")
+            page.wait_for_function(heading, arg="Saved again", timeout=5000)
+
     def test_late_sidebar_response_leaves_the_tab_title_alone(self, tmp_path):
         with _live_page(_nested_tree(tmp_path), "#/") as page:
             page.wait_for_selector("#task-x > .task-row")
@@ -1817,8 +1838,8 @@ class TestDocMode:
             page.evaluate("location.hash = '#/01-merge-guide'")
             page.wait_for_selector('#active-node [data-path="01-merge-guide"] p')
             assert page.locator("#active-node .badge").is_visible() is not doc_mode
-            assert (page.locator(".open-btn:visible, .lineage-btn:visible").count() == 0) is doc_mode
-            assert not page.locator(".share-btn:not(.lineage-btn)").count(), "sharing needs a server"
+            assert (page.locator(".open-btn:visible, .active-node-actions [data-rp-action=lineage-task]:visible").count() == 0) is doc_mode
+            assert not page.locator(".share-btn").count(), "sharing needs a server"
 
     def test_doc_mode_default_off_in_render(self, tmp_path):
         """generate_dashboard defaults doc_mode off (explicit-opt-in invariant)."""
@@ -2099,10 +2120,12 @@ class TestServerSideEscaping:
         assert "&lt;script&gt;alert(2)&lt;/script&gt;" in html
 
     def test_every_markdown_render_is_sanitized(self):
-        """The one md.render call feeds DOMPurify, which keeps authored inline styling."""
+        """The two ways to render feed one DOMPurify call, which keeps authored inline styling."""
         script = "\n".join(p.read_text("utf-8") for p in (SCRIPTS_DIR / "templates").glob("*.js"))
-        assert script.count("md.render(") == 1
-        assert "DOMPurify.sanitize(md.render(text), { ADD_ATTR: ['style', 'class'] })" in script
+        assert script.count("md.render(") == script.count(".renderer.render(") == 1
+        assert script.count("renderWithSources(") == script.count("function renderWithSources(") + 1 == 2
+        assert ("DOMPurify.sanitize(commentable ? renderWithSources(text, env) : md.render(text, env), "
+                "{ ADD_ATTR: ['style', 'class'] })") in script
 
     def test_agent_written_html_never_runs(self, adversarial_task_root, require_chromium):
         """The page sanitizes a task's raw HTML before it reaches the document."""
@@ -2174,12 +2197,12 @@ class TestServerSideEscaping:
         assert "<script>alert(2)</script>" not in html
         assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html  # <title>, literal
 
-        # Both the visible title and the accessible row label must be escaped.
+        # The visible title, its tooltip and the accessible row label must be escaped.
         # (the search-index "title" field is a separate, inert JSON payload
         # escaped by the client's escapeHtml at display time, per
         # TestClientSearch — not asserted here).
         escaped_leaf_title = "\\u0026lt;script\\u0026gt;alert(2)\\u0026lt;/script\\u0026gt;"
-        assert html.count(escaped_leaf_title) == 2
+        assert html.count(escaped_leaf_title) == 3
 
         # The x-markdown payload (client DOMPurify gate) stays raw even inside
         # the JSON-embedded fragment — only JSON-string-encoded, not

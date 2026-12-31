@@ -289,6 +289,35 @@ def test_requested_link_needs_no_terminal(https_dashboard, monkeypatch):
     assert grants.redeem(issued) and grants.redeem(issued) is None
 
 
+def test_paired_phone_switches_worktrees(https_dashboard, monkeypatch):
+    from playwright.sync_api import sync_playwright
+    fixture = https_dashboard
+    link = _launch_link(fixture, monkeypatch, new=True)
+    with sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch(
+                args=["--ignore-certificate-errors-spki-list=" + fixture["certificate_pin"]])
+        except Exception as exc:
+            if "Executable doesn't exist" in str(exc):
+                pytest.skip("Playwright browser unavailable")
+            raise
+        page = browser.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844},
+                                   has_touch=True, is_mobile=True).new_page()
+        page.set_default_timeout(10000)
+        page.goto(link)
+        page.locator("#logout").wait_for(state="attached")  # the pairing page is gone
+        shown, select = page.locator("#header-worktree"), page.locator("#worktree-select")
+        page.wait_for_function("document.getElementById('header-worktree')?.textContent.includes('other')")
+        assert shown.is_visible() and select.is_hidden()
+        box = shown.bounding_box()  # the menu button lies over the name
+        page.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        select.select_option("")
+        page.wait_for_function("!document.getElementById('header-worktree').textContent.includes('other')")
+        assert "wt=" not in page.url and select.is_hidden()
+        page.locator('#nav-tree .task-node[data-path="01-a"]').wait_for(state="attached")
+        browser.close()
+
+
 def test_browser_https_full_access_reconnect_and_revocation(https_dashboard, monkeypatch):
     from playwright.sync_api import sync_playwright
     fixture = https_dashboard

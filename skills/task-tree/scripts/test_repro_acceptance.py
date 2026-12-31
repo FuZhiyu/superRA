@@ -397,8 +397,8 @@ def test_reviewed_chain_reads_each_record_once_per_pass(project, monkeypatch):
     assert counts == dict.fromkeys(files, 2)  # independent recheck before writing
     counts.clear()
     assert project.run('build', *CHAIN, '--dry-run') == 0
-    # One preflight and one recheck when the owning step starts.
-    assert all(counts[path] == 2 for path in files if path != project.paths.lock_file)
+    # The plan is one status; nothing starts, so nothing is rechecked.
+    assert all(counts[path] == 1 for path in files if path != project.paths.lock_file)
 
 
 def test_a_cached_acceptance_records_what_a_fresh_read_records(project):
@@ -459,10 +459,27 @@ def test_a_file_changed_between_the_two_passes_refuses_acceptance(project, monke
     assert read_ledger(project.paths)['steps'] == {}
 
 
-def test_a_dependency_rewritten_while_its_step_runs_fails_the_step(project):
+def test_a_dependency_rewritten_while_its_step_runs_fails_the_step(project, capsys):
     project.write('Code/a.sh', 'mkdir -p output\necho hello > output/a.txt\necho "# grew" >> Code/a.sh\n')
     assert project.run('build', '01-a') == 1
-    assert 'dependencies changed during execution' in read_run_record(project.paths, 'build-a')['error']
+    said = 'Code/a.sh changed while the step was running. Build it again.'
+    assert f'✗ build-a  failed\n  {said}\n' in capsys.readouterr().out
+    entry = project.status().entry('build-a')
+    assert entry.failure == {'text': said, 'files': ['Code/a.sh']}
+    assert entry.reason.endswith(f'last run failed: {said}')
+
+
+def test_a_step_that_wrote_no_output_and_a_declaration_edited_meanwhile_are_named_in_plain_words(project, capsys):
+    def said(text, files):
+        assert project.run('build', '01-a') == 1
+        assert f'✗ build-a  failed\n  {text}\n' in capsys.readouterr().out
+        assert project.status().entry('build-a').failure == {'text': text, 'files': files}
+
+    project.write('Code/a.sh', 'rm -f output/a.txt\n')
+    said('${OUT}/a.txt is missing although the step ended normally.', ['${OUT}/a.txt'])
+    task = project.task_root / '01-a/task.md'
+    project.write('Code/a.sh', f"mkdir -p output\necho hello > output/a.txt\nsed -i.bak 's/Code.a.sh/.\\/&/' '{task}'\n")
+    said('The declaration or configuration of build-a changed during the build. Build it again.', [])
 
 
 def test_a_slow_accept_reports_progress_on_stderr_only(project, capsys):

@@ -6,7 +6,7 @@ depends_on:  []
 
 ## Objective
 
-PLAN turns "I want to work on X" into a **task tree**: one `task.md` per unit of work, committed under `superRA/` before any code runs. You review the structure up front, and a fresh session can reopen it later and see exactly what was scoped. The planning protocol is owned by [superplan](skills/superplan/SKILL.md); reading and editing a `task.md` is on the [task-tree page](#/03-utility-skills/01-task-tree).
+PLAN turns "I want to work on X" into a **task tree**: one `task.md` per unit of work, committed under `superRA/` before any code runs. The agent shows you the structure before it starts on the work, and a fresh session can reopen it later and see exactly what was scoped. The planning protocol is owned by [superplan](skills/superplan/SKILL.md); reading and editing a `task.md` is on the [task-tree page](#/06-utility-skills/01-task-tree).
 
 ## Start by describing the work
 
@@ -28,7 +28,7 @@ sort firms into size and momentum portfolios, and report the long-short spread.
 
 ## The planner shows you the tree, then starts execution
 
-The planner shows the proposed tree with a dashboard link, commits it, and moves on to execution. Read the objectives and redirect or ask for changes to the scope or decomposition at any point.
+The planner shows the proposed tree with a dashboard link, commits it, and moves on to execution. It does not wait for an answer. To read them before it starts, end your request with "wait until I have read the tasks". You can also ask for changes to an objective, the scope or the split into tasks at any later point.
 
 ## Replan when the scope shifts
 

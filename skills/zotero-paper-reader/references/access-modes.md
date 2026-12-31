@@ -6,18 +6,13 @@ Pyzotero connects to Zotero Desktop over localhost when the local API is enabled
 
 **How to enable:** In Zotero Desktop → Settings → Advanced → enable "Allow other applications on this computer to communicate with Zotero."
 
-Construct with `local=True`. Pyzotero 1.13.0 still requires both `library_id` and `library_type` in local mode; the local API serves the desktop's default user library at id `0`:
-
-```python
-from pyzotero import zotero
-zot = zotero.Zotero(library_id=0, library_type="user", local=True)
-```
+**Writes** need Zotero 10 or later and a local key. `authorize` makes Zotero ask the user; "Always Allow" stores the key in `~/.config/pyzotero/local-api-key.json`, readable only by the user. This key is unrelated to zotero.org API keys and works for this Zotero installation only.
 
 The tool probes `http://localhost:23119/api/users/0/items` and uses local mode on a successful response. The Zotero connector port can answer (`Zotero is running`) while the local API itself is disabled — the `/api` path then returns `403 Local API is not enabled`, which the probe treats as unavailable. When local is unavailable, the tool falls back to the Web API if credentials are configured.
 
 ## Web API (fallback)
 
-Used when local Zotero is unavailable, when accessing a non-public group library, or for any future write operation.
+Used when local Zotero is unavailable or for a group library that is not on this computer.
 
 **Required environment variables:**
 
@@ -25,7 +20,7 @@ Used when local Zotero is unavailable, when accessing a non-public group library
 |---|---|
 | `ZOTERO_LIBRARY_ID` | Integer user or group ID. Personal: find at zotero.org/settings/keys. Group: integer after `/groups/` in the group URL. |
 | `ZOTERO_LIBRARY_TYPE` | `user` (default) or `group`. |
-| `ZOTERO_API_KEY` | API key from zotero.org/settings/keys. Read-only scope is sufficient for all commands in this skill. |
+| `ZOTERO_API_KEY` | API key from zotero.org/settings/keys. Read scope covers the reading and citing commands; saving and organizing need write scope. |
 
 Set in the environment (recommended — `secrets.sh` or shell profile) or in `Notes/.env` (gitignored, Dropbox-synced):
 
@@ -63,7 +58,8 @@ The tool resolves each variable from the environment first, then from `Notes/.en
 | Cite into a draft + `.bib` sync (`cite`) | yes (BBT keys; built-in fallback) | yes (built-in fallback only) |
 | Formatted references, BBT (`bibliography`) | yes (needs Better BibTeX) | no (built-in fallback only) |
 | Formatted references, built-in CSL (`bibliography` fallback) | yes | yes |
-| Write operations | not supported | yes (with write-access API key) |
+| Saving and organizing (`add`, `attach`, `tag`, `move`, `note`, `create-collection`) | yes (Zotero 10+, after `authorize`) | yes (write-scoped key) |
+| Text search in a collection (`grep`) | yes (reads `~/Zotero/storage`) | only papers whose files are on this computer |
 
 Two distinct full-text operations, easy to conflate:
 
@@ -82,6 +78,10 @@ The `pdf` command resolves in order:
 Web API download requires `ZOTERO_API_KEY` and `ZOTERO_LIBRARY_ID`.
 
 ## Troubleshooting
+
+**"Zotero has not granted write access yet":** run `authorize` while the user is at the computer. In an agent sandbox, the key file may not be writable: have the user run the command in their own terminal.
+
+**A lookup or download is blocked:** a sandbox or firewall may refuse the host. `add` uses `doi.org` (which forwards to Crossref or DataCite) and, for ISBNs, Open Library and Google Books; `citations`, `references`, and open-access PDFs use `api.semanticscholar.org`; PDFs come from their own hosts. Ask the user to allow the host, or use `add --bibtex` and `attach --file`.
 
 **Local API not available:** Confirm Zotero Desktop is running and the local API option is enabled under Settings → Advanced. `health` reports `local_api_available` and the detected mode.
 

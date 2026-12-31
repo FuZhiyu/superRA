@@ -45,7 +45,7 @@ assert_rc() {
 
 assert_combined_absent() {
   local name="$1" pattern="$2"
-  if printf '%s%s' "$TOOL_OUT" "$TOOL_ERR" | rg -q --fixed-strings -- "$pattern"; then
+  if printf '%s%s' "$TOOL_OUT" "$TOOL_ERR" | grep -qF -- "$pattern"; then
     printf '      leaked pattern present: %s\n' "$pattern"
     record_fail "$name"
   else
@@ -107,13 +107,13 @@ ZOTERO_LIBRARY_TYPE=user
 EOF
 DOTENV_OUT="$(cd "$ENV_TMP" && uv run --quiet --script "$SCRIPT_ABS" health 2>/tmp/zt_dotenv_err)" || true
 DOTENV_ERR="$(cat /tmp/zt_dotenv_err)"
-printf '%s' "$DOTENV_OUT" | rg -q --fixed-strings -- '"ZOTERO_LIBRARY_ID": true' \
+printf '%s' "$DOTENV_OUT" | grep -qF -- '"ZOTERO_LIBRARY_ID": true' \
   && record_pass "Notes/.env library_id is read" \
   || record_fail "Notes/.env library_id is read"
-printf '%s' "$DOTENV_OUT" | rg -q --fixed-strings -- '"ZOTERO_API_KEY": true' \
+printf '%s' "$DOTENV_OUT" | grep -qF -- '"ZOTERO_API_KEY": true' \
   && record_pass "Notes/.env api_key is read" \
   || record_fail "Notes/.env api_key is read"
-if printf '%s%s' "$DOTENV_OUT" "$DOTENV_ERR" | rg -q --fixed-strings -- "$DOTENV_SECRET"; then
+if printf '%s%s' "$DOTENV_OUT" "$DOTENV_ERR" | grep -qF -- "$DOTENV_SECRET"; then
   record_fail ".env API key never appears in output"
 else
   record_pass ".env API key never appears in output"
@@ -157,7 +157,7 @@ assert keys == ["smith2020key", "jones2019other"], keys
 print("SYNC_OK")
 PY
 )"
-if printf '%s' "$SYNC_OUT" | rg -q --fixed-strings 'SYNC_OK'; then
+if printf '%s' "$SYNC_OUT" | grep -qF 'SYNC_OK'; then
   record_pass "sync_bib dedup-appends and preserves existing entries"
 else
   printf '      sync helper failed: %s\n' "$(cat /tmp/zt_sync_err)"
@@ -274,7 +274,7 @@ assert texc.read_text() == "No marker here.\n", texc.read_text()
 print("UNIT_OK")
 PY
 )"
-if printf '%s' "$UNIT_OUT" | rg -q --fixed-strings 'UNIT_OK'; then
+if printf '%s' "$UNIT_OUT" | grep -qF 'UNIT_OK'; then
   record_pass "cite/insert + hardened entry-detection helpers behave"
 else
   printf '      unit helper failed: %s\n' "$(cat /tmp/zt_unit_err)"

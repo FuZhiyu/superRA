@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 
 from _repro_store import (
-    ReproStateError, adopt_root_state, atomic_json, ensure_state_dir, lock_holder, runner_paths,
+    ReproStateError, adopt_root_state, atomic_json, ensure_state_dir, lock_holder, read_json, runner_paths,
 )
 
 RESULT_FILENAME = "dashboard-result.json"
@@ -25,6 +25,7 @@ BUILD_LOG_FILENAME = "dashboard-build.log"
 BUILD_STARTUP_GRACE = 30.0
 BUILD_LOG_TAIL_LINES = 40
 BUILD_DETAIL_LINES = 12
+STEP_LOG_LINES = 12  # the end of a failed step's output, kept with the result
 _build_start_lock = threading.Lock()
 
 
@@ -143,34 +144,41 @@ def _start_build_sync(state, target: str, only: bool, force: bool) -> dict:
     return job
 
 
+def last_build(paths) -> tuple[str, dict] | None:
+    """The page's last finished build and the state each of its steps had as it ended."""
+    job = _read_job(paths)
+    states = (_read_result(paths, job) or {}).get("states") if job else None
+    return (job["id"], states) if states else None
+
+
 def _build_state_sync(state) -> dict:
-    """Whether a build is running here, the page's last build, and the executing steps."""
+    """Whether a build is running here, and the page's last build.
+
+    The job is `outdated` once a later run started, here or elsewhere, and `ran_at` is when the last run did.
+    A result without `states` is from an older superRA, which marked no runs, so it counts as outdated too.
+    """
     paths = runner_paths(Path(state.project_root), state.task_root)
     holder = lock_holder(paths)
     job = _read_job(paths)
+    last = read_json(paths.last_run_file, {})
+    ran_at = last.get("started_at", 0)
     running = holder is not None
     if job is not None:
         result = _read_result(paths, job)
+        unmarked = bool(result) and result.pop("states", None) is None
         if result:
             job.update(result)
         job["alive"] = _job_alive(job, holder)
+        job["outdated"] = unmarked or last.get("pid") != job.get("pid") and ran_at > job.get("started_at", 0)
         running = running or job["alive"]
         tail = _log_tail(paths.logs_dir / BUILD_LOG_FILENAME, BUILD_LOG_TAIL_LINES, REPRO_LOG_TAIL_BYTES)
         if not result:
+            # With no result and no reaper, as after the server restarted, the stop request is what is known.
+            job["interrupted"] = bool(job.get("interrupted") or (job.get("stop_requested") and not job["alive"]))
             summary = "Stopped before a result was recorded." if job.get("interrupted") else "Build result unavailable. See the log."
             job.update(summary="" if job["alive"] else summary, detail=[])
         job["log_tail"] = tail
-    steps = []
-    if running and paths.runs_dir.is_dir():
-        for record_file in sorted(paths.runs_dir.glob("*.json")):
-            try:
-                record = json.loads(record_file.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if (isinstance(record, dict) and record.get("outcome") in ("running", "pending")
-                    and holder and record.get("pid") == holder):
-                steps.append({"name": record_file.stem, "started_at": record.get("started_at")})
-    return {"running": running, "job": job, "steps": steps}
+    return {"running": running, "job": job, "ran_at": ran_at}
 
 
 def _stop_build_sync(state, expected_id: str | None = None) -> dict:
@@ -220,20 +228,22 @@ def _read_result(paths, job):
     except (OSError, ValueError):
         return None
     if isinstance(result, dict) and job.get("id") and result.get("id") == job["id"]:
-        return {key: result[key] for key in ("returncode", "ended_at", "summary", "detail", "counts", "interrupted")
-                if key in result}
+        return {key: value for key, value in result.items() if key != "id"}
     return None
 
 
 def _run_job(job_id, state_dir, argv):
     from repro_run import main
 
-    result = {"id": job_id, "summary": "Build result unavailable. See the log.", "detail": []}
+    result = {"id": job_id, "summary": "Build result unavailable. See the log.", "detail": [], "states": {}}
     code = 0
     try:
         main(argv, build_result=result)
     except SystemExit as exc:
         code = exc.code
+    for row in result.get("failed", ())[:1]:  # kept here, since a later run rewrites the step's own log
+        if row["ran"]:
+            row["log"] = _log_tail(Path(state_dir) / "logs" / f"{row['name']}.log", STEP_LOG_LINES, REPRO_LOG_TAIL_BYTES)
     detail = result["detail"]
     if len(detail) > BUILD_DETAIL_LINES:
         detail = detail[:BUILD_DETAIL_LINES] + [f"… {len(detail) - BUILD_DETAIL_LINES} more line(s) in the log"]

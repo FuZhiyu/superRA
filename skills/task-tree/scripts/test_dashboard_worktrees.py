@@ -442,15 +442,71 @@ class TestWorktreeSelectorLiveRefresh:
             assert options.all_text_contents() == ["main", "second"]
             page.evaluate("window.kept = document.querySelector('#worktree-select option')")
             with page.expect_response("**/api/worktrees*") as unchanged:
-                select.focus()
+                select.hover()
             unchanged.value.finished()
             page.wait_for_timeout(200)
             assert page.evaluate("kept.isConnected")
-            select.blur()
+            # A keyboard user gets a new list on arrival. The next key opens the picker,
+            # and then a slow answer must not replace the choices in it.
             listed.append(found[2])
             select.focus()
             page.wait_for_function("document.querySelectorAll('#worktree-select option').length === 3")
-            assert options.all_text_contents()[-1] == "third"
+            listed.pop()
+            page.evaluate("window.kept = document.querySelector('#worktree-select option')")
+            page.evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }))")
+            page.evaluate("fetchWorktrees()")
+            assert page.evaluate("kept.isConnected") and options.count() == 3
+            select.blur()
+            page.wait_for_function("document.querySelectorAll('#worktree-select option').length === 2")
+
+    def test_a_phone_names_the_worktree_it_switched_to_without_waiting_for_the_list(self, task_root, tmp_path, monkeypatch):
+        shutil.copytree(task_root, tmp_path / "second" / "superRA")
+        found = [_worktree(task_root, "main"), _worktree(tmp_path / "second" / "superRA", "side-branch")]
+        monkeypatch.setattr(_dashboard_state, "discover_worktrees", lambda: found)
+        with _live_page(task_root, viewport={"width": 390, "height": 844}) as page:
+            name, menu = page.locator("#header-worktree"), page.locator("#project-toggle")
+            page.wait_for_function("document.getElementById('header-worktree').textContent === '⎇ main'")
+            menu.click()
+            page.route("**/api/worktrees*", lambda route: route.abort())
+            page.select_option("#worktree-select", label="side-branch")
+            assert name.text_content() == "⎇ side-branch"
+            page.wait_for_function("document.title.endsWith('side-branch')")
+            assert menu.get_attribute("aria-expanded") == "false"
+            assert page.evaluate("document.activeElement.id") == "project-toggle"
+            page.go_back()
+            page.wait_for_function("document.getElementById('header-worktree').textContent === '⎇ main'")
+
+    @pytest.mark.parametrize("left", [1, 2])
+    def test_a_page_on_a_worktree_that_left_the_list_can_switch_away(self, task_root, tmp_path, monkeypatch, left):
+        found = [_worktree(task_root, "main")]
+        for name in ("second", "third"):
+            shutil.copytree(task_root, tmp_path / name / "superRA")
+            found.append(_worktree(tmp_path / name / "superRA", name))
+        listed = [found[0], *found[3 - left:]]  # the last one leaves
+        gone = listed[-1].branch
+        monkeypatch.setattr(_dashboard_state, "discover_worktrees", lambda: list(listed))
+        with _live_page(task_root, f"?wt={gone}") as page:
+            page.wait_for_function("document.title.includes('·')")
+            listed.pop()
+            page.evaluate("fetchWorktrees()")
+            page.wait_for_function("document.querySelector('#worktree-select option:checked').disabled")
+            select, options = page.locator("#worktree-select"), page.locator("#worktree-select option")
+            assert select.is_visible()
+            assert options.all_text_contents() == [f"Not available: {gone}", *(wt.branch for wt in listed)]
+            page.select_option("#worktree-select", label="main")
+            page.wait_for_function("document.title.endsWith('main')")
+            assert "wt=" not in page.url
+            select.wait_for(state="visible" if left > 1 else "hidden")
+            assert left == 1 or options.all_text_contents() == [wt.branch for wt in listed]
+
+    def test_the_documentation_site_names_no_worktree(self, task_root, tmp_path, monkeypatch):
+        shutil.copytree(task_root, tmp_path / "second" / "superRA")
+        found = [_worktree(task_root, "main"), _worktree(tmp_path / "second" / "superRA", "second")]
+        monkeypatch.setattr(_dashboard_state, "discover_worktrees", lambda: found)
+        monkeypatch.setattr(_dashboard_state, "DOC_MODE", True)
+        with _live_page(task_root, viewport={"width": 390, "height": 844}) as page:
+            page.wait_for_function("document.querySelectorAll('#worktree-select option').length === 2")
+            assert page.locator("#header-worktree").count() == 0
 
 
 # ---------------------------------------------------------------------------

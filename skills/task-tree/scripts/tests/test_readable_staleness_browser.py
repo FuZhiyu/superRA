@@ -1,4 +1,4 @@
-"""Readable staleness: every cause as a linked sentence, changed files marked, and a file's Freshness section.
+"""Readable staleness: every cause as a linked sentence, changed files marked, and a file's Steps and checks.
 
 uv run --script tests/run_tests.py \
   skills/task-tree/scripts/tests/test_readable_staleness_browser.py
@@ -9,10 +9,7 @@ test_repro_states_browser.py.
 """
 import json
 import os
-import socket
 import sys
-import threading
-import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -27,11 +24,10 @@ from conftest import REF_TEXT
 from test_dag_workspace_browser import UNLINKED_NAMES
 
 pytest.importorskip('playwright.sync_api')
-from playwright.sync_api import expect, sync_playwright  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 import _dashboard_export  # noqa: E402
 import _dashboard_state  # noqa: E402
-import plan_dashboard as dashboard  # noqa: E402
-import uvicorn  # noqa: E402
+from dashboard_fixtures import _start_app, browser  # noqa: E402,F401
 
 TASKS = {
     '01-clean': ('Clean the survey', [
@@ -63,19 +59,19 @@ DATALESS = ('Data/vendor.csv', 'Data/archive.csv')  # vendor.csv is unhashed her
 ACCEPT_REASON = 'Relabelled codebook leaves the row count unchanged'
 SENTENCES = {
     'clean': ['survey.csv differs from the version used for this step.'],
-    'merge': ['survey.csv differs from the version used by clean.'],
-    'report': ['survey.csv differs from the version used by clean.'],
-    'vendor-join': ['survey.csv differs from the version used by clean.', 'vendor.csv is online-only here (2.3 MiB).'],
+    'merge': ['Affected by clean: survey.csv differs from the version that step used.'],
+    'report': ['Affected by clean: survey.csv differs from the version that step used.'],
+    'vendor-join': ['Affected by clean: survey.csv differs from the version that step used.', 'vendor.csv is online-only here (2.3 MiB).'],
     'tables': ['Output tables.txt is missing here.'],
-    'summary': ['The existing result was accepted after review without rerunning this step.'],
+    'summary': [f'Accepted: not run on the current files. Reason given: “{ACCEPT_REASON}”'],
     'appendix': ['There’s no saved run for this step.'],
     'appendix-index': ['There’s no saved run for this step.'],
-    'gone-rows': ['External input gone.csv is missing here.'],
-    'archive-rows': ['Up to date.'],
+    'gone-rows': ['Input gone.csv is missing here.'],
+    'archive-rows': ['The outputs match the current code and data.'],
 }
 ROW_EVIDENCE = {
     'Data/survey.csv': {'clean': None},
-    'Data/codebook.csv': {'summary': 'used a different version and kept the result after review without rerunning'},
+    'Data/codebook.csv': {'summary': 'used a different version; the result was accepted without a run'},
     'Data/notes.csv': {'tables': 'could not compare this input because an output is missing', 'appendix': 'has no saved comparison'},
     'Data/vendor.csv': {'vendor-join': 'could not verify this file here'},
     'Data/archive.csv': {'archive-rows': None},
@@ -85,9 +81,9 @@ ROW_EVIDENCE = {
 
 LINKS = {  # what each step's sentences link: (action, value)
     'clean': [('file-open', 'Data/survey.csv')],
-    'merge': [('file-open', 'Data/survey.csv'), ('related', 'clean')],
-    'report': [('file-open', 'Data/survey.csv'), ('related', 'clean')],
-    'vendor-join': [('file-open', 'Data/survey.csv'), ('related', 'clean'), ('file-open', 'Data/vendor.csv')],
+    'merge': [('related', 'clean'), ('file-open', 'Data/survey.csv')],
+    'report': [('related', 'clean'), ('file-open', 'Data/survey.csv')],
+    'vendor-join': [('related', 'clean'), ('file-open', 'Data/survey.csv'), ('file-open', 'Data/vendor.csv')],
     'tables': [('file-open', 'out/tables.txt')],
     'gone-rows': [('file-open', 'Data/gone.csv')],
 }
@@ -139,18 +135,6 @@ def simulate_dataless(base: Path, patch) -> None:
     patch.setattr(_online_only, 'file_flags', lambda st: _online_only.SF_DATALESS if (st.st_dev, st.st_ino) in dataless else 0)
 
 
-@pytest.fixture(scope='module')
-def browser():
-    with sync_playwright() as pw:
-        chrome = Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
-        try:
-            browser = pw.chromium.launch(**({'executable_path': str(chrome)} if chrome.exists() else {}))
-        except Exception as exc:
-            pytest.skip(f'Chromium unavailable: {exc}')
-        yield browser
-        browser.close()
-
-
 def serve(base: Path, root: Path, *, simulate=True):
     """Serve the fixture at *root* with its online-only files simulated; yields the site."""
     patch = pytest.MonkeyPatch()
@@ -162,19 +146,9 @@ def serve(base: Path, root: Path, *, simulate=True):
     previous = _dashboard_state.TASK_ROOT
     _dashboard_state.TASK_ROOT = root
     _dashboard_state.rebuild_tree()
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        port = sock.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(dashboard.app, host='127.0.0.1', port=port, log_level='error'))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 15
-    while not server.started:
-        assert time.monotonic() < deadline, 'Fixture server did not start'
-        time.sleep(.05)
-    yield {'url': f'http://127.0.0.1:{port}', 'root': root}
-    server.should_exit = True
-    thread.join(5)
+    url, stop = _start_app()
+    yield {'url': url, 'root': root}
+    stop()
     _dashboard_state.TASK_ROOT = previous
     patch.undo()
 
@@ -221,8 +195,8 @@ def test_step_reader_lists_every_cause_as_linked_sentences(browser, site):
         assert causes(line) == expected, name
         assert [tuple(x) for x in links(line)] == LINKS.get(name, []), name
         assert page.evaluate(UNLINKED_NAMES) == [], name
-    # No accept or revoke affordance anywhere on these pages.
-    assert page.locator('#task-preview button, #task-preview a').filter(has_text='ccept').count() == 0
+        # Only a step that changed itself can be accepted.
+        expect(page.locator('#task-preview').get_by_role('button', name='Accept', exact=True)).to_have_count(int(name == 'clean'))
     page.close()
 
 
@@ -266,11 +240,11 @@ def test_file_groups_and_evidence_use_only_the_status_payload(browser, site, tmp
             ['code', 0, [['run.jl', False]]], ['folder', 0, [['out', False]]]],
         'evidence': {'first': 'used this version', 'both': 'used a different version', 'last': 'used this version'},
         'label': 'unverified',
-        'check': [['There’s no saved confirmation for this check.']],
-        'unknown': [['The last run of ', {'step': 'start'}, ' failed.'],
+        'check': [['There’s no saved result for this check.']],
+        'unknown': [['Affected by ', {'step': 'start'}, ', whose last run failed.'],
                     ['This computer can’t verify all the files for this step.']],
         'missing': [['No status is available for this step.']],
-        'origin': [[{'file': 'Data/survey.csv'}, ' differs from the version used by ', {'step': 'clean'}, '.']],
+        'origin': [['Affected by ', {'step': 'clean'}, ': ', {'file': 'Data/survey.csv'}, ' differs from the version that step used.']],
     }
     assert requests == []
     page.close()
@@ -371,31 +345,30 @@ def test_freshness_reads_each_readers_own_evidence(browser, site):
 
 
 def test_unverified_labels_name_their_cause(browser, site):
-    """A deleted external input reads `unverified · not on disk`, unhatched; online-only files keep their label and hatch."""
+    """A deleted external input reads `unverified · not on disk`; online-only files keep their label and cloud."""
     page = open_page(browser, site['url'], '05-cloud', file='Data/gone.csv')
     at_file(page, 'Data/gone.csv')
     reader = page.locator('#repro-detail .fn-out .fn-row', has=page.locator('[data-value="gone-rows"]'))
     assert reader.locator('.repro-step-state').inner_text() == 'unverified · not on disk'
-    assert 'rp-hatched' not in reader.locator('.repro-step-state').get_attribute('class')
     page.evaluate("revealReproStep('gone-rows')")
     at_step(page, 'gone-rows')
-    assert ' '.join(page.locator('#repro-detail .reader-head .repro-step-state').inner_text().split()).endswith(' unverified · not on disk')
+    assert ' '.join(page.locator('#repro-detail .reader-head .repro-step-state').inner_text().split()) == 'unverified · not on disk'
     page.close()
     page = open_page(browser, site['url'], '05-cloud', layout='graph')
     gone = page.locator('#repro-node-gone-rows')
     gone.wait_for()
-    assert 'unverified · not on disk' in gone.inner_text() and 'rp-hatched' not in gone.get_attribute('class')
-    assert 'rp-hatched' in page.locator('#repro-node-vendor-join').get_attribute('class')
+    assert 'unverified · not on disk' in gone.inner_text() and not gone.locator('.repro-cloud').count()
+    assert 'affected · online-only' in page.locator('#repro-node-vendor-join').inner_text()
     assert page.locator('#repro-node-vendor-join .repro-cloud-tag').count() == 1
     page.close()
 
 
 def test_freshness_lists_every_reader_with_build_menus(browser, site):
-    """Freshness names every reader once with its state, grouped by task past the cap and searchable."""
+    """Steps and checks names every reader once with its state, grouped by task past the cap and searchable."""
     page = open_page(browser, site['url'], '01-clean', file='Data/survey.csv')
     at_file(page, 'Data/survey.csv')
     fresh = page.locator('#repro-detail .repro-freshness')
-    assert fresh.locator('.fn-out h4').inner_text() == 'Used in'
+    assert fresh.locator('.fn-out h4').inner_text() == 'Used by'
     assert texts(fresh.locator('.fn-out .record-task .record-title')) == ['Clean the survey', 'Read the survey widely']
     assert texts(fresh.locator('.fn-out .fn-group > summary')) == ['1 step', '8 steps']
     fresh.locator('.fn-group').nth(1).locator('summary').click()
@@ -428,13 +401,14 @@ def test_freshness_build_menu_and_explain_evidence(browser, site):
     chip.click()
     menu = page.locator('#rp-build-menu')
     assert menu.is_visible()
-    assert menu.locator('[data-mode=only] code').inner_text() == "superra repro build '01-clean#clean' --only"
-    expect(menu.locator('[data-mode=""]')).to_contain_text('1 step would run')
+    expect(menu.locator('.rp-plan li')).to_have_count(1)
     sent = []
     page.route('**/api/repro/build*', lambda route: (sent.append(json.loads(route.request.post_data)), route.fulfill(
         status=409, content_type='application/json', body=json.dumps({'detail': 'refused in test'})))
         if route.request.method == 'POST' else route.continue_())
-    menu.locator('[data-mode=only]').click()
+    menu.locator('.rp-build-more summary').click()
+    menu.locator('[data-rp-action=build-mode][data-mode=only]').click()
+    menu.locator('[data-rp-action=build]').click()
     expect(page.locator('#repro-build-status')).to_contain_text('Build not started. refused in test')
     assert sent == [{'target': '01-clean#clean', 'only': True, 'force': False}] and menu.count() == 0
     page.close()
@@ -526,9 +500,9 @@ def test_reader_comparisons_keep_their_files_and_baselines(browser, comparisons,
     assert sorted(links(card)) == [
         ['file-open', 'b.csv'], ['file-open', 'output/item.csv']]
     assert causes(page.locator('#step-reviewed .step-card-body')) == [
-        'a.csv matches the saved run but differs from the reviewed version.']
+        'a.csv matches the saved run but differs from the accepted version.']
     assert causes(page.locator('#step-interactive .step-card-body')) == [
-        'a.csv differs from the reviewed version.']
+        'a.csv differs from the accepted version.']
     assert causes(page.locator('#step-missing-record .step-card-body')) == [
         'missing-record.csv or its verification file is missing here.']
     assert causes(page.locator('#step-different-record .step-card-body')) == [
@@ -542,20 +516,20 @@ def test_reader_comparisons_keep_their_files_and_baselines(browser, comparisons,
     expect(detail.locator('[data-value="output/item.csv"] .rp-change-tag')).to_be_visible()
     page.evaluate("inspectFile('a.csv', true)")
     at_file(page, 'a.csv')
-    for name, words in [('reviewed', 'matches the saved run but differs from the reviewed version'),
-                        ('interactive', 'differs from the reviewed version')]:
+    for name, words in [('reviewed', 'matches the saved run but differs from the accepted version'),
+                        ('interactive', 'differs from the accepted version')]:
         row = detail.locator('.fn-row', has=page.locator(f'.fn-step[data-value="{name}"]'))
         expect(row.locator('.fn-evidence')).to_have_text(words)
     page.evaluate("inspectFile('b.csv', true)")
     at_file(page, 'b.csv')
-    for name, words in [('reviewed', 'differs from the saved run but matches the reviewed version'),
+    for name, words in [('reviewed', 'differs from the saved run but matches the accepted version'),
                         ('reader', 'used a different version')]:
         row = detail.locator('.fn-row', has=page.locator(f'.fn-step[data-value="{name}"]'))
         expect(row.locator('.fn-evidence')).to_have_text(words)
     expect(detail.locator('.repro-freshness')).not_to_contain_text('differs from the version used by each step')
     page.evaluate("inspectFile('kept.csv', true)")
     at_file(page, 'kept.csv')
-    expect(detail.locator('.fn-in .fn-causes')).to_contain_text('accepted after review')
+    expect(detail.locator('.fn-in .fn-causes')).to_contain_text('Accepted: not run on the current files.')
     page.evaluate("inspectFile('output/missing-record.csv', true)")
     at_file(page, 'output/missing-record.csv')
     expect(detail.locator('.reader-head .reader-state')).to_have_text('file or record missing')

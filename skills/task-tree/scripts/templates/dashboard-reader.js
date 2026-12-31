@@ -11,31 +11,38 @@ function reproButton(label, action, value, accessibleLabel, cls) {
    follows, every command in one button style (.reader-btn); each reader section
    heads with .reader-section-title and an optional .reader-count. */
 function readerButton(label, action, value, accessibleLabel) { return reproButton(label, action, value, accessibleLabel, 'reader-btn'); }
+/* The same two buttons on a task, a step and a file. Each filters Tree and Graph
+   to that side of the dependencies. *shown* is the side a filter already shows. */
+function readerDependencyButtons(action, value, shown) {
+  return ['up', 'down'].map(function(direction) {
+    return shown === direction || shown === 'both' ? '' : readerButton(LINEAGE_DIRECTIONS[direction], action, value).replace(' data-rp-action', ' data-direction="' + direction + '" data-rp-action');
+  }).join('');
+}
 function readerHeadHTML(kind, title, slug, state, o) {
   o = o || {};
   var tag = o.card ? 'p' : 'h2';
-  return '<header class="reader-head' + (o.cls ? ' ' + o.cls : '') + '">' + (kind ? '<p class="reader-kind">' + escapeHtml(kind) + '</p>' : '')
+  return '<header class="reader-head' + (o.cls ? ' ' + o.cls : '') + '">' + (kind ? '<p class="reader-kind"><b>' + escapeHtml(kind) + '</b>' + (o.task ? ' in ' + reproTaskLink(o.task, o.task.split('/').pop()) : '') + '</p>' : '')
     + '<' + tag + ' class="reader-title' + (o.titleCls ? ' ' + o.titleCls : '') + '"' + (o.card ? '' : ' tabindex="-1"') + '>' + (o.file?escapeHtml(title).replaceAll('_','_<wbr>'):escapeHtml(title)) + '</' + tag + '>'
     + (slug || state ? '<p class="reader-meta">' + (slug ? '<code class="reader-slug' + (o.slugCls ? ' ' + o.slugCls : '') + '">' + escapeHtml(slug) + '</code>' : '') + (state || '') + '</p>' : '')
     + (o.after || '') + '</header>';
 }
 function readerStepState(ch) {
-  return '<span class="repro-step-state reader-state ' + ch.cls + '"><span class="repro-glyph">' + ch.glyph + '</span> ' + escapeHtml(ch.label) + '</span>';
+  return '<span class="repro-step-state reader-state ' + ch.cls + '">' + ch.mark + escapeHtml(ch.label) + '</span>';
 }
 /* A file's state as the reference chips read it (reproFileState), or an external input's change. */
 /* A file can exist before its producer has a saved run. Only a comparison
    that names the file can tell us it is absent. */
 function reproFileStateLabel(f, s) {
-  if (s.state !== 'missing' || !f.producers.length || s.tag === 'missing') return s.state;
+  if (s.state !== 'missing' || !f.producers.length || s.tag === 'missing') return reproStateWord(s.state);
   if (s.tag === 'file or record missing') return s.tag;
   var statuses = reproStatusIndex(_reproData);
   var source = statuses[f.producers.find(name => statuses[name]?.status === 'missing')];
-  if (source?.origin) return 'upstream result missing';
+  if (source?.origin) return 'an earlier result is missing';
   if (source?.kind === 'check') return 'no saved confirmation';
   return source && !source.changes?.length ? 'no saved run' : 'source incomplete';
 }
 function readerFileState(f) {
-  var s = reproFileState(f.logical), words = [f.producers.length ? reproFileStateLabel(f, s) : 'external input'];
+  var s = reproFileState(f.logical), words = [f.producers.length ? reproFileStateLabel(f, s) : reproSourceWord(f)];
   if (s.tag && s.tag !== words[0]) words.push(s.tag);
   if (s.cloud) words.push(f.sidecar ? 'file or record online-only' : 'online-only');
   return '<span class="reader-state rp-' + s.state + '">' + reproFileTypeTag(f.type, s.state, 'ref-mark', s.cloud) + ' ' + escapeHtml(words.join(' · ')) + (s.cloud ? ' ' + REPRO_CLOUD_HTML : '') + '</span>';
@@ -180,7 +187,7 @@ function initReaderHistory(){
 var FILE_NEIGHBOR_CAP=6;
 function fileNeighborhoodSide(names, steps, query, side, state, evidence, statuses, exceptions) {
   if(!names.length)return '';
-  var title=side==='in'?'Source':'Used in', groups=new Map(), shown=0;
+  var title={in:'Output of',check:'Checks that read this file',out:'Used by'}[side], groups=new Map(), shown=0;
   var matches=names.filter(function(name){
     if(!steps.has(name))return false;
     shown++;
@@ -189,7 +196,7 @@ function fileNeighborhoodSide(names, steps, query, side, state, evidence, status
   });
   // Give exceptional uses their own rows before the ordinary task groups.
   // A single difference should never require expanding a long task.
-  var grouped=shown>FILE_NEIGHBOR_CAP, priority=new Set();
+  var grouped=side!=='check'&&shown>FILE_NEIGHBOR_CAP, priority=new Set();
   if (grouped && !query && exceptions) exceptions.forEach(function(name) {
     if (steps.has(name) && priority.size<FILE_NEIGHBOR_CAP) priority.add(name);
   });
@@ -206,19 +213,19 @@ function fileNeighborhoodSide(names, steps, query, side, state, evidence, status
   var context=_fileOverview||{};
   var origin=side==='in'?(context.originSide==='out'&&context.originStep):((context.originSide==='in'&&context.originStep)||context.routeReader);
   var taskSide=context.originTask&&context.originSide===(side==='in'?'out':'in');
-  /* Each step once, with its state and, when not fresh, a Build menu; the writer also says why. */
+  /* Each step once, with its state and, when not fresh, what to do about it; the writer also says why. */
   function row(name){
     var inOrigin=name===origin||(taskSide&&reproWithin(steps.get(name).task,context.originTask));
-    var ch=reproChannels(statuses[name]);
+    var ch=reproChannels(statuses[name],steps.get(name).kind==='check');
     return '<div class="fn-row">'+stepCardButton(steps.get(name), ch, {grouped:true, selected:!!inOrigin})
-      +(side==='out'&&evidence[name]?' <span class="fn-evidence">'+escapeHtml(evidence[name])+'</span>':'')
-      +(ch.state==='fresh'?'':reproChipHTML(reproStepTarget(steps.get(name)),'▶ Build','reader-btn rp-build-chip-reader',name))
-      +(side==='in'&&(ch.state!=='fresh'||statuses[name]?.acceptance)?'<div class="fn-causes">'+reproCausesHTML(statuses[name],false,statuses)+'</div>':'')+'</div>';
+      +(side!=='in'&&evidence[name]?' <span class="fn-evidence">'+escapeHtml(evidence[name])+'</span>':'')
+      +(reproSettled(ch.state)?'':reproStepActions(steps.get(name),statuses[name],ch))
+      +(side==='in'&&(!reproSettled(ch.state)||ch.state==='accepted')?'<div class="fn-causes">'+reproCausesHTML(statuses[name],false,statuses)+'</div>':'')+'</div>';
   }
   function taskCard(path, items, fold) {
     var rows = items.map(row).join('');
     if (fold) {
-      var key = side + '|' + path, count = items.length + (items.length === 1 ? ' step' : ' steps');
+      var key = side + '|' + path, count = reproCountWords(items.map(name => steps.get(name)));
       rows = '<details class="fn-group" data-group="' + escapeAttr(key) + '"' + (query || state.open.includes(key) ? ' open' : '') + '>'
         + '<summary class="reader-disclosure" aria-label="' + escapeAttr(count + ' in ' + workspaceTaskTitle(path)) + '">' + count + '</summary>'
         + rows + '</details>';
@@ -237,11 +244,15 @@ function fileNeighborhoodSide(names, steps, query, side, state, evidence, status
     if(paths.length>limit)body+='<button type="button" class="hc-btn reader-btn" data-fn-all="'+side+'">View all '+paths.length+' tasks</button>';
   }
   if(shown<names.length)body+='<p class="repro-hint">'+(names.length-shown)+' hidden by filters. '+readerButton('Clear filters and reveal','reveal-filtered')+'</p>';
-  return '<div class="fn-'+side+'"><h4>'+title+'</h4>'+body+'</div>';
+  if(side==='check')title+='</h4><p class="fn-count">'+reproCountWords(names.map(name=>steps.get(name)))+': '+reproRollup(names,statuses).verdicts+'</p>'; else title+='</h4>';
+  return '<div class="fn-'+side+'"><h4>'+title+body+'</div>';
 }
 
 function renderFileConnections(container, file, direction, groups, statuses){
   var hasReaders=direction!=='up',hasWriters=direction!=='down';
+  /* A check is listed whatever the filters hide: its verdict belongs to the file's own state. */
+  var all=new Map(_reproData.graph.steps.map(s=>[s.name,s])), checks=file.readers.filter(name=>all.get(name)?.kind==='check');
+  var readers=file.readers.filter(name=>!checks.includes(name));
   var steps=new Map(), visibility=workspaceVisibility(),lineage=workspaceLineage();
   _reproData.graph.steps.forEach(function(s){
     if(visibility.matches.has(s.task)&&workspaceStepMatches(s.name,null,lineage))steps.set(s.name,s);
@@ -249,14 +260,15 @@ function renderFileConnections(container, file, direction, groups, statuses){
   var saved=history.state&&history.state.neighborhood;
   var state=saved&&saved.file===file.logical?saved:{file:file.logical,query:'',open:[],all:{}};
   function remember(){history.replaceState(Object.assign({},history.state,{neighborhood:state}),'',location.href);}
-  var searchable=Math.max(hasReaders?file.readers.length:0,hasWriters?file.producers.length:0)>FILE_NEIGHBOR_CAP;
+  var searchable=Math.max(hasReaders?readers.length:0,hasWriters?file.producers.length:0)>FILE_NEIGHBOR_CAP;
   container.innerHTML=(searchable?'<input type="search" class="wf-pop-search fn-search" aria-label="Find a connected step or task" placeholder="Find a step or task…" value="'+escapeAttr(state.query)+'">':'')+'<div class="file-relationships"></div>';
   var map=container.querySelector('.file-relationships');
   var exceptions=new Set(), evidence=reproFileRowEvidence(groups,file.readers.length,exceptions);
   function render(){
     var query=state.query.trim().toLowerCase();
     map.innerHTML=(hasWriters?fileNeighborhoodSide(file.producers,steps,query,'in',state,evidence,statuses):'')
-      +(hasReaders?fileNeighborhoodSide(file.readers,steps,query,'out',state,evidence,statuses,exceptions):'');
+      +fileNeighborhoodSide(checks,all,'','check',state,evidence,statuses)
+      +(hasReaders?fileNeighborhoodSide(readers,steps,query,'out',state,evidence,statuses,exceptions):'');
     map.querySelectorAll('.fn-group').forEach(function(group){
       group.ontoggle=function(){
         if(!group.isConnected||query)return;
@@ -289,7 +301,7 @@ function reproDependencyEvidence(edge, folders){
   });
   var count=[];
   if(paths.size)count.push(paths.size+(paths.size===1?' file':' files'));
-  if(declarations.length)count.push(declarations.length===1?'Declared prerequisite':declarations.length+' declarations');
+  if(declarations.length)count.push(declarations.length===1?'Link between tasks, no file':declarations.length+' links between tasks');
   var body='';
   routes.forEach(function(route){
     body+='<div class="rp-dep-route" data-writer="'+escapeAttr(route.from)+'" data-reader="'+escapeAttr(route.to)+'"><p>'+reproStepLink(route.from)+' → '+reproStepLink(route.to)+'</p>'+reproFileList(Array.from(route.files),p=>p,function(path){
@@ -305,7 +317,7 @@ function reproDependencyEvidence(edge, folders){
 function reproEdgeFilesHTML(evidence){
   var files=reproFiles(),seen={},list=[],logical='';
   evidence.forEach(function(r){
-    if(r.kind==='logical'){logical+='<li>'+escapeHtml('Logical prerequisite · '+r.declaration)+'</li>';return;}
+    if(r.kind==='logical'){logical+='<li>'+escapeHtml('Link between tasks, no file · '+r.declaration)+'</li>';return;}
     var f=files[r.via];if(!f)return;
     var carried=f.matches.filter(function(p){return files[p].producers.indexOf(r.from)>=0;});
     (carried.length?carried:[r.via]).forEach(function(p){if(!seen[p]){seen[p]=true;list.push(files[p]);}});
@@ -353,7 +365,7 @@ function reproDrawConnections(owner){
   if(moved){host.open=false;host.dataset.owner=activePath;}
   host.hidden=!edges.length && !(task && (task.ins.length || task.outs.length));
   var count = edges.length + (edges.length === 1 ? ' task' : ' tasks');
-  host.querySelector('summary').innerHTML='Connections'+(edges.length?' <span class="reader-count">'+count+'</span>':'');
+  host.querySelector('summary').innerHTML='Dependencies'+(edges.length?' <span class="reader-count">'+count+'</span>':'');
   var files=reproFiles(),html=host.hidden?'':['in','out'].map(function(side){
     var group=edges.filter(function(e){return (e.to===activePath)===(side==='in');}),list=task?(side==='in'?task.ins:task.outs):[];
     if(!group.length&&!list.length)return '';
@@ -368,7 +380,7 @@ function reproDrawConnections(owner){
     });
     var rest = list.filter(function(path) { return !connected.has(path); });
     var folders = reproFileFolders(list.concat(Array.from(connected)));
-    var label=side==='in'?'Upstream':'Downstream',other=side==='in'?'Inputs':'Outputs';
+    var label=LINEAGE_DIRECTIONS[side==='in'?'up':'down'],other=side==='in'?'Inputs':'Outputs';
     return '<section class="rp-dep-group" data-side="'+side+'"><h3>'+label+'</h3>'
       +group.map(function(e){var end=side==='in'?e.from:e.to;return '<div class="rp-dep-task">'+reproTaskLink(end)+reproDependencyEvidence(e,folders)+'</div>';}).join('')
       +(rest.length?'<details class="rp-dep-evidence rp-dep-rest" data-reader-section="rest-'+side+'"'+(group.length?'':' open')+'><summary>'+(group.length?'Other '+other.toLowerCase():other)+' · '+rest.length+'</summary>'+reproPortsHTML({name:owner.name,ins:rest,outs:rest},side,null,folders)+'</details>':'')
@@ -422,9 +434,9 @@ async function reproOpenDeclaration() {
   var step=workspaceStepIndex().byName[selected], owner=document.querySelector('#active-node .active-node-body');
   var section=owner&&step&&stepSection(owner,step);
   if(!section)return;
-  revealCardSection(section,path);
   var card=document.getElementById('step-'+selected);
   var source=card?card.parentElement.nextElementSibling:section.querySelector('.repro-source');
+  taskOutline.reveal(source || section.querySelector('.section-toggle'));
   if(source)source.open=true;
   if(card)card.classList.add('is-selected');
   (source||section).scrollIntoView({block:'start'});
@@ -432,28 +444,27 @@ async function reproOpenDeclaration() {
 function reproRevealOwner(path){
   var expanded=new Set(_reproNav.expanded||[]);var p=path;expanded.add(p);while(p){p=parentPath(p);expanded.add(p);}_reproNav.expanded=Array.from(expanded);
 }
-function reproFollowTask(path){
-  if(currentView!=='reproduction')return setActive(path);
+function reproFollowTask(path, anchor){
+  if(currentView!=='reproduction')return setActive(path, '', anchor);
   reproRevealOwner(parentPath(path)||'');
-  var loading=reproSelectTask(path);
+  var loading=reproSelectTask(path, anchor);
   drawReproView(document.getElementById('view-reproduction'),_reproData);
   reproBringSelectionIntoView();
   return loading;
 }
-function reproSelectTask(path){
+function reproSelectTask(path, anchor){
   var leaving=leaveFileNeighborhood();
   if(leaving){
     reproRevealOwner(parentPath(path)||'');
     if(currentView==='reproduction'&&_reproReaderClosed)reproSetReader(true);
   }
   _reproNav.selected='';_reproSelected='';_reproFile='';_reproInspectorClosed=false;
-  var loading=setActive(path);renderReproDetail('');reproReaderControls();
+  var loading=setActive(path, '', anchor);renderReproDetail('');reproReaderControls();
   if(leaving&&currentView==='reproduction')drawReproView(document.getElementById('view-reproduction'),_reproData);
   _reproNotice='';
   document.querySelectorAll('#view-reproduction .rp-task').forEach(function(n){
     n.classList.toggle('is-selected',n.dataset.task===path);
-    var indicator=n.querySelector('.rp-selected-inside'),summary=n.querySelector('.rp-task-summary');
-    if(indicator)indicator.hidden=true;if(summary)summary.hidden=false;
+    n.querySelector('.rp-selected-inside').hidden=true;
   });
   reproApplySelection();
   return loading;
@@ -597,11 +608,14 @@ function reproOnlineSummary(files) {
     + (sizes.length ? ' (' + formatArtifactBytes(total) + (sizes.length < online.length ? ' known' : '') + ')' : '')
     + '.</p>';
 }
-/* Where a declared file's link leads: the repository, the local editor, or the dashboard's file page. */
+/* Where a declared file's link leads: the repository, the local application, or the
+   dashboard's file page. Empty when an export has none of these for the file; one
+   outside the project starts with `/`, `…` or a `${VAR}` there. */
 function reproFileLinkAttrs(resolved, task, explicitOpen) {
   var native = explicitOpen && window.LOCAL_OPEN;
+  if (window.STANDALONE && (!REPO_FILE_BASE || /^(?:[\/…]|\$\{)/.test(resolved))) return '';
   return REPO_FILE_BASE?' href="'+escapeAttr(repoFileHref(resolved))+'" target="_blank"'
-    :(native||window.STANDALONE)?' href="'+escapeAttr(vscodeFileUri(resolved.startsWith('/')?resolved:PROJECT_ROOT+'/'+resolved))+'" target="_blank"'+(native?' data-open-path="'+escapeAttr(resolved)+'"':'')
+    :native?' href="'+escapeAttr(vscodeFileUri(resolved.startsWith('/')?resolved:PROJECT_ROOT+'/'+resolved))+'" target="_blank" data-open-path="'+escapeAttr(resolved)+'"'
     :projectFileLinkAttrs(task||'',resolved);
 }
 /* The details pane on one file: its path, a preview, the steps that write and read it. */
@@ -620,13 +634,14 @@ function renderReproFile(host) {
   host.dataset.step='';host.dataset.file=f.logical;
   reproReaderBack(readerButton('← Back','file-close',null,'Back from file inspection'));
   var origin=reproFileOriginSteps(f,_fileOverview).length&&(_fileOverview.originStep||reproTaskTitle(_fileOverview.originTask));
-  var role=_fileOverview&&_fileOverview.originSide==='out'?'Output of':'Input to';
+  var role=_fileOverview&&_fileOverview.originSide==='out'?'Output of':'Used by';
   var reader=_fileOverview&&_fileOverview.routeReader;
+  var open=reproFileLinkAttrs(f.resolved,step?step.task:activePath,true);
   var route=(origin?role+' '+(_fileOverview.originStep?reproStepLink(origin):reproTaskLink(_fileOverview.originTask)):'')
-    +(reader&&reader!==origin?(origin?' · ':'')+'Used in '+reproStepLink(reader):'');
+    +(reader&&reader!==origin?(origin?' · ':'')+'Used by '+reproStepLink(reader):'');
   host.innerHTML='<article class="repro-detail repro-file-detail">'
     +readerHeadHTML('File',reproLeaf(f.logical)||f.logical,f.logical,readerFileState(f),{file:f,cls:'repro-detail-head',titleCls:'repro-detail-title',slugCls:'repro-detail-name',after:route?'<p class="rp-file-context">'+route+'</p>':''})
-    +'<div class="reader-actions repro-detail-actions">'+(anchor?'':readerButton('Filter to dependencies','file-filter',f.logical))+'<a class="hc-btn reader-btn"'+reproFileLinkAttrs(f.resolved,step?step.task:activePath,true)+'>Open file</a></div>'
+    +'<div class="reader-actions repro-detail-actions">'+readerDependencyButtons('file-filter',f.logical,anchor&&anchor.direction)+(open?'<a class="hc-btn reader-btn"'+open+'>Open file</a>':'')+'</div>'
     +readerPreviewHTML(f, pdf)
     +reproFileFreshnessHTML(f,groups,detailsOpen)
     +(f.members.length?'<section class="repro-detail-section"><h3 class="reader-section-title">Declared files inside <span class="reader-count">'+f.members.length+'</span></h3>'+reproFileList(f.members, p=>p, p=>'<div class="repro-related">'+reproFileLink(p)+'</div>')+'</section>':'')+'</article>';
@@ -638,7 +653,7 @@ function renderReproFile(host) {
   // the route when it distinguishes a specific reader, parent or filter.
   if (origin && !reader) {
     var output=_fileOverview.originSide==='out', endpoints=output?f.producers:f.readers;
-    var section=host.querySelector(output?'.fn-in':'.fn-out');
+    var section=host.querySelector(output?'.fn-in':'.fn-out,.fn-check');
     var target=section?.querySelector(_fileOverview.originStep?'.fn-step':'.fn-task');
     if (endpoints.length===1 && target && target.dataset.value===(_fileOverview.originStep||_fileOverview.originTask)) {
       host.querySelector('.rp-file-context')?.remove();
@@ -821,11 +836,11 @@ function reproFileReaderGroups(f, statuses) {
    unless another reader used a different version. */
 var REPRO_FILE_EVIDENCE = {
   changed: 'used a different version',
-  accepted: 'used a different version and kept the result after review without rerunning',
+  accepted: 'used a different version; the result was accepted without a run',
   reviewed: 'result accepted without a new run',
-  reviewMatch: 'matches the saved run but differs from the reviewed version',
-  reviewDiff: 'differs from the reviewed version',
-  reviewSame: 'differs from the saved run but matches the reviewed version',
+  reviewMatch: 'matches the saved run but differs from the accepted version',
+  reviewDiff: 'differs from the accepted version',
+  reviewSame: 'differs from the saved run but matches the accepted version',
   different: 'differs from the recorded comparison',
   verification: 'has a different verification record',
   verificationMissing: 'file or verification record missing',
@@ -851,7 +866,7 @@ function reproFileRowEvidence(groups, readerCount, exceptions) {
   });
   return out;
 }
-/* The file page's Freshness section, from the status payload: what each reader's
+/* The file page's Steps and checks section, from the status payload: what each reader's
    evidence says about the file, then the writer and every reader with its state
    and a Build menu (renderFileConnections fills .repro-file-connections). The
    recorded and current evidence comes from explain on a live server
@@ -860,7 +875,7 @@ function reproFileFreshnessHTML(f,groups,detailsOpen) {
   var row = groups.unknown.row;
   var note = row && !row.online_only && !reproAbsentExternal(f.logical) ? 'This computer can’t verify this file.' : '';
   if (groups.changed.length>1 && groups.changed.length===f.readers.length) note='This file differs from the version used by each step.';
-  return '<section class="repro-detail-section repro-freshness"><h3 class="reader-section-title">Freshness</h3>'+(note?'<p class="repro-hint">'+note+'</p>':'')
+  return '<section class="repro-detail-section repro-freshness"><h3 class="reader-section-title">Steps and checks</h3>'+(note?'<p class="repro-hint">'+note+'</p>':'')
     +'<div class="repro-file-connections"></div>'+(window.STANDALONE?'':reproDisclosure('file-evidence','Technical details','<div class="rp-fresh-evidence">Loading…</div>',detailsOpen,true))+'</section>';
 }
 /* Escaped *text* with each declared step name in it as a step link: explain's
@@ -871,7 +886,7 @@ function reproLinkStepNames(text){
 }
 /* A hash as the CLI prints it: the digest's first eight characters. */
 function reproShortHash(value){return value==null?'—':String(value).replace(/^(saved-input|dir):/,'').split(':')[0].slice(0,8);}
-/* Fill the Freshness section's evidence from explain: the current bytes and
+/* Fill the Steps and checks section's evidence from explain: the current bytes and
    their source, and each recorded hash that differs from them. */
 function reproFileEvidence(host, f) {
   var box=host.querySelector('.rp-fresh-evidence');
@@ -892,7 +907,8 @@ function savedInputsHTML(files, task) {
     var logical=file.logical, resolved=file.resolved||logical;
     var slash=logical.lastIndexOf('/'), leaf=logical.slice(slash+1), dir=logical.slice(0,slash+1);
     var attrs=reproFileLinkAttrs(resolved,task);
-    var link='<a'+attrs+(!window.STANDALONE?' data-peek="'+escapeAttr(resolved)+'"':'')+'>'+escapeHtml(leaf||logical)+'</a>';
+    var name=escapeHtml(leaf||logical);
+    var link=attrs?'<a'+attrs+(!window.STANDALONE?' data-peek="'+escapeAttr(resolved)+'"':'')+'>'+name+'</a>':name;
     return '<li><div class="repro-file-name">'+link+'</div>'+(dir?'<div class="repro-file-dir">'+escapeHtml(dir)+'</div>':'')
       +'<div class="repro-file-note">'+escapeHtml(file.provenance+' · '+file.producer)+'</div></li>';
   }).join('')+'</ul>';
@@ -910,10 +926,20 @@ function reproRowInfo(entry,role) {
     var path=role==='output'?item.path:item, f=reproFiles()[path.logical];
     var node=f?.record||path.logical;
     return {path:path, change:changes[node], online:online[node],
-      note:item.sidecar?'Freshness checked via '+item.sidecar.logical:''};
+      note:item.sidecar?'State checked through '+item.sidecar.logical:''};
   };
 }
+/* A refresh keeps the focus where it was in the open step, or on the step's name when that control is gone. */
 function renderReproDetail(name) {
+  var host=document.getElementById('repro-detail'),held=host&&host.dataset.step&&host.contains(document.activeElement)&&document.activeElement;
+  var step=held&&host.dataset.step,again=function(el){return el.dataset.rpAction&&host.querySelector('[data-rp-action="'+el.dataset.rpAction+'"]'+(el.dataset.value!=null?'[data-value="'+CSS.escape(el.dataset.value)+'"]':''));};
+  drawReproDetail(name);
+  if(held&&!held.isConnected&&host.dataset.step===step)(again(held)||host.querySelector('.reader-title'))?.focus({preventScroll:true});
+  var panel=host&&document.getElementById('rp-build-menu'),chip=panel&&!panel._anchor.isConnected&&again(panel._anchor);
+  if(chip){panel._anchor=chip;chip.setAttribute('aria-expanded','true');reproPlacePanel(panel);}
+  reproPaintBanner();
+}
+function drawReproDetail(name) {
   var host=document.getElementById('repro-detail');
   if(!host)return;
   var files=_reproFile&&reproFiles();
@@ -927,13 +953,14 @@ function renderReproDetail(name) {
   var crumb=!activeArtifactPath&&document.querySelector('#crumbs .crumb.active');if(crumb)crumb.disabled=!visible;
   if(!visible){host.innerHTML='';host.removeAttribute('data-step');reproReaderBack('');return;}
   var same=host.dataset.step===name, opened=new Set(Array.from(host.querySelectorAll('details[open]')).map(function(el){return el.dataset.detailSection;}));
-  var entry=reproStatusIndex(_reproData)[name], state=reproStateOf(entry);
+  var entry=reproStatusIndex(_reproData)[name];
+  var ch=reproChannels(entry,step.kind==='check');
   var external={};(_reproData.graph.external_inputs||[]).filter(function(e){return (e.consumers||[]).indexOf(name)!==-1;}).forEach(function(e){external[e.logical]=e;});
   var inputs=(step.deps||[]).map(reproRowInfo(entry,'dependency'));
   inputs.forEach(function(info){
     var d=info.path;
     var origins=(step.dependency_origins&&step.dependency_origins[d.logical]||[]).map(function(o){return typeof o==='string'?o:({declared:'Declared input',script:'Script',include:'Included source',environment:'Environment'}[o.kind]||o.kind)+(o.via?' via '+o.via:'');});
-    if(external[d.logical])origins.push(info.online?'External input':external[d.logical].exists?'External input · available':'External input · missing');
+    if(external[d.logical])origins.push(reproSourceName(d.logical)+(info.online?'':external[d.logical].exists?' · available':' · missing'));
     info.note=origins.join(' · ');
   });
   var outs=(step.outs||[]).map(reproRowInfo(entry,'output'));
@@ -950,32 +977,45 @@ function renderReproDetail(name) {
       i=>reproPortHTML(index[i.path.logical],side,false,i),
       {limit:side==='out'?3:0, section:'outputs', opened:opened, keep:(i,path)=>reproKeepFile(path,i)})+'</div>';
   }
-  var evidence='',ch=reproChannels(entry),own='';
+  var evidence='',own='';
   var files=inputs.concat(outs),origins=files.filter(i=>i.note);
   if(files.some(i=>i.online))evidence+='<p>Before downloading, read <code>references/online-only-files.md</code> in the superRA:reproducibility skill.</p>';
   if(origins.length)evidence+='<h4>File sources</h4><ul>'+origins.map(i=>'<li>'+reproFileLink(i.path.logical)+' · '+escapeHtml(i.note)+'</li>').join('')+'</ul>';
-  if(entry&&entry.reason&&entry.reason!=='up to date')evidence+='<h4>Run status</h4><pre class="repro-log">'+escapeHtml(entry.reason)+'</pre>';
-  if(ch.own!==state&&ch.own==='fresh'&&!entry.acceptance)own='<p class="repro-own-line">This step still matches its saved run.</p>';
+  /* The runner's own words, unless the state, the causes or the acceptance already say it. */
+  var why=(entry&&(entry.local_reason||entry.reason)||'').replace('reviewed baseline','accepted');
+  if(why&&['nothing changed','accepted','never built'].indexOf(why)<0)evidence+='<h4>Run status</h4><pre class="repro-log">'+escapeHtml(why)+'</pre>';
+  if(ch.state==='affected'&&ch.own==='fresh')own='<p class="repro-own-line">Nothing here has changed.</p>';
+  if(entry?.unwritten?.length)own='<p class="repro-own-line">'+(entry.unwritten.length===1?'The file':'These files')+' may come from an earlier version of the code or data. There are four ways out:</p><ul class="rp-causes" data-unwritten-exits>'
+    +'<li>Correct the script so that it writes the file.</li><li>Take the file off the outputs of this step, if the script no longer makes it.</li>'
+    +'<li>Accept the result with a reason, if the file is right as it is.</li><li>Add <code>may_skip: true</code> to that output, if the program skips an unchanged file on purpose.</li></ul>';
   if(entry&&entry.boundary_inputs&&entry.boundary_inputs.length)evidence+='<h4>Saved inputs</h4>'+savedInputsHTML(entry.boundary_inputs,step.task);
-  if(entry&&entry.acceptance)evidence+='<h4>Reviewed reuse</h4><p>'+escapeHtml(entry.acceptance.reason||'Reviewed unchanged output')+'</p>';
-  if(entry&&entry.last_run)evidence+='<p>Last run: '+escapeHtml(new Date(entry.last_run*1000).toLocaleString())+(entry.duration!=null?' · '+reproDuration(entry.duration):'')+'</p>';
-  else if(entry&&entry.duration!=null)evidence+='<p>Duration: '+reproDuration(entry.duration)+'</p>';
-  if(entry&&entry.log_tail)evidence+='<h4>Run log</h4><pre class="repro-log">'+escapeHtml(entry.log_tail)+'</pre>';
+  if(entry&&entry.acceptance)evidence+='<h4>Accepted</h4><p>'+escapeHtml(entry.acceptance.reason||'Kept without a run')+'</p>';
+  /* The recorded time is of the last run that finished, which a failed or stopped run is not. */
+  var ended=entry&&{failed:'failed',stopped:'stopped'}[entry.last_outcome];
+  if(entry&&entry.last_run)evidence+='<p>Last run: '+escapeHtml(new Date(entry.last_run*1000).toLocaleString())+(ended?' · '+ended:entry.duration!=null?' · '+reproDuration(entry.duration):'')+'</p>';
+  if(entry&&entry.duration!=null&&(ended||!entry.last_run))evidence+='<p>Time of the last run that finished: '+reproDuration(entry.duration)+'</p>';
+  var log=entry&&entry.log_tail?'<pre class="repro-log">'+escapeHtml(entry.log_tail)+'</pre>':'', failed=log&&ch.own==='failed';
+  if(log&&!failed)evidence+='<h4>Run log</h4>'+log;
   var command=step.cmd||step.cmd_logical||'', declared=step.cmd_logical||command;
   var code=escapeHtml(command);if(window.hljs&&hljs.getLanguage('bash'))code=hljs.highlight(command,{language:'bash',ignoreIllegals:true}).value;
-  host.dataset.step=name;host.dataset.state=state;
+  host.dataset.step=name;host.dataset.state=ch.state;
   reproReaderBack(focused?readerButton('← Back to file','back-to-file'):readerButton('← Back to task','task',step.task));
   host.innerHTML='<article class="repro-detail">'
-    +readerHeadHTML(step.kind==='check'?'Check step':'Build step',reproStepTitle(name),name,readerStepState(ch),{cls:'repro-detail-head',titleCls:'repro-detail-title',slugCls:'repro-detail-name',
-      after:stepDescription(step)+(focused?'<p class="rp-file-context">'+(focusFile.producers.includes(name)?'Writes':'Reads')+' '+reproFileLink(focused,'back-to-file','',focused)+'</p>':'')+'<div class="repro-status-line">'+reproCausesHTML(entry)+'</div>'+own})
-    +'<div class="reader-actions repro-detail-actions">'+readerButton('View declaration','declaration')+(focused?readerButton('Explore downstream','file-downstream',name):readerButton('Filter to dependencies','lineage-step',name))
-    +readerButton('Copy command','copy-command')+reproChipHTML(reproStepTarget(step),'▶ Build','reader-btn rp-build-chip-reader',name)+'<span class="repro-copy-status" role="status"></span></div>'
+    +readerHeadHTML(step.kind==='check'?'Check':'Step',reproStepTitle(name),name,readerStepState(ch),{task:step.task,cls:'repro-detail-head',titleCls:'repro-detail-title',slugCls:'repro-detail-name',
+      after:stepDescription(step)+(focused?'<p class="rp-file-context">'+(focusFile.producers.includes(name)?'Output:':'Input:')+' '+reproFileLink(focused,'back-to-file','',focused)+'</p>':'')+'<div class="repro-status-line">'+reproCausesHTML(entry)+'</div>'+own})
+    +'<div class="reader-actions repro-detail-actions">'+readerButton('View declaration','declaration')+readerDependencyButtons(focused?'file-downstream':'lineage-step',name)
+    +readerButton('Copy command','copy-command')+reproStepActions(step,entry,ch)+'<span class="repro-copy-status" role="status"></span></div>'
+    +(failed?'<section class="repro-detail-section" data-run-log><h3 class="reader-section-title">Run log</h3>'+log+'</section>':'')
     +'<section class="repro-detail-section"><h3 class="reader-section-title">Command</h3><p class="repro-hint">Run from the project directory.</p><pre class="repro-command"><code class="hljs language-bash">'+code+'</code></pre>'
     +(declared!==command?reproDisclosure('declared','Declared command','<pre class="repro-command"><code>'+escapeHtml(declared)+'</code></pre>',opened.has('declared'),true):'')+'</section>'
     +'<section class="repro-detail-section" data-outputs><h3 class="reader-section-title" tabindex="-1">Outputs <span class="reader-count">'+outs.length+'</span></h3>'+reproOnlineSummary(outs)+(outs.length?rows(outs,'out'):'<p class="repro-hint">No files declared.</p>')+'</section>'
+    +(step.unlisted?'<section class="repro-detail-section" data-unlisted><h3 class="reader-section-title">Code this step does not list <span class="reader-count">'+step.unlisted.length+'</span></h3>'
+      +'<p class="repro-hint">superRA does not notice a change in '+(step.unlisted.length===1?'this file. Add the line':'these files. Add each line')+' to the step’s <code>deps</code>, or to <code>ignored_deps</code> if the file cannot change the result.</p>'
+      +reproFoldedList(step.unlisted.map(f=>'<code>- '+escapeHtml(f.path)+'</code> '+(f.loaded_by?'loaded by <code>'+escapeHtml(f.loaded_by)+'</code>':'run by the command')))+'</section>':'')
     +reproDisclosure('inputs','Inputs <span class="reader-count">'+inputs.length+'</span>'+(inputs.some(function(i){return i.online;})?' <span class="repro-cloud-tag">'+REPRO_CLOUD_HTML+' online-only</span>':''),reproOnlineSummary(inputs)+(inputs.length?rows(inputs,'in'):'<p class="repro-hint">No files declared.</p>'),opened.has('inputs')||(!same&&inputs.some(i=>reproKeepFile(i.path.logical,i))))
     +(Object.keys(step.params||{}).length?reproDisclosure('params','Parameters','<dl class="repro-params">'+Object.keys(step.params).map(function(key){return reproDetailRow(escapeHtml(key),'<code>'+escapeHtml(JSON.stringify(step.params[key]))+'</code>');}).join('')+'</dl>',opened.has('params')):'')
     +(evidence?reproDisclosure('evidence','Run & evidence',evidence,same&&opened.has('evidence')):'')+'</article>';
+  if(failed){var end=host.querySelector('[data-run-log] pre');end.scrollTop=end.scrollHeight;}  // the error is at the end
 }
 async function reproCopyCommand(button) {
   var step=_reproData&&workspaceStepIndex().byName[_reproSelected];if(!step)return;
@@ -1028,35 +1068,34 @@ function taskCardButton(path, grouped = false) {
   var status = reproTaskStatus(path), title = workspaceTaskTitle(path);
   var cls = grouped ? 'fn-task' : 'rp-subtask record-card';
   return '<button type="button" class="record-row record-task ' + cls + '" data-rp-action="task" data-value="' + escapeAttr(path) + '" data-status="' + escapeAttr(status) + '">'
-    + (grouped ? '<span class="record-kind">Task</span>' : '') + reproTaskMark(status)
+    + '<span class="record-kind">Task</span>' + reproTaskMark()
     + '<span class="record-title">' + escapeHtml(title) + '</span>'
-    + (status ? '<span class="badge badge-' + escapeAttr(status) + '">' + escapeHtml(status) + '</span>' : '') + '</button>';
+    + (status ? '<span class="record-state"><span class="badge badge-' + escapeAttr(status) + '">' + escapeHtml(status) + '</span>' + taskCountsHTML(path) + '</span>' : '') + '</button>';
 }
-function stepCardButton(step, ch, {grouped = false, selected = false} = {}) {
+function stepCardButton(step, ch, {grouped = false, selected = false, time = null} = {}) {
   var name = escapeAttr(step.name), check = step.kind === 'check';
   var label = step.title ? '<span class="record-title step-title">' + escapeHtml(step.title) + '</span>'
     : '<code class="record-title ref-name">' + escapeHtml(step.name) + '</code>';
   return '<button type="button" class="record-row record-step repro-step-name ref-step' + (grouped ? ' fn-step' : '') + '"'
     + (grouped ? ' data-rp-action="file-step" aria-pressed="' + selected + '"' : ' data-rp-action="related" data-step="' + name + '"')
     + ' data-value="' + name + '" data-state="' + ch.state + '" title="' + name + ' · ' + escapeAttr(ch.label) + '">'
-    + (grouped ? '<span class="record-kind">Step</span>' : '') + reproStepMark(ch.state) + label
-    + (!grouped && (check || !step.title) ? '<span class="step-kind">' + (check ? 'Check step' : 'Build step') + '</span>' : '')
-    + '<span class="repro-step-state ' + ch.cls + '">' + escapeHtml(ch.label) + '</span></button>';
+    + '<span class="record-kind">' + (check ? 'Check' : 'Step') + '</span>' + reproStepMark(ch.state, check) + label
+    + '<span class="repro-step-state ' + ch.cls + '">' + escapeHtml(ch.label) + reproTimeHTML(time) + '</span></button>';
 }
 function stepCardHTML(step, statuses) {
-  var entry = statuses[step.name], ch = reproChannels(entry), check = step.kind === 'check';
+  var entry = statuses[step.name], check = step.kind === 'check', ch = reproChannels(entry, check);
   var name = escapeAttr(step.name), command = step.cmd_logical || step.cmd;
   var inputs = (step.deps || []).length, outputs = (step.outs || []).length;
   var room = inputs > outputs * 1.5 ? 'inputs' : outputs > inputs * 1.5 ? 'outputs' : 'even';
   var folders = reproFileFolders((step.deps || []).map(f => f.logical).concat((step.outs || []).map(f => f.path.logical)));
   var files = stepCardFiles(step, 'inputs', entry, folders) + stepCardFiles(step, 'outputs', entry, folders);
-  return '<article class="record-card step-card' + (check ? ' is-check' : '') + '" id="step-' + name + '">'
-    + '<div class="step-lead">' + stepCardButton(step, ch)
+  return '<article class="record-card step-card ' + ch.cls + (check ? ' is-check' : '') + '" id="step-' + name + '">'
+    + '<div class="step-lead">' + stepCardButton(step, ch, {time: entry && ch.state !== 'running' ? entry.duration : null})
     + (command ? '<details class="step-run" data-reader-section="command-' + name + '"><summary class="reader-btn">Command</summary>'
         + '<pre class="step-command"><code>' + escapeHtml(command) + '</code></pre></details>' : '')
     + readerButton('Show in graph', 'locate-step', step.name, 'Show ' + workspaceStepLabel(step.name) + ' in task graph') + '</div>'
     + '<div class="step-card-body">' + stepDescription(step)
-    + (entry && entry.status === 'fresh' && !entry.running && !entry.acceptance && entry.reason === 'up to date'
+    + ((ch.state === 'fresh' || ch.state === 'passed') && entry.reason === 'nothing changed'
       ? '' : reproCausesHTML(entry, false, statuses))
     + (files ? '<div class="step-io" data-room="' + room + '">' + files + '</div>' : '') + '</div></article>';
 }
@@ -1066,7 +1105,7 @@ function taskProjection(data, path) {
   var graph = data.graph, deps = graph.dependencies || {}, index = workspaceStepIndex();
   var steps = (graph.steps || []).filter(function(s) { return reproWithin(s.task, path); });
   var inside = new Set(steps.map(function(s) { return s.name; }));
-  function child(p) { return p !== path && reproWithin(p, path) && index.counts.has(p); }
+  function child(p) { return p !== path && reproWithin(p, path) && index.under.has(p); }
   return {
     steps: steps,
     step_edges: (graph.step_edges || []).filter(function(e) { return inside.has(e.from) && inside.has(e.to); }),
@@ -1078,12 +1117,13 @@ function taskProjection(data, path) {
   };
 }
 
-function renderTaskGraph(owner, data) {
+/* `kept` is the graph of the same task on the page before a save. It moves to the new one, as the reader left it. */
+function renderTaskGraph(owner, data, kept) {
   if (!owner || !owner.isConnected || owner._wt !== ACTIVE_WT || window.DOC_MODE) return;
-  var path = owner.dataset.path, count = data && workspaceStepIndex().counts.get(path);
+  var path = owner.dataset.path, count = data && workspaceStepIndex().under.get(path)?.length;
   var legacy = owner.querySelector(':scope > [data-section="Reproduction"] > .section-toggle .section-label');
   if (legacy) legacy.textContent = count ? 'Step declarations' : REPRO_SECTION;
-  var details = owner.querySelector(':scope > .task-graph');
+  var details = owner.querySelector(':scope > .task-graph') || kept;
   if (!count) { if (details) details.remove(); return; }
   if (!details) {
     details = document.createElement('details');
@@ -1091,8 +1131,6 @@ function renderTaskGraph(owner, data) {
     details.dataset.readerSection = 'task-graph';
     details.innerHTML = '<summary class="reader-section-title">Reproduction <span class="reader-count"></span></summary>'
       + '<task-graph-view></task-graph-view>';
-    var objective = owner.querySelector(':scope > [data-section="Objective"]');
-    if (objective) objective.after(details); else owner.prepend(details);
     var key = 'task-graph:' + JSON.stringify([location.pathname, ACTIVE_WT, path]), saved;
     try { saved = localStorage.getItem(key); } catch (_) {}
     details.open = saved == null ? count > 1 && count <= 6 : saved === 'open';
@@ -1107,7 +1145,7 @@ function renderTaskGraph(owner, data) {
     details.locate = async function(name) {
       // A live refresh can leave the previous card on screen until both
       // payloads arrive. Never focus a step that moved or disappeared.
-      if (!_reproData && _reproPending) await _reproPending.catch(() => {});
+      if (_reproPending) await _reproPending.catch(() => {});
       if (!details.isConnected || view.data !== _reproData ||
           workspaceStepIndex()?.byName[name]?.task !== path) return;
       details.open = true;
@@ -1116,7 +1154,11 @@ function renderTaskGraph(owner, data) {
       view.querySelector('.repro-stage').scrollIntoView({block:'center'});
     };
   }
-  details.querySelector('.reader-count').textContent = count + (count === 1 ? ' step' : ' steps');
+  if (details.parentNode !== owner) {
+    var objective = owner.querySelector(':scope > [data-section="Objective"]');
+    if (objective) objective.after(details); else owner.prepend(details);
+  }
+  details.querySelector('.reader-count').textContent = reproCountWords(taskProjection(data, path).steps);
   var scene = details.lastElementChild;
   scene.path = path;
   scene.data = data;
@@ -1125,14 +1167,18 @@ function renderTaskGraph(owner, data) {
 }
 
 customElements.define('task-graph-view', class extends HTMLElement {
+  expanded = new Set();
+  selected = '';
   connectedCallback() {
-    this.expanded = new Set();
-    this.selected = '';
     this.visible = new IntersectionObserver(entries => {
       this.inView = entries[entries.length - 1].isIntersecting;
       if (this.isConnected && this.inView && this.parentElement.open) this.mount();
     });
     this.visible.observe(this);
+    if (!this.canvas) return;
+    this.resize.observe(this.canvas);
+    // Out of the page, an open dialog is no longer modal.
+    if (this.dialog.open) { this.dialog.open = false; this.dialog.showModal(); }
   }
   disconnectedCallback() {
     this.visible.disconnect();
@@ -1194,10 +1240,11 @@ customElements.define('task-graph-view', class extends HTMLElement {
     var model = reproHierarchy(graph, {root:this.path, expanded:this.expanded}, project);
     model.local = true;
     model.vertical = this.canvas.clientWidth < 590;
+    reproMeasureCards(model, reproStatusIndex(this.data), this);
     this.plot.classList.toggle('is-vertical', model.vertical);
-    var signature = JSON.stringify([model.vertical, model.nodes.map(n => [n.id,n.parent,n.expanded]), model.edges]);
+    var signature = JSON.stringify([model.vertical, model.nodes.map(n => [n.id,n.parent,n.expanded,n.children.length ? n.html : n.need]), model.edges]);
     var changed = signature !== this.signature;
-    if (changed) this.layout = reproHierarchyLayout(model);
+    if (changed) this.layout = reproLayoutCards(model);
     this.layout.model = model;
     this.signature = signature;
     this.rendered = this.data;
@@ -1287,13 +1334,6 @@ customElements.define('task-graph-view', class extends HTMLElement {
     return same.find(b => b.tabIndex >= 0) || same[0];  // a task's title, not the header row around it
   }
   act(action, value, id) {
-    if (this.data !== _reproData) {
-      // A refresh is loading. Act on the last press once it has redrawn the graph, so the press is not lost.
-      var loading = _reproPending, press = this.press = {};
-      var again = () => { if (this.isConnected && this.press === press) this.act(action, value, id); };
-      if (loading) loading.then(again, () => { if (_reproData || _reproPending !== loading) again(); });
-      return;
-    }
     var button = this.control(action, value, id), c = this.canvas;
     if (!button) return;
     if (action === 'select') this.select(value === this.selected ? '' : value);
@@ -1337,8 +1377,8 @@ async function showStepCard(step) {
   if (!owner || owner._wt !== ACTIVE_WT || owner.dataset.path !== step.task) return;
   var section = stepSection(owner, step);
   if (!section) return;
-  revealCardSection(section, step.task);
   var card = document.getElementById('step-' + step.name);
+  taskOutline.reveal(card || section.querySelector('.section-toggle'));
   if (card) card.querySelector('.repro-step-name').focus({preventScroll:true});
   (card || section).scrollIntoView({block:'center'});
 }
@@ -1403,12 +1443,19 @@ function refreshReproCards() {
   });
 }
 
-/* A build rewrote the lock: drop the cached payloads and repaint whatever is
-   showing them. */
+/* Runner state moved: read the graph and status again and repaint what shows them.
+   One read runs at a time. Changes that arrive together, or during a read, share the next. */
+var REPRO_GROUP_MS = 300, _reproNext = null;
 function onReproUpdated(fromBuild) {
   if (!fromBuild && reproActionsOn()) reproPollBuild();
+  reproRetryAccept();
+  return _reproNext = _reproNext || reproRefresh();
+}
+async function reproRefresh() {
+  await new Promise(function(done) { setTimeout(done, REPRO_GROUP_MS); });
+  while (_reproPending) await _reproPending.catch(function() {});
+  _reproNext = null;
   scheduleEmbedWatch();
-  _reproData = null;
   _reproExplainCache = {};
   if (currentView === 'reproduction') renderReproView(true);
   else loadReproData(true).then(function(data) {
@@ -1417,7 +1464,10 @@ function onReproUpdated(fromBuild) {
     reproReaderControls();
   }).catch(function() {});
   var loading = _reproPending;
-  loading?.catch(function() {  // a load that a newer one replaced leaves the page alone
-    if (!_reproData && (!_reproPending || _reproPending === loading)) refreshReproCards();
+  await loading?.catch(function() {  // a load that a newer one follows leaves the page alone
+    if (_reproNext || _reproPending && _reproPending !== loading) return;
+    _reproData = null;  // the states on the page may no longer hold
+    refreshReproCards();
+    reproPaintBanner();
   });
 }

@@ -78,11 +78,6 @@ function readActiveWt() {
 }
 var ACTIVE_WT = readActiveWt();
 
-/* About 20 ms after a swap, htmx puts the class and style the server sent back
-   on every element with an id. That folded the branches the page had just
-   reopened and showed the rows a filter had just hidden. */
-if (window.htmx) htmx.config.attributesToSettle = [];
-
 /* HTTP/1.1 has a small per-origin connection pool. One permanent stream
    per tab can occupy every slot before /node finishes. Keep the pairing
    service worker in charge of authenticated remote streams. */
@@ -233,7 +228,7 @@ var _activeCommentEdit = null; /* { textarea: el, ... } — at most one open edi
 /* ── htmx SSE pre-message: the single dispatch point for task:<path> edits ──
    htmx owns the declarative `sse-swap="task:<path>"` swap of the body-free
    sidebar row. We hook sseBeforeMessage (not sseMessage) because the row swap is
-   `hx-swap="outerHTML"`: htmx fires sseMessage on the *old* element AFTER it has
+   `hx-swap="outerHTML settle:0ms"`: htmx fires sseMessage on the *old* element AFTER it has
    been detached by the swap, so a body-level sseMessage listener never sees it.
    sseBeforeMessage fires on the still-attached row, before the swap, and bubbles
    to body — so it's the reliable place to react.
@@ -272,7 +267,7 @@ document.body.addEventListener('htmx:sseBeforeMessage', function(event) {
     return;
   }
   var taskPath = event.target && event.target.dataset ? event.target.dataset.path : undefined;
-  if (taskPath === undefined) return;  /* not a sidebar row (summary bar / full-reload) */
+  if (taskPath === undefined) return;  /* not a sidebar row */
   if (withinCommentEditWindow(taskPath)) {
     event.preventDefault();
     delete _commentEditPaths[taskPath];
@@ -317,28 +312,53 @@ function worktreeLabel(wt) {
    id). Lets a refresh-on-open re-fetch skip the innerHTML rebuild when nothing
    changed, so reopening the dropdown never flickers the native popup. */
 var _wtSignature = '';
+/* The picker may be open: a press or a key opens it. */
+var _wtPicking = false;
+/* The last list the server gave. */
+var _wtData = null;
 
 function populateWorktreeSelector(data) {
   var selector = document.getElementById('worktree-selector');
   var select = document.getElementById('worktree-select');
   if (!selector || !select) return;
 
+  var current = document.getElementById('header-worktree');
+
+  /* The active worktree = the URL's ?wt=, defaulting to the launch worktree when
+     the URL names none. Match the option whose token equals that id. A page whose
+     worktree left the list keeps it as a choice that is not available, so the
+     others stay in reach. */
+  var activeId = ACTIVE_WT || _launchWtId;
+  var worktrees = data && data.worktrees || [];
+  if (worktrees.length && !worktrees.some(function(wt) { return (wt.wt_id || '') === activeId; })) {
+    worktrees = [{ wt_id: activeId, gone: true }].concat(worktrees);
+  }
+
   /* Hide if single worktree or no data */
-  if (!data || !data.worktrees || data.worktrees.length <= 1) {
+  if (worktrees.length <= 1) {
     selector.style.display = 'none';
+    if (current) current.hidden = true;
     _wtSignature = '';
     return;
   }
 
-  /* The active worktree = the URL's ?wt=, defaulting to the launch worktree when
-     the URL names none. Match the option whose token equals that id. */
-  var activeId = ACTIVE_WT || _launchWtId;
+  if (current) {
+    current.textContent = '⎇ ' + (_wtTabLabels[activeId] || activeId);
+    current.hidden = false;
+  }
 
-  /* Skip the rebuild when the option set and selection are unchanged — a
-     refresh-on-open fires this on every dropdown click, and rewriting the
-     options under an open native picker would collapse it. */
-  var signature = activeId + '|' + data.worktrees.map(function(wt) {
-    return (wt.wt_id || '') + ':' + (wt.branch || '') + ':' + (wt.plan_title || '') + ':' + (wt.is_agent ? 1 : 0);
+  /* Rewriting the options under an open picker loses the choice being made.
+     Leaving the selector fetches the list again. */
+  var active = activeId === data.launch_wt_id ? '' : activeId;
+  if (_wtPicking &&
+      Array.from(select.options).some(function(opt) { return opt.value === active; })) {
+    select.value = active;
+    return;
+  }
+
+  /* Skip the rebuild when the option set and selection are unchanged. */
+  var signature = activeId + '|' + worktrees.map(function(wt) {
+    return (wt.wt_id || '') + ':' + (wt.branch || '') + ':' + (wt.plan_title || '') + ':' + (wt.is_agent ? 1 : 0) + (wt.gone ? 1 : 0);
   }).join('|');
   if (signature === _wtSignature && select.options.length) {
     selector.style.display = 'flex';
@@ -348,13 +368,14 @@ function populateWorktreeSelector(data) {
 
   /* Build options */
   select.innerHTML = '';
-  data.worktrees.forEach(function(wt) {
+  worktrees.forEach(function(wt) {
     var opt = document.createElement('option');
     /* Value is the ?wt= token. The launch worktree carries '' so selecting it
        navigates to a clean `/` (handled in switchWorktree). */
     var token = (wt.wt_id === data.launch_wt_id) ? '' : (wt.wt_id || '');
     opt.value = token;
-    var label = worktreeLabel(wt);
+    var label = wt.gone ? 'Not available: ' + (_wtTabLabels[activeId] || activeId) : worktreeLabel(wt);
+    opt.disabled = !!wt.gone;
     if (wt.plan_title) label += ' — ' + wt.plan_title;
     if (wt.is_agent) label = '[agent] ' + label;
     opt.textContent = label;
@@ -397,6 +418,7 @@ function fetchWorktrees() {
     .then(function(r) { return r.ok ? r.json() : null; })
     .then(function(data) {
       if (!data) return;
+      _wtData = data;
       _launchWtId = data.launch_wt_id || '';
       /* Index each worktree's project root and resolved task root by its ?wt=
          token so PROJECT_ROOT / RESOLVED_ROOT / ROOT_PREFIX can follow the
@@ -404,7 +426,6 @@ function fetchWorktrees() {
          even a different basename). */
       _wtProjectRoots = {};
       _wtResolvedRoots = {};
-      _wtTabLabels = {};
       data.worktrees.forEach(function(wt) {
         _wtProjectRoots[wt.wt_id || ''] = wt.path;
         _wtResolvedRoots[wt.wt_id || ''] = wt.plan_root || '';
@@ -412,8 +433,8 @@ function fetchWorktrees() {
       });
       /* Point PROJECT_ROOT / RESOLVED_ROOT at the URL's worktree so every
          vscode://file/ href resolves against the worktree this tab is bound to.
-         The non-empty guard preserves the baked-in roots in standalone (file://)
-         mode, where the fetch shim returns an empty worktree list. */
+         The non-empty guard preserves the project-relative roots of a standalone
+         export, where the fetch shim returns an empty worktree list. */
       var activeId = ACTIVE_WT || _launchWtId;
       var root = _wtProjectRoots[activeId];
       if (root) PROJECT_ROOT = root;
@@ -439,6 +460,12 @@ function fetchWorktrees() {
 function switchWorktree(token) {
   token = token || '';
   if (token === ACTIVE_WT) return;
+  /* On a phone the selector sits in a menu that covers the page it switches. */
+  var toggle = document.getElementById('project-toggle');
+  if (toggle && toggle.offsetWidth) {
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.focus({ preventScroll: true });
+  }
   var hash = location.hash || '';
   var search = token ? ('?wt=' + encodeURIComponent(token)) : '';
   history.pushState(
@@ -468,6 +495,7 @@ async function applyWorktree(wtId, path, artifactPath) {
   _reproWorktrees[ACTIVE_WT]={projectMap:_projectMap,file:_reproFile,fileOverview:_fileOverview,nav:JSON.parse(JSON.stringify(_reproNav)),viewport:Object.assign({},_reproViewport),entered:_reproEntered,view:currentView,phoneReader:_reproPhoneReader,inspectorClosed:_reproInspectorClosed,notice:_reproNotice,filters:JSON.parse(JSON.stringify(_workspaceFilters))};
   stopEmbedWatch();
   ACTIVE_WT = wtId || '';
+  populateWorktreeSelector(_wtData);
   reproCloseFloats(false);
   _reproExplainCache = {};
   reproBuildSession();
@@ -512,9 +540,8 @@ async function applyWorktree(wtId, path, artifactPath) {
    extension caches its EventSource in the connect element's internalData; close
    the old one (left open, it keeps delivering the previous worktree's summary
    and reload events to this page), rewrite sse-connect to carry the new ?wt=, then re-process the
-   element so the extension opens a fresh source and re-binds every sse-swap
-   listener under it (summary bar, full-reload sentinel, and — after the sidebar
-   rebuild re-runs htmx.process — the nav rows). No-op in standalone mode. */
+   element so the extension opens a fresh source. The htmx:sseOpen handler binds the
+   page's own listeners to it; the sidebar rebuild binds the rows. No-op in standalone mode. */
 function reconnectSse() {
   if (window.STANDALONE || !window.htmx) return;
   var main = document.querySelector('.main-content');
@@ -530,42 +557,25 @@ function reconnectSse() {
   htmx.process(main);
 }
 
-/* Refresh the worktree list whenever the user reaches for the dropdown, so a
-   worktree created or removed since page load shows up without a manual page
-   refresh. The signature guard in populateWorktreeSelector makes this a no-op
-   when nothing changed, so reopening never flickers the popup. focus covers
-   keyboard; mousedown covers the click that opens the native picker. */
+/* Refresh the worktree list as the user reaches for the selector, so a worktree
+   created or removed since page load shows up. On a phone, opening the menu
+   that holds it does this (initProjectMenu). */
 function initWorktreeSelectorRefresh() {
   var select = document.getElementById('worktree-select');
   if (!select) return;
-  /* Opening the dropdown by mouse fires both mousedown and focus on the same
-     click; opening by keyboard fires focus alone. Coalesce same-tick pairs
-     into a single fetch. */
-  var pending = false;
-  var refresh = function() {
-    if (pending) return;
-    pending = true;
-    setTimeout(function() { pending = false; }, 0);
-    fetchWorktrees();
-  };
-  select.addEventListener('mousedown', refresh);
-  select.addEventListener('focus', refresh);
+  function done() { _wtPicking = false; }
+  select.addEventListener('pointerenter', fetchWorktrees);
+  select.addEventListener('focus', fetchWorktrees);
+  select.addEventListener('pointerdown', function() { _wtPicking = true; });
+  select.addEventListener('keydown', function(e) { if (e.key !== 'Tab') _wtPicking = true; });
+  select.addEventListener('change', done);
+  select.addEventListener('blur', function() { done(); fetchWorktrees(); });
+  document.addEventListener('pointerdown', function(e) { if (e.target !== select) done(); });
 }
 
 /* Fetch worktrees on page load */
 fetchWorktrees();
 initWorktreeSelectorRefresh();
-
-/* ── SSE full-reload: structural changes (task added/deleted, worktree switch) ──
-   #sse-full-reload carries hx-swap="none", so htmx never mutates the DOM for this
-   event — the sse extension calls api.swap with a none-spec and fires no
-   htmx:beforeSwap. The reliable signal is htmx:sseBeforeMessage on the element
-   itself (the same hook task:<path> rows use); use it purely as a trigger to
-   rebuild the sidebar and restore activePath. */
-var fullReloadEl = document.getElementById('sse-full-reload');
-if (fullReloadEl) {
-  fullReloadEl.addEventListener('htmx:sseBeforeMessage', function() { onFullReload(); });
-}
 
 /* ── SSE reopen: the stream dropped, so events may have been missed ──
    The server reloads a page on its first connect only when the tree changed
@@ -578,6 +588,11 @@ document.body.addEventListener('htmx:sseOpen', function(e) {
   var source = e.detail?.source;
   if (source && source !== _sseSource) {
     _sseSource = source;
+    /* Bound to the stream itself: after a worktree switch htmx leaves an element it has already
+       processed listening to the closed one. The sidebar rows are new at each switch. */
+    source.addEventListener('full-reload', () => onFullReload());
+    source.addEventListener('repro-updated', () => onReproUpdated());
+    source.addEventListener('summary-updated', event => { document.getElementById('header-title').outerHTML = event.data; });
     if (!source.setEmbedFiles) {
       source.setEmbedFiles = bindEmbedChannel(source, versions => receiveEmbedVersions(source, versions));
     }
@@ -587,11 +602,3 @@ document.body.addEventListener('htmx:sseOpen', function(e) {
   if (_sseOpened) onFullReload();
   _sseOpened = true;
 });
-
-/* ── SSE repro-updated: a build rewrote the committed lock ──
-   Same hx-swap="none" trigger-only pattern as full-reload; the payload is empty
-   because the client re-fetches both reproduction payloads itself. */
-var reproUpdatedEl = document.getElementById('sse-repro-updated');
-if (reproUpdatedEl) {
-  reproUpdatedEl.addEventListener('htmx:sseBeforeMessage', function() { onReproUpdated(); });
-}

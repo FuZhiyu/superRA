@@ -68,6 +68,7 @@ def _get_jinja_env():
 
     env.filters["vscode_link"] = vscode_link
     env.filters["file_url"] = file_url
+    env.filters["without_fold_hints"] = _without_fold_hints
     env.globals["body_sections"] = _reader_sections
     env.globals["attachment_directory"] = artifacts.attachment_directory
     env.globals["html_frame"] = {
@@ -169,7 +170,7 @@ def _render_summary(root_task: Task | None) -> str:
 # can call any other; a value set at load is ready only for the files after it.
 _CLIENT_SCRIPTS = tuple(f"dashboard-{part}.js" for part in (
     "build", "tables", "stream", "markdown", "find", "repro", "graph", "reader",
-    "files", "tree", "live", "comments",
+    "files", "tree", "live", "comments", "approval", "outline",
 )) + ("dashboard.js",)
 
 
@@ -284,12 +285,17 @@ _MD_NOISE_RE = re.compile(r"(```.*?```|`[^`]*`)", re.DOTALL)
 _MD_PUNCT_RE = re.compile(r"[#>*_\[\]()|`]+")
 
 
+def _without_fold_hints(text: str) -> str:
+    """Omit disclosure metadata from previews and search, keeping the source intact."""
+    return re.sub(r"(?m)^[ \t]*<!-- superra:fold -->[ \t]*\r?$", "", text)
+
+
 def _search_text(body: str) -> str:
     """Flatten a raw markdown body to indexable plain text: drop fenced/inline
     code, strip markdown punctuation, and collapse whitespace."""
     if not body:
         return ""
-    text = _MD_NOISE_RE.sub(" ", body)
+    text = _MD_NOISE_RE.sub(" ", _without_fold_hints(body))
     text = _MD_PUNCT_RE.sub(" ", text)
     return " ".join(text.split())
 
