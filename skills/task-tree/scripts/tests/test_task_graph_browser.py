@@ -233,6 +233,8 @@ def test_simultaneous_graphs(browser, site):
     page.locator('dialog #file-peek').wait_for()
     assert page.evaluate('JSON.stringify([_reproViewport,_reproNav,location.hash])') == snapshot
     assert len([url for url in loads if '/graph' in url or '/status' in url]) == 2, loads
+    page.keyboard.press('Escape')  # closes the file's preview only
+    assert not page.locator('#file-peek').count() and local.locator('dialog[open]').is_visible()
     page.keyboard.press('Escape')
     local.locator('dialog').wait_for(state='hidden')
     local.locator('.task-evidence [data-value="count.txt"]').click()
