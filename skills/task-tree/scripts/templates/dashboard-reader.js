@@ -63,11 +63,11 @@ function taskBriefHTML(path) {
   return readerHeadHTML('Task', workspaceTaskTitle(path), path, status && !window.DOC_MODE ? '<span class="badge badge-' + escapeAttr(status) + '">' + escapeHtml(status) + '</span>' : '', { card: true, cls: 'reader-head-card',
     after: steps && steps.length ? '<p class="brief-steps">' + reproCountWords(steps) + ' · ' + reproRollup(steps, reproStatusIndex(_reproData)).allHTML + '</p>' : '' });
 }
-/* What a step is, why it is not current, and its files: its preview. */
+/* What a step is, why it is not fresh, and its files: its preview. */
 function stepBriefHTML(name) {
   var statuses = reproStatusIndex(_reproData), entry = statuses[name], step = workspaceStepIndex().byName[name], check = !!step && step.kind === 'check';
   return readerHeadHTML(check ? 'Check' : 'Step', reproStepTitle(name), name, readerStepState(reproChannels(entry, check)), { card: true, task: step && step.task, cls: 'reader-head-card', after: stepDescription(step) })
-    + (stepUpToDate(entry) ? '' : '<div class="brief-reason">' + reproCausesHTML(entry, false, statuses) + '</div>')
+    + (stepUnchanged(entry) ? '' : '<div class="brief-reason">' + reproCausesHTML(entry, false, statuses) + '</div>')
     + (step ? '<div class="brief-files">' + stepBriefFiles(step, entry) + '</div>' : '');
 }
 /* The first few files of each type, in the rows of the step's own page, which holds the full lists. */
@@ -85,8 +85,8 @@ function stepBriefFiles(step, entry) {
     }).join('') + '</div>' : '';
   }).join('');
 }
-/* A current step has no reason to give, unless it was accepted or ran elsewhere. */
-function stepUpToDate(entry) { return !!entry && ['fresh', 'passed'].includes(reproDisplayState(entry, entry.kind === 'check')) && entry.reason === 'up to date'; }
+/* An unchanged step has no reason to give, unless it was accepted or ran elsewhere. */
+function stepUnchanged(entry) { return !!entry && ['fresh', 'passed'].includes(reproDisplayState(entry, entry.kind === 'check')) && entry.reason === 'nothing changed'; }
 /* The last dependency choice drives inspection. Earlier chips still participate
    in the shared filter, including when the user switches back to Tree. */
 function fileFocusAnchor() {
@@ -986,7 +986,7 @@ function recordChangesHTML(result) {
       + (row.evidence ? '<div class="version-evidence">' + reproLinkStepNames(row.evidence) + '</div>' : '')
       + (row.diff ? '<details' + (only ? ' open' : '') + '><summary class="reader-disclosure">Changed lines</summary><pre class="repro-log">' + escapeHtml(row.diff) + '</pre></details>' : '') + '</li>';
   })); }).join('');
-  if (whole) html += part('Steps that are not current for another reason', (result.steps || []).filter(function(step) {
+  if (whole) html += part('Steps that are not fresh for another reason', (result.steps || []).filter(function(step) {
     return step.status !== 'fresh' && (!step.rows.length || step.status === 'failed' || step.unwritten?.length);
   }).map(function(step) { return '<li>' + reproStepLink(step.name) + reproCausesHTML(statuses[step.name] || step, false, statuses) + '</li>'; }))
     + part('Errors in the steps', (result.errors || []).map(function(finding) { return '<li>' + escapeHtml(finding.message) + '</li>'; }));
@@ -1091,7 +1091,7 @@ function drawReproDetail(name) {
   if(origins.length)evidence+='<h4>File sources</h4><ul>'+origins.map(i=>'<li>'+reproFileLink(i.path.logical)+' · '+escapeHtml(i.note)+'</li>').join('')+'</ul>';
   /* The runner's own words, unless the state, the causes or the acceptance already say it. */
   var why=(entry&&(entry.local_reason||entry.reason)||'').replace('reviewed baseline','accepted');
-  if(why&&['up to date','accepted','never built'].indexOf(why)<0)evidence+='<h4>Run status</h4><pre class="repro-log">'+escapeHtml(why)+'</pre>';
+  if(why&&['nothing changed','accepted','never built'].indexOf(why)<0)evidence+='<h4>Run status</h4><pre class="repro-log">'+escapeHtml(why)+'</pre>';
   if(ch.state==='affected'&&ch.own==='fresh')own='<p class="repro-own-line">Nothing here has changed.</p>';
   if(entry?.unwritten?.length)own='<p class="repro-own-line">'+(entry.unwritten.length===1?'The file':'These files')+' may come from an earlier version of the code or data. There are four ways out:</p><ul class="rp-causes" data-unwritten-exits>'
     +'<li>Correct the script so that it writes the file.</li><li>Take the file off the outputs of this step, if the script no longer makes it.</li>'
@@ -1205,7 +1205,7 @@ function stepCardHTML(step, statuses) {
         + '<pre class="step-command"><code>' + escapeHtml(command) + '</code></pre></details>' : '')
     + readerButton('Show in graph', 'locate-step', step.name, 'Show ' + workspaceStepLabel(step.name) + ' in task graph') + '</div>'
     + '<div class="step-card-body">' + stepDescription(step)
-    + (stepUpToDate(entry) ? '' : reproCausesHTML(entry, false, statuses))
+    + (stepUnchanged(entry) ? '' : reproCausesHTML(entry, false, statuses))
     + (files ? '<div class="step-io" data-room="' + room + '">' + files + '</div>' : '') + '</div></article>';
 }
 /* The reader owns a single graph. Restrict the projection before grouping or

@@ -1489,8 +1489,15 @@ if (!window.STANDALONE) {
   new MutationObserver(scheduleEmbedWatch).observe(reader, {childList:true});
 }
 
-function hydrateEmbeds(root) {
+/* A refresh replaces the card *before*. A picture that it showed comes back at
+   once, in the version already loaded, so the text below does not move. */
+function hydrateEmbeds(root, before) {
+  var shown = new Map();
+  before?.querySelectorAll('img[data-embed-src]').forEach(img => {
+    if (img.naturalWidth) shown.set(img.dataset.embedSrc, img._embedVersion);
+  });
   root.querySelectorAll('img[data-embed-file][data-embed-src]').forEach(img => {
+    if (shown.has(img.dataset.embedSrc)) img._embedVersion = shown.get(img.dataset.embedSrc);
     startEmbeddedFile(img, () => loadEmbeddedImage(img));
   });
   root.querySelectorAll('.artifact-embed:not([data-embed-state])').forEach(function(slot) {

@@ -172,7 +172,7 @@ PLACES = {
     "a task's own graph, task": ('', own_graph, 'task-graph-view .rp-task[data-task="01-clean"] .rp-task-title', 'Clean the survey'),
 }
 GRAPH_PLACES = {
-    'project graph, step out of date': ('#view-reproduction .repro-node[data-step=panel]', 'Join returns to the survey'),
+    'project graph, stale step': ('#view-reproduction .repro-node[data-step=panel]', 'Join returns to the survey'),
     'project graph, step': ('#view-reproduction .repro-node[data-step=archive-rows]', 'Archive rows'),
     'project graph, task': ('#view-reproduction .rp-task[data-task="05-cloud"] .rp-task-title', 'Count the archive'),
 }

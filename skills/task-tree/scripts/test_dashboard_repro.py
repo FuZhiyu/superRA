@@ -863,7 +863,7 @@ class TestReproBuildRoutes:
                      dict(name="c", status="fresh", unavailable=[], duration=1, **accepted)]
             plans = estimates(graph, steps, "t#c")
             assert [row["name"] for row in plans[""]["run"]] == ["c"]
-            assert estimates(graph, steps, "t")[""]["run"] == []  # a task's own build skips a check that is current
+            assert estimates(graph, steps, "t")[""]["run"] == []  # a task's own build skips a check that is fresh
 
     @pytest.mark.skipif(_NODE is None, reason="node not available")
     def test_the_plan_is_told_in_sentences(self):
@@ -885,10 +885,10 @@ console.log(JSON.stringify(JSON.parse(require('fs').readFileSync(0,'utf8')).map(
         assert out == [
             "Will run|a 2.0 s|c|May run, if the files they read change|b 1.0 s|"
             "At most about 3.0 s, plus the steps with no recorded time, going by the last runs. No recorded time for c.|",
-            "Nothing will run. This result is already current.|",
+            "Nothing will run. This result is already fresh.|",
             "Nothing will run.|Cannot run here|x needs D/cloud.csv (2.0 KiB), which is not on this machine.|y waits for x.|",
-            "Will run|a|No recorded time for a.|This step will still read affected, because an earlier step is not current: p.|",
-            "Nothing will run, because nothing here has changed.|It still reads affected, because an earlier step is not current: p, q.|",
+            "Will run|a|No recorded time for a.|This step will still read affected, because an earlier step is not fresh: p.|",
+            "Nothing will run, because nothing here has changed.|It still reads affected, because an earlier step is not fresh: p, q.|",
             "The list of steps could not be worked out. You can still start the build.|"]
 
     @pytest.mark.parametrize("dep,output", [("parts/a.csv","parts"), ("parts/*.csv","parts/a.csv"),
@@ -914,7 +914,7 @@ console.log(JSON.stringify(JSON.parse(require('fs').readFileSync(0,'utf8')).map(
         assert runs(estimates(graph, steps, "t")[""]) == ["P", "B", "C"]
 
     def test_a_forced_step_counts_as_rewriting_what_the_next_one_reads(self):
-        """A step stale only through a file that a forced step writes again may turn out current."""
+        """A step stale only through a file that a forced step writes again may turn out fresh."""
         from _repro import Graph, Out, PathRef, Step
         from build_plan import estimates
         graph = Graph(steps=[Step("a", "t", outs=[Out(PathRef("a.csv", "a.csv"))]), Step("b", "t")], step_edges=[("a", "b", "a.csv")])

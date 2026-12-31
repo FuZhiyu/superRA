@@ -341,7 +341,7 @@ def apply_acceptance(entry, graph, paths, cache, lock_entry, record, state):
     # Bytes matching the successful build stand on their own. A sidecar lock alone cannot verify them.
     if entry.status == 'fresh' and baseline(step, paths, lock_entry, required=False)['outputs'] == state['outputs']:
         ref = f"{step.task_path or '.'}#{step.name}"
-        entry.reason = f"up to date with the lock; acceptance no longer valid ({invalid}), clear it with `superra repro revoke '{ref}'`"
+        entry.reason = f"nothing changed since the last run; acceptance no longer valid ({invalid}), clear it with `superra repro revoke '{ref}'`"
         return
     entry.changes = [Change(c['node'], c['kind'], 'missing' if c['after'] is None else 'changed')
                      for c in state_differences(record['state'], state) if not unread(c['after'])] + [

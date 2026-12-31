@@ -13,7 +13,7 @@ A task describes the research question. A step describes work that produces or c
 | **Used by** | The steps that read a file |
 | **What this needs** | Everything that leads to a task, step or file |
 | **What this affects** | Everything that follows from it. On a stale step, the steps marked affected. |
-| **Build** | Bring a result up to date, running earlier steps first |
+| **Build** | Make a result fresh again, running earlier steps first |
 | **Run check** | Run a check, even one that has passed or was accepted |
 | **Accept** | Keep a result with a reason, without running it. The step then reads **accepted**. |
 | **External input** | A data file, figure or folder that no step writes. A script or text file the project owns is a **source file**. |
@@ -38,7 +38,7 @@ A [preview](#preview-on-hover-and-keyboard-focus) supplements the corresponding 
 
 | Record | Marker | Primary label | Secondary information |
 | --- | --- | --- | --- |
-| Task | Folder | Task title | Task path, workflow badge and what is out of date, as in `approved · 1 stale, 4 affected` |
+| Task | Folder | Task title | Task path, workflow badge and what is not fresh, as in `approved · 1 stale, 4 affected` |
 | Step or check | State mark: round for a step, a box for a check | Authored title when available | Stable monospace `name`, state in words |
 | File | File type icon in state color | Monospace filename | Folder, change or online-only tag, connected steps where relevant |
 
@@ -55,7 +55,7 @@ An **inline chip** takes the shape of the card it opens:
 | Task | Light border, folder | `Task:` and the name |
 | Step | Colored left edge, round mark | `Step:` and the name |
 | Check | Rounded colored border, checkbox | `Check:` and the name |
-| File | Code font, file type icon, tint of its own state | The name, then a small state mark unless the file is current or a tag already gives the state |
+| File | Code font, file type icon, tint of its own state | The name, then a small state mark unless the file is fresh or a tag already gives the state |
 
 - **Hover and keyboard focus** open its [preview](#preview-on-hover-and-keyboard-focus). **Screen readers** hear the task and the state in words: `Check in 02-analysis · affected`.
 - **A long chip wraps** inside its line and keeps the punctuation that follows it. Its box stays open where the line breaks, so the parts read as one chip.
@@ -68,7 +68,7 @@ Mark state the same way in every form. Keep selection and keyboard focus distinc
 | **fresh** | Filled circle (steps) | The outputs match the current code and data | Nothing |
 | **passed** | Ticked box (checks) | The check held on the current files | Nothing |
 | **stale** | Half-filled circle or box | This step or check changed itself: its script, inputs, command or outputs. Or its last run did not write an output. | Build, or accept with a reason |
-| **affected** | Empty circle or box | Nothing here changed, but an earlier step is out of date. It may turn out current. | Go to the step it names |
+| **affected** | Empty circle or box | Nothing here changed, but an earlier step is not fresh. It may turn out fresh. | Go to the step it names |
 | **failed** | Cross, or a crossed box | The script stopped with an error, or the check did not hold | Read **Run log** on its page |
 | **accepted** | Dash in a circle or box | Kept with a reason, not run on the current files | Run it if in doubt |
 
@@ -77,13 +77,13 @@ Mark state the same way in every form. Keep selection and keyboard focus distinc
 - **The last run time follows the state** on a step's or check's card, in secondary text: `stale · 42.4 s`. A step with no recorded run on this computer shows none, and a running one counts up on the graph.
 - **An affected step names its cause** with a link. One with changes of its own as well reads stale.
 - **An unverified step gives its reason:** `online-only`, `not on disk` or `unreadable`. A cloud is the one mark for online-only files, whatever the state.
-- **A task** counts what is out of date in its subtree in words, such as `1 stale, 4 affected`. The page header counts the project: `3/3 tasks approved · 1 stale, 4 affected`.
+- **A task** counts what is not fresh in its subtree in words, such as `1 stale, 4 affected`. The page header counts the project: `3/3 tasks approved · 1 stale, 4 affected`.
 - **A dashed line** means one thing: a link between tasks with no file behind it.
 
 - **Step cards** follow declaration order. A description states the purpose. The separate cause explains the current state. **Command** reveals the logical command. The step reader carries the ID, full resolved command and parameters. Omit empty output groups.
 - **File groups** keep Inputs and Outputs separate. Label the types only when the list mixes them. Within each type, keep declaration order and distinguish identical names by folder. Step cards and the step reader’s Outputs show the first three of each type. Keep focused, changed, missing and unavailable files visible beyond that limit. Expanding a group reveals the other rows in place. Give the longer list more room on wide cards and stack the columns on narrow cards.
 - **Causes** list this step's own changes apart from those of an earlier step. Show the first four and fold the rest. An output that the last run did not write has the tag `not written`, and the step reader lists the four ways out under the cause.
-- **What changed** is a folded section on the page of a step, and of a task for every step inside it. It loads when opened and lists each changed file or step definition once, with the source of both versions and the changed lines. On a task's page, each row names the steps that the change reached, and a second list gives the steps that are not current for another reason. Leave the section out when nothing changed.
+- **What changed** is a folded section on the page of a step, and of a task for every step inside it. It loads when opened and lists each changed file or step definition once, with the source of both versions and the changed lines. On a task's page, each row names the steps that the change reached, and a second list gives the steps that are not fresh for another reason. Leave the section out when nothing changed.
 - **Code this step does not list** follows Outputs in the step reader. Each row is the line to add and the script that loads the file. It is a warning, so it changes neither the state nor its marks.
 - **Compact cards** use the shared `.record-card` surface, 1 px border and 8 px radius. Use the same `.record-row` for a single record and a group. The owning task leads in the larger semibold type. Steps follow in body type. Align both status badges, moving them below their titles on narrow screens. Wrap titles and expose full file paths to assistive technology.
 - **File actions** use the shared `.reader-btn` preset for both links and buttons. Build the group with `artifactActionRow` and `addArtifactAction`. Keep the buttons together beside the filename, moving the group below it when space runs out.
@@ -135,18 +135,18 @@ Show **Offline copy** once in the shared header of an export, shortened to **Off
 
 Write every message as a complete sentence, and name steps and files with links. An offline copy has none of these controls.
 
-- **Build does one thing:** it brings the chosen result up to date, running earlier steps first. Its panel says which steps will run, which may run, and the longest the build should take. If a wrong definition would stop the build, it says so instead, names the definition and grays the button.
+- **Build does one thing:** it makes the chosen result fresh again, running earlier steps first. Its panel says which steps will run, which may run, and the longest the build should take. If a wrong definition would stop the build, it says so instead, names the definition and grays the button.
   - The time is an estimate from the last runs. A step with no recorded time is named.
   - **More** holds **Only this step** (**Only this task** on a task) and **Run again anyway**.
-  - An affected result is never called current. When only earlier steps are out of date, say so and link to them.
-- **Run check** always runs the check. The steps before it run only if they are out of date.
+  - An affected result is never called fresh. When only earlier steps are not fresh, say so and link to them.
+- **Run check** always runs the check. The steps before it run only if they are not fresh.
 - **Accept** sits beside Build on a stale step. Its panel lists every changed input, output and definition, read from the files when it opens, and needs a written reason. It writes the same record as `superra repro accept`.
   - If a file changes after that, nothing is accepted. The panel lists the changes again and keeps the reason.
   - An affected step has **Go to its cause** instead.
   - A result cannot be accepted after a failed run, or after a run stopped once it had changed an output. The refusal says so.
 - **Stop is not a failure.** A stopped step keeps its earlier result when its outputs are untouched, and reads **stale** when they changed.
 - **The banner says what happened** when a build ends.
-  - **Passed or complete:** only when everything asked for ran or was current. Otherwise name the check or step that did not run, and why. A check can pass while an earlier step could not run: say that it passed on the files as they are, and name that step.
+  - **Passed or complete:** only when everything asked for ran or was fresh. Otherwise name the check or step that did not run, and why. A check can pass while an earlier step could not run: say that it passed on the files as they are, and name that step.
   - **Failed:** the step, and the end of its output. When the command itself ended normally, the reason instead, such as an input that changed while the step was running or an output that does not exist. On that step's own page the output is under **Run log**, so the banner is one sentence.
   - **Not complete:** each step that ended without an error but did not write an output, the file, and how many later steps did not run.
   - **Stopped:** each step it stopped, whether its files changed, its state now, and any step that had already failed.
@@ -187,7 +187,7 @@ Online-only files have a cloud beside their name or size. Availability is indepe
 
 <img width="365" src="assets/dashboard-cloud-file.png" alt="Online-only data file with its size and directory">
 
-<img width="560" src="site/01-dashboard/attachments/status-key.webp" alt="Status key: each word with its marks, its meaning and what to do">
+<img width="560" src="site/02-dashboard/attachments/status-key.webp" alt="Status key: each word with its marks, its meaning and what to do">
 
 ## Author once in Markdown
 
@@ -254,7 +254,7 @@ A file, task or step opens the same quick look after 300 ms of hover or keyboard
 | Record | The preview shows |
 | --- | --- |
 | Task | Title, path, status, steps counted by state, then about four lines each of Objective and Results. Figures, tables and code stay out. |
-| Step or check | Title, name, owning task, purpose and state, the reason when it is not current, then up to three inputs and outputs of each type |
+| Step or check | Title, name, owning task, purpose and state, the reason when it is not fresh, then up to three inputs and outputs of each type |
 
 - **Graph boxes.** A task box opens its preview from the title, a step box from anywhere on it. The preview stands beside the box when it is too tall to fit above or below.
 - **One signal.** The control under the preview has no browser tooltip.

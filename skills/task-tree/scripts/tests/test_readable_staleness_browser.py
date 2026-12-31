@@ -359,7 +359,7 @@ def test_task_page_lists_each_change_once_with_the_steps_it_reached(browser, sit
     section = changes(page, '#active-node')
     assert change_rows(section) == [['Data/survey.csv', ['clean', *wide]]]
     others = section.locator('section').nth(1)
-    assert others.locator('h4').inner_text() == 'Steps that are not current for another reason'
+    assert others.locator('h4').inner_text() == 'Steps that are not fresh for another reason'
     named = others.locator(':scope > ul > li')
     assert {named.nth(i).locator(':scope > .ref-step').get_attribute('data-value'): causes(named.nth(i)) for i in range(named.count())} == {
         name: SENTENCES[name] for name in ('merge', 'report', 'vendor-join', 'tables', 'appendix', 'appendix-index', 'gone-rows')}

@@ -27,7 +27,7 @@ function reproChipHTML(target, label, cls, name, style, check) {
   var verb = check ? 'Run check' : 'Build';
   if (check) label = label.replace('Build', verb);
   return '<button type="button" class="rp-build-chip' + (cls ? ' ' + cls : '') + (building ? ' is-building' : '') + '" data-rp-action="build-menu" data-value="' + escapeAttr(target)
-    + '" data-label="' + escapeAttr(label) + '" aria-haspopup="dialog" aria-expanded="false" aria-label="' + verb + ' ' + escapeAttr(name) + '" title="' + (check ? 'Run this check' : 'Bring this up to date') + '"'
+    + '" data-label="' + escapeAttr(label) + '" aria-haspopup="dialog" aria-expanded="false" aria-label="' + verb + ' ' + escapeAttr(name) + '" title="' + (check ? 'Run this check' : 'Make this fresh again') + '"'
     + (style ? ' style="' + style + '"' : '') + '>' + escapeHtml(building && !cls ? 'Building…' : label) + '</button>';
 }
 /* What a reader offers for one step: Build, and beside it Accept when the step
@@ -65,10 +65,10 @@ function reproPlanTime(rows) {
   return '<p class="rp-plan-time">' + (known.length ? 'At most about ' + reproDuration(total) + (unknown.length ? ', plus the steps with no recorded time' : '') + ', going by the last runs.' : '')
     + (unknown.length ? (known.length ? ' ' : '') + 'No recorded time for ' + names + '.' : '') + '</p>';
 }
-/* The earlier steps that keep a result from being current. */
+/* The earlier steps that keep a result from being fresh. */
 function reproBehindHTML(names, lead) {
   if (!names || !names.length) return '';
-  return '<p>' + lead + ' still read' + (lead === 'It' ? 's' : '') + ' affected, because an earlier step is not current: ' + names.slice(0, REPRO_PLAN_CAP).map(reproStepLink).join(', ')
+  return '<p>' + lead + ' still read' + (lead === 'It' ? 's' : '') + ' affected, because an earlier step is not fresh: ' + names.slice(0, REPRO_PLAN_CAP).map(reproStepLink).join(', ')
     + (names.length > REPRO_PLAN_CAP ? ' and ' + (names.length - REPRO_PLAN_CAP) + ' more' : '') + '.</p>';
 }
 function reproPlanHTML(plan, noun) {
@@ -78,7 +78,7 @@ function reproPlanHTML(plan, noun) {
     + reproPlanList('Errors in the definitions', plan.errors, function(row) { return reproTaskLink(row.task_path) + ' ' + escapeHtml(row.message); });
   var any = plan.run.length + plan.maybe.length, behind = plan.behind || [];
   return (any ? '' : plan.cannot.length ? '<p>Nothing will run.</p>' : behind.length ? '<p>Nothing will run, because nothing here has changed.</p>'
-    : '<p>Nothing will run. ' + (noun === 'check' ? 'This check' : 'This result') + ' is already current.</p>')
+    : '<p>Nothing will run. ' + (noun === 'check' ? 'This check' : 'This result') + ' is already fresh.</p>')
     + reproPlanList('Will run', plan.run, name)
     + reproPlanList('May run, if the files they read change', plan.maybe, name)
     + reproPlanList(plan.refused ? 'Files needed first' : 'Cannot run here', plan.cannot, function(row) { return reproStepLink(row.name) + reproNeeds(row); })
@@ -156,7 +156,7 @@ function reproOpenBuildMenu(chip) {
     + '<button type="button" class="reader-btn is-primary" data-rp-action="build" data-value="' + escapeAttr(target) + '" data-mode="">' + (check ? 'Run check' : 'Build') + '</button></div>'
     + '<p class="repro-hint"' + (busy ? '>' + escapeHtml(reproBuildMessage()) : ' hidden>') + '</p>'
     + '<details class="rp-build-more"><summary>More</summary>' + choice('only', 'Only this ' + noun, 'Earlier steps do not run. The files they wrote are used as they are.')
-    + (check ? '' : choice('force', 'Run again anyway', name ? 'Runs this step even if its result is current.' : 'Runs every step of this task, even those already current.')) + '</details>');
+    + (check ? '' : choice('force', 'Run again anyway', name ? 'Runs this step even if its result is fresh.' : 'Runs every step of this task, even those already fresh.')) + '</details>');
   if (!menu) return;
   menu.dataset.noun = noun;
   menu._plans = {};
@@ -440,10 +440,10 @@ function reproBuildOutcomeHTML(job) {
   if (missed) return done((asked ? notRun : 'Build not complete.') + (later && !asked ? ' ' + reproCount(later, 'later step') + ' did not run.' : ''), missed + cannot);
   if (asked) return done(job.checked ? 'Check passed' + (behind.length ? ' on the files as they are.' : '.') + (ran > 1 ? ' ' + reproCount(ran - 1, 'earlier step') + ' ran first.' : '')
     : notRun + (ran ? ' ' + reproCount(ran, 'earlier step') + ' ran.' : ''), cannot + reproBehindHTML(behind, 'It'));
-  if (!ran) return done('Nothing ran.' + (short ? '' : behind.length ? ' Nothing you asked for has changed.' : ' Every step was already current.'), cannot + reproBehindHTML(behind, 'It'));
+  if (!ran) return done('Nothing ran.' + (short ? '' : behind.length ? ' Nothing you asked for has changed.' : ' Every step was already fresh.'), cannot + reproBehindHTML(behind, 'It'));
   return done((short ? '' : 'Build complete. ') + reproCount(ran, 'step') + ' ran'
     + (short ? ', and ' + reproCount(short, 'step') + ' could not run on this machine.'
-      : current ? ', and ' + current + (behind.length ? ' had not changed.' : current === 1 ? ' was already current.' : ' were already current.') : '.'), cannot + reproBehindHTML(behind, 'It'));
+      : current ? ', and ' + current + (behind.length ? ' had not changed.' : current === 1 ? ' was already fresh.' : ' were already fresh.') : '.'), cannot + reproBehindHTML(behind, 'It'));
 }
 function reproBuildStatusHTML() {
   var build = _reproBuild, job = build.job, done = false;

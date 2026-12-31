@@ -1,6 +1,6 @@
 """The pictures of the documentation site, taken from a real run of the showcase study.
 
-DOCS_PICTURES=docs/site/01-dashboard/attachments \
+DOCS_PICTURES=docs/site/02-dashboard/attachments \
   uv run --script tests/run_tests.py tests/test_docs_pictures.py
 
 The study is copied to a temporary folder as a project of its own and built there. A comment is
@@ -133,7 +133,22 @@ def test_docs_pictures(study):
             page.locator('button').filter(has_text='Details').first.click()
             page.wait_for_timeout(500)
 
-        # Welcome and Which results are current: the graph without the record beside it.
+        # Welcome: the whole dashboard, with the graph and the record of one task.
+        show(page, address(study, '02-analysis', layout='graph', expanded=['01-data', '02-analysis']))
+        page.mouse.move(5, 5)
+        page.wait_for_timeout(500)
+        save(page, 'workspace')
+
+        # Quickstart: a comment on the goal of a task.
+        show(page, address(study, '02-analysis'))
+        goal = page.locator('#active-node .commentable-block').filter(has_text='The core of the study').first
+        goal.hover()
+        goal.locator('.comment-gutter-btn').click()
+        page.locator('.comment-form textarea').fill('Please also report Newey-West standard errors.')
+        page.wait_for_timeout(500)
+        save(page, 'comment', clip=around(['#active-node .commentable-block:has(.comment-form)', '.comment-form'], 14))
+
+        # Quickstart and From raw data to results: the graph without the record beside it.
         # First the edited step and the two that use its files, large enough for a phone.
         cards = [f'#repro-node-{name}' for name in (ANALYSIS, 'alpha-explorer', 'check-grs-headline')]
         show(page, address(study, '', layout='graph', expanded=['02-analysis']))
@@ -186,7 +201,34 @@ def test_docs_pictures(study):
         ])
         save(page, 'graph-numbered')
 
-        # Which results are current: the choices on the edited step.
+        # The dashboard on one page: the quick look at a data set, and the interactive exhibit.
+        show(page, address(study, '02-analysis'))
+        link = page.locator('#active-node .rendered-md a').filter(has_text='monthly panel').first
+        link.scroll_into_view_if_needed()
+        link.hover()
+        page.locator('#file-peek table').wait_for()
+        page.wait_for_timeout(500)
+        save(page, 'quick-look', clip=around(['#file-peek'], -2))
+        page.mouse.move(5, 5)
+
+        exhibit = 'iframe.artifact-embed-frame'
+        page.locator(exhibit).first.scroll_into_view_if_needed()
+        page.frame_locator(exhibit).first.locator('.cell').first.click()
+        page.locator(exhibit).first.evaluate("e => e.scrollIntoView({block: 'center'})")
+        page.mouse.move(5, 5)
+        page.wait_for_timeout(1000)
+        save(page.locator(exhibit).first, 'interactive-exhibit')
+
+        # From raw data to results: a file between the step that writes it and those that read it.
+        page.set_viewport_size({'width': 1360, 'height': 500})
+        show(page, address(study, '01-data', layout='graph', file='superRA/data/ff_panel.parquet'))
+        page.locator('.data-preview-scroll table').first.wait_for()
+        page.mouse.move(5, 5)
+        page.wait_for_timeout(500)
+        save(page, 'file-page')
+        page.set_viewport_size({'width': 1360, 'height': 700})
+
+        # From raw data to results: the choices on the edited step.
         for action in ('Build', 'Accept'):
             show(page, address(study, '02-analysis', **graph))
             page.locator('#repro-detail').get_by_role('button', name=re.compile(f'^{action}')).first.click()

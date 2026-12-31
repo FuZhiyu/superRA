@@ -20,8 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _dashboard_export  # noqa: E402
 import repro_run  # noqa: E402
-from dashboard_fixtures import browser  # noqa: E402,F401
-from test_dag_workspace_browser import _tiny_pdf  # noqa: E402
+from dashboard_fixtures import _tiny_pdf, browser  # noqa: E402,F401
 from test_readable_staleness_browser import (  # noqa: E402,F401
     TASKS, at_file, at_step, build_fixture, serve)
 

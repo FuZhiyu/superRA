@@ -529,7 +529,7 @@ async def repro_accept_preview(request: Request):
     except ReproStateError as exc:
         return {"refusal": str(exc)}
     if all(row["record"] is None for row in result["steps"]):
-        return {"refusal": "This result is already current, so there is nothing to accept."}
+        return {"refusal": "This result is already fresh, so there is nothing to accept."}
     changes = [dict(change, accepted=bool(row["baseline_details"].get("reviewed") or row["baseline_details"].get("basis")))
                for row in result["steps"] for change in row["changes"]]
     try:

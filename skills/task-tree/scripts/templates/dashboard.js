@@ -520,7 +520,7 @@ async function loadActiveNode(path) {
       });
       renderTaskGraph(taskNode, _reproData, card);
       taskOutline.mount(taskNode);
-      taskNode.querySelectorAll('.rendered-md').forEach(hydrateEmbeds);
+      taskNode.querySelectorAll('.rendered-md').forEach(function(body) { hydrateEmbeds(body, card); });
       if (card) pane.scrollTop = top;
       restorePlace?.();
       loadComments(path);
