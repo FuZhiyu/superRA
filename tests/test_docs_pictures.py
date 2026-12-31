@@ -220,7 +220,7 @@ def test_docs_pictures(study):
         save(page.locator(exhibit).first, 'interactive-exhibit')
 
         # From raw data to results: a file between the step that writes it and those that read it.
-        page.set_viewport_size({'width': 1360, 'height': 560})
+        page.set_viewport_size({'width': 1360, 'height': 500})
         show(page, address(study, '01-data', layout='graph', file='superRA/data/ff_panel.parquet'))
         page.locator('.data-preview-scroll table').first.wait_for()
         page.mouse.move(5, 5)
