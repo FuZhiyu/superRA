@@ -30,7 +30,7 @@ Launch and share the [dashboard](../task-tree/SKILL.md#dashboard). Walk the rese
 
 ## 3. Reproduction graph
 
-Explain: each task lists the commands that produce its outputs and the files each command reads and writes, so superRA can rerun exactly what a change affects and show which results are out of date.
+Explain: each task lists the commands that produce its outputs and the files each command reads and writes, so superRA can rerun exactly what a change affects and show which results are stale.
 
 Declare the whole project per `reproducibility/references/adoption.md`, and present the graph in the dashboard's Graph view.
 

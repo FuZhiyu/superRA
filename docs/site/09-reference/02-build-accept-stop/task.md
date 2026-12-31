@@ -8,13 +8,13 @@ depends_on: []
 
 [From raw data to results](#/03-reproduction) follows one edit through the example study. This page covers every case.
 
-## When a result is current
+## When a result is fresh
 
-A step is current when all of these hold:
+A step is fresh when all of these hold:
 
 - **Nothing in the step has changed since its last successful run, or since someone accepted its result.** This covers its script and every other input it lists, its command and settings, and its outputs.
 - **Its last run wrote every output that the step lists,** or someone accepted the result afterwards.
-- **No earlier step that it depends on is out of date.**
+- **No earlier step that it depends on is stale, missing or failed.**
 
 superRA compares the **content** of the files. Opening, copying or syncing a file changes nothing. Any changed character counts, even in a comment. When a step writes a PDF, superRA first removes the dates inside it, so an identical figure counts as identical. If you undo a change exactly, it no longer counts as a change.
 
@@ -32,10 +32,10 @@ These words describe a step. The [status of its task](#/02-dashboard) is separat
 
 | State | Meaning | What you can do |
 |---|---|---|
-| **fresh** | Current, as defined above. For a check, the word is **passed**. | Nothing is needed |
-| **accepted** | Someone kept the result with a reason, without running it | Run it if you doubt the reason |
+| **fresh** | As defined above. For a check, the word is **passed**. | Nothing is needed |
+| **accepted** | Fresh because someone kept the result with a reason, without running it | Run it if you doubt the reason |
 | **stale** | Its script, an input, its command or an output changed, or its last run did not write an output | Build, or Accept unless a stopped run changed an output. If an output was not written, read **When a run does not write an output** below first. |
-| **affected** | Nothing in it changed, but an earlier step is out of date | Deal with the step it names first |
+| **affected** | Nothing in it changed, but an earlier step is stale, missing or failed | Deal with the step it names first |
 | **never run** | The step has never finished a run | Build |
 | **missing** | An output is not on this computer | Build, if its inputs are here |
 | **failed** | The last run stopped with an error, a listed output did not exist after it, or an input or the step's own description was edited while it was running. For a check: it did not hold. | Read the reason under the step's name and the run log. Repair what is wrong and build again. |
@@ -87,10 +87,10 @@ There are four ways out:
 
 | You build | What runs |
 |---|---|
-| A step | Any earlier step that it depends on and that is out of date, then this one if it still needs to run |
+| A step | Any earlier step that it depends on and that is not fresh, then this one if it still needs to run |
 | A task | The same, for all steps of the task and its subtasks |
-| A result that is already current or accepted | Nothing, unless you pick **Run again anyway** under **More** |
-| A check, with **Run check** | Earlier steps that are out of date, then always the check itself |
+| A result that is already fresh or accepted | Nothing, unless you pick **Run again anyway** under **More** |
+| A check, with **Run check** | Earlier steps that are not fresh, then always the check itself |
 
 An affected step runs only if the files it reads really changed. When an earlier step writes the same content as before, the build passes over the steps after it. On another computer, the same script can write a file with small technical differences, for example because a package has another version. The later steps then run as well.
 
@@ -100,8 +100,8 @@ An affected step runs only if the files it reads really changed. When an earlier
 
 **More** holds two choices. Pick one, read the new list, then press **Build**. A check has only the first, because **Run check** always runs it.
 
-- **Only this step** (or task, or check) leaves earlier steps alone and uses their files as they are. If an earlier step is out of date, the result will still read affected afterwards.
-- **Run again anyway** runs the step even if it is current.
+- **Only this step** (or task, or check) leaves earlier steps alone and uses their files as they are. If an earlier step is not fresh, the result will still read affected afterwards.
+- **Run again anyway** runs the step even if it is fresh.
 
 **While it runs,** you can close the page or leave it; the build goes on. **Log**, in the message at the top, shows the command and one line for each step, during the build and after it. Only one build runs at a time in a project folder.
 
@@ -121,7 +121,7 @@ The page also shows that a build is running when the agent or a terminal started
 
 Accept a result when you have read the change and know that it cannot alter the result, or when you have already run the same code yourself, for example in an open Stata session. **Accept** is offered on a stale step, but not after a stopped run that had begun to change an output. Its panel lists every changed file, shows the changed lines when it can, and requires a reason.
 
-- **Nothing runs.** The step reads **accepted**, and steps that were affected only by it are current again. If an earlier step is out of date, the accepted step reads affected until you build or accept that one too.
+- **Nothing runs.** The step reads **accepted**, and steps that were affected only by it are fresh again. If an earlier step is not fresh, the accepted step reads affected until you build or accept that one too.
 - **The reason is saved in the project,** under `superRA/.repro/acceptance/`, and shown on the step's page.
 - **It lasts until a file, the command or an output changes again.** The step is then stale.
 - **If a file changes while the panel is open,** nothing is accepted. The panel lists the changes again and keeps your reason.

@@ -16,13 +16,13 @@
 
 **Agents make it hard to stay in the loop.** Their work lives in the chat. The reasoning vanishes when the session ends, the stage of the project is invisible, and nothing logs which script and inputs produced each result. They write more code than anyone reviews. They can drop half the sample before a regression and report that everything looks good.
 
-**superRA puts the project where you and the agent both see it.** Every goal, decision, result and review is a file in the project. The dashboard is built for you to act on them: read the plan and shape it, comment on any paragraph, see which tables an edit has put out of date, and approve what you have checked.
+**superRA puts the project where you and the agent both see it.** Every goal, decision, result and review is a file in the project. The dashboard is built for you to act on them: read the plan and shape it, comment on any paragraph, see which tables an edit has made stale, and approve what you have checked.
 
 ## What you get
 
 - **[An agent that works with you.](http://fuzhiyu.me/superRA/#/04-workflows)** It asks you about decisions that the project does not settle, works on the task file with you, and pauses for feedback. You choose which results a second agent reviews and which ones you keep. It runs on its own when you ask for that.
 - **[A dashboard for the whole project.](http://fuzhiyu.me/superRA/#/02-dashboard)** It shows every task with its goal, results, status and dependencies. A comment that you pin to a paragraph reaches the agent with your next message. A new session or a coauthor resumes from the same files, and one exported HTML file shares them.
-- **[Results that you can trace and rebuild.](http://fuzhiyu.me/superRA/#/03-reproduction)** superRA records which script read which data to make each table and figure, in Stata, R, Python, Julia or any other language. After an edit, you see which results are out of date and decide whether to rebuild them or to accept them with a reason.
+- **[Results that you can trace and rebuild.](http://fuzhiyu.me/superRA/#/03-reproduction)** superRA records which script read which data to make each table and figure, in Stata, R, Python, Julia or any other language. After an edit, you see which results are stale, meaning that they may no longer match the code and data. You then rebuild them, or accept them with a reason.
 - **[Data and exhibits that you can look into.](http://fuzhiyu.me/superRA/#/02-dashboard)** Preview data sets, tables, PDFs and figures beside the script that made them, and ask for interactive exhibits when a fixed figure is not enough.
 - **[Discipline as the work goes.](http://fuzhiyu.me/superRA/#/05-domain-skills)** Domain skills for data analysis, theory, writing and slides tell the agent what to check, so that a merge that duplicates rows is caught at the step that caused it.
 - **[Tools for the daily work.](http://fuzhiyu.me/superRA/#/06-utility-skills)** They find, read, save and cite papers in Zotero, convert PDFs to Markdown, merge branches by intent, and keep data in sync across worktrees.

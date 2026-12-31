@@ -41,7 +41,7 @@ reproduction:
 | `reproduction.runners` | The command for each language |
 | `reproduction.vars` | Names for places that differ between computers. Here `${DATA}/returns.dta` in a step means the folder named by `MY_DATA_FOLDER`, which each coauthor sets once in the terminal's settings. On a computer where it is not set, superRA reports an error for the project. |
 | `reproduction.env_deps` | Files that count as an input of every step. List a file with package versions here if an update should make every result stale. Adding or removing a file here also makes every step stale at once. |
-| `reproduction.normalize` | How superRA cleans an output before it compares it. By default it [removes the dates inside PDF files](#/09-reference/02-current-build-accept-stop). `"off"` switches this off. |
+| `reproduction.normalize` | How superRA cleans an output before it compares it. By default it [removes the dates inside PDF files](#/09-reference/02-build-accept-stop). `"off"` switches this off. |
 
 The full list is in the [task-file rules](skills/task-tree/references/task-file-contract.md#project-config).
 

@@ -983,7 +983,7 @@ function drawReproDetail(name) {
   if(origins.length)evidence+='<h4>File sources</h4><ul>'+origins.map(i=>'<li>'+reproFileLink(i.path.logical)+' · '+escapeHtml(i.note)+'</li>').join('')+'</ul>';
   /* The runner's own words, unless the state, the causes or the acceptance already say it. */
   var why=(entry&&(entry.local_reason||entry.reason)||'').replace('reviewed baseline','accepted');
-  if(why&&['up to date','accepted','never built'].indexOf(why)<0)evidence+='<h4>Run status</h4><pre class="repro-log">'+escapeHtml(why)+'</pre>';
+  if(why&&['nothing changed','accepted','never built'].indexOf(why)<0)evidence+='<h4>Run status</h4><pre class="repro-log">'+escapeHtml(why)+'</pre>';
   if(ch.state==='affected'&&ch.own==='fresh')own='<p class="repro-own-line">Nothing here has changed.</p>';
   if(entry?.unwritten?.length)own='<p class="repro-own-line">'+(entry.unwritten.length===1?'The file':'These files')+' may come from an earlier version of the code or data. There are four ways out:</p><ul class="rp-causes" data-unwritten-exits>'
     +'<li>Correct the script so that it writes the file.</li><li>Take the file off the outputs of this step, if the script no longer makes it.</li>'
@@ -1095,7 +1095,7 @@ function stepCardHTML(step, statuses) {
         + '<pre class="step-command"><code>' + escapeHtml(command) + '</code></pre></details>' : '')
     + readerButton('Show in graph', 'locate-step', step.name, 'Show ' + workspaceStepLabel(step.name) + ' in task graph') + '</div>'
     + '<div class="step-card-body">' + stepDescription(step)
-    + ((ch.state === 'fresh' || ch.state === 'passed') && entry.reason === 'up to date'
+    + ((ch.state === 'fresh' || ch.state === 'passed') && entry.reason === 'nothing changed'
       ? '' : reproCausesHTML(entry, false, statuses))
     + (files ? '<div class="step-io" data-room="' + room + '">' + files + '</div>' : '') + '</div></article>';
 }

@@ -271,7 +271,7 @@ def test_a_build_that_ran_nothing_names_the_file_it_needs(project, capsys):
     assert project.run("build", "03-x") == 0
     capsys.readouterr()
     assert project.run("build", "03-x") == 0
-    assert "Nothing ran: every step is already current." in capsys.readouterr().out
+    assert "Nothing ran: every step is already fresh." in capsys.readouterr().out
     (project.root / "Code/x.sh").unlink()
     assert project.run("build", "03-x") == 0
     assert "Nothing ran. build-x needs Code/x.sh, which is not on this machine." in capsys.readouterr().out
@@ -284,18 +284,18 @@ def test_a_live_record_of_a_dead_build_is_not_running(project):
     assert (entry.status, entry.running, entry.last_outcome) == ("fresh", False, "stopped")
 
 
-def test_only_names_the_earlier_step_and_never_calls_an_affected_result_current(project, capsys):
+def test_only_names_the_earlier_step_and_never_calls_an_affected_result_fresh(project, capsys):
     assert project.run("build", *CHAIN) == 0
     project.write("Code/a.sh", project.read("Code/a.sh") + "echo more >> output/a.txt\n")
     capsys.readouterr()
-    waits = "The result still reads affected, because an earlier step is not current: build-a. Build without --only to include it."
+    waits = "The result still reads affected, because an earlier step is not fresh: build-a. Build without --only to include it."
     assert project.run("build", "02-b#build-b", "--only", "--dry-run") == 0
     dry = capsys.readouterr().out
     assert "Nothing to execute: the steps you named have not changed." in dry and waits in dry
     assert project.run("build", "02-b#build-b", "--only") == 0
     built = capsys.readouterr().out
     assert "Nothing ran: the steps you named have not changed." in built and waits in built
-    assert "current." not in built.replace(waits, "") and "fresh" not in dry.partition("Nothing")[2]
+    assert "fresh." not in built.replace(waits, "") and "fresh" not in dry.replace(waits, "").partition("Nothing")[2]
     project.write("Code/b.sh", project.read("Code/b.sh") + "# reworded\n")
     before = project.run_times()
     assert project.run("build", "02-b", "--only", "--dry-run") == 0
@@ -312,7 +312,7 @@ def test_a_check_that_ran_although_an_earlier_step_could_not_names_that_step(pro
     assert project.run("build", "02-b#check-b") == 1
     out = capsys.readouterr().out
     assert "check-b  executed" in out
-    assert "The result still reads affected, because an earlier step is not current: build-a, build-b.\n" in out
+    assert "The result still reads affected, because an earlier step is not fresh: build-a, build-b.\n" in out
 
 
 def test_the_only_plan_compares_a_saved_input_behind_a_sidecar(project, capsys):
@@ -416,7 +416,7 @@ def test_a_failed_build_keeps_its_message_when_it_restored_an_input_of_a_skipped
     project.write("Code/q.sh", "exit 3\n")
     outdated = _outdated(project, monkeypatch, "04-c")
     assert read_run_record(project.paths, "make-q")["outcome"] == "failed"
-    assert project.status("04-c").entry("make-r").local_status == "fresh", "its files are current again"
+    assert project.status("04-c").entry("make-r").local_status == "fresh", "its files match again"
     assert outdated() == (False, False)
     project.write("Code/q.sh", "echo q > output/q.txt\n")
     assert outdated() == (False, True)

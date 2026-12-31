@@ -22,7 +22,7 @@ This page lists every control and mark on the dashboard, by area of the screen. 
 | **Details** | In Graph, hides or shows the page beside the graph |
 | **◑** | Switches between light and dark colors |
 
-While a build runs, and after it ends, a message appears under this row. [Build, Accept and Stop](#/09-reference/02-current-build-accept-stop) explains it.
+While a build runs, and after it ends, a message appears under this row. [Build, Accept and Stop](#/09-reference/02-build-accept-stop) explains it.
 
 The page updates itself when a task, a script, a data file or a comment changes, usually within a few seconds. The browser tab shows the name of the open task. The web address records the page, the view and the filters, so a copied address brings them back.
 
@@ -52,7 +52,7 @@ Filters apply to Tree and Graph alike. While one is on, a bar shows what is sele
 
 To find a filter faster, type in the box at the top of the list, for example a task's name. The signs beside a match mean: **in**, show only this part of the project; **⇡**, what it needs; **⇣**, what it affects; **⇅**, both.
 
-You can use several filters together. With **Awaiting review** and **Needs a rebuild** both on, you see only tasks that wait for review and hold an out-of-date step. If you tick both **stale** and **failed** under **Step state**, you see steps in either state.
+You can use several filters together. With **Awaiting review** and **Needs a rebuild** both on, you see only tasks that wait for review and have a result to rebuild. If you tick both **stale** and **failed** under **Step state**, you see steps in either state.
 
 Click an entry in the bar to change it, or its **×** to remove it. A task that is shown faintly does not match; it is there to show where a match sits. If a filter hides the task you are reading, a note above it says so.
 
@@ -64,7 +64,7 @@ Click an entry in the bar to change it, or its **×** to remove it. A task that 
 | **Open `task.md`** | Opens the task's file in the program you use for such files. In a copy published on GitHub, the button is **GitHub** and opens the file there. |
 | **Share** | Saves this task and its subtasks as [one web page](#/09-reference/04-share) |
 | **What this needs**, **What this affects** | Filter the project to the work before or after this task |
-| **▶ Build** | Brings the task's results up to date, including earlier steps in other tasks that they depend on |
+| **▶ Build** | Rebuilds the task's results that are not fresh, after any earlier step in another task that they need |
 | **✓ Approve**, **Undo approval** | Mark the task as checked by you, or take an approval back, as described below |
 | **Dependencies** | Lists the tasks and files on either side |
 | A heading in the text | Folds or unfolds its section. This tab remembers each choice. Subsections start open unless the author [marks one to start folded](skills/communicate/references/markdown.md#task-headings-and-folds). |
@@ -80,7 +80,7 @@ Click an entry in the bar to change it, or its **×** to remove it. A task that 
 
 **The agent receives your comments with your next message,** whatever that message is about. It is told the task, the start of the paragraph, the author and the text. Until you send a message, it does nothing about them. In one session it receives each open comment once, also when it moves to another working copy, and again if you change the text or open a resolved comment again. Resolved comments are left out. The agent says what it did about each comment and leaves **Resolve** to you. If many are new, it receives the newest, at most ten, with the number of the others and the command that lists them. If a comments file cannot be read, or is stored online only, for example in Dropbox, the agent is told which one. If git keeps several working copies of the project (*worktrees*), write the comment in the copy where the agent works.
 
-**Approving a task.** Once a task is **implemented** and you have checked it, click **✓ Approve**. A panel says whether its results are current and names those that are not. You can approve it either way with a second click on **Approve**. **Undo approval** sets the task back to **implemented**.
+**Approving a task.** Once a task is **implemented** and you have checked it, click **✓ Approve**. A panel says whether its results are fresh and names those that are not. You can approve it either way with a second click on **Approve**. **Undo approval** sets the task back to **implemented**.
 
 - **An open review finding marked `[BLOCKING]` prevents approval.** The panel shows the finding. **Go to the review notes** opens the section even if you folded it.
 - **If the task's file changes while the panel is open,** nothing is saved. The panel says so, and you decide again after reading the task.
@@ -108,9 +108,9 @@ It names the task, the state and the reason for that state, then lists the comma
 
 | Control | What it does |
 |---|---|
-| **▶ Build**, or **▶ Run check** | [Runs the step](#/09-reference/02-current-build-accept-stop) if it is out of date, after any earlier step that needs it. A check always runs. |
-| **Accept** | Keeps a stale result without running it. The button is absent when [Accept is not allowed](#/09-reference/02-current-build-accept-stop). |
-| **Go to its cause** | On an affected step, opens the earlier step that is out of date |
+| **▶ Build**, or **▶ Run check** | [Runs the step](#/09-reference/02-build-accept-stop) if it is not fresh, after any earlier step that needs it. A check always runs. |
+| **Accept** | Keeps a stale result without running it. The button is absent when [Accept is not allowed](#/09-reference/02-build-accept-stop). |
+| **Go to its cause** | On an affected step, opens the earlier step that caused it |
 | **What this needs**, **What this affects** | Filter the project to the work before or after this step |
 | **View declaration** | Shows the lines that define the step. **← Back to task** or **← Back to file** returns. |
 | **Copy command** | Copies the command, to run it yourself |
@@ -132,21 +132,21 @@ Click a file, or a figure or table in a task's results. The page shows a preview
 - **On an attachment,** **Open** or **Open in new tab** opens it, **Download** saves a copy, and **Back to task** returns.
 - **Retry** loads a preview again after it failed.
 
-A **cloud** marks a file that Dropbox, iCloud or a similar service keeps online only. A step may need you to [get the file first](#/09-reference/02-current-build-accept-stop).
+A **cloud** marks a file that Dropbox, iCloud or a similar service keeps online only. A step may need you to [get the file first](#/09-reference/02-build-accept-stop).
 
 ## The graph
 
 - **Click** a task or step to open its page. Its inputs and outputs appear beside it, and the cards it is directly linked to stay bright. **Click a file** to follow it, or an **arrow** to list the files it carries. **Close connection** closes that list.
 - **The arrow button on a task** shows or hides the steps inside.
-- **Hold the mouse** over a step that is not current to read why. **Show details** on that card lists each file that changed, and **Close** ends it.
-- **▶ Build** on a task's card, and **▶** on a step you point at or select, open the [Build panel](#/09-reference/02-current-build-accept-stop).
+- **Hold the mouse** over a step that is not fresh to read why. **Show details** on that card lists each file that changed, and **Close** ends it.
+- **▶ Build** on a task's card, and **▶** on a step you point at or select, open the [Build panel](#/09-reference/02-build-accept-stop).
 - **Move and zoom:** drag to move; pinch or Ctrl-scroll, or use **−** and **+**, to zoom. **Fit** shows everything. **Overview** also folds the tasks and removes the filters. After a click on an empty part of the graph, the arrow keys move it, `+` and `-` zoom, `0` fits it, and `c` centers the selected card.
 - **Drag the bar** between the graph and the page to change their widths.
 - **Clear filters and reveal** appears when a filter hides the card you selected.
 - **Files** hides or shows arrows by the type of file they carry.
 - **Open in Tree** opens the same page in Tree, and **Locate in graph** moves the graph to the selected card. On a phone, **Back to graph** returns from the page.
 - **A count such as `2 warnings` or `1 error`** appears above the graph when something needs attention. Click it for the list.
-  - **A warning** points to something to check and does not block the other steps. The most common one names a raw data file that is not on this computer: "depends on …, which no step produces and which is not on disk". If the name and folder are right, nothing is wrong with the step, and you only need to [get the file](#/09-reference/02-current-build-accept-stop).
+  - **A warning** points to something to check and does not block the other steps. The most common one names a raw data file that is not on this computer: "depends on …, which no step produces and which is not on disk". If the name and folder are right, nothing is wrong with the step, and you only need to [get the file](#/09-reference/02-build-accept-stop).
   - **An error** means that a step is defined wrongly, for example that two steps write the same file. Ask the agent to repair it. Until then, superRA refuses every build that includes a step of this task or needs its outputs, so also a build of the whole project. Other tasks can be built.
 
 ## Marks and colors
@@ -159,7 +159,7 @@ A round mark belongs to a step and a square one to a check. **Status key**, abov
 
 | Color of a card | State |
 |---|---|
-| Green | Current: **fresh**, **passed** or **accepted** |
+| Green | **fresh**, **passed** or **accepted** |
 | Amber | **stale** |
 | White with an amber edge | **affected** |
 | Red | **failed** |

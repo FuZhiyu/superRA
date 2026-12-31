@@ -6,26 +6,26 @@ depends_on: []
 
 ## Objective
 
-This skill makes the agent record, for every table and figure it keeps, the script that produces it and the files the script reads. After any change, you and the agent can then see [which results are current](#/03-reproduction). It also helps you to protect the results that matter most.
+This skill makes the agent record, for every table and figure it keeps, the script that produces it and the files the script reads. After any change, you and the agent can then see [which results are fresh](#/03-reproduction). It also helps you to protect the results that matter most.
 
 Ask the agent in plain language:
 
 ```text
 Which results does this edit to the panel builder affect?
 Rebuild the GRS table.
-What is out of date, and how long would it take to rebuild?
+What is stale, and how long would it take to rebuild?
 Accept the panel as it is; I checked the row counts against last week's run.
 ```
 
 ## What the agent does by itself
 
-- **It declares a step for each script it keeps,** next to the method in the task file. A result enters the task's `## Results` only once its steps are current.
+- **It declares a step for each script it keeps,** next to the method in the task file. A result enters the task's `## Results` only once its steps are fresh.
 - **It rebuilds quick steps and asks before slow ones.** About a minute counts as quick.
 - **It accepts a result by itself only when the changed lines prove that the result cannot move,** as with a comment, a blank line or a logging line. It records the reason and tells you.
 - **It leaves a script that only one task uses stale,** and tells you, instead of rerunning it.
 - **It asks before downloading** a file that is kept online only.
 
-The exact rule is in [rerun-or-accept.md](skills/reproducibility/references/rerun-or-accept.md). What Build, Accept and Stop do is in the [reference](#/09-reference/02-current-build-accept-stop).
+The exact rule is in [rerun-or-accept.md](skills/reproducibility/references/rerun-or-accept.md). What Build, Accept and Stop do is in the [reference](#/09-reference/02-build-accept-stop).
 
 ## Read a check beside the method it tests
 

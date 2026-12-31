@@ -569,7 +569,7 @@ def _attempt(build: Build, step: Step) -> tuple[str, str]:
 def _stop_note(build: Build, step: Step) -> str:
     run = settled_run(read_run_record(build.paths, step.name))
     if run.get("outcome") == "stopped" and outputs_changed_by_run(step, build.paths, build.cache, run):
-        return "it had started to change its outputs, so they stay out of date until it is built again"
+        return "it had started to change its outputs, so it stays stale until it is built again"
     return "its outputs are as they were before the build"
 
 
@@ -680,7 +680,7 @@ def _behind(build: Build, names: list[str]) -> list[str]:
 
 
 def _waits_on(build: Build, behind: list[str]) -> str:
-    return (f"The result still reads affected, because an earlier step is not current: "
+    return (f"The result still reads affected, because an earlier step is not fresh: "
             f"{capped_join(behind, build.command('status', '--json'))}."
             + (" Build without --only to include it." if build.only else ""))
 
@@ -735,7 +735,7 @@ def _print_plan(build: Build, report: StatusReport, gate: str | None) -> int:
         print(format_cost(run, build.paths, maybe))
     elif not stopped:
         print("Nothing to execute: "
-              + (f"{len(plan.left)} step(s) read files this machine cannot check, and the rest are current." if plan.left
+              + (f"{len(plan.left)} step(s) read files this machine cannot check, and the rest are fresh." if plan.left
                  else "the steps you named have not changed." if behind else "every selected step is fresh."))
     if behind:
         print(_waits_on(build, behind))
@@ -823,7 +823,7 @@ def run_build(
         print("Build stopped. Steps that had finished keep their results.", file=sys.stderr)
     elif not counts.get("executed") and not counts.get("unwritten") and not any(row["ran"] for row in report_rows["failed"]):
         print(_nothing_ran(report_rows["cannot"]) if report_rows["cannot"]
-              else "Nothing ran: every step is already current." if not behind
+              else "Nothing ran: every step is already fresh." if not behind
               else "Nothing ran: the steps you named have not changed.")
     if behind:
         print(_waits_on(build, behind))
@@ -870,7 +870,7 @@ def format_cost(names: list[str], paths: RunnerPaths, maybe: list[str] = ()) -> 
         else f"No recorded duration for {unknown} step(s)."
     )
     lines.append(
-        "Alternatives: `superra repro explain <task>#<step>` for why a step is out of date; "
+        "Alternatives: `superra repro explain <task>#<step>` for why a step is not fresh; "
         "`superra repro accept <target> --reason ...` to record the current results "
         "as reviewed instead of rerunning."
     )

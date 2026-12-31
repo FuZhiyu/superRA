@@ -212,7 +212,7 @@ def test_more_changes_what_the_build_will_do(browser, study):
     page = open_page(browser, study.url, selected='analysis')
     page.locator('#repro-detail .rp-build-chip').click()
     assert plan(page) == {}
-    expect(page.locator('.rp-plan')).to_have_text('Nothing will run. This result is already current.')
+    expect(page.locator('.rp-plan')).to_have_text('Nothing will run. This result is already fresh.')
     expect(page.locator('#rp-build-menu [data-rp-action=build]')).to_be_disabled()
     page.locator('.rp-build-more summary').click()
     again = page.locator('[data-rp-action=build-mode][data-mode=force]')
@@ -274,7 +274,7 @@ def test_accept_lists_a_data_file_that_changed_after_the_page_opened_and_every_l
     assert '+# reworded again' in words(panel) and 'table.csv differs from the output this step recorded.' in words(panel)
     assert panel.locator('textarea').input_value() == 'I only reworded a comment.'
     assert page.evaluate("document.activeElement.className") == 'rp-accept-changes'
-    assert 'This step will still read affected, because an earlier step is not current: Step: Build the panel.' in words(panel)
+    assert 'This step will still read affected, because an earlier step is not fresh: Step: Build the panel.' in words(panel)
     panel.get_by_role('button', name='Accept', exact=True).click()
     state(page, 'affected')
     assert page.evaluate("document.activeElement.className") == 'reader-title repro-detail-title'
@@ -330,7 +330,7 @@ def test_a_check_that_passed_on_files_that_are_not_current_says_so(browser, stud
     assert outcome(page, 'Check passed') == (
         'Check passed on the files as they are. Step: Build the panel did not run. It needs raw.csv, which is not on this machine. '
         'Step: Estimate the models did not run. It needs panel.csv, which is not on this machine. '
-        'It still reads affected, because an earlier step is not current: Step: Build the panel, Step: Estimate the models.')
+        'It still reads affected, because an earlier step is not fresh: Step: Build the panel, Step: Estimate the models.')
     state(page, 'affected')
     page.close()
 
@@ -458,7 +458,7 @@ def test_an_open_page_follows_a_run_from_the_command_line(browser, study):
     page.close()
 
 
-def test_only_this_shows_what_the_build_runs_and_never_calls_an_affected_result_current(browser, study):
+def test_only_this_shows_what_the_build_runs_and_never_calls_an_affected_result_fresh(browser, study):
     study.edit('panel', after='echo 2,3 >> out/panel.csv\n')
     page = open_page(browser, study.url, selected='analysis')
     state(page, 'affected')
@@ -467,9 +467,9 @@ def test_only_this_shows_what_the_build_runs_and_never_calls_an_affected_result_
     page.locator('[data-rp-action=build-mode][data-mode=only]').click()
     assert plan(page) == {}
     expect(page.locator('.rp-plan')).to_have_text('Nothing will run, because nothing here has changed.It still reads affected, '
-                                                  'because an earlier step is not current: Step: Build the panel.')
+                                                  'because an earlier step is not fresh: Step: Build the panel.')
     expect(page.locator('#rp-build-menu [data-rp-action=build]')).to_be_disabled()
-    assert 'already current' not in words(page.locator('#rp-build-menu .rp-plan'))
+    assert 'already fresh' not in words(page.locator('#rp-build-menu .rp-plan'))
     study.edit('analysis', after='# reworded\n')
     page.reload()
     page.wait_for_function('typeof _reproData !== "undefined" && !!_reproData')
@@ -478,10 +478,10 @@ def test_only_this_shows_what_the_build_runs_and_never_calls_an_affected_result_
     page.locator('.rp-build-more summary').click()
     page.locator('[data-rp-action=build-mode][data-mode=only]').click()
     assert plan(page) == {'Will run': ['analysis'], 'May run, if the files they read change': ['check']}
-    assert 'This task will still read affected, because an earlier step is not current: Step: Build the panel.' in words(page.locator('.rp-plan'))
+    assert 'This task will still read affected, because an earlier step is not fresh: Step: Build the panel.' in words(page.locator('.rp-plan'))
     press(page)
     assert outcome(page, 'Build complete') == ('Build complete. 1 step ran, and 1 had not changed. '
-                                               'It still reads affected, because an earlier step is not current: Step: Build the panel.')
+                                               'It still reads affected, because an earlier step is not fresh: Step: Build the panel.')
     page.close()
 
 
@@ -823,7 +823,7 @@ def test_a_message_goes_once_a_later_run_started_or_a_state_changed(browser, stu
     expect(status).to_be_hidden()
 
     page.evaluate("reproStartBuild('02-analysis', 'force')")
-    assert outcome(page, 'Build complete') == 'Build complete. 2 steps ran, and 1 was already current.'
+    assert outcome(page, 'Build complete') == 'Build complete. 2 steps ran, and 1 was already fresh.'
     study.edit('analysis', after='# reworded\n')
     state(page, 'affected')
     expect(status).to_be_hidden()

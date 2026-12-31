@@ -14,7 +14,7 @@ A coauthor without superRA can read your project as one web page. Ask the agent 
 |---|---|
 | Every task that you exported, with its text, math and figures | **Build**, **Accept**, **Run check** and **Approve** |
 | Tree and Graph, **Find** and **Filter** | Your comments, and **+** to add one |
-| The state of each result, and the reason it is out of date | **Open file**, **Open `task.md`** and **VS Code** |
+| The state of each result, and the reason it is not fresh | **Open file**, **Open `task.md`** and **VS Code** |
 | What each step reads and writes, and its command | Data files and previews. Figures appear in the text, and files in a task's `attachments/` folder open from **Attachments** in the task list. |
 
 The words **Offline copy** at the top mark such a file. It shows the project at the moment you made it and does not change afterwards. Send a new one after more work.

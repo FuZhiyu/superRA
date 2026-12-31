@@ -45,10 +45,10 @@ outs:
 | `deps` | Every other file the script reads: data, and scripts that it calls. `data/raw/*.csv` stands for all matching files. |
 | `outs` | Every file or folder the script writes |
 
-- **List every file the script reads.** superRA [does not notice a change](#/09-reference/02-current-build-accept-stop) in any other file. If the script loads another script that is not listed, the step's page shows a warning with the line to add.
+- **List every file the script reads.** superRA [does not notice a change](#/09-reference/02-build-accept-stop) in any other file. If the script loads another script that is not listed, the step's page shows a warning with the line to add.
 - **List an output in one step only.** If two scripts write the same file, superRA reports an error.
 - **Paths start at the project folder,** and the script runs from there. A `cd` or `setwd` to a folder on your own computer would break the step for a coauthor.
-- **Steps connect by themselves.** If another step writes `data/returns.dta`, superRA draws the arrow and runs that step first when it is out of date.
+- **Steps connect by themselves.** If another step writes `data/returns.dta`, superRA draws the arrow and runs that step first when it is not fresh.
 
 A new step reads **never run** until you build it. If you already have the result and trust it, ask the agent to accept it with your reason.
 
@@ -71,7 +71,7 @@ superRA relies on the program to report whether the script failed. R, Python and
 
 ### Stata
 
-Stata can finish without reporting a failure even when the do-file stopped with an error. A table that it wrote before the error would then look current. The Stata setting above therefore calls a small script that reads Stata's log. Save it as `code/run_stata.sh`, or ask the agent to:
+Stata can finish without reporting a failure even when the do-file stopped with an error. A table that it wrote before the error would then look fresh. The Stata setting above therefore calls a small script that reads Stata's log. Save it as `code/run_stata.sh`, or ask the agent to:
 
 ```sh
 #!/bin/sh
@@ -136,6 +136,6 @@ outs:
 ```
 
 - **`ignored_deps`** lists code that the script loads but that cannot change the result. The warning about this file goes away. superRA then does not notice a change in it, nor in the code that only this file loads.
-- **`may_skip: true`** is for a program that leaves a file as it is when nothing has changed, as `latexmk` does with a PDF. Without this line, the step [reads stale](#/09-reference/02-current-build-accept-stop) after such a run, because the file was not written.
+- **`may_skip: true`** is for a program that leaves a file as it is when nothing has changed, as `latexmk` does with a PDF. Without this line, the step [reads stale](#/09-reference/02-build-accept-stop) after such a run, because the file was not written.
 
 Less common entries, such as a longer `description`, parameters or paths that differ between computers, are in the [full list](skills/task-tree/references/task-file-contract.md#reproduction-section).

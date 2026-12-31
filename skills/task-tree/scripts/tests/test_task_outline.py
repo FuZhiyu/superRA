@@ -166,14 +166,14 @@ def test_documentation_page_folds_only_marked_subsections(task_root, monkeypatch
     monkeypatch.setattr(_dashboard_state, "DOC_MODE", live)
     (task_root / "01-first/task.md").write_text("""\
 ---
-title: "Which results are current"
+title: "Which results are fresh"
 status: not-started
 depends_on: []
 ---
 
 ## Objective
 
-A result is current if nothing in its step has changed.
+A result is fresh if nothing in its step has changed.
 
 ## Other cases
 
@@ -195,7 +195,7 @@ Build the step again.
         text = page.locator(".rendered-md")
         rows = page.locator(".ro-link")
         assert rows.all_text_contents() == [
-            "Which results are current", "Other cases", "When a script fails", "When a file is missing"]
+            "Which results are fresh", "Other cases", "When a script fails", "When a file is missing"]
         assert page.locator(".ro-closed").all_text_contents() == ["When a script fails", "When a file is missing"]
         expect(text.get_by_text("Its step reads failed.")).to_be_hidden()
 

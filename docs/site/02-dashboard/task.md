@@ -31,7 +31,7 @@ The dashboard is where you follow the work and step in: read a result, comment o
 
 | | You want to | Where |
 |---|---|---|
-| 1 | See how far the project is and whether any result is out of date | The line under the project title |
+| 1 | See how far the project is and whether any result is stale | The line under the project title |
 | 2 | Find a task, step or file, or show only some of them | **Find**, or the key `/`; **Filter** has choices such as **Awaiting review** and **Needs a rebuild** |
 | 3 | Switch between reading and tracing | **Tree** and **Graph** |
 | 4 | Read a task | Click its row. **▸** shows its subtasks. |
@@ -42,8 +42,8 @@ The dashboard is where you follow the work and step in: read a result, comment o
 | 8 | Look up a mark or color | **Status key**, or the [reference](#/09-reference/01-controls-and-marks) |
 | 9 | Show the steps inside a task | The arrow at the right of the task's card |
 | 10 | See what a step reads and writes | Click its card, then click a file to look inside it |
-| 11 | See why a result is out of date | The sentence under the step's name |
-| 12 | Bring a result up to date | **Build** or **Accept**, explained on [the next page](#/03-reproduction) |
+| 11 | See why a result is stale | The sentence under the step's name |
+| 12 | Make a result fresh again | **Build** or **Accept**, explained on [the next page](#/03-reproduction) |
 
 ## Look inside the data and the results
 
@@ -60,7 +60,7 @@ The dashboard is where you follow the work and step in: read a result, comment o
 | PDF | One page at a time |
 | Picture, notebook, code, Markdown or web page | The file as you would read it |
 
-**Results can hold interactive exhibits.** Ask for one when a fixed figure is not enough, as in "make an interactive explorer of these alphas". It appears in the task's results, beside the text that it supports, and still works in a copy that you share. A script makes it from the saved estimates, so you can trace it and see when it is out of date, like any other figure. [More on interactive exhibits](#/06-utility-skills/05-communicate)
+**Results can hold interactive exhibits.** Ask for one when a fixed figure is not enough, as in "make an interactive explorer of these alphas". It appears in the task's results, beside the text that it supports, and still works in a copy that you share. A script makes it from the saved estimates, so you can trace it and see when it is stale, like any other figure. [More on interactive exhibits](#/06-utility-skills/05-communicate)
 
 ![An interactive grid of 25 portfolio alphas in the results of the example study, with one portfolio selected.](attachments/interactive-exhibit.webp)
 
@@ -87,4 +87,4 @@ A task's status says **how far the work has come**.
 | **approved** | Finished. The note beside it says who checked the task: the researcher, a separate reviewer or the agent only. |
 | **postponed** | Set aside for now. To set a task aside, ask the agent to postpone it. **Tasks that depend on it wait** until you resume it. |
 
-A step's state says **whether its result is current**, such as **fresh** or **stale**. The two are separate: in the pictures the analysis task is approved, yet one of its steps is stale after the edit.
+A step's state says **whether its result still matches the code and data**, such as **fresh** or **stale**. The two are separate: in the pictures the analysis task is approved, yet one of its steps is stale after the edit.

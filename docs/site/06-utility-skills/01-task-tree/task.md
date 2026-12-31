@@ -103,7 +103,7 @@ not-started → in-progress → implemented → approved
 - **`archived`** drops a task and its subtasks. Tasks no longer wait for it, and its steps leave the graph.
 - **`postponed`** sets a task aside. Tasks that depend on it wait until you set it back to `not-started`. Its steps can still be built.
 - **A parent's status summarizes its children's.** Archived and postponed children are left out. The parent is `approved` when every child is approved, and `revise` when any child is in `revise`. Otherwise it is `implemented` once every child is done, `in-progress` once any child has started, and `not-started` before that. When a task's status changes, every task above it updates.
-- **The frontier is what to work on next:** unfinished leaf tasks whose prerequisites are `implemented`, `approved`, or `revise`. Being ready says nothing about whether a task's inputs are current; the [state of its steps](#/03-reproduction) does.
+- **The frontier is what to work on next:** unfinished leaf tasks whose prerequisites are `implemented`, `approved`, or `revise`. Being ready says nothing about whether a task's inputs are fresh; the [state of its steps](#/03-reproduction) does.
 
 The exact rollup and frontier rules are in the [task-file contract](skills/task-tree/references/task-file-contract.md#effective-dependencies).
 
@@ -111,4 +111,4 @@ The exact rollup and frontier rules are in the [task-file contract](skills/task-
 
 - **Edit a field directly.** Fix an objective in its `task.md`, or set a task's status to `archived` or `postponed`. A [hook](#/07-hooks) checks the tree after every edit the agent makes.
 - **Ask the agent to move or rename a task.** It moves the folder and repairs the links, paths and dependencies that mention it.
-- **Commands** for the tree are in [commands.md](skills/task-tree/references/commands.md); those for the [dashboard](#/09-reference/06-settings) and for [builds](#/09-reference/02-current-build-accept-stop) are in the reference. The full skill is [`task-tree`](skills/task-tree/SKILL.md).
+- **Commands** for the tree are in [commands.md](skills/task-tree/references/commands.md); those for the [dashboard](#/09-reference/06-settings) and for [builds](#/09-reference/02-build-accept-stop) are in the reference. The full skill is [`task-tree`](skills/task-tree/SKILL.md).
