@@ -256,7 +256,7 @@ function reproFileState(path) {
   return { state: state, tag: tag, cloud: memo.cloud[key], unavailable: !!(memo.unread[key] || memo.cloud[key]) };
 }
 /* A file's icon says its type, so its state rests on color. A small state mark
-   says it again, unless a tag already does; a current file needs none. */
+   says it again, unless a tag already does; a fresh file needs none. */
 function reproFileCue(s, tagged) {
   return tagged || s.state === 'none' || s.state === 'fresh' ? '' : '<span class="ref-lead">&nbsp;' + reproStateMark(s.state, false, 'ref-state') + '</span>';
 }

@@ -534,6 +534,11 @@ def test_link_reaches_a_heading_below_pictures_still_loading(task_root, illustra
         expect(page.locator(".ro-link", has_text="Discussion")).to_have_attribute("aria-current", "location")
 
 
+def settled(page):
+    page.evaluate("document.fonts.ready")
+    page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+
+
 @pytest.mark.parametrize("read", ["picture", "heading", "contents"])
 def test_edit_keeps_the_place_near_pictures(task_root, illustrated, read):
     with _live_page(task_root, "#/01-first", viewport={"width": 1450, "height": 770}) as page:
@@ -546,12 +551,91 @@ def test_edit_keeps_the_place_near_pictures(task_root, illustrated, read):
             page.locator(".ro-link", has_text="Discussion").click()
         else:
             place.evaluate("el => el.scrollIntoView({block:'center'})")
-        page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        settled(page)
         before = place.evaluate(FROM_PANE_TOP)
         illustrated.write_text(illustrated.read_text().replace("Case 11.", "New evidence. Case 11."))
         expect(page.locator(".rendered-md p", has_text="New evidence.")).to_have_count(1, timeout=12000)
         page.wait_for_function(CHARTS_LOADED)
         assert abs(place.evaluate(FROM_PANE_TOP) - before) < POSITION_TOLERANCE_PX
+
+
+def test_edit_keeps_the_place_below_a_table(task_root):
+    task = task_root / "01-first/task.md"
+    cases = "\n\n".join(f"Case {n}. " + "Earlier returns affect the estimate. " * 8 for n in range(12))
+    _write_task_md(task, "Estimates", "approved", objective="Compare.",
+                   results=f"### Table\n\n[Estimates](attachments/estimates.tex \"embed\")\n\n### Discussion\n\n{cases}")
+    (task.parent / "attachments").mkdir(exist_ok=True)
+    rows = " \\\\\n".join(f"{n} & {n / 7:.3f}" for n in range(30))
+    (task.parent / "attachments/estimates.tex").write_text(f"\\begin{{tabular}}{{lr}}\n{rows}\n\\end{{tabular}}\n")
+    with _live_page(task_root, "#/01-first", viewport={"width": 1450, "height": 770}) as page:
+        loaded(page)
+        expect(page.locator(".artifact-embed td")).to_have_count(60, timeout=12000)
+        heading = page.locator("h3.ro-heading").nth(1)
+        heading.evaluate("el => el.scrollIntoView({block:'center'})")
+        settled(page)
+        before = heading.evaluate(FROM_PANE_TOP)
+        task.write_text(task.read_text().replace("Case 11.", "New evidence. Case 11."))
+        expect(page.locator(".rendered-md p", has_text="New evidence.")).to_have_count(1, timeout=12000)
+        expect(page.locator(".artifact-embed td")).to_have_count(60, timeout=12000)
+        settled(page)
+        assert abs(heading.evaluate(FROM_PANE_TOP) - before) < POSITION_TOLERANCE_PX
+
+
+@pytest.fixture
+def short_ending(task_root):
+    """A task whose last heading cannot reach the top of the page."""
+    task = task_root / "01-first/task.md"
+    cases = "\n\n".join(f"Case {n}. " + "Earlier returns affect the estimate. " * 8 for n in range(20))
+    _write_task_md(task, "Estimates", "approved", objective="Compare.",
+                   results=f"### Cases\n\n{cases}\n\n<details><summary>Old proof</summary>\n\n{cases}\n\n</details>"
+                           "\n\n### Verdict\n\nKeep the estimate.")
+    return task
+
+
+@pytest.mark.parametrize("keyboard", [False, True])
+def test_opening_something_after_a_jump_leaves_it_in_place(task_root, short_ending, keyboard):
+    with _live_page(task_root, "#/01-first?anchor=verdict", viewport={"width": 1450, "height": 770}) as page:
+        loaded(page)
+        settled(page)
+        proof = page.locator(".rendered-md summary")
+        before = proof.evaluate(FROM_PANE_TOP)
+        assert before > 100
+        proof.press("Enter") if keyboard else proof.click()
+        expect(page.locator(".rendered-md details")).to_have_attribute("open", "")
+        settled(page)
+        assert abs(proof.evaluate(FROM_PANE_TOP) - before) < POSITION_TOLERANCE_PX
+
+
+def test_edit_below_a_jump_leaves_the_heading_in_place(task_root, short_ending):
+    with _live_page(task_root, "#/01-first?anchor=verdict", viewport={"width": 1450, "height": 770}) as page:
+        loaded(page)
+        settled(page)
+        heading = page.locator("h3.ro-heading").nth(1)
+        before = heading.evaluate(FROM_PANE_TOP)
+        assert before > 150
+        (short_ending.parent / "attachments").mkdir(exist_ok=True)
+        draw_chart(short_ending, 0, height=900)
+        short_ending.write_text(short_ending.read_text() + "\n\nNew evidence.\n\n![Chart](attachments/chart-0.svg)")
+        page.wait_for_function("document.querySelector('.rendered-md img')?.naturalHeight === 900", timeout=12000)
+        settled(page)
+        assert abs(heading.evaluate(FROM_PANE_TOP) - before) < POSITION_TOLERANCE_PX
+
+
+def test_scrolling_wins_over_pictures_that_arrive(task_root, illustrated):
+    with _live_page(task_root, "#/01-first?anchor=discussion", viewport={"width": 1450, "height": 770}) as page:
+        loaded(page)
+        page.wait_for_function(CHARTS_LOADED)
+        settled(page)
+        heading = page.locator("h3.ro-heading").nth(1)
+        before = heading.evaluate(FROM_PANE_TOP)
+        page.evaluate("""() => {
+            const pane = document.getElementById('task-preview');
+            pane.dispatchEvent(new WheelEvent('wheel', {bubbles: true}));
+            pane.scrollTop -= 200;
+            document.querySelector('.rendered-md img').style.height = '900px';
+        }""")
+        settled(page)
+        assert abs(heading.evaluate(FROM_PANE_TOP) - before - 200) < POSITION_TOLERANCE_PX
 
 
 def test_edit_shows_a_picture_redrawn_with_it(task_root, illustrated):

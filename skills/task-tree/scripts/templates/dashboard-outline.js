@@ -13,6 +13,7 @@ function initTaskOutline() {
   const pin = tray.querySelector('.ro-pin');
   const list = tray.querySelector('.ro-items');
   const sheet = pane.querySelector('.ro-sheet');
+  /* landing: where a jump or an edit left the reader. hold: keep it there while the page changes height. */
   let card, entries = [], current, landing, passage;
   let mode, frame, paneWidth, paneHeight, hostHeight;
   const base = 'superra:outline:' + location.pathname + ':';
@@ -178,7 +179,7 @@ function initTaskOutline() {
   function readingPosition({title, body}) {
     const box = pane.getBoundingClientRect();
     let el = title;
-    if (!landing && title.getBoundingClientRect().bottom < box.top) {
+    if (!landing?.entry && title.getBoundingClientRect().bottom < box.top) {
       const column = host.getBoundingClientRect();
       const x = column.left + column.width / 2, y = (bar.getBoundingClientRect().bottom + box.bottom) / 2;
       for (const dy of [0, -12, 12]) {
@@ -203,9 +204,9 @@ function initTaskOutline() {
       const entry = entries.find(e => e.key === key);
       if (!entry || entry.title.closest('[hidden], [inert]')) return;
       const match = source && commentBlock(entry.body, {section, block_index:block, text_preview:source});
-      if (match && !match.closest('[hidden], [inert]')) restoreReaderAnchor({el:match, offset});
-      else restoreReaderAnchor({el:entry.title, offset:headingOffset});
-      if (selected) landing = {entry, top:pane.scrollTop};
+      const anchor = match && !match.closest('[hidden], [inert]') ? {el:match, offset} : {el:entry.title, offset:headingOffset};
+      restoreReaderAnchor(anchor);
+      landing = {...anchor, entry:selected ? entry : null, top:pane.scrollTop, hold:true};
     };
   }
 
@@ -246,7 +247,7 @@ function initTaskOutline() {
     if (!dest) return;
     if (target) align(dest);
     else pane.scrollTop = 0;
-    landing = entry ? {entry, top:pane.scrollTop} : null;
+    landing = target ? {entry, el:dest, top:pane.scrollTop, hold:true} : null;
     select(entry || entries[0]);
     if (target && !entry) dest.tabIndex = -1;
     dest.focus({preventScroll:true});
@@ -339,9 +340,9 @@ function initTaskOutline() {
     if (landing) {
       /* Late font and toolbar layout can shorten the page at its end. */
       const top = Math.min(landing.top, pane.scrollHeight - pane.clientHeight);
-      if (Math.abs(pane.scrollTop - top) <= 1) return select(landing.entry);
+      if (Math.abs(pane.scrollTop - top) > 1) landing = null;
+      else if (landing.entry) return select(landing.entry);
     }
-    landing = null;
     const start = bar.getBoundingClientRect().bottom + 24;
     const end = pane.scrollTop > 0 && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1;
     let active = entries[0];
@@ -370,7 +371,6 @@ function initTaskOutline() {
     const changed = mode !== next;
     const steady = !reset && available && mode !== 'none';
     const reflow = steady && (width !== paneWidth || height !== paneHeight);
-    /* Pictures above a heading load after the jump to it and push it down. */
     const grew = steady && host.offsetHeight !== hostHeight;
     hostHeight = host.offsetHeight;
     paneWidth = width;
@@ -385,8 +385,12 @@ function initTaskOutline() {
     pane.style.setProperty('--dag-reader-offset', (bar.offsetHeight - 8) + 'px');
     pane.style.setProperty('--ro-height', Math.max(110, height - bar.offsetHeight - 36) + 'px');
     if (changed || reset) show(keepOpen || (mode === 'rail' && !dismissed));
-    if ((reflow || grew) && landing) {
-      align(landing.entry.title);
+    /* Pictures and tables above a heading load after the jump to it, or after
+       an edit, and would push it away. */
+    if (!landing?.el.isConnected) landing = null;
+    if (landing && (landing.hold ? reflow || grew : reflow && landing.entry)) {
+      if (landing.offset === undefined) align(landing.el);
+      else restoreReaderAnchor(landing);
       landing.top = pane.scrollTop;
     } else if (reflow && passage) restoreReaderAnchor(passage);
     schedule();
@@ -458,6 +462,9 @@ function initTaskOutline() {
   sheet.oncancel = event => { event.preventDefault(); toggle(false); };
   sheet.onclick = event => { if (event.target === sheet) toggle(false); };
   pane.addEventListener('scroll', schedule, {passive:true});
+  /* From the reader's first move on, what opens or loads no longer moves the page. */
+  for (const move of ['pointerdown', 'wheel', 'keydown'])
+    pane.addEventListener(move, () => { if (landing) landing.hold = false; }, {capture:true, passive:true});
   const resize = new ResizeObserver(() => layout());
   resize.observe(pane);
   resize.observe(bar);

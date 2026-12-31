@@ -114,7 +114,7 @@ def plan(graph, names, forced, entries):
         found.cannot[name] = missing
         if local(name) == "failed" or entries[name].get("incomplete"):
             found.unusable[name] = None
-    # A step whose only recorded changes are inputs that another step here writes again may turn out current.
+    # A step whose only recorded changes are inputs that another step here writes again may turn out fresh.
     rewritten = {(reader, node) for writer, reader, node in graph.step_edges if writer in starting}
     for name in found.run - set(forced):
         changes = entries[name].get("changes") if local(name) != "failed" else None
