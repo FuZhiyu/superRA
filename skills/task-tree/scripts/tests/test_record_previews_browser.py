@@ -509,13 +509,18 @@ def test_a_preview_too_tall_for_either_side_stands_beside_its_box(browser, site)
     node = page.locator('#repro-node-panel')
     node.wait_for()
     settle(page)
-    for share in (.15, .8):  # room on the right, then only on the left
+    page.evaluate('reproSetReader(false)')  # the graph takes the whole width
+    page.wait_for_function("document.querySelector('.repro-canvas').clientWidth > 1300")
+    for share, side in ((.15, 'right'), (.8, 'left')):  # .8 leaves no room on the right
         page.evaluate("""share => { const c = document.querySelector('.repro-canvas').getBoundingClientRect(), a = document.querySelector('#repro-node-panel').getBoundingClientRect();
             _reproViewport.x += innerWidth * share - a.left; _reproViewport.y += c.top + c.height / 2 - a.top - a.height / 2; reproTransform(); }""", share)
-        node.hover()
+        point = middle(node)
+        page.mouse.move(point['x'], point['y'])  # hover() would first scroll the box to the middle
         preview(page).wait_for()
         box, card = node.bounding_box(), preview(page).bounding_box()
-        assert card['x'] >= box['x'] + box['width'] or card['x'] + card['width'] <= box['x'], share
+        assert abs(box['x'] - 1400 * share) < 1  # still where the test put it
+        gap = card['x'] - box['x'] - box['width'] if side == 'right' else box['x'] - card['x'] - card['width']
+        assert 0 < gap <= 20, side
         assert card['y'] >= 8 and card['y'] + card['height'] <= 613
         page.mouse.move(1, 1)
         expect(preview(page)).to_have_count(0)
