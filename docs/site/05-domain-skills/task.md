@@ -14,5 +14,6 @@ A domain skill is the methodology for one kind of research. The agent loads it a
 | [theory-modeling](#/05-domain-skills/02-theory-modeling) | first-order conditions, equilibria, proofs, comparative statics | one symbol meaning two things; an assumption back-filled after the algebra needs it |
 | [academic-writing](#/05-domain-skills/03-academic-writing) | proofreading, polishing, drafting, or reviewing a paper — `.tex` by default, other formats when publication-quality | an update pass that rewrites sentences still true, or adds caveats and construction detail you later delete |
 | [slide-design](#/05-domain-skills/04-slide-design) | creating, revising, or reviewing slide decks | slides crammed with derivations and caveats instead of the takeaway |
+| [literature-review](#/05-domain-skills/05-literature-review) | finding, screening, reading and synthesizing papers on a question | a paper that does not exist or a claim the cited paper does not support |
 
 The workflow is domain-neutral, so any new domain skill composes with the existing workflow and utility skills.

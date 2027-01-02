@@ -70,7 +70,7 @@ doc-page authors inherit it via `task read` of any node under this root.
 - **[A dashboard for the whole project.](#/02-dashboard)** It shows every task with its goal, results, status and dependencies. A comment that you pin to a paragraph reaches the agent with your next message. A new session or a coauthor resumes from the same files, and one exported HTML file shares them.
 - **[Results that you can trace and rebuild.](#/03-reproduction)** superRA records which script read which data to make each table and figure, in Stata, R, Python, Julia or any other language. After an edit, you see which results are stale, meaning that they may no longer match the code and data. You then rebuild them, or accept them with a reason.
 - **[Data and exhibits that you can look into.](#/02-dashboard)** Preview data sets, tables, PDFs and figures beside the script that made them, and ask for interactive exhibits when a fixed figure is not enough.
-- **[Discipline as the work goes.](#/05-domain-skills)** Domain skills for data analysis, theory, writing and slides tell the agent what to check, so that a merge that duplicates rows is caught at the step that caused it.
+- **[Discipline as the work goes.](#/05-domain-skills)** Domain skills for data analysis, theory, writing, slides and literature reviews tell the agent what to check, so that a merge that duplicates rows is caught at the step that caused it.
 - **[Tools for the daily work.](#/06-utility-skills)** They find, read, save and cite papers in Zotero, convert PDFs to Markdown, merge branches by intent, and keep data in sync across worktrees.
 
 ## How it works

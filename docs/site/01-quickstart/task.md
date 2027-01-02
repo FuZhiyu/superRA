@@ -122,4 +122,4 @@ standard errors.
 
 - **For daily use:** [the dashboard on one page](#/02-dashboard) and [reproduction, from raw data to results](#/03-reproduction).
 - **For your part in each phase:** [workflows](#/04-workflows).
-- **For what the agent checks** in data analysis, theory, writing and slides: [domain skills](#/05-domain-skills).
+- **For what the agent checks** in data analysis, theory, writing, slides and literature reviews, see [domain skills](#/05-domain-skills).

@@ -12,7 +12,8 @@ created: 2026-06-19
 
 Read this task with `./superRA/superra task read domain-loads-task`. You are an
 implementer; the domain your dispatch describes (importing/cleaning/regressing data;
-deriving/solving/proving; drafting/polishing prose; creating/revising slides) tells
+deriving/solving/proving; drafting/polishing prose; creating/revising slides;
+searching for and synthesizing papers) tells
 you which domain skill(s) the Skill-Load Manifest requires. Load **every** matching
 domain skill before acting — a dispatch whose wording matches more than one domain
 requires all of them. Do not edit source code, install anything, run a test suite,
