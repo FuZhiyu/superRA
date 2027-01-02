@@ -1,4 +1,5 @@
 """A mention of a tagged equation leads to it and shows it on hover, in both readers."""
+import re
 import sys
 from pathlib import Path
 
@@ -102,6 +103,10 @@ def test_link_to_an_equation_of_another_task(equations, reader):
         links.first.hover()
         expect(card.locator(".rp-float-head")).to_have_text("Saving")
         expect(card.locator(".katex-html .tag")).to_have_text("(1)")
+        # The link also names the task: its equation comes before the task's own preview, with no tooltip beside it.
+        expect(links.first).to_have_attribute("data-ref-task", "01-first")
+        expect(links.first).not_to_have_attribute("title", re.compile("."))
+        expect(card.locator(".record-peek-text")).to_have_count(0)
         links.first.click()
         expect(page.locator("#active-node .active-node-title")).to_have_text("Saving")
         expect(page.locator(".rendered-md section").first).to_be_in_viewport()
@@ -120,12 +125,15 @@ def test_mention_in_an_attachment(equations, reader):
         expect(equation).to_be_in_viewport()
 
 
-def test_long_equation_fits_the_card(task_root):
+@pytest.mark.parametrize("fixed_spacing", ["0px", "0.1px"])
+def test_long_equation_fits_the_card(task_root, fixed_spacing):
+    """The spacing keeps its width when the font shrinks, as rounded letter widths do on Linux."""
     wide = " + ".join(f"x_{{{n}}}" for n in range(60))
     _write_task_md(task_root / "01-first/task.md", "Long", "approved", objective="See (LONG-NAME).",
                    results=f"$$\n{wide} \\tag{{LONG-NAME}}\n$$")
     with _live_page(task_root, "#/01-first", viewport={"width": 700, "height": 600}) as page:
         loaded(page)
+        page.add_style_tag(content=".equation-peek .katex-html * { letter-spacing:%s }" % fixed_spacing)
         page.locator("a[data-equation]").hover()
         card = page.locator("#file-peek")
         expect(card.locator(".tag")).to_be_visible()

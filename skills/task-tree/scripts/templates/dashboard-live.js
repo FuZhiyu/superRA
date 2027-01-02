@@ -496,7 +496,7 @@ async function applyWorktree(wtId, path, artifactPath) {
   stopEmbedWatch();
   ACTIVE_WT = wtId || '';
   populateWorktreeSelector(_wtData);
-  reproCloseFloats(false);
+  reproCloseBuildMenu(false);
   _reproExplainCache = {};
   reproBuildSession();
   if (reproActionsOn()) reproPollBuild();

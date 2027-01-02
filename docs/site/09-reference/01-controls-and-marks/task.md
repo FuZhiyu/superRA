@@ -70,6 +70,7 @@ Click an entry in the bar to change it, or its **×** to remove it. A task that 
 | A heading in the text | Folds or unfolds its section. This tab remembers each choice. Subsections start open unless the author [marks one to start folded](skills/communicate/references/markdown.md#task-headings-and-folds). |
 | **Contents** | Lists the headings in this task, even inside folded sections. The highlight follows your place. Choose a heading to jump there and open any folded parents. The up arrow returns to the task title. |
 | **Reproduction** | A small graph of the task's own steps, with their inputs and outputs. **−**, **+** and **Fit** change its size. **Enlarge** opens it over the page, and Escape closes it. After a click on a step in it, **Show step card** leads to the step in the text, and **Clear** ends the selection. |
+| **What changed** | Each file that changed since the last run, with the steps it reached and the lines that changed. It covers the subtasks too, and appears only if something changed. |
 | **Command**, on a step in the text | Shows what superRA types to run it. **Show in graph** finds the step in the small graph. |
 | **YAML declaration** | Shows the lines in the task file that define the step |
 | **Subtasks** | Lists the tasks inside this one |
@@ -98,7 +99,13 @@ Click an entry in the bar to change it, or its **×** to remove it. A task that 
 
 Unless the note already names the researcher, you can still click **✓ Approve** to put your own check on record.
 
-**Links in the text.** A small label with an icon stands for a task, step or file, and shows its current state. Click it to open the page. Hold the mouse over a file for a quick look.
+**Links in the text.** A small label with an icon stands for a task, step or file, and shows its current state. Click it to open the page. Hold the mouse over it for a quick look:
+
+- **A task** shows its status and how its Objective and Results begin.
+- **A step** shows its purpose, its state and the reason for it, and what it reads and writes.
+- **A file** shows its first rows, first lines or first page.
+
+The cards in lists and the boxes in the graph give the same quick look.
 
 **Equation numbers.** A number such as (3) or equation (3) in the text is a link when the same task has an equation with that number. Hold the mouse over it to see the equation, or click it to go there. The agent [numbers the equations](skills/communicate/references/markdown.md#math-renders-through-katex) it refers to.
 
@@ -116,6 +123,7 @@ It names the task, the state and the reason for that state, then lists the comma
 | **What this needs**, **What this affects** | Filter the project to the work before or after this step |
 | **View declaration** | Shows the lines that define the step. **← Back to task** or **← Back to file** returns. |
 | **Copy command** | Copies the command, to run it yourself |
+| **What changed** | Each input or setting that differs from the last run, with the lines that changed. It appears only if something did. |
 | **Parameters**, **Declared command** | The settings passed to the script, and the command as written in the task file. They appear only if the step has them. |
 | **Show … more**, **View all**, **+1** | Show the rest of a long list of files or steps |
 | **Run log** | What the script printed when its last run failed |
@@ -140,7 +148,7 @@ A **cloud** marks a file that Dropbox, iCloud or a similar service keeps online 
 
 - **Click** a task or step to open its page. Its inputs and outputs appear beside it, and the cards it is directly linked to stay bright. **Click a file** to follow it, or an **arrow** to list the files it carries. **Close connection** closes that list.
 - **The arrow button on a task** shows or hides the steps inside.
-- **Hold the mouse** over a step that is not fresh to read why. **Show details** on that card lists each file that changed, and **Close** ends it.
+- **Hold the mouse** over a step or a task's title for a quick look. For a step that is not fresh, it gives the reason. **What changed**, on the step's page, shows the lines.
 - **▶ Build** on a task's card, and **▶** on a step you point at or select, open the [Build panel](#/09-reference/02-build-accept-stop).
 - **Move and zoom:** drag to move; pinch or Ctrl-scroll, or use **−** and **+**, to zoom. **Fit** shows everything. **Overview** also folds the tasks and removes the filters. After a click on an empty part of the graph, the arrow keys move it, `+` and `-` zoom, `0` fits it, and `c` centers the selected card.
 - **Drag the bar** between the graph and the page to change their widths.
@@ -169,7 +177,6 @@ A round mark belongs to a step and a square one to a check. **Status key**, abov
 | Purple | **unverified**. The words **not on disk** beside it mean that a raw data file is not on this computer. |
 
 - **An orange outline** marks the card you selected. **Orange arrows** are the files that go into it and out of it; the other arrows and cards fade. **The label above the graph** names the selection, and may add how many steps and checks are highlighted, as in `2 of 5 steps and checks`.
-- **A dotted underline** below a task's counts means that you can hold the mouse there to read why those results need attention.
 - **A moving outline** marks a step that is running. **✕ 1 error** in red, on a task's card, means that one of its steps is defined wrongly.
 - **A solid line** is a file that one step writes and another reads. **A dashed line** links two tasks where one must wait for the other but reads none of its files. **Cycle** on a card means that tasks or steps wait for each other in a loop, which the agent has to remove.
 - **The time on a card** is how long its last successful run on this computer took.

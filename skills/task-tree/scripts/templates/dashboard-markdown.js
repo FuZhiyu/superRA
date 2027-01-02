@@ -471,13 +471,13 @@ function updateProseRecord(a) {
     a.querySelector('.ref-lead').outerHTML = reproRefLead(reproStepMark(state, check), step && (check ? 'check' : 'step'));
     a.classList.toggle('is-check', check);
     if (label) label.textContent = workspaceStepLabel(name);
-    a.title = [reproStepNote(name, a.querySelector('.ref-name').textContent), step?.description].filter(Boolean).join(' · ');
+    setRecordNote(a, 'step', name, [reproStepNote(name, a.querySelector('.ref-name').textContent), step?.description].filter(Boolean).join(' · '));
     a.classList.toggle('has-title', !!(label && step?.title));
   } else {
     var path = a.dataset.refTask, status = reproTaskStatus(path), title = workspaceTaskTitle(path);
     a.dataset.status = status;
     if (label) label.textContent = title;
-    a.title = reproTaskNote(path, a.querySelector('.ref-name').textContent);
+    setRecordNote(a, 'task', path, reproTaskNote(path, a.querySelector('.ref-name').textContent));
   }
 }
 /* The declared file at a project path, or behind a logical variable that resolves

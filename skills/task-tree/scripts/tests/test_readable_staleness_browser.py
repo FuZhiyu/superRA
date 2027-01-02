@@ -280,19 +280,123 @@ def test_step_cards_list_every_cause(browser, site):
     page.close()
 
 
-def test_explain_card_lists_every_cause_and_its_links_open_records(browser, site):
+def test_graph_preview_lists_every_cause(browser, site):
     page = open_page(browser, site['url'], '02-model', layout='graph')
     node = page.locator('#repro-node-vendor-join')
     node.wait_for()
     node.hover()
-    card = page.locator('#rp-explain-card')
-    page.wait_for_selector('#rp-explain-card .rp-explain-reason .rp-causes')
-    assert causes(card.locator('.rp-explain-reason')) == SENTENCES['vendor-join']
-    assert [tuple(x) for x in links(card.locator('.rp-explain-reason'))] == LINKS['vendor-join']
-    card.locator('.rp-explain-reason [data-value="Data/vendor.csv"]').click()
-    at_file(page, 'Data/vendor.csv')
-    assert card.count() == 0
-    assert 'Online-only here (2.3 MiB)' in page.locator('#repro-detail .repro-file-preview').inner_text()
+    reason = page.locator('#file-peek .brief-reason')
+    reason.locator('.rp-causes').wait_for()
+    assert causes(reason) == SENTENCES['vendor-join']
+    assert [tuple(x) for x in links(reason)] == LINKS['vendor-join']
+    page.close()
+
+
+def changes(page, owner):
+    """The What changed section of the step (#repro-detail) or task (#active-node) on the page, opened."""
+    section = page.locator(owner + ' .record-changes')
+    section.locator(':scope > summary').click()
+    section.locator('section, .repro-hint:not([role=status])').first.wait_for()
+    return section
+
+
+def change_rows(section):
+    return section.locator('section:first-child > ul > li').evaluate_all(
+        'els => els.map(li => [li.querySelector(".ref-file")?.dataset.value, [...li.querySelectorAll(":scope > .ref-step")].map(s => s.dataset.value)])')
+
+
+@pytest.mark.parametrize('layout,width', [('tree', 1440), ('graph', 1440), ('tree', 390)])
+def test_step_page_shows_what_changed_when_opened(browser, site, layout, width):
+    page = browser.new_page(viewport={'width': width, 'height': 900})
+    asked = []
+    page.on('request', lambda request: asked.append(request.url) if '/api/repro/explain' in request.url else None)
+    page.goto(f"{site['url']}/#/01-clean?repro=" + quote(json.dumps({'layout': layout, 'expanded': list(TASKS), 'selected': 'clean'})))
+    at_step(page, 'clean')
+    section = page.locator('#repro-detail .record-changes')
+    assert section.get_attribute('open') is None and not asked
+    changes(page, '#repro-detail')
+    assert len(asked) == 1
+    assert change_rows(section) == [['Data/survey.csv', []]]
+    assert 'snapshot from the build here' in section.locator('.version-evidence').inner_text()
+    assert section.locator('.repro-log').inner_text().splitlines()[-2:] == ['-1,2', '+1,3']  # the only file, so its lines show
+    assert section.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+    section.locator('.ref-file').click()
+    at_file(page, 'Data/survey.csv')
+    page.go_back()
+    at_step(page, 'clean')
+    expect(section.locator('.repro-log')).to_be_visible()  # Back returns to the open section
+    page.close()
+
+
+def test_what_changed_shows_only_where_something_did(browser, site, tmp_path):
+    page = open_page(browser, site['url'], '02-model', selected='merge')
+    for name in ('merge', 'tables', 'summary', 'appendix', 'archive-rows'):  # upstream, missing, accepted, never run, current
+        page.evaluate('n => revealReproStep(n)', name)
+        at_step(page, name)
+        assert page.locator('#repro-detail .record-changes').count() == 0, name
+    page.close()
+    page = open_page(browser, site['url'], '02-model')
+    page.wait_for_selector('#active-node .task-graph')
+    assert page.locator('#active-node .record-changes').count() == 0
+    page.close()
+    export = _dashboard_export.generate_dashboard(site['root'], tmp_path / 'dashboard.html')  # no server to ask
+    page = browser.new_page()
+    page.goto(export.as_uri() + '#/01-clean?repro=' + quote(json.dumps({'layout': 'tree', 'selected': 'clean'})))
+    at_step(page, 'clean')
+    assert page.locator('.record-changes').count() == 0
+    page.close()
+
+
+def test_task_page_lists_each_change_once_with_the_steps_it_reached(browser, site):
+    page = open_page(browser, site['url'], '04-wide')
+    section = changes(page, '#active-node')
+    wide = [s['name'] for s in TASKS['04-wide'][1]]
+    assert change_rows(section) == [['Data/survey.csv', wide]]
+    assert section.locator('.repro-log').count() == 1
+    assert section.locator('section').count() == 1
+    page.close()
+    page = open_page(browser, site['url'])
+    section = changes(page, '#active-node')
+    assert change_rows(section) == [['Data/survey.csv', ['clean', *wide]]]
+    others = section.locator('section').nth(1)
+    assert others.locator('h4').inner_text() == 'Steps that are not fresh for another reason'
+    named = others.locator(':scope > ul > li')
+    assert {named.nth(i).locator(':scope > .ref-step').get_attribute('data-value'): causes(named.nth(i)) for i in range(named.count())} == {
+        name: SENTENCES[name] for name in ('merge', 'report', 'vendor-join', 'tables', 'appendix', 'appendix-index', 'gone-rows')}
+    others.locator(':scope > ul > li > .ref-step[data-value=tables]').click()
+    at_step(page, 'tables')
+    page.close()
+
+
+@pytest.mark.parametrize('owner,path,nav', [('#repro-detail', '01-clean', {'selected': 'clean'}), ('#active-node', '04-wide', {})])
+def test_a_refresh_keeps_what_changed_open_and_brings_it_up_to_date(browser, site, owner, path, nav):
+    page = open_page(browser, site['url'], path, **nav)
+    section = changes(page, owner)
+    section.evaluate('el => { el.seen = true; }')
+    survey = site['root'].parent / 'Data/survey.csv'
+    before = survey.read_text()
+    try:
+        survey.write_text('id,y\n1,4\n')
+        page.evaluate('() => { onReproUpdated(); }')
+        expect(section.locator('.repro-log')).to_contain_text('+1,4', timeout=10000)
+        assert section.evaluate('el => el.seen && el.open')
+        # Lines longer than their box stay where the reader scrolled them.
+        survey.write_text('id,y\n' + ''.join(f'{i},4\n' for i in range(60)))
+        page.evaluate('() => { onReproUpdated(); }')
+        lines = section.locator('.repro-log')
+        expect(lines).to_contain_text('+59,4', timeout=10000)
+        lines.evaluate('el => { el.scrollTop = 100; }')
+        page.evaluate('''async () => {
+            const frame = () => new Promise(requestAnimationFrame);
+            await frame();
+            renderReproDetail(_reproSelected);
+            const task = document.querySelector('#active-node > .task-node');  // its page is drawn again after a save
+            if (task) { task._source = ''; await loadActiveNode(activePath); }
+            await frame();
+        }''')
+        assert section.evaluate('el => el.seen && el.open') and lines.evaluate('el => el.scrollTop') == 100
+    finally:
+        survey.write_text(before)
     page.close()
 
 

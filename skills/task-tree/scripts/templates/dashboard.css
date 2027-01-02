@@ -1390,6 +1390,17 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .repro-freshness .rp-causes { margin-bottom: 8px; }
 .rp-fresh-recorded { margin: 0 0 8px; padding-left: 16px; }
 .rp-fresh-recorded li { margin: 3px 0; overflow-wrap: anywhere; }
+.version-evidence { color: var(--text-mute); font-size: var(--fs-micro); line-height: 1.8; }
+/* What changed: the versions and lines behind the causes, on the page of a step or task. */
+.record-changes { font: var(--fs-meta)/1.5 var(--font-text); overflow-wrap: anywhere; }
+.record-changes h4 { margin: 0 0 6px; font: 600 var(--fs-meta)/1.4 var(--font-text); color: var(--text-mid); }
+.record-changes h4::first-letter { text-transform: uppercase; }
+.record-changes section + section { margin-top: 16px; }
+.record-changes ul { margin: 0; padding: 0; list-style: none; }
+.record-changes section > ul > li { line-height: 1.8; }
+.record-changes section > ul > li + li { margin-top: 10px; }
+.record-changes .rp-causes { padding-left: 16px; }
+.record-changes .repro-log { max-height: 240px; overflow: auto; margin: 0 0 4px; font-size: var(--fs-micro); }
 
 /* ── Reference chips ──
    One token per step, check, file or task a reader names, in the shape of its
@@ -1422,7 +1433,7 @@ body.sb-drawer-mode .nav-hamburger { display: inline-flex; }
 .ref-state.rp-mark { width:1em;height:1em;margin:0 0 0 .3em; }
 .rp-task-mark { display:inline-block;width:1.1em;height:1.1em;vertical-align:-.16em;color:var(--text-mid); }
 .rp-task-mark svg { width:100%;height:100%;vertical-align:top; }
-.ref-tag { white-space:nowrap;padding:0 4px;border-radius:3px;background:var(--rp-stale);color:var(--text);font:600 var(--fs-micro)/1.4 var(--font-text); }
+.ref-tag { white-space:nowrap;word-spacing:normal;padding:0 4px;border-radius:3px;background:var(--rp-stale);color:var(--text);font:600 var(--fs-micro)/1.4 var(--font-text); }
 .ref-tag[data-tag=missing] { background:var(--rp-missing); }
 
 /* Steps and task prose occupy the same reader, with the task breadcrumb retained. */
@@ -2098,7 +2109,7 @@ html:not([data-doc-mode]) #task-preview .active-node-body > [data-section] > .se
 .rp-task-fold:hover,.rp-task-fold:focus-visible { color:var(--text);background:var(--bg-hover); }
 .rp-task-title:hover { color:var(--accent); }
 .rp-task-meta { display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 8px;margin-top:5px;color:var(--rp-ink-2);font:var(--fs-body)/1.45 var(--font-text);cursor:pointer; }
-/* Graph actions: a Build chip per card, the floating Build menu, and the explain card. */
+/* Graph actions: a Build chip per card and the floating Build menu. */
 .rp-build-chip { flex:none;align-self:flex-start;padding:3px 7px;border:1px solid var(--border);border-radius:5px;background:var(--bg-card);color:var(--text-mid);font:var(--fs-micro)/1.3 var(--font-mono);white-space:nowrap;cursor:pointer;opacity:0;transition:opacity .12s ease;pointer-events:auto; }
 .rp-build-chip:hover { background:var(--bg-hover);color:var(--text); }
 .rp-task-head:hover .rp-build-chip, .rp-task:focus-within .rp-build-chip, .rp-task.is-selected .rp-build-chip, .rp-build-chip:focus-visible, .rp-build-chip[aria-expanded="true"], .rp-build-chip.is-building { opacity:1; }
@@ -2150,17 +2161,6 @@ html:not([data-doc-mode]) #task-preview .active-node-body > [data-section] > .se
 .rp-build-done .rp-build-end { max-height:8.5em;overflow:auto;margin:4px 0;font-size:var(--fs-micro); }
 .rp-build-log { position:static; }
 .rp-build-log > .rp-menu-body { right:16px;width:min(560px,calc(100% - 32px)); }
-.rp-task-summary[data-rp-explain] { pointer-events:auto;cursor:help;text-decoration:underline dotted;text-underline-offset:2px; }
-.rp-explain { width:360px;max-height:min(420px,70%);cursor:pointer; }
-.rp-explain.is-pinned { cursor:auto; }
-.rp-menu-body .rp-explain-reason { margin:0 8px 6px;color:var(--text-mid);font-family:var(--font-text); }
-.rp-explain h4 { margin:8px 8px 4px;font:600 var(--fs-micro)/1.4 var(--font-text);color:var(--text-mid); }
-.rp-explain ul { margin:0 8px;padding-left:16px;font-size:var(--fs-meta); }
-.rp-explain li { margin:3px 0;overflow-wrap:anywhere; }
-.rp-explain-evidence { color:var(--text-mute);font-size:var(--fs-micro); }
-.rp-explain .repro-log { max-height:180px;overflow:auto;margin:4px 0;font-size:var(--fs-micro); }
-.rp-explain-actions { display:flex;justify-content:flex-end;margin:6px 8px 2px; }
-.rp-explain-actions:empty { display:none; }
 .file-peek { position:fixed;right:auto;z-index:300;width:340px;max-height:min(460px,70vh);overflow:hidden;pointer-events:none; }
 .file-peek.is-online-only .repro-hint { color:var(--text-mid); }
 .file-peek > .reader-state { margin:4px 8px; }
@@ -2477,20 +2477,20 @@ data-table-preview button { margin:6px 12px; }
 .repro-file-connections .fn-search { width:100%;box-sizing:border-box; }
 
 /* ── One reader anatomy ──
-   The task, step and file readers and the explain card share one header (kind,
+   The task, step and file readers and the hover preview share one header (kind,
    title, slug or path, state), one action row in one button style, and one
    section heading with a count and one disclosure chevron. Scoped by ID so it
    outranks the older per-reader rules. */
 @media (pointer:coarse) { :root { --reader-btn-h: 40px; } }
 .active-node-head.reader-head { display:block; }
-:is(#task-preview,#view-reproduction) .reader-head { margin:0 0 14px; }
-:is(#task-preview,#view-reproduction) .reader-kind { margin:0 0 4px;font:11px/1.4 var(--font-mono);letter-spacing:.04em;color:var(--text-mid); }
-:is(#task-preview,#view-reproduction) .reader-kind b { font-weight:600;text-transform:uppercase;color:var(--text); }
-:is(#task-preview,#view-reproduction) .reader-title { margin:0;font:600 var(--fs-title)/1.25 var(--font-display);color:var(--text);overflow-wrap:anywhere; }
-:is(#task-preview,#view-reproduction) .reader-title:focus { outline:none; }
-:is(#task-preview,#view-reproduction) .reader-meta { display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:6px 0 0; }
-:is(#task-preview,#view-reproduction) .reader-slug { display:inline;min-width:0;font:var(--fs-meta)/1.4 var(--font-mono);color:var(--text-mute);overflow-wrap:anywhere; }
-:is(#task-preview,#view-reproduction) .reader-meta .badge { align-self:center; }
+:is(#task-preview,.record-peek) .reader-head { margin:0 0 14px; }
+:is(#task-preview,.record-peek) .reader-kind { margin:0 0 4px;font:11px/1.4 var(--font-mono);letter-spacing:.04em;color:var(--text-mid); }
+:is(#task-preview,.record-peek) .reader-kind b { font-weight:600;text-transform:uppercase;color:var(--text); }
+:is(#task-preview,.record-peek) .reader-title { margin:0;font:600 var(--fs-title)/1.25 var(--font-display);color:var(--text);overflow-wrap:anywhere; }
+:is(#task-preview,.record-peek) .reader-title:focus { outline:none; }
+:is(#task-preview,.record-peek) .reader-meta { display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:6px 0 0; }
+:is(#task-preview,.record-peek) .reader-slug { display:inline;min-width:0;font:var(--fs-meta)/1.4 var(--font-mono);color:var(--text-mute);overflow-wrap:anywhere; }
+:is(#task-preview,.record-peek) .reader-meta .badge { align-self:center; }
 .task-state, .task-approval { display:contents; }
 #task-preview .task-state .reader-count { margin-left:0; }
 .rp-approval:focus { outline:none; }
@@ -2499,10 +2499,27 @@ data-table-preview button { margin:6px 12px; }
 .reader-state .rp-ft { margin:0; }
 .reader-head .rp-file-context { margin:10px 0 0; }
 .reader-head .repro-own-line { margin:8px 0 0; }
-/* The explain card: the same header at card size. */
-#view-reproduction .reader-head-card { margin:4px 8px 6px; }
-#view-reproduction .reader-head-card .reader-title { font-size:var(--fs-head); }
-#view-reproduction .reader-head-card .reader-meta { margin-top:4px; }
+/* The preview of a task or step: the same header at card size. */
+:is(#task-preview,.record-peek) .reader-head-card { margin:4px 8px 6px; }
+:is(#task-preview,.record-peek) .reader-head-card .reader-title { font-size:var(--fs-head); }
+:is(#task-preview,.record-peek) .reader-head-card .reader-meta { margin-top:4px; }
+.reader-head-card :is(.step-description,.brief-steps) { margin:6px 0 0;font:var(--fs-meta)/1.5 var(--font-text); }
+.brief-steps { color:var(--text-mid); }
+.brief-reason { margin:0 8px 6px;color:var(--text-mid);font-family:var(--font-text); }
+/* A step's files, then a task's opening lines. */
+.brief-files { display:grid;gap:8px;margin:8px 8px 4px; }
+.brief-files .step-group + .step-group { margin-top:5px; }
+.brief-more { color:var(--text-mute);font:var(--fs-meta)/1.5 var(--font-text); }
+.brief-files .rp-port-note { display:inline;margin-left:5px; }
+.record-peek { width:380px;max-height:calc(100vh - 16px); }
+/* Nothing in a preview is a target, so its files need no room for a finger. */
+.record-peek .file-target.ref-file { min-height:0;padding:1px 6px; }
+.record-peek-text { margin:0 8px 4px; }
+.record-peek-text h4 { margin:8px 0 2px;font:600 var(--fs-micro)/1.4 var(--font-text);color:var(--text-mid); }
+.record-peek-text > .repro-hint { margin:6px 0; }
+.rendered-md.record-peek-lines { display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;padding:0;font-size:var(--fs-meta);line-height:1.5; }
+.record-peek-lines :is(p,ul,ol,li,blockquote) { margin:0;font:inherit; }
+.record-peek-lines > * + * { margin-top:4px; }
 :is(#task-preview,#view-reproduction) .reader-actions { display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 16px;padding-bottom:16px;border-bottom:1px solid var(--border); }
 :is(#task-preview,#view-reproduction,#repro-build-status,.rp-panel) .reader-btn { box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:var(--reader-btn-h);min-height:0;max-width:100%;margin:0;padding:0 clamp(8px,2.5vw,10px);
   border:1px solid var(--border);border-radius:4px;background:var(--bg-card);color:var(--text-mid);font:500 var(--fs-meta)/1 var(--font-text);white-space:nowrap;text-align:center;text-decoration:none;opacity:1;cursor:pointer;vertical-align:middle; }
@@ -2759,7 +2776,9 @@ task-graph-view { display:block;min-height:216px; }
 }
 
 :is(button,.ref)[data-peek] { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+@media (pointer:coarse) { :is(.record-row,.repro-node,.rp-task-title,.ref[role=button]) { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; } }
 .file-peek.is-touch-peek { pointer-events:auto;overscroll-behavior:auto;max-width:calc(100vw - 24px);max-height:min(var(--touch-room,70vh),460px); }
+.record-peek.is-touch-peek { overflow-y:auto; }
 .file-peek.is-touch-peek .rp-float-head { overflow-wrap:anywhere; }
 .file-peek.is-touch-peek .file-peek-body img {max-height:min(300px, max(56px, var(--touch-room) - 136px));object-fit:contain;}
 

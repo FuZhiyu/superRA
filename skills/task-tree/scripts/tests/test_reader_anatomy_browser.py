@@ -120,13 +120,13 @@ def test_screenshots(browser, site, theme, viewport, layout):
         node = page.locator('#repro-node-vendor-join')
         node.wait_for()
         node.hover()
-        page.wait_for_selector('#rp-explain-card .rp-explain-reason .rp-causes')
+        page.wait_for_selector('#file-peek .brief-reason .rp-causes')
         page.wait_for_timeout(300)
         page.screenshot(path=str(out / f'hover-card-{suffix}.png'))
         page.close()
 
 
-# Computed styles of every anatomy part in the reader (and the explain card, when open).
+# Computed styles of every anatomy part in the reader (and the hover preview, when open).
 STYLES = r"""() => {
   const pick = (sel, keys) => [...document.querySelectorAll(sel)].filter(e => e.getClientRects().length).map(e => {
     const s = getComputedStyle(e), r = {}; keys.forEach(k => r[k] = k === 'height' ? Math.round(e.getBoundingClientRect().height) : s[k]); return r; });
@@ -134,8 +134,8 @@ STYLES = r"""() => {
   return { kind: pick('#task-preview .reader-kind', font.concat('textTransform')), title: pick('#task-preview .reader-title', font),
     slug: pick('#task-preview .reader-slug', font), button: pick('#task-preview .reader-btn', ['fontFamily', 'fontSize', 'fontWeight', 'height']),
     section: pick('#task-preview .reader-section-title', font),
-    card: { kind: pick('#rp-explain-card .reader-kind', font.concat('textTransform')), title: pick('#rp-explain-card .reader-title', ['fontFamily', 'fontWeight', 'color']),
-            slug: pick('#rp-explain-card .reader-slug', font), button: pick('#rp-explain-card .reader-btn', ['fontFamily', 'fontSize', 'fontWeight', 'height']) } };
+    card: { kind: pick('#file-peek .reader-kind', font.concat('textTransform')), title: pick('#file-peek .reader-title', ['fontFamily', 'fontWeight', 'color']),
+            slug: pick('#file-peek .reader-slug', font) } };
 }"""
 
 
@@ -180,13 +180,12 @@ def test_readers_share_one_header_action_row_and_section_style(browser, site, la
         node = page.locator('#repro-node-vendor-join')
         node.wait_for()
         node.hover()
-        page.wait_for_selector('#rp-explain-card .rp-explain-reason .rp-causes')
+        page.wait_for_selector('#file-peek .brief-reason .rp-causes')
         card = page.evaluate(STYLES)['card']
         assert one(card['kind']) == one(seen['step']['kind']) and one(card['slug']) == one(seen['step']['slug'])
-        assert one(card['button']) == button
         title = one(seen['step']['title'])
         assert one(card['title']) == {k: title[k] for k in ('fontFamily', 'fontWeight', 'color')}
-        assert page.locator('#rp-explain-card .reader-meta .repro-step-state').inner_text().split() == ['affected', '·', 'online-only']
+        assert page.locator('#file-peek .reader-meta .repro-step-state').inner_text().split() == ['affected', '·', 'online-only']
         page.close()
 
 

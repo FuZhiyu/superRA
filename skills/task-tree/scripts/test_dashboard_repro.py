@@ -303,7 +303,7 @@ console.log(JSON.stringify([reproFiles()[edge.via].members,members.filter(f=>f.r
 # ---------------------------------------------------------------------------
 # TestReproBuildRoutes — POST /api/repro/build runs `superra repro build` for a
 # graph card, GET reports it, POST /api/repro/build/stop ends it, and GET
-# /api/repro/explain answers the hover card.  The build route executes the
+# /api/repro/explain answers the What changed section.  The build route executes the
 # commands the tree declares, so its refusals are pinned as tightly as its
 # lifecycle.
 # ---------------------------------------------------------------------------
@@ -1117,9 +1117,9 @@ def _run_repro_render_node(harness_body):
         "reproTasks", "reproStronglyConnected", "reproCycleMembers", "reproHierarchy",
         "reproHierarchyLayout", "reproGraphHTML", "reproEdgeLabel", "reproLogicalOnly", "parentPath",
         "reproLegendHTML", "reproFindingsHTML", "reproNodeId", "reproDuration",
-        "reproRef", "REPRO_KIND_WORDS", "reproRefKind", "reproRefLead", "reproNote", "reproInTask", "reproStepNote", "reproTaskNote", "reproTaskMark", "reproTaskStatus", "reproTaskLink", "navRowStatus", "navNodeId", "workspaceTaskIndex", "workspaceTaskTitle",
+        "reproRef", "recordPeeks", "recordNoteName", "REPRO_KIND_WORDS", "reproRefKind", "reproRefLead", "reproNote", "reproInTask", "reproStepNote", "reproTaskNote", "reproTaskMark", "reproTaskStatus", "reproTaskLink", "navRowStatus", "navNodeId", "workspaceTaskIndex", "workspaceTaskTitle",
         "onReproClick", "reproNavigate", "reproHash", "fileFocusAnchor", "_projectMap",
-        "_reproBuild", "reproActionsOn", "reproExplainable", "reproStepTarget", "reproTaskTarget",
+        "_reproBuild", "reproActionsOn", "reproStepTarget", "reproTaskTarget",
         "reproNodeLabelHTML", "reproTimeHTML", "reproKindHTML", "reproCardHTML", "reproCountWords", "reproSentenceHTML", "_reproCardHeights", "reproMeasureCards", "reproLayoutCards", "_reproHeadHeights", "REPRO_KEY", "reproChipHTML", "reproBuildStatusHTML",
         "REPRO_FILE_TYPES", "REPRO_TYPE_OF", "reproLeaf", "reproFileType", "reproFileTypeTag",
         "_reproFilesMemo", "reproFiles", "reproEdgeCarries", "_reproHiddenTypes", "reproEdgeTypes", "reproTypeFilter", "reproTypeMenuHTML", "reproStepCode",
@@ -1145,7 +1145,6 @@ def _run_repro_render_node(harness_body):
         "function reproOpen(){}\n"
         "function reproTransform(){}\n"
         "function reproBindHead(){}\n"
-        "function reproBindExplain(){}\n"
         "function renderReproDetail(){}\n"
         "function reproApplySelection(){}\n"
     )

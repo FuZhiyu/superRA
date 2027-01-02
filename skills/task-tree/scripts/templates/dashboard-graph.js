@@ -760,7 +760,8 @@ function reproGraphHTML(lay,statuses,local) {
 /* Every card opens by naming its kind: TASK and its folder, STEP or CHECK and
    its script. A task looks like a container, a step like a card inside one, and a
    check is smaller with round ends, so the shape says the kind without colour.
-   Without *box* the card takes its natural height, for reproMeasureCards. */
+   Without *box* the card takes its natural height, for reproMeasureCards. A box
+   whose card opens on hover (recordPeeks) needs no tooltip. */
 function reproKindHTML(kind,name,title) {
   return '<span class="rp-kind"'+(title?' title="'+escapeAttr(title)+'"':'')+'><b>'+kind+'</b>'+(name?' '+name:'')+'</span>';
 }
@@ -768,15 +769,15 @@ function reproCardHTML(n,box,head,statuses,local) {
   var prefix=local?'local-':'', selected=local?local.selected:_reproSelected;
   var style=box?' style="left:'+box.x+'px;top:'+box.y+'px;width:'+box.width+'px;height:'+box.height+'px"':'';
   if(n.type==='step') {
-    var step=n.step,entry=statuses[n.id],check=step.kind==='check',ch=reproChannels(entry,check),code=reproStepCode(step),base=ch.label+(n.cycle?' · '+n.cycleKind:''),target=reproStepTarget(step);
+    var step=n.step,entry=statuses[n.id],check=step.kind==='check',ch=reproChannels(entry,check),code=reproStepCode(step),base=ch.label+(n.cycle?' · '+n.cycleKind:''),target=reproStepTarget(step),peeks=recordPeeks('step',n.id);
     var script=code.length?escapeHtml(reproLeaf(code[0].logical))+(code.length>1?' +'+(code.length-1):'')+(reproFileState(code[0].logical).cloud?' '+REPRO_CLOUD_HTML:''):step.title?escapeHtml(n.id):'';
-    return '<button class="repro-node '+ch.cls+(check?' is-check':'')+(n.cycle?' is-cycle':'')+(ch.state==='running'?' is-running':'')+'" data-rp-action="select" aria-controls="'+(local?'local-step-files':'task-preview')+'" data-value="'+escapeAttr(n.id)+'" data-node-id="'+escapeAttr(n.id)+'" data-step="'+escapeAttr(n.id)+'"'+(!local&&reproExplainable(ch.state)?' data-rp-explain="'+escapeAttr(target)+'"':'')+(box?' id="'+prefix+reproNodeId(n.id)+'"':'')+style+'>'
-      +reproKindHTML(check?'Check':'Step',script,code.map(function(d){return d.logical;}).join('\n'))
-      +'<span class="repro-node-name'+(step.title?' has-title':'')+'" title="'+escapeAttr([step.title,n.id,step.description].filter(Boolean).join(' · '))+'">'+escapeHtml(workspaceStepLabel(n.id))+(ch.cloud?'<span class="repro-cloud-tag" title="Online-only here">'+REPRO_CLOUD_HTML+' online-only</span>':'')+'</span>'
+    return '<button class="repro-node '+ch.cls+(check?' is-check':'')+(n.cycle?' is-cycle':'')+(ch.state==='running'?' is-running':'')+'" data-rp-action="select" aria-controls="'+(local?'local-step-files':'task-preview')+'" data-value="'+escapeAttr(n.id)+'" data-node-id="'+escapeAttr(n.id)+'" data-step="'+escapeAttr(n.id)+'"'+(box?' id="'+prefix+reproNodeId(n.id)+'"':'')+style+'>'
+      +reproKindHTML(check?'Check':'Step',script,peeks?'':code.map(function(d){return d.logical;}).join('\n'))
+      +'<span class="repro-node-name'+(step.title?' has-title':'')+'"'+(peeks?'':' title="'+escapeAttr([step.title,n.id,step.description].filter(Boolean).join(' · '))+'"')+'>'+escapeHtml(workspaceStepLabel(n.id))+(ch.cloud?'<span class="repro-cloud-tag"'+(peeks?'':' title="Online-only here"')+'>'+REPRO_CLOUD_HTML+' online-only</span>':'')+'</span>'
       +'<span class="repro-node-state">'+ch.mark+'<span class="repro-node-label" data-base="'+escapeAttr(base)+'">'+reproNodeLabelHTML(base,entry)+'</span></span></button>'
       +(local||!box?'':reproChipHTML(target,'▶','rp-build-chip-step',n.id,'left:'+(box.x+box.width-26-(check?6:0))+'px;top:'+(box.y+4)+'px',check));
   }
-  var total=0,explain=false;n.steps.forEach(function(s){var e=statuses[s.name];if(e&&e.duration!=null)total+=e.duration;if(reproExplainable(reproDisplayState(e)))explain=true;});
+  var total=0;n.steps.forEach(function(s){var e=statuses[s.name];if(e&&e.duration!=null)total+=e.duration;});
   var containsSelected=!n.expanded&&n.steps.some(function(s){return s.name===selected;}),rollup=reproRollup(n.steps,statuses);
   var count=reproCountWords(n.steps),summary=count+(rollup.all?' · '+rollup.all:'')+(total?' · '+reproDuration(total):'');
   var errorLabel=n.errors+' error'+(n.errors===1?'':'s');
@@ -786,10 +787,10 @@ function reproCardHTML(n,box,head,statuses,local) {
   return '<section class="rp-task'+(n.cycle?' is-cycle':'')+(n.errors?' is-error':'')+(open?' rp-expanded':n.steps.length>1?' is-many':'')+(!local&&!selected&&n.task===activePath?' is-selected':'')+'" data-node-id="'+escapeAttr(n.id)+'" data-task="'+escapeAttr(n.task)+'"'+style+'>'
     +'<div class="rp-task-top"'+(box&&open&&head?' style="min-height:'+head+'px"':'')+'><div class="rp-task-head"'+taskAction+'>'+reproKindHTML('Task',escapeHtml(n.task.split('/').pop()),n.task)
     +'<span class="rp-task-actions">'+(!local&&n.steps.length?reproChipHTML(reproTaskTarget(n.task),'▶ Build','',title):'')+disclosure+'</span>'
-    +'<button type="button" class="rp-task-title" aria-controls="task-preview"'+taskAction+' title="'+escapeAttr(title)+'" aria-label="View task '+escapeAttr(title)+'"><span class="rp-task-name">'+escapeHtml(title)+'</span></button></div>'
+    +'<button type="button" class="rp-task-title" aria-controls="task-preview"'+taskAction+(recordPeeks('task',n.task)?'':' title="'+escapeAttr(title)+'"')+' aria-label="View task '+escapeAttr(title)+'"><span class="rp-task-name">'+escapeHtml(title)+'</span></button></div>'
     +'<div class="rp-task-meta"'+taskAction+'>'+(n.status?'<span class="badge badge-'+escapeAttr(n.status)+'">'+escapeHtml(n.status)+'</span> ':'')
     +'<span class="rp-task-freshness" title="'+escapeAttr(summary)+'">'+(n.cycle?'<span class="rp-cycle-label" aria-label="'+escapeAttr(n.cycleKind)+'" title="'+escapeAttr(n.cycleKind)+'">↻ Cycle · </span>':'')+(n.errors?'<button class="rp-error-link" data-rp-action="finding" data-value="'+escapeAttr(n.task)+'" title="Show '+errorLabel+'">✕ '+errorLabel+'</button> · ':'')
-    +'<span class="rp-task-summary"'+(!local&&explain?' tabindex="0" data-rp-explain="'+escapeAttr(reproTaskTarget(n.task))+'"':'')+'>'+escapeHtml(count)+(rollup.html?' · '+rollup.html:'')+'</span></span></div></div>'
+    +'<span class="rp-task-summary">'+escapeHtml(count)+(rollup.html?' · '+rollup.html:'')+'</span></span></div></div>'
     +'<span class="rp-selected-inside"'+(containsSelected?'':' hidden')+'>Contains selected step</span></section>';
 }
 /* Give each card the height its own text needs, so a long name, a long count or a
@@ -889,8 +890,8 @@ function drawReproView(container,data) {
     var wire=document.getElementById(evidence.dataset.wire);
     if(wire)reproShowWire(wire,false);else reproCloseGraphDetail(false);
   }
-  container.onkeydown=function(e){if(e.key==='Escape'){reproCloseFloats(true);container.querySelectorAll('.rp-menu[open]').forEach(function(menu){menu.open=false;menu.querySelector('summary').focus();});reproCloseGraphDetail(true);}if((e.key==='Enter'||e.key===' ')&&e.target.matches('.rp-wire')){e.preventDefault();onReproClick(e);}};
-  reproBindHead(container);reproBindViewport(container);reproBindExplain(container);renderReproDetail(_reproSelected);reproReaderControls();reproSizeWorkspace();
+  container.onkeydown=function(e){if(e.key==='Escape'){reproCloseBuildMenu(true);container.querySelectorAll('.rp-menu[open]').forEach(function(menu){menu.open=false;menu.querySelector('summary').focus();});reproCloseGraphDetail(true);}if((e.key==='Enter'||e.key===' ')&&e.target.matches('.rp-wire')){e.preventDefault();onReproClick(e);}};
+  reproBindHead(container);reproBindViewport(container);renderReproDetail(_reproSelected);reproReaderControls();reproSizeWorkspace();
   if(menuKey){var menu=container.querySelector('[data-rp-menu="'+menuKey+'"]');if(menu)menu.open=true;}
   if(_reproViewNext==='open'||_reproViewNext==='step')reproOpen();
   else {
@@ -1065,6 +1066,7 @@ function reproBindViewport(container,camera) {
   canvas.addEventListener('wheel',function(e){
     if(camera&&!e.ctrlKey)return;
     e.preventDefault();
+    if(!camera)reproCloseBuildMenu(false);  // it would drift off its button
     if(gesture)return;
     var unit=e.deltaMode===1?16:e.deltaMode===2?canvas.clientHeight:1;
     if(e.ctrlKey){var at=point(e);zoomAt(view().zoom*Math.exp(-e.deltaY*unit*0.01),at.x,at.y);}
@@ -1192,9 +1194,7 @@ function onReproClick(event) {
     event.preventDefault();
     var action = control.dataset.rpAction, value = control.dataset.value;
     var menu=control.closest('.rp-menu');if(menu)menu.open=false;
-    if(control.closest('#rp-explain-card')&&action==='file-open')reproCloseExplain(true);
     if(action==='task'){
-      reproCloseExplain(true);
       if(!control.closest('.repro-plot, #repro-step-count')){reproFollowTask(value);return;}
       reproSelectTask(value);
       if(currentView==='reproduction'&&_reproReaderClosed&&(reproPhone.matches||reproPaneBounds().split))reproSetReader(true);
@@ -1224,8 +1224,6 @@ function onReproClick(event) {
     else if(action==='approve')approvalGive(control);
     else if(action==='approve-undo')approvalUndo(control);
     else if(action==='approve-notes')approvalShowNotes(value);
-    else if(action==='explain-pin')reproPinExplain();
-    else if(action==='explain-close')reproCloseExplain(true);
     else if(action==='fold'){
       var expanded=new Set(_reproNav.expanded||[]);_reproPreserve='task:'+value;
       if(expanded.has(value))expanded.delete(value);else expanded.add(value);
@@ -1331,7 +1329,6 @@ function onReproClick(event) {
     }
     return;
   }
-  if (event.target.closest('#rp-explain-card')) { reproPinExplain(); return; }
   var node = event.target.closest('.repro-node');
   if (node && node.dataset.step) { selectReproStep(node.dataset.step); return; }
   var link = event.target.closest('.repro-task-link');
@@ -1449,7 +1446,6 @@ function selectReproStep(name, fromFile) {
   _reproNav.selected = name;
   var oldRestoring=restoring;restoring=true;setActive(step.task);restoring=oldRestoring;reproReaderControls();
   _reproInspectorClosed = false;
-  reproCloseExplain(true);
   if(currentView==='reproduction'&&_reproReaderClosed&&(reproPhone.matches||reproPaneBounds().split))reproSetReader(true);
   reproPushHash(fromFile?'back-to-file':'');
   var container = document.getElementById('view-reproduction');

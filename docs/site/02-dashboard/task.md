@@ -47,7 +47,7 @@ The dashboard is where you follow the work and step in: read a result, comment o
 
 ## Look inside the data and the results
 
-**Hold the mouse over a file** for a quick look, such as the first rows of a data set with the type of each column.
+**Hold the mouse over a file, task or step** for a quick look. A data set shows its first rows with the type of each column, a task the start of its objective and results, and a step its inputs and outputs.
 
 <img src="attachments/quick-look.webp" alt="A quick look at the monthly panel: its state, its path, and the first five rows and columns." width="440">
 

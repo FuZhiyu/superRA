@@ -34,7 +34,7 @@ Load when changing the dashboard's server, page, offline export or remote access
 | `dashboard-live.js`, `dashboard-stream.js` | Data source and active worktree; the shared worker holding the event stream |
 | `dashboard-tree.js`, `dashboard-find.js` | Sidebar; filters, row menu and search |
 | `dashboard-repro.js`, `dashboard-graph.js` | Meaning of graph and status (state, causes, files, lineage, URL state); drawing |
-| `dashboard-reader.js`, `dashboard-build.js` | Reader records and step cards; build menu and explain card |
+| `dashboard-reader.js`, `dashboard-build.js` | Reader records, step cards and **What changed**; build menu |
 | `dashboard-markdown.js`, `dashboard-files.js`, `dashboard-tables.js` | Markdown and links; previews and embeds; LaTeX tables |
 | `dashboard-comments.js` | Comments and their badges |
 | `dashboard-approval.js` | The open task's status, who checked it, Approve and Undo |
@@ -132,6 +132,7 @@ A worktree's watcher runs while it has a client. A client registers before the w
 
 ## File Previews
 
+- **`peekRecord` decides what opens a hover preview,** for files, tasks, steps and equations alike. Write a task or step reference's spoken words with `recordNoteName` or `setRecordNote`, so no tooltip shows beside it.
 - **`/api/file-peek` costs one stat and at most 4 KiB per file,** or a capped listing for a folder. An online-only file answers from the stat alone, and no surface requests its bytes.
 - **Table samples** (`/api/data-preview`) read CSV in process. Other formats go to a locked `uv` worker, one at a time, under the budgets at the top of `_data_preview.py`. A disconnect frees the worker.
 - **Every reuse of a cached preview rechecks availability, size and modification time.**
