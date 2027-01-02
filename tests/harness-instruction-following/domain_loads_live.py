@@ -2,7 +2,7 @@
 """Per-domain skill-load live coverage (task 12), CI-safe core + manual live entry.
 
 Verifies that a domain-worded fixture task loads its domain skill before domain
-action (load-contracts LC003, LC011–LC014), in both harnesses, and that the
+action (LC003, LC011–LC014, LC024–LC025) in Claude, and that the
 **multi-domain** case loads *every* matching domain skill (the manifest requires
 loading every matching domain, not just the first):
 
@@ -37,12 +37,8 @@ The evaluator takes already-captured skill-load evidence, so the default
 
 The live SDK dispatch is mildly nondeterministic (it leans on the top-level model
 to issue the Task dispatch). The live entry defaults to ``sonnet`` and runs a
-small pass@k window so a single flaky dispatch does not red a domain. A domain
-whose triggering wording reliably does **not** load its skill — or the
-multi-domain case loading only one of several matching skills — is a real
-LC003/LC011–LC014 finding to record and escalate, not an assertion to relax. The
-multi-domain case is the load-bearing one: it proves the "load every matching
-domain" rule, not just first-match.
+small pass@k window so a single flaky dispatch does not red a domain. Report a
+repeatable failure to load any matching skill as a load-contract finding.
 """
 
 from __future__ import annotations
@@ -200,11 +196,7 @@ def evaluate_domain_load(
     row: DomainRow,
     evidence: SkillLoadEvidence,
 ) -> None:
-    """Check one single-domain row: the manifest domain skill loaded before edit.
-
-    A reliable failure is a real LC003/LC011–LC014 finding to escalate, not an
-    assertion to relax.
-    """
+    """Check that the manifest domain skill loaded before the first edit."""
 
     _check_one_skill(report, f"domain {row.skill!r}", row.skill, evidence)
 
@@ -371,8 +363,8 @@ def _main() -> int:
 
     if failures:
         print(
-            "\nA reliable-dispatch failure here is a real LC003/LC011–LC014 "
-            "loading-contract finding to escalate, not a test to relax."
+            "\nReport repeatable skill-load failures under LC003 and the relevant "
+            "entry in load_contract.json (LC011–LC014, LC024–LC025)."
         )
         return 1
     print(

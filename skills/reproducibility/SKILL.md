@@ -5,7 +5,7 @@ description: Register and verify task-declared reproduction graphs, and protect 
 
 # Reproducibility
 
-Every retained result reruns from committed code through a graph of declared steps. After any change, the graph shows which results are out of date, and [the stale rule](references/rerun-or-accept.md#the-stale-rule) decides whether to rerun, accept, or report each one.
+Every retained result reruns from committed code through a graph of declared steps. After any change, the graph shows which results are stale, and [the stale rule](references/rerun-or-accept.md#the-stale-rule) decides whether to rerun, accept, or report each one.
 
 ## The Graph
 

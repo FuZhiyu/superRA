@@ -518,9 +518,13 @@ async function loadActiveNode(path) {
       taskNode.querySelectorAll(':scope > [data-section]').forEach(function(wrapper) {
         renderCardSection(wrapper, path);
       });
-      renderTaskGraph(taskNode, _reproData, card?.querySelector(':scope > .task-graph'));
+      renderTaskGraph(taskNode, _reproData, card);
       taskOutline.mount(taskNode);
-      taskNode.querySelectorAll('.rendered-md').forEach(hydrateEmbeds);
+      linkEquations(taskNode, function(a, hash) {
+        a.href = '#/' + path + '?anchor=' + encodeURIComponent(hash.slice(1));
+        a.classList.add('task-link');
+      });
+      taskNode.querySelectorAll('.rendered-md').forEach(function(body) { hydrateEmbeds(body, card); });
       if (card) pane.scrollTop = top;
       restorePlace?.();
       loadComments(path);
@@ -619,14 +623,13 @@ function refreshTaskReferences() {
   document.querySelectorAll('button.record-task,.ref-task[role=button]').forEach(function(button) {
     var path = button.dataset.value, status = reproTaskStatus(path), title = workspaceTaskTitle(path);
     var label = button.querySelector('.record-title,.ref-name'), shown = button.dataset.refLabel || title;
-    if (button.classList.contains('ref')) button.title = reproTaskNote(path, shown);
+    if (button.classList.contains('ref')) setRecordNote(button, 'task', path, reproTaskNote(path, shown));
     if (label.textContent === shown && button.dataset.status === status) return;
     var template = document.createElement('template');
     template.innerHTML = button.classList.contains('record-task')
       ? taskCardButton(path, button.classList.contains('fn-task')) : reproTaskLink(path, button.dataset.refLabel);
     var next = template.content.firstElementChild;
     button.dataset.status = status;
-    if (next.title) button.title = next.title;
     button.replaceChildren(...next.childNodes);
   });
   syncTaskCounts();

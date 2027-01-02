@@ -1,5 +1,5 @@
-/* Showing and opening files: hover previews, project files, task attachments,
-   figures and tables embedded in prose, and notebooks. */
+/* Showing and opening files: hover previews of files, tasks, steps and equations,
+   project files, task attachments, figures and tables embedded in prose, and notebooks. */
 
 /* ── The file hover preview ──
    One card at a time: /api/file-peek answers kind, size, and a text head; an
@@ -37,14 +37,37 @@ async function peekTable(path, peek, signal) {
   if (!signal.aborted) rememberPeek(key, stamp, sample);
   return sample;
 }
+/* What opens a preview: a file or an equation (data-peek), and a reference, compact card or graph box that names a task or step. */
+var PEEK_ANCHORS = '[data-peek],a[data-ref-step],a[data-ref-task],.ref-step[role=button],.ref-task[role=button],'
+  + '.fn-step,.record-task,.repro-node,.rp-task-title';
+/* The task or step a click just opened. Its preview waits until the pointer or focus goes elsewhere. */
+var _peekOpened = null;
+/* Documentation pages show none, and an export only the tasks it holds. */
+function recordPeeks(kind, key) {
+  if (window.DOC_MODE) return false;
+  return kind === 'step' ? !!workspaceStepIndex()?.byName[key] : !window.STANDALONE || Object.hasOwn(STANDALONE_FRAGMENTS, '/node/' + key);
+}
+function peekRecord(anchor) {
+  var d = anchor.dataset;
+  if (d.peek) return { kind: 'file', key: d.peek };
+  var kind = anchor.matches('.ref-step,.fn-step,.repro-node') ? 'step' : 'task', key = d.refStep ?? d.refTask ?? d.value;
+  return recordPeeks(kind, key) ? { kind: kind, key: key } : null;
+}
+function peekAnchor(target) {
+  var anchor = target.closest && target.closest(PEEK_ANCHORS);
+  return anchor && peekRecord(anchor) ? anchor : null;
+}
+function samePeek(a, b) { return !!a && !!b && a.kind === b.kind && a.key === b.key; }
 function filePeekSchedule(anchor) {
   var card = document.getElementById('file-peek');
   if (anchor && card && card._anchor === anchor) return;
   filePeekClose();
   if (!anchor) return;
-  var cached = _peekTables.has(peekKey(anchor.dataset.peek));
+  var record = peekRecord(anchor), cached = record.kind === 'file' && _peekTables.has(peekKey(record.key));
+  if (samePeek(record, _peekOpened)) return;
+  _peekOpened = null;
   _filePeekTimer = setTimeout(function() {
-    var live = anchor.isConnected ? anchor : Array.from(document.querySelectorAll('[data-peek]:hover')).find(function(a) { return a.dataset.peek === anchor.dataset.peek; });
+    var live = anchor.isConnected ? anchor : Array.from(document.querySelectorAll(':is(' + PEEK_ANCHORS + '):hover')).find(function(a) { return samePeek(peekRecord(a), record); });
     if (live && live.matches(':hover, :focus-visible')) filePeekShow(live);
   }, cached ? 0 : FILE_PEEK_DELAY_MS);
 }
@@ -56,7 +79,8 @@ function filePeekClose() {
   card.remove();
 }
 function filePeekPlace(card, anchor) {
-  var a = anchor.getBoundingClientRect(), w = window.innerWidth, h = window.innerHeight;
+  /* A task box keeps its status and step counts in view under its title. */
+  var a = (anchor.closest('.rp-task-top') || anchor).getBoundingClientRect(), w = window.innerWidth, h = window.innerHeight;
   var at = { left: a.left, below: a.bottom + 6, above: a.top - 6 };
   /* A held finger covers its anchor, so the card stands clear on the roomier side. */
   if (card.classList.contains('is-touch-peek')) {
@@ -70,18 +94,52 @@ function filePeekPlace(card, anchor) {
       at = { left: w <= 480 ? (w - width) / 2 : Math.max(12, Math.min(w - width - 12, (a.left + a.right - width) / 2)),
         below: above >= card.offsetHeight || above >= below ? a.top - card.offsetHeight - 10 : a.bottom + 10 };
     }
+  } else if (at.below + card.offsetHeight > h - 8 && at.above - card.offsetHeight < 8) {
+    /* Too tall for either: beside its anchor, where there is room, so the box and its Build button stay in view. */
+    var gap = card.offsetWidth + 20;
+    if (w - a.right >= gap) at = { left: a.right + 12, below: a.top };
+    else if (a.left >= gap) at = { left: a.left - gap + 8, below: a.top };
   }
   placeFloat(card, at, windowBox());
 }
+/* The equation a reference names, in the hover card. A task's title heads an equation from
+   that task. An equation too wide for the window shrinks to fit it. */
+async function equationPeek(card, anchor) {
+  var key = anchor.dataset.equation, task = anchor.dataset.equationTask, body = card.lastChild;
+  card.classList.add('equation-peek');
+  if (task === undefined) card.firstChild.remove();
+  else card.firstChild.textContent = workspaceTaskTitle(task);
+  filePeekPlace(card, anchor);
+  try {
+    var equation = task === undefined ? equationsByTag(document.getElementById('active-node')).get(key)
+      : await equationInTask(task, key, card._abort.signal);
+    if (!equation) throw new Error('No single equation (' + key + ') here.');
+    var shown = equation.querySelector('.katex-display').cloneNode(true);
+    body.replaceChildren(shown);
+    var math = shown.querySelector('.katex-html');
+    /* KaTeX lays the tag over the end of a line, so leave room for it. */
+    math.style.paddingRight = math.querySelector('.tag').offsetWidth / parseFloat(getComputedStyle(math).fontSize) + 1 + 'em';
+    /* Where letter widths are rounded, as on Linux, the line narrows less than its font, so measure again. */
+    for (var size = 1, tries = 0; math.offsetWidth > body.clientWidth && tries < 10; tries++) {
+      shown.style.fontSize = (size *= body.clientWidth / math.offsetWidth) + 'em';
+    }
+  } catch (e) {
+    body.firstChild.className = 'repro-hint';
+    body.firstChild.textContent = e.message;
+  }
+  if (card.isConnected) filePeekPlace(card, anchor);
+}
 function filePeekShow(anchor, touch) {
   filePeekClose();
-  var path = anchor.dataset.peek;
-  var card = document.createElement('div');
+  var record = peekRecord(anchor), card = document.createElement('div');
+  if (!record) return;
   card.id = 'file-peek';
   card.className = 'rp-menu-body file-peek' + (touch ? ' is-touch-peek' : '');
   card.setAttribute('role', 'tooltip');
   card._anchor = anchor;
   card._abort = new AbortController();
+  if (record.kind !== 'file') return recordPeekShow(card, record);
+  var path = record.key;
   card.innerHTML = '<p class="rp-float-head"></p><div class="file-peek-body"><p class="repro-hint preview-loading" role="status">Loading preview…</p></div>';
   card.firstChild.textContent = path;
   var logical = anchor.dataset.refFile || (anchor.dataset.rpAction === 'file-open' && anchor.dataset.value);
@@ -90,6 +148,7 @@ function filePeekShow(anchor, touch) {
   var writer = file && file.producers.length && workspaceStepIndex().byName[file.producers[0]];
   if (writer) card.querySelector('.rp-float-head').insertAdjacentHTML('afterend', '<p class="file-peek-owner">Output' + escapeHtml(reproInTask(writer.task)) + '</p>');
   (anchor.closest('dialog[open]') || document.body).appendChild(card);
+  if (anchor.dataset.equation) return equationPeek(card, anchor);
   filePeekPlace(card, anchor);
   readerPeek(path, card._abort.signal).then(function(peek) {
     if (!card.isConnected) return;
@@ -102,6 +161,57 @@ function filePeekShow(anchor, touch) {
     card.lastChild.textContent = e.message;
     filePeekPlace(card, anchor);
   });
+}
+/* ── The preview of a task or step ──
+   What the record is and where it stands, from data the page already holds. Only
+   a task's opening lines are fetched, once its card is open. The content is inert:
+   a click or tap belongs to the reference, card or box underneath. */
+var RECORD_PEEK_TEXT_MAX = 600;
+function recordPeekShow(card, record) {
+  var anchor = card._anchor, task = record.kind === 'task';
+  card.classList.add('record-peek');
+  card.innerHTML = '<div inert>' + (task ? taskBriefHTML(record.key) + '<div class="record-peek-text"><p class="repro-hint">Loading the task…</p></div>' : stepBriefHTML(record.key)) + '</div>';
+  card.querySelectorAll('details').forEach(function(more) { more.outerHTML = '<p class="repro-hint">' + more.querySelector('summary').innerHTML + '</p>'; });
+  (anchor.closest('dialog[open]') || document.body).appendChild(card);
+  filePeekPlace(card, anchor);
+  if (!task) return;
+  function show(html) {
+    if (!card.isConnected) return;
+    if (!anchor.isConnected) return filePeekClose();
+    card.querySelector('.record-peek-text').innerHTML = html;
+    filePeekPlace(card, anchor);
+  }
+  fetch(wtUrl('/node/' + record.key), { signal: card._abort.signal }).then(function(response) {
+    if (!response.ok) throw new Error('not found');
+    return response.text();
+  }).then(function(body) { show(taskOpenings(body)); }).catch(function() { show('<p class="repro-hint">Could not load this task.</p>'); });
+}
+/* The first lines of a task's Objective and Results. */
+function taskOpenings(body) {
+  var page = new DOMParser().parseFromString(body, 'text/html');
+  return ['Objective', 'Results'].map(function(name) {
+    var source = page.querySelector('[data-section="' + name + '"] script[type="text/x-markdown"]');
+    var html = source && sectionOpening(source.textContent);
+    return html ? '<section><h4>' + name + '</h4><div class="rendered-md record-peek-lines">' + html + '</div></section>' : '';
+  }).join('') || '<p class="repro-hint">This task has no Objective yet.</p>';
+}
+/* The text before a section's first subheading, or under it when the section
+   opens with one. Figures, tables and code stay out, and links become their text. */
+function sectionOpening(source) {
+  var env = {}, kept = [], keep = false, size = 0;
+  for (const token of md.parse(source, env)) {
+    if (!token.level && token.nesting >= 0) {
+      if (size > RECORD_PEEK_TEXT_MAX || token.type === 'heading_open' && kept.length) break;
+      keep = /^(paragraph|bullet_list|ordered_list|blockquote)_open$|^math_block/.test(token.type);
+    }
+    if (!keep) continue;
+    /* A paragraph that only holds a figure or an embed has no words of its own. */
+    if (token.type === 'inline' && token.level === 1 && !token.children.some(function(c) { return c.type !== 'image' && c.content.trim(); })) { kept.pop(); keep = false; continue; }
+    kept.push(token);
+    size += token.content.length;
+  }
+  return DOMPurify.sanitize(md.renderer.render(kept, md.options, env),
+    { ADD_ATTR: ['style', 'class'], FORBID_TAGS: ['a', 'img', 'picture', 'video', 'audio', 'table', 'button', 'input'] });
 }
 /* /api/file-peek answers an online-only file from its stat alone; the page shows
    this instead of a preview, so nothing reads it. */
@@ -439,10 +549,15 @@ document.addEventListener('focusout', hideRefNote);
 document.addEventListener('scroll', hideRefNote, {capture:true, passive:true});
 document.addEventListener('keydown', function(e) { if (e.key === 'Escape') hideRefNote(); }, true);
 
-/* Keep a tap as the direct path into the reader. On file buttons only,
+/* Keep a tap as the direct path into the reader. On a chip, card or graph box,
    a still finger gets the desktop preview and can lift to read it. */
 (function() {
-  var pending, held;
+  var pending, held, start;
+  /* A held link in prose keeps the browser's own menu. */
+  function holdAnchor(target) {
+    var anchor = peekAnchor(target);
+    return anchor && anchor.matches('button:enabled,.ref[role=button]') ? anchor : null;
+  }
   function cancel() {
     if (pending) clearTimeout(pending.timer);
     pending = null;
@@ -457,10 +572,11 @@ document.addEventListener('keydown', function(e) { if (e.key === 'Escape') hideR
     if (e.target.closest('#file-peek.is-touch-peek')) return;
     dismiss();
     if (e.pointerType !== 'touch' || !e.isPrimary || e.button !== 0) return;
-    var anchor = e.target.closest('button[data-peek]:enabled,.ref[role=button][data-peek]');
+    var anchor = holdAnchor(e.target);
     if (!anchor) return;
     filePeekClose();
-    pending = {id:e.pointerId, anchor:anchor, x:e.clientX, y:e.clientY, timer:setTimeout(function() {
+    start = {id:e.pointerId, x:e.clientX, y:e.clientY};
+    pending = {anchor:anchor, timer:setTimeout(function() {
       pending = null;
       if (!anchor.isConnected || !anchor.getClientRects().length) return;
       held = anchor;
@@ -468,16 +584,20 @@ document.addEventListener('keydown', function(e) { if (e.key === 'Escape') hideR
     }, 500)};
   }, {capture:true, passive:true});
   document.addEventListener('pointermove', function(e) {
-    if (pending && pending.id === e.pointerId && Math.hypot(e.clientX - pending.x, e.clientY - pending.y) > 10) cancel();
+    if (!start || start.id !== e.pointerId || Math.hypot(e.clientX - start.x, e.clientY - start.y) <= 10) return;
+    cancel();
+    /* Moving on from a held graph box pans the map, and the box leaves its preview. */
+    if (held && held.closest('.repro-canvas')) dismiss();
   }, {capture:true, passive:true});
   document.addEventListener('pointerup', cancel, true);
-  document.addEventListener('pointercancel', dismiss, true);
+  /* The browser takes over a finger that scrolls, and a held card longer than its room scrolls itself. */
+  document.addEventListener('pointercancel', function(e) { if (!e.target.closest('#file-peek.record-peek')) dismiss(); }, true);
   document.addEventListener('scroll', cancel, {capture:true, passive:true});
   window.addEventListener('blur', dismiss);
   window.addEventListener('resize', dismiss);
   document.addEventListener('keydown', cancel, true);
   document.addEventListener('contextmenu', function(e) {
-    var anchor = e.target.closest('button[data-peek],.ref[role=button][data-peek]');
+    var anchor = holdAnchor(e.target);
     if (anchor && (pending && pending.anchor === anchor || held === anchor && e.pointerType === 'touch')) e.preventDefault();
   }, true);
   document.addEventListener('click', function(e) {
@@ -490,14 +610,29 @@ document.addEventListener('keydown', function(e) { if (e.key === 'Escape') hideR
   }, true);
 })();
 
+/* A live update can replace the anchor of an open card, which then hears no leave. */
+function dropStrayPeek() { if (document.getElementById('file-peek')?._anchor.isConnected === false) filePeekClose(); }
+/* A click or tap opens the record at once, and the view it draws may put the same box back under a still pointer. */
+document.addEventListener('click', function(e) {
+  var anchor = peekAnchor(e.target);
+  if (!anchor || anchor.dataset.peek) return;
+  filePeekClose();
+  _peekOpened = peekRecord(anchor);
+}, true);
 document.addEventListener('pointerover', function(e) {
-  var anchor = e.pointerType !== 'touch' && e.target.closest && e.target.closest('[data-peek]');
-  if (anchor && !(e.relatedTarget && anchor.contains(e.relatedTarget))) filePeekSchedule(anchor);
+  if (e.pointerType === 'touch') return;
+  var anchor = peekAnchor(e.target);
+  if (!anchor) { _peekOpened = null; dropStrayPeek(); }
+  else if (!(e.relatedTarget && anchor.contains(e.relatedTarget))) filePeekSchedule(anchor);
 });
 document.addEventListener('pointerout', function(e) {
-  var anchor = e.pointerType !== 'touch' && e.target.closest && e.target.closest('[data-peek]');
+  var anchor = e.pointerType !== 'touch' && peekAnchor(e.target);
   if (anchor && !(e.relatedTarget && anchor.contains(e.relatedTarget))) filePeekSchedule(null);
 });
+/* The wheel pans the graph without a scroll event. */
+document.addEventListener('wheel', function() {
+  if (document.getElementById('file-peek')?._anchor.closest('.repro-canvas')) filePeekClose();
+}, {capture:true, passive:true});
 /* The reading pane uses a leading / for a project file and a task-relative
    path for an attachment. The href also works in a new tab and offline. */
 function linkReaderFile(a, task, path, href) {
@@ -536,14 +671,19 @@ function openFilePageLink(e) {
 }
 document.addEventListener('click', openFilePageLink);
 document.addEventListener('focusin', function(e) {
-  if (e.target.matches('[data-peek]:focus-visible')) filePeekSchedule(e.target);
+  if (e.target.matches(':focus-visible') && peekAnchor(e.target) === e.target) filePeekSchedule(e.target);
+  else dropStrayPeek();
 });
-document.addEventListener('focusout', function(e) { if (e.target.matches('[data-peek]')) filePeekSchedule(null); });
-['scroll', 'keydown'].forEach(function(type) {
-  /* A scroll closes an open card, which would drift off its anchor; a card
-     still waiting to open is left to check its anchor when the wait ends. */
-  document.addEventListener(type, function(e) { if (type === 'scroll' ? document.getElementById('file-peek') : e.key === 'Escape') filePeekClose(); }, true);
-});
+document.addEventListener('focusout', function(e) { if (e.target.matches(PEEK_ANCHORS)) filePeekSchedule(null); });
+document.addEventListener('keydown', function(e) { if (e.key === 'Tab') _peekOpened = null; }, true);
+/* A scroll closes an open card, which would drift off its anchor; a card
+   still waiting to open is left to check its anchor when the wait ends. */
+document.addEventListener('scroll', function(e) { if (e.target.id !== 'file-peek' && document.getElementById('file-peek')) filePeekClose(); }, true);
+document.addEventListener('keydown', function(e) {
+  if (e.key !== 'Escape') return;
+  if (document.getElementById('file-peek')?.closest('dialog')) e.preventDefault();  // the enlarged graph stays open
+  filePeekClose();
+}, true);
 
 function projectFileHash(task, path) {
   return '#/' + task + '?file=' + encodeURIComponent(path);
@@ -1082,7 +1222,7 @@ function revealArtifactAnchor(body, anchor, focus) {
   var target = Array.from(body.querySelectorAll('h1,h2,h3,h4,h5,h6')).find(function(h) {
     var slug = headingSlug(h.textContent);
     return h.id === anchor || slug === anchor.toLowerCase();
-  });
+  }) || equationAtAnchor(body, anchor);
   /* Source links use #L42 or #L42C3. Place a marker in the existing text
      nodes so jumping to a line preserves syntax highlighting and copy/paste. */
   var code = body.querySelector(':scope > pre > code');
@@ -1190,6 +1330,7 @@ function readArtifactDocument(taskPath, entry, body, token) {
     } else {
       body.appendChild(textFilePreview(entry.path, entry, text, languages[entry.kind]));
     }
+    linkEquations(body, function(a, hash) { linkReaderFile(a, taskPath, entry.path, hash); });
     hydrateEmbeds(body);
     if (activeArtifactAnchor) revealArtifactAnchor(body, activeArtifactAnchor, focusAnchor);
   }).catch(function(error) {
@@ -1377,8 +1518,15 @@ if (!window.STANDALONE) {
   new MutationObserver(scheduleEmbedWatch).observe(reader, {childList:true});
 }
 
-function hydrateEmbeds(root) {
+/* A refresh replaces the card *before*. A picture that it showed comes back at
+   once, in the version already loaded, so the text below does not move. */
+function hydrateEmbeds(root, before) {
+  var shown = new Map();
+  before?.querySelectorAll('img[data-embed-src]').forEach(img => {
+    if (img.naturalWidth) shown.set(img.dataset.embedSrc, img._embedVersion);
+  });
   root.querySelectorAll('img[data-embed-file][data-embed-src]').forEach(img => {
+    if (shown.has(img.dataset.embedSrc)) img._embedVersion = shown.get(img.dataset.embedSrc);
     startEmbeddedFile(img, () => loadEmbeddedImage(img));
   });
   root.querySelectorAll('.artifact-embed:not([data-embed-state])').forEach(function(slot) {

@@ -13,8 +13,9 @@ function initTaskOutline() {
   const pin = tray.querySelector('.ro-pin');
   const list = tray.querySelector('.ro-items');
   const sheet = pane.querySelector('.ro-sheet');
+  /* landing: where a jump or an edit left the reader. hold: keep it there while the page changes height. */
   let card, entries = [], current, landing, passage;
-  let mode, frame, paneWidth, paneHeight;
+  let mode, frame, paneWidth, paneHeight, hostHeight;
   const base = 'superra:outline:' + location.pathname + ':';
   const memory = new Map();
   function read(key) {
@@ -174,16 +175,17 @@ function initTaskOutline() {
   }
 
   /* Once the heading is offscreen, anchor the block being read. Sample
-     just above and below the middle too, for the gap between paragraphs. */
-  function readingPosition({title, body}) {
+     just above and below the middle too, for the gap between paragraphs. The
+     block can belong to the next section, whose heading is not at the top yet. */
+  function readingPosition({title}) {
     const box = pane.getBoundingClientRect();
     let el = title;
-    if (!landing && title.getBoundingClientRect().bottom < box.top) {
+    if (!landing?.entry && title.getBoundingClientRect().bottom < box.top) {
       const column = host.getBoundingClientRect();
       const x = column.left + column.width / 2, y = (bar.getBoundingClientRect().bottom + box.bottom) / 2;
       for (const dy of [0, -12, 12]) {
         const block = document.elementsFromPoint(x, y + dy).find(e =>
-          e.classList.contains('commentable-block') && body.contains(e));
+          e.classList.contains('commentable-block') && card.contains(e));
         if (block) { el = block; break; }
       }
     }
@@ -202,10 +204,10 @@ function initTaskOutline() {
     return () => {
       const entry = entries.find(e => e.key === key);
       if (!entry || entry.title.closest('[hidden], [inert]')) return;
-      const match = source && commentBlock(entry.body, {section, block_index:block, text_preview:source});
-      if (match && !match.closest('[hidden], [inert]')) restoreReaderAnchor({el:match, offset});
-      else restoreReaderAnchor({el:entry.title, offset:headingOffset});
-      if (selected) landing = {entry, top:pane.scrollTop};
+      const match = source && commentBlock(card, {section, block_index:block, text_preview:source});
+      const anchor = match && !match.closest('[hidden], [inert]') ? {el:match, offset} : {el:entry.title, offset:headingOffset};
+      restoreReaderAnchor(anchor);
+      landing = {...anchor, entry:selected ? entry : null, top:pane.scrollTop, hold:true};
     };
   }
 
@@ -246,7 +248,7 @@ function initTaskOutline() {
     if (!dest) return;
     if (target) align(dest);
     else pane.scrollTop = 0;
-    landing = entry ? {entry, top:pane.scrollTop} : null;
+    landing = target ? {entry, el:dest, top:pane.scrollTop, hold:true} : null;
     select(entry || entries[0]);
     if (target && !entry) dest.tabIndex = -1;
     dest.focus({preventScroll:true});
@@ -273,6 +275,8 @@ function initTaskOutline() {
       used.add(slug);
       if (slug === wanted) return jump(entry);
     }
+    const equation = card && equationAtAnchor(card, anchor);
+    if (equation) jump(null, equation);
   }
 
   function find(query) {
@@ -333,15 +337,15 @@ function initTaskOutline() {
   function trackPosition() {
     frame = 0;
     if (!card || !entries.length || mode === 'none') return;
-    /* During a sidebar transition, scroll fires before ResizeObserver.
-       Restore the passage before choosing a new row at this width. */
-    if (pane.clientWidth !== paneWidth || pane.clientHeight !== paneHeight) return;
+    /* During a sidebar transition, and when a picture loads, scroll fires
+       before ResizeObserver. Restore the place before choosing a new row. */
+    if (pane.clientWidth !== paneWidth || pane.clientHeight !== paneHeight || host.offsetHeight !== hostHeight) return;
     if (landing) {
       /* Late font and toolbar layout can shorten the page at its end. */
       const top = Math.min(landing.top, pane.scrollHeight - pane.clientHeight);
-      if (Math.abs(pane.scrollTop - top) <= 1) return select(landing.entry);
+      if (Math.abs(pane.scrollTop - top) > 1) landing = null;
+      else if (landing.entry) return select(landing.entry);
     }
-    landing = null;
     const start = bar.getBoundingClientRect().bottom + 24;
     const end = pane.scrollTop > 0 && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1;
     let active = entries[0];
@@ -368,7 +372,10 @@ function initTaskOutline() {
     const pinned = canPin && (preference ? preference === 'yes' : entries.length >= 5);
     const next = !available ? 'none' : pinned ? 'rail' : width < 580 || height < 360 ? 'sheet' : 'popover';
     const changed = mode !== next;
-    const reflow = !reset && available && mode !== 'none' && (width !== paneWidth || height !== paneHeight);
+    const steady = !reset && available && mode !== 'none';
+    const reflow = steady && (width !== paneWidth || height !== paneHeight);
+    const grew = steady && host.offsetHeight !== hostHeight;
+    hostHeight = host.offsetHeight;
     paneWidth = width;
     paneHeight = height;
     mode = next;
@@ -381,8 +388,12 @@ function initTaskOutline() {
     pane.style.setProperty('--dag-reader-offset', (bar.offsetHeight - 8) + 'px');
     pane.style.setProperty('--ro-height', Math.max(110, height - bar.offsetHeight - 36) + 'px');
     if (changed || reset) show(keepOpen || (mode === 'rail' && !dismissed));
-    if (reflow && landing) {
-      align(landing.entry.title);
+    /* Pictures and tables above a heading load after the jump to it, or after
+       an edit, and would push it away. */
+    if (!landing?.el.isConnected) landing = null;
+    if (landing && (landing.hold ? reflow || grew : reflow && landing.entry)) {
+      if (landing.offset === undefined) align(landing.el);
+      else restoreReaderAnchor(landing);
       landing.top = pane.scrollTop;
     } else if (reflow && passage) restoreReaderAnchor(passage);
     schedule();
@@ -454,6 +465,12 @@ function initTaskOutline() {
   sheet.oncancel = event => { event.preventDefault(); toggle(false); };
   sheet.onclick = event => { if (event.target === sheet) toggle(false); };
   pane.addEventListener('scroll', schedule, {passive:true});
+  /* From the reader's first move on, what opens or loads no longer moves the page. */
+  function release() { if (landing) landing.hold = false; }
+  for (const move of ['pointerdown', 'wheel', 'keydown'])
+    pane.addEventListener(move, release, {capture:true, passive:true});
+  /* A press inside an interactive exhibit reaches this page only as a loss of focus. */
+  window.addEventListener('blur', () => { if (document.activeElement?.tagName === 'IFRAME') release(); });
   const resize = new ResizeObserver(() => layout());
   resize.observe(pane);
   resize.observe(bar);

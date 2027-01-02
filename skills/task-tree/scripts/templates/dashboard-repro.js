@@ -89,7 +89,7 @@ function reproCountWords(steps) {
   return [n && n + (n === 1 ? ' step' : ' steps'), checks && checks + (checks === 1 ? ' check' : ' checks')].filter(Boolean).join(', ') || 'no steps';
 }
 /* A task's steps and checks counted by state, in words. `html` and `text` name only what is
-   not settled, "1 stale, 4 affected"; `all` names every state. */
+   not settled, "1 stale, 4 affected"; `all` and `allHTML` name every state. */
 function reproRollup(steps, statuses) {
   var counts = {}, checks = {};
   steps.forEach(function(s) {
@@ -115,9 +115,9 @@ function reproRollup(steps, statuses) {
   var every = open.concat(parts(REPRO_SETTLED));
   var verdicts = every.map(function(p) { return { state: p.state, check: true, text: steps.length === 1 ? reproStateWord(p.state) : counts[p.state] + ' ' + reproStateWord(p.state) }; });
   return { counts: counts, text: words(open), all: words(every), verdicts: html(verdicts),
-    html: html(open) };
+    html: html(open), allHTML: html(every) };
 }
-/* What is out of date in a task's subtree, to follow its workflow status:
+/* What is not fresh in a task's subtree, to follow its workflow status:
    "· 1 stale, 4 affected". Empty when nothing is, so the status stands alone. */
 function taskCountsHTML(path) {
   return '<span class="task-counts" data-task-counts="' + escapeAttr(path) + '">' + taskCountsBody(path) + '</span>';
@@ -127,7 +127,7 @@ function taskCountsBody(path) {
   var open = names ? reproRollup(names, reproStatusIndex(_reproData)).html : '';
   return open && '<span aria-hidden="true">· </span>' + open;
 }
-/* The header counts the project: tasks approved, then what is out of date. A task
+/* The header counts the project: tasks approved, then what is not fresh. A task
    with subtasks is not counted beside them, nor one archived or postponed. */
 function syncTaskCounts() {
   document.querySelectorAll('[data-task-counts]').forEach(function(el) {
@@ -157,15 +157,15 @@ function reproAbsentExternal(node) {
 
 /* ── Why a step is not fresh, as linked sentences ──
    Composed from a status entry's structured fields (`origin`, `changes`,
-   `files`, `acceptance`). The step reader, the step cards, the explain card,
+   `files`, `acceptance`). The step reader, the step cards, the hover preview,
    and the file page's Steps and checks all render through reproCausesHTML. */
 var REPRO_CAUSE_CAP = 4, REPRO_CHANGE_TAGS = { changed: 'changed', missing: 'missing', added: 'new input', unbaselined: 'no saved version' };
 /* ── One inline reference for steps, files and tasks ──
    The shape of the record's card, in the line: a mark, the kind, then the name.
    A step or check leads with its state mark, a task with a folder, and a file
    with its type icon in its state's ink. A file needs no word for its kind.
-   Hover, keyboard focus (showRefNote) and screen readers add the owning task
-   and the state from the title. Record lists use the same markers
+   Hover and keyboard focus open its preview, and screen readers hear the owning
+   task and the state (recordNoteName). Record lists use the same markers
    (reproStepMark, reproFileTypeTag, reproTaskMark). */
 var REPRO_KIND_WORDS = { task: 'Task', step: 'Step', check: 'Check' };
 /* The mark, the kind and the first word never part: Chrome breaks between an icon and a no-break space. */
@@ -175,6 +175,14 @@ function reproRefKind(kind) { return '<span class="ref-kind">' + REPRO_KIND_WORD
    any name or ID that *shown*, the visible text, leaves out. */
 function reproNote(parts, shown) {
   return parts.filter(function(p, i) { return p && p !== shown && parts.indexOf(p) === i; }).join(' · ');
+}
+/* A preview shows these words, so a reference that opens one keeps them for
+   screen readers alone. Without a preview they are its tooltip. */
+function recordNoteName(kind, key) { return recordPeeks(kind, key) ? 'aria-description' : 'title'; }
+function setRecordNote(el, kind, key, note) {
+  var name = recordNoteName(kind, key);
+  el.removeAttribute(name === 'title' ? 'aria-description' : 'title');
+  el.setAttribute(name, note);
 }
 function reproInTask(path) { return ' in ' + (path ? path.split('/').pop() : 'the project root'); }
 function reproStepNote(name, shown) {
@@ -207,7 +215,7 @@ function reproRef(kind, action, value, mark, name, o) {
   /* Not a <button>, which cannot break across lines. activateRef gives it the keys. */
   return '<span role="button" tabindex="0" class="' + cls + '" data-rp-action="' + action + '" data-value="' + escapeAttr(value || '') + '"'
     + (o.state ? ' data-state="' + o.state + '"' : '') + (o.status != null ? ' data-status="' + escapeAttr(o.status) + '"' : '')
-    + (o.label ? ' aria-label="' + escapeAttr(o.label) + '"' : '') + (o.noTooltip ? '' : ' title="' + escapeAttr(o.title || name) + '"') + (o.attrs || '') + '>'
+    + (o.label ? ' aria-label="' + escapeAttr(o.label) + '"' : '') + (o.noTooltip ? '' : ' ' + (kind === 'file' ? 'title' : recordNoteName(kind, value)) + '="' + escapeAttr(o.title || name) + '"') + (o.attrs || '') + '>'
     + nameHTML + '</span>';
 }
 function activateRef(e) {
@@ -256,7 +264,7 @@ function reproFileState(path) {
   return { state: state, tag: tag, cloud: memo.cloud[key], unavailable: !!(memo.unread[key] || memo.cloud[key]) };
 }
 /* A file's icon says its type, so its state rests on color. A small state mark
-   says it again, unless a tag already does; a current file needs none. */
+   says it again, unless a tag already does; a fresh file needs none. */
 function reproFileCue(s, tagged) {
   return tagged || s.state === 'none' || s.state === 'fresh' ? '' : '<span class="ref-lead">&nbsp;' + reproStateMark(s.state, false, 'ref-state') + '</span>';
 }
@@ -343,10 +351,10 @@ function reproReasonParts(entry, statuses) {
     var state = reproChannels(upstream).own;
     var change = upstream && (upstream.changes || []).find(c => c.kind !== 'spec' && c.change === 'changed');
     if (state === 'failed') reasons.push(lead.concat([', whose last run failed.']));
-    else if (state === 'missing') reasons.push(lead.concat([', which has no current result.']));
+    else if (state === 'missing') reasons.push(lead.concat([', whose output is missing.']));
     else if (change) reasons.push(lead.concat([': '], reproChangeParts(change, upstream, true)));
     else if (upstream?.unwritten?.length) reasons.push(lead.concat([', whose last run did not write ', {file: upstream.unwritten[0]}, '.']));
-    else reasons.push(lead.concat([state === 'stale' ? ', which is out of date.' : ', whose results need checking.']));
+    else reasons.push(lead.concat([state === 'stale' ? ', which is stale.' : ', whose results need checking.']));
   }
   if (entry.incomplete) reasons.push(['The last run was stopped after it had started to change an output.']);
   if (entry.unwritten?.length) reasons.push(reproUnwrittenParts(entry));
@@ -367,7 +375,7 @@ function reproReasonParts(entry, statuses) {
     if (reasons.length === before) reasons.push(['This computer can’t verify all the files for this step.']);
   }
   if (entry.acceptance) reasons.push(['Accepted: not run on the current files.' + (entry.acceptance.reason ? ' Reason given: “' + entry.acceptance.reason + '”' : '')]);
-  if (!reasons.length) reasons.push([own === 'stale' ? 'The saved run is out of date.' : own !== 'fresh' ? 'No comparison is available.'
+  if (!reasons.length) reasons.push([own === 'stale' ? 'This step is stale.' : own !== 'fresh' ? 'No comparison is available.'
     : !check ? 'The outputs match the current code and data.'
     : /not run here$/.test(entry.reason || '') ? 'Passed on these files on another computer, not run here.' : 'Passed on the current files.']);
   return reasons;

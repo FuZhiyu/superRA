@@ -88,15 +88,15 @@ function approvalHTML(path, state, data) {
     + '<div class="rp-panel-actions"><button type="button" class="reader-btn is-primary" data-rp-action="approve" data-value="' + escapeAttr(path) + '">Approve</button>'
     + readerButton('Cancel', 'accept-cancel') + '</div>';
 }
-/* Results that are not current do not prevent an approval, but they are named. */
+/* Results that are not fresh do not prevent an approval, but they are named. */
 function approvalResultsHTML(path, data) {
-  if (!data || (data.graph.findings || []).some(function(f) { return f.severity === 'error' && f.task_path === path; })) return '<p>Whether the results of this task are current could not be read. Approve it if you have checked them.</p>';
+  if (!data || (data.graph.findings || []).some(function(f) { return f.severity === 'error' && f.task_path === path; })) return '<p>Whether the results of this task are fresh could not be read. Approve it if you have checked them.</p>';
   var steps = (data.graph.steps || []).filter(function(s) { return reproWithin(s.task, path); }), statuses = reproStatusIndex(data);
   if (!steps.length) return '<p>Approve this task if you have checked it.</p>';
   var late = steps.map(function(s) { return { name: s.name, ch: reproChannels(statuses[s.name], s.kind === 'check') }; }).filter(function(s) { return !reproSettled(s.ch.state); });
-  if (!late.length) return '<p>All results of this task are current. Approve it if you have checked them.</p>';
-  return '<p>You can approve this task, but ' + (late.length === 1 ? 'one of its results is' : late.length + ' of its results are') + ' not current.</p>'
-    + reproPlanList('Not current', late, function(s) { return reproStepLink(s.name) + ' <span class="repro-hint">' + escapeHtml(s.ch.label) + '</span>'; });
+  if (!late.length) return '<p>All results of this task are fresh. Approve it if you have checked them.</p>';
+  return '<p>You can approve this task, but ' + (late.length === 1 ? 'one of its results is' : late.length + ' of its results are') + ' not fresh.</p>'
+    + reproPlanList('Not fresh', late, function(s) { return reproStepLink(s.name) + ' <span class="repro-hint">' + escapeHtml(s.ch.label) + '</span>'; });
 }
 async function approvalGive(button) {
   var panel = button.closest('#rp-build-menu'), path = panel.dataset.target, wt = ACTIVE_WT;

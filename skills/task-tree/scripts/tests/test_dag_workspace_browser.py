@@ -17,7 +17,7 @@ from playwright.sync_api import expect
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import _dashboard_export
 import _dashboard_state
-from dashboard_fixtures import _start_app, browser  # noqa: F401
+from dashboard_fixtures import _start_app, _tiny_pdf, browser  # noqa: F401
 
 
 @pytest.fixture(scope='module')
@@ -516,7 +516,7 @@ def test_phone_opens_on_the_map_and_keeps_selection_links(browser, workspace):
     page.close()
 
 
-def test_build_menu_and_explain_card(browser, workspace):
+def test_build_menu_and_step_preview(browser, workspace):
     page = browser.new_page(viewport={'width': 1372, 'height': 768})
     enter(page, workspace['url'])
     page.locator('[data-rp-action=fold][data-value="analysis-1"]').click()
@@ -536,23 +536,17 @@ def test_build_menu_and_explain_card(browser, workspace):
     assert menu.locator('.rp-build-label').all_inner_texts() == ['Only this task', 'Run again anyway']
     page.keyboard.press('Escape')
     assert page.locator('#rp-build-menu').count() == 0
+    chip.click()
+    menu.wait_for()
+    page.mouse.move(700, 700)
+    page.mouse.wheel(0, 40)  # moves the graph out from under the menu
+    expect(menu).to_have_count(0)
     page.locator('#repro-node-step-1-0').hover()
-    page.wait_for_selector('#rp-explain-card .rp-causes')
-    assert page.locator('#rp-explain-card .rp-explain-evidence').count() == 0
-    assert 'step-1-0' in page.locator('#rp-explain-card').inner_text()
+    page.wait_for_selector('#file-peek .rp-causes')
+    assert 'step-1-0' in page.locator('#file-peek').inner_text()
+    assert 'no saved run' in page.locator('#file-peek').inner_text()
     page.mouse.move(2, 2)
-    page.wait_for_selector('#rp-explain-card', state='detached')
-    page.locator('#repro-node-step-1-0').hover()
-    page.get_by_role('button', name='Show details', exact=True).click()
-    page.wait_for_selector('#rp-explain-card.is-pinned')
-    canvas = page.locator('#view-reproduction .repro-canvas')
-    canvas.click(position={'x': 2, 'y': 2})
-    canvas.press('ArrowRight')
-    assert page.locator('#rp-explain-card').is_visible()
-    page.locator('#rp-explain-card').get_by_role('button', name='Close').click()
-    page.locator('.rp-task[data-task="analysis-2"] .rp-task-summary').hover()
-    page.wait_for_selector('#rp-explain-card[data-target="analysis-2"]')
-    assert 'no saved run' in page.locator('#rp-explain-card').inner_text()
+    page.wait_for_selector('#file-peek', state='detached')
     step_chip = page.locator('#repro-node-step-1-0 + .rp-build-chip-step')
     assert step_chip.get_attribute('data-value') == 'analysis-1#step-1-0'
     page.close()
@@ -944,19 +938,6 @@ def test_five_chips_never_overflow_the_page(browser, workspace):
             overflow = page.evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth')
             assert overflow <= 0, f'{width}px {theme}: {overflow}px horizontal overflow'
             page.close()
-
-def _tiny_pdf(draw=b'0 0 1 rg 20 20 160 60 re f'):
-    objs = [b'<< /Type /Catalog /Pages 2 0 R >>', b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-            b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R >>']
-    objs.append(b'<< /Length %d >>\nstream\n%s\nendstream' % (len(draw), draw))
-    out, offsets = bytearray(b'%PDF-1.4\n'), []
-    for i, body in enumerate(objs, 1):
-        offsets.append(len(out))
-        out += b'%d 0 obj\n%s\nendobj\n' % (i, body)
-    xref = len(out)
-    out += b'xref\n0 %d\n0000000000 65535 f \n' % (len(objs) + 1) + b''.join(b'%010d 00000 n \n' % o for o in offsets)
-    out += b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (len(objs) + 1, xref)
-    return bytes(out)
 
 
 def test_file_hover_preview(browser, workspace):

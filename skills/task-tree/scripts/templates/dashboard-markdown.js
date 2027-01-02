@@ -471,13 +471,13 @@ function updateProseRecord(a) {
     a.querySelector('.ref-lead').outerHTML = reproRefLead(reproStepMark(state, check), step && (check ? 'check' : 'step'));
     a.classList.toggle('is-check', check);
     if (label) label.textContent = workspaceStepLabel(name);
-    a.title = [reproStepNote(name, a.querySelector('.ref-name').textContent), step?.description].filter(Boolean).join(' · ');
+    setRecordNote(a, 'step', name, [reproStepNote(name, a.querySelector('.ref-name').textContent), step?.description].filter(Boolean).join(' · '));
     a.classList.toggle('has-title', !!(label && step?.title));
   } else {
     var path = a.dataset.refTask, status = reproTaskStatus(path), title = workspaceTaskTitle(path);
     a.dataset.status = status;
     if (label) label.textContent = title;
-    a.title = reproTaskNote(path, a.querySelector('.ref-name').textContent);
+    setRecordNote(a, 'task', path, reproTaskNote(path, a.querySelector('.ref-name').textContent));
   }
 }
 /* The declared file at a project path, or behind a logical variable that resolves
@@ -532,4 +532,80 @@ function refreshProseRefs() {
   refreshTaskReferences();
   document.querySelectorAll('a[data-ref-path]').forEach(setProseFileState);
   document.querySelectorAll('a[data-figure]').forEach(setFigureRecord);
+}
+
+/* ── Equation references ──
+   "(3)" or "equation (3)" in the text links to the display equation of the same page
+   that carries \tag{3}. The words stay plain where no equation or two have the tag, where
+   the text places the number elsewhere ("(3) of the demand page"), and after "column" or in
+   a table heading, where (1) numbers a regression. */
+var EQUATION_ANCHOR = 'eq-';
+var EQUATION_MENTION = /(?:\b(?:equations?|eqs?\.?|eqns?\.?)\s*)?\(([^()]{1,24})\)/gi;
+var NOT_HERE_BEFORE = /\b(?:col(?:umn)?s?\.?|(?:page|paper),?)\s*$/i;
+var NOT_HERE_AFTER = /^\s+(?:of|in|on)\s+(?:the|that)\s+(?:[\p{L}\p{N}’'–-]+\s+)?(?:page|paper|task)\b/iu;
+function equationKey(text) {
+  return text.replace(/[\u{200b}\s]/gu, '').replace(/[′’]/g, "'");
+}
+/* The display equations under *root* by tag; null for a tag that two of them carry. */
+function equationsByTag(root) {
+  var found = new Map();
+  root.querySelectorAll('.katex-display .tag .mord.text').forEach(function(label) {
+    if (label.parentElement.closest('.mord.text')) return;  // words inside the tag itself
+    var key = equationKey(label.textContent).replace(/^\((.*)\)$/, '$1');
+    found.set(key, found.has(key) ? null : label.closest('section'));
+  });
+  return found;
+}
+function equationAtAnchor(root, anchor) {
+  return anchor.startsWith(EQUATION_ANCHOR) ? equationsByTag(root).get(anchor.slice(EQUATION_ANCHOR.length)) : null;
+}
+/* Link the mentions under *root*; *link*(a, hash) sets the destination on this page.
+   A link the author wrote to an equation of this or another task gets the same preview. */
+function linkEquations(root, link) {
+  var equations = equationsByTag(root), texts = [];
+  root.querySelectorAll('.rendered-md').forEach(function(body) {
+    var walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    while (equations.size && walker.nextNode()) {
+      var text = walker.currentNode;
+      if (text.data.includes('(') && !text.parentElement.closest('a, button, code, pre, th, script, svg, .katex, .repro-steps')) texts.push(text);
+    }
+  });
+  texts.forEach(function(node) {
+    var text = node.data, end = 0, elsewhere = false, parts = [];
+    for (var m of text.matchAll(EQUATION_MENTION)) {
+      var before = text.slice(end, m.index), key = equationKey(m[1]);
+      elsewhere = NOT_HERE_BEFORE.test(before) || elsewhere && /^[\s,–—-]*(?:and|or|to)?\s*$/.test(before);
+      if (elsewhere || NOT_HERE_AFTER.test(text.slice(m.index + m[0].length)) || /[\p{L}\p{N}]$/u.test(before) || !equations.get(key)) {
+        parts.push(before + m[0]);
+      } else {
+        var a = document.createElement('a');
+        a.textContent = m[0];
+        link(a, '#' + EQUATION_ANCHOR + key);
+        parts.push(before, a);
+      }
+      end = m.index + m[0].length;
+    }
+    if (parts.some(function(part) { return part.nodeType; })) node.replaceWith(...parts, text.slice(end));
+  });
+  root.querySelectorAll('.rendered-md a[href*="anchor=' + EQUATION_ANCHOR + '"]').forEach(function(a) {
+    var href = a.getAttribute('href'), owner = href.slice(2).split('?')[0], params = readerParams(href);
+    var file = params.get('attachment') || (params.has('file') ? '/' + params.get('file') : '');
+    if (owner !== activePath || file !== activeArtifactPath) {
+      if (file) return;  // another file keeps its own preview
+      a.dataset.equationTask = owner;
+    }
+    a.dataset.equation = params.get('anchor').slice(EQUATION_ANCHOR.length);
+    a.dataset.peek = href;
+  });
+}
+/* An equation of another task. Only the display equations of its text are rendered. */
+async function equationInTask(path, key, signal) {
+  var resp = await fetch(wtUrl('/node/' + path), {signal: signal});
+  if (!resp.ok) throw new Error('Could not load this task.');
+  var page = new DOMParser().parseFromString(await resp.text(), 'text/html'), body = document.createElement('div');
+  var tokens = Array.from(page.querySelectorAll('script[type="text/x-markdown"]')).flatMap(function(source) {
+    return md.parse(source.textContent, {}).flatMap(function(token) { return [token].concat(token.children || []); });
+  }).filter(function(token) { return /^math_(block|inline_double)/.test(token.type); });
+  body.innerHTML = renderMarkdown(tokens.map(function(token) { return '$$\n' + token.content.trim() + '\n$$'; }).join('\n\n'), null, path);
+  return equationsByTag(body).get(key);
 }

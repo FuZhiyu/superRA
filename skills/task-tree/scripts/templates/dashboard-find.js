@@ -6,7 +6,7 @@
    each walking its own direction. */
 var WORKSPACE_STATUSES=['not-started','in-progress','implemented','revise','approved','archived','postponed'];
 var WORKSPACE_STATUS_GROUPS=[['Open',['not-started','in-progress','revise']],['In review',['implemented']],['Done',['approved']],['Shelved',['postponed','archived']]];
-var WORKSPACE_STEP_GROUPS=[['Needs a rebuild',['stale','missing','failed','never-run','affected']],['Up to date',['fresh','passed','accepted']],['Other',['running','unverified','unknown']]];
+var WORKSPACE_STEP_GROUPS=[['Needs a rebuild',['stale','missing','failed','never-run','affected']],['No rebuild needed',['fresh','passed','accepted']],['Other',['running','unverified','unknown']]];
 var WORKSPACE_QUICK_FILTERS=[
   {label:'Active work',desc:'not-started, in-progress, revise',apply:function(f){f.status={neg:false,values:['in-progress','not-started','revise']};}},
   {label:'Awaiting review',desc:'implemented',apply:function(f){f.status={neg:false,values:['implemented']};}},
@@ -314,8 +314,7 @@ function clearWorkspaceFilters() { _workspaceFilters=emptyWorkspaceFilters();wor
    Every panel is placed by placeFloat. A panel that takes focus (the filter
    popover, the row menu, the Build menu) is also tracked: a press outside it
    closes it, and Escape closes it and returns focus to the control that opened
-   it. The hover cards are untracked: the pointer leaving closes them, and
-   reproCloseExplain dismisses an explain card the reader has pinned. */
+   it. The hover preview is untracked: the pointer leaving closes it. */
 /* Place *panel* at at.left and at.below, inside *box* less an 8px margin. A panel
    that would overflow the bottom moves above at.above, when given and it fits. */
 function placeFloat(panel, at, box) {

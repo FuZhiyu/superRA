@@ -960,7 +960,7 @@ def format_explain(result, report, *, full_diff=False) -> str:
             lines.append('  status (no hash to resolve):')
             lines += [f"    {s['name']}  [{word(s)}]  {why(s)}".rstrip() for s in other]
         notes = [s for s in result['steps'] if s['status'] == 'fresh'
-                 and s['reason'] not in ('up to date', 'reviewed baseline')]
+                 and s['reason'] not in ('nothing changed', 'reviewed baseline')]
         lines += [f"  note: {s['name']} {word(s)} — {why(s)}" for s in notes]
     if result['errors']:
         lines.append('  graph errors on these steps; `build` refuses them:')

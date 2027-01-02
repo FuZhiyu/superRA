@@ -12,7 +12,10 @@ Everything ships in one piece: the **plugin skills and hooks** from `.codex-plug
    ```bash
    codex plugin marketplace add FuZhiyu/superRA
    ```
-2. Restart Codex and install the `superra` plugin.
+2. Install the plugin, then restart Codex:
+   ```bash
+   codex plugin add superra@superra
+   ```
 3. If your Codex build has plugin hooks off, enable them:
    ```toml
    [features]
@@ -57,7 +60,7 @@ The Codex hook list should include `autoload-superra`, `agent-model-guard`,
 
 ## Hook Coverage
 
-What each hook does, and which run on Codex, is on the [hooks page](site/08-hooks/task.md). Codex uses its own events (`hooks/hooks-codex.json`), with these limits:
+What each hook does, and which run on Codex, is on the [hooks page](site/07-hooks/task.md). Codex uses its own events (`hooks/hooks-codex.json`), with these limits:
 
 - **Skill gates** (`ensure-companion`) are not installed: Codex does not expose skill loads as a `PreToolUse` surface.
 - **`agent-model-guard`** cannot enforce on Codex CLI 0.147.0, which starts `spawn_agent` without emitting `PreToolUse`; manifest tests still cover the hook contract.

@@ -405,7 +405,7 @@ def _repro_message(graph, project_root: Path, rel: str, owners: list[str]) -> st
             names = _repro_signals.downstream_steps(graph, owners)
             shown = names[:OUTPUT_CAP]
             durations = _repro_signals.step_durations(project_root, shown)
-            stales = "Out of date: " + _repro_signals.format_fan_out(shown, durations)
+            stales = "Not fresh: " + _repro_signals.format_fan_out(shown, durations)
             if len(names) > len(shown):
                 stales += f" and {len(names) - len(shown)} more"
                 truncated = True
@@ -498,7 +498,7 @@ def _reproduction_reminder(data: dict, file_paths: list[Path]) -> list[str]:
     if count > REPRO_REMINDER_CAP:
         return [
             f"Reproduction: {count} tracked files changed. Run "
-            "`superra repro status .` to see the steps this puts out of date."
+            "`superra repro status .` to see the steps that are no longer fresh."
         ]
     return [
         _repro_soft_message(rel) if soft else _repro_message(graph, root, rel, owners)

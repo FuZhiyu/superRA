@@ -3141,7 +3141,7 @@ class TestTaskHook:
         result = self._run_hook_result(payload, cwd=tmp_path)
         context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
         assert (
-            "Out of date: build-panel (12.4s), fit-model (3.0s), "
+            "Not fresh: build-panel (12.4s), fit-model (3.0s), "
             "make-figure (no recorded duration)"
         ) in context
 

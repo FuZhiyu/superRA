@@ -29,8 +29,8 @@ doc-page authors inherit it via `task read` of any node under this root.
   display-only (doc nodes carry no real dependencies). Number each level
   contiguously from 01-; the welcome content lives on this root node.
 - Cross-page links: hash links #/<path> where <path> is the doc-tree-relative node path,
-  e.g. [the domain skills](#/06-domain-skills); a nested page uses its full directory
-  path, e.g. #/06-domain-skills/01-econ-data-analysis. The export's nav already
+  e.g. [the domain skills](#/05-domain-skills); a nested page uses its full directory
+  path, e.g. #/05-domain-skills/01-econ-data-analysis. The export's nav already
   shows the descent, so link a page to its parent only where the prose hands the reader
   back up, not on every page by rote.
 - Repo-file links: to cite a skill/agent/source file as authority, write a normal
@@ -50,52 +50,105 @@ doc-page authors inherit it via `task read` of any node under this root.
   agent-facing behavior.
 -->
 
-superRA helps you do empirical and theoretical research with an AI agent, a program such as Claude Code or Codex that reads your files, writes code and runs it.
+**superRA turns AI agents into research assistants whose work you can see, steer and reproduce.** You and the agent plan, carry out and finish the work together. The project lives in files that both of you read and edit, and a live dashboard lets you follow the work and step in at any point. superRA runs on Claude Code and Codex.
 
-- **It keeps the project in files instead of the chat.** The goal, method and findings of each piece of work are saved beside your code. A new session, a coauthor, or you next month can pick up from there.
-- **It knows which tables and figures are out of date.** It records which script and data produced each result. When one of them changes, the results that depend on it are marked.
+[Explore an example project →](showcase-analysis-tree.html)
 
-You see both on the **dashboard**, a page in your browser.
+![The dashboard on an asset-pricing study, just after an edit to the analysis script. On the left, the graph of its scripts, with one step marked stale and those after it marked affected. On the right, the analysis task with its goal and its buttons.](02-dashboard/attachments/workspace.webp)
 
-![Part of the graph: the step that runs 02_analysis.py is marked stale, and arrows lead to a step and a check that are marked affected.](01-dashboard/attachments/graph-after-edit.webp)
+## Why superRA?
 
-*Part of an example study after one line of `02_analysis.py` was edited. The step that runs this script is **stale**; the step and the check that use its results are **affected**. The dashboard marks them but runs nothing by itself.*
+**superRA is designed to keep you in the loop.** Research is exploratory, can rarely be tested in advance, and is judged by people. Frameworks such as [Superpowers](https://github.com/obra/superpowers) target software, where unit tests verify the work and the goal is to take the human out of the loop. In research, the sample, the specification and the reading of a result remain your decisions, and you answer for them.
 
-[Open the example study →](showcase-analysis-tree.html)
+**Agents make it hard to stay in the loop.** Their work lives in the chat. The reasoning vanishes when the session ends, the stage of the project is invisible, and nothing logs which script and inputs produced each result. They write more code than anyone reviews. They can drop half the sample before a regression and report that everything looks good.
 
-## Use your own Stata, R, Python and Julia scripts
+**superRA puts the project where you and the agent both see it.** Every goal, decision, result and review is a file in the project. The dashboard is built for you to act on them: read the plan and shape it, comment on any paragraph, see which tables an edit has made stale, and approve what you have checked.
 
-superRA runs them with the programs already on your computer.
+## What you get
 
-**To add [a script you already have](#/04-reference/03-add-a-script), ask the agent to put it on the graph.** The agent records its input files, its output files and the command that runs it. The script first reads **never run**. Build it once, or, if you trust the outputs you already have, ask the agent to accept them.
+- **[An agent that works with you.](#/04-workflows)** It asks you about decisions that the project does not settle, works on the task file with you, and pauses for feedback. You choose which results a second agent reviews and which ones you keep. It runs on its own when you ask for that.
+- **[A dashboard for the whole project.](#/02-dashboard)** It shows every task with its goal, results, status and dependencies. A comment that you pin to a paragraph reaches the agent with your next message. A new session or a coauthor resumes from the same files, and one exported HTML file shares them.
+- **[Results that you can trace and rebuild.](#/03-reproduction)** superRA records which script read which data to make each table and figure, in Stata, R, Python, Julia or any other language. After an edit, you see which results are stale, meaning that they may no longer match the code and data. You then rebuild them, or accept them with a reason.
+- **[Data and exhibits that you can look into.](#/02-dashboard)** Preview data sets, tables, PDFs and figures beside the script that made them, and ask for interactive exhibits when a fixed figure is not enough.
+- **[Discipline as the work goes.](#/05-domain-skills)** Domain skills for data analysis, theory, writing, slides and literature reviews tell the agent what to check, so that a merge that duplicates rows is caught at the step that caused it.
+- **[Tools for the daily work.](#/06-utility-skills)** They find, read, save and cite papers in Zotero, convert PDFs to Markdown, merge branches by intent, and keep data in sync across worktrees.
 
-## How a project proceeds
+## How it works
 
-1. **Plan.** You describe the question. The agent splits the work into tasks, shows them to you, and starts on them. Tell it to wait if you want to correct them first.
-2. **Work.** The agent does a task, writes the results into its file, and stops for your comments. You can ask a second agent to review the result.
-3. **Finish.** You choose which results to keep. The agent writes them up and tidies the code.
+<div style="margin:1.4em auto;max-width:560px;">
+<svg viewBox="0 0 560 324" style="width:100%;height:auto;font-family:var(--font-text);" role="img" aria-label="PLAN, IMPLEMENT, and INTEGRATE phase boxes in a vertical flow down to a finished state, with two dashed 'plan change' edges looping back from IMPLEMENT and INTEGRATE into PLAN.">
+  <defs>
+    <marker id="ra-loop" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 Z" fill="var(--accent)"/></marker>
+    <marker id="ra-down" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 Z" fill="var(--text-mute)"/></marker>
+  </defs>
 
-You can [go back](#/05-workflows) to any of these when the question changes.
+  <path d="M 170 122 C 118 122, 114 46, 168 46" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ra-loop)"/>
+  <path d="M 170 214 C 72 214, 72 34, 168 34" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ra-loop)"/>
 
-## Start
+  <line x1="356" y1="70" x2="356" y2="94" stroke="var(--text-mute)" stroke-width="1.5" marker-end="url(#ra-down)"/>
+  <line x1="356" y1="162" x2="356" y2="186" stroke="var(--text-mute)" stroke-width="1.5" marker-end="url(#ra-down)"/>
+  <line x1="356" y1="254" x2="356" y2="278" stroke="var(--text-mute)" stroke-width="1.5" marker-end="url(#ra-down)"/>
 
-You need [Claude Code](https://docs.claude.com/en/docs/claude-code) 2.1 or later, [git](https://git-scm.com), which keeps the history of your files, and [uv](https://docs.astral.sh/uv/), which runs the dashboard. superRA is tested on macOS. Linux should mostly work; Windows is untested.
+  <g>
+    <rect x="170" y="6" width="372" height="62" rx="6" fill="var(--bg-card)" stroke="var(--border)"/>
+    <rect x="171" y="14" width="3" height="46" rx="1.5" fill="var(--accent)"/>
+    <text x="188" y="29" style="font-family:var(--font-display);font-size:17px;font-weight:700;letter-spacing:.02em;fill:var(--accent);">PLAN</text>
+    <text x="188" y="47" style="font-size:13px;fill:var(--text-mid);">scope &middot; task decomposition</text>
+    <text x="188" y="62" style="font-size:13px;fill:var(--text-mid);"><tspan style="font-family:var(--font-mono);font-size:11.5px;">superRA/</tspan> task tree</text>
+  </g>
 
-Type this in a terminal:
+  <g>
+    <rect x="170" y="98" width="372" height="62" rx="6" fill="var(--bg-card)" stroke="var(--border)"/>
+    <rect x="171" y="106" width="3" height="46" rx="1.5" fill="var(--accent)"/>
+    <text x="188" y="121" style="font-family:var(--font-display);font-size:16px;font-weight:700;letter-spacing:.02em;fill:var(--accent);">IMPLEMENT<tspan style="font-family:var(--font-text);font-size:11px;font-weight:400;fill:var(--text-mute);"> (per task)</tspan></text>
+    <text x="188" y="139" style="font-size:13px;fill:var(--text-mid);">execute with you &middot; self-review</text>
+    <text x="188" y="154" style="font-size:13px;fill:var(--text-mid);">independent review where it earns its cost</text>
+  </g>
+
+  <g>
+    <rect x="170" y="190" width="372" height="62" rx="6" fill="var(--bg-card)" stroke="var(--border)"/>
+    <rect x="171" y="198" width="3" height="46" rx="1.5" fill="var(--accent)"/>
+    <text x="188" y="213" style="font-family:var(--font-display);font-size:16px;font-weight:700;letter-spacing:.02em;fill:var(--accent);">INTEGRATE</text>
+    <text x="188" y="231" style="font-size:13px;fill:var(--text-mid);">Choose results &middot; Sync &middot; Mature record</text>
+    <text x="188" y="246" style="font-size:13px;fill:var(--text-mid);">Review refactoring &middot; Execute &middot; Finish</text>
+  </g>
+
+  <rect x="298" y="282" width="116" height="36" rx="18" fill="var(--st-ok)" stroke="var(--st-ok-t)"/>
+  <text x="356" y="305" text-anchor="middle" style="font-family:var(--font-display);font-size:14px;font-weight:600;fill:var(--st-ok-t);">finished</text>
+
+  <rect x="88" y="75" width="60" height="15" fill="var(--bg)"/>
+  <text x="118" y="86" text-anchor="middle" style="font-size:10.5px;font-style:italic;fill:var(--accent);">plan change</text>
+  <rect x="44" y="118" width="60" height="15" fill="var(--bg)"/>
+  <text x="74" y="129" text-anchor="middle" style="font-size:10.5px;font-style:italic;fill:var(--accent);">plan change</text>
+</svg>
+</div>
+
+*Each box is a phase. The dashed lines show that a change of plan leads back to planning from any point.*
+
+- **[Plan.](#/04-workflows/01-plan)** You describe the question. The agent asks about the open decisions, each with a recommended answer, and splits the work into tasks that you can read and change at any time.
+- **[Implement.](#/04-workflows/02-implement)** The agent does each task with you, writes the results into the task's file, and asks whether you want an independent review.
+- **[Integrate.](#/04-workflows/03-integrate)** You choose which results to keep and how to protect them. The agent merges the work into your project and writes the lasting record. It tidies the code once you have approved how.
+
+Research is rarely this linear. Each phase also runs alone, and a surprise in the results or a referee's question leads back to planning, where only the tasks it touches are reopened.
+
+## Get started
+
+You need git and [uv](https://docs.astral.sh/uv/). superRA is built and tested on macOS. Linux should mostly work; Windows is untested.
+
+**Claude Code,** version 2.1 or later:
 
 ```bash
 claude plugin marketplace add FuZhiyu/superRA
 claude plugin install superRA@superRA
 ```
 
-Restart Claude Code in a project you already have, and ask:
+**Codex:**
 
-```text
-Set up superRA for this project and show me the dashboard.
+```bash
+codex plugin marketplace add FuZhiyu/superRA
+codex plugin add superra@superra
 ```
 
-The agent describes the existing work as tasks and records which script makes which result. It changes nothing outside a new `superRA/` folder until you approve. For Codex, see its [setup notes](docs/README.codex.md).
+In Codex, then run `/hooks` and trust the superRA hooks ([more on Codex](docs/README.codex.md)).
 
-## Read next
-
-For daily use, read [the dashboard on one page](#/01-dashboard), then [which results are current](#/02-current-results). The [Quickstart](#/03-quickstart) takes you through a complete study. Buttons, marks and exact rules are in the [reference](#/04-reference).
+**Start a new session and follow the [Quickstart](#/01-quickstart).** It begins with a project that you already have, or with a new question, and shows you the dashboard along the way.

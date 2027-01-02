@@ -43,7 +43,7 @@ def buttons(page):
 
 
 def status(page):
-    """The page's words for the status, without the counts of what is out of date."""
+    """The page's words for the status, without the counts of what is not fresh."""
     return words(page.locator('#active-node .reader-meta')).split(' · ')[0]
 
 
@@ -67,7 +67,7 @@ def test_approve_takes_two_clicks_and_undo_one(browser, study, width):  # noqa: 
     page = open_page(browser, study.url, width=width)
     shows(page, '✓ Approve')
     box = panel(page)
-    assert words(box) == f'Approve: Analysis All results of this task are current. Approve it if you have checked them. {HINT} Approve Cancel'
+    assert words(box) == f'Approve: Analysis All results of this task are fresh. Approve it if you have checked them. {HINT} Approve Cancel'
     press(page, 'Cancel')
     assert head(study) == ['status: implemented'] and box.count() == 0
     panel(page)
@@ -119,7 +119,7 @@ def test_results_that_are_not_current_are_named_and_do_not_prevent_it(browser, s
     study.edit('panel', after='# reworded\n')
     page = open_page(browser, study.url, width=width)
     box = panel(page)
-    assert 'You can approve this task, but 2 of its results are not current. Not current' in words(box)
+    assert 'You can approve this task, but 2 of its results are not fresh. Not fresh' in words(box)
     assert [words(row) for row in box.locator('li').all()] == ['Step: Estimate the models affected', 'Check: Check the headline affected']
     press(page, 'Approve')
     shows(page, 'Undo approval')
@@ -139,7 +139,7 @@ def test_steps_that_cannot_be_read_are_not_taken_for_none(browser, study):  # no
     mark(study, '02-analysis', 'implemented', notes='\nProse after the steps.\n')
     _dashboard_state.rebuild_tree()
     page = open_page(browser, study.url)
-    assert 'Whether the results of this task are current could not be read. Approve it if you have checked them.' in words(panel(page))
+    assert 'Whether the results of this task are fresh could not be read. Approve it if you have checked them.' in words(panel(page))
     page.close()
 
 

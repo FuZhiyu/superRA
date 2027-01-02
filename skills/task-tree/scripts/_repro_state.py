@@ -41,7 +41,7 @@ from _task_validate import OUTPUT_CAP
 class StepStatus:
     step: Step
     status: str = "fresh"
-    reason: str = "up to date"
+    reason: str = "nothing changed"
     changes: list[Change] = field(default_factory=list)
     duration: float | None = None
     last_run: float | None = None

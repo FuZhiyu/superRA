@@ -29,7 +29,7 @@ REFERENCE_ACTIONS = ('related', 'file-open', 'file-step', 'back-to-file')
 # inline-block, whose bottom edge sits on its line's baseline.
 CHIP_AUDIT = r"""async () => {
   // The initial status response animates the neutral chip to its freshness tint.
-  const selector = '#task-preview .ref, #rp-explain-card .ref';
+  const selector = '#task-preview .ref, #file-peek .ref';
   await Promise.allSettled([...document.querySelectorAll(selector)].flatMap(
     chip => chip.getAnimations().map(animation => animation.finished)));
   const lum = c => { const v = c.match(/[\d.]+/g).slice(0, 3).map(Number).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; });
@@ -139,7 +139,7 @@ STEP_KINDS = """() => {
     const data = JSON.parse(JSON.stringify(saved)), entry = data.status.steps.find(e => e.name === 'merge');
     entry.status = entry.local_status = state; _reproData = data;
     const box = document.createElement('div'); box.innerHTML = reproStepLink('merge');
-    const chip = box.firstChild; out[state] = [chip.dataset.state, chip.querySelector('.ref-glyph').dataset.state, chip.title];
+    const chip = box.firstChild; out[state] = [chip.dataset.state, chip.querySelector('.ref-glyph').dataset.state, chip.getAttribute('aria-description')];
   });
   _reproData = saved;
   return out;
@@ -272,7 +272,7 @@ def chips(page):
         reproFileLink('out/clean.csv'), reproFileLink('out/merged.csv'), reproFileLink('out/archive-rows.txt')].join(' ');
       document.getElementById('active-node').prepend(box);
       return [...box.children].map(c => { const s = getComputedStyle(c), n = c.querySelector('.ref-state');
-        return { text: c.innerText.replace(/\\s+/g, ' ').trim(), title: c.title, left: s.borderLeftWidth, top: s.borderTopWidth, radius: s.borderTopLeftRadius,
+        return { text: c.innerText.replace(/\\s+/g, ' ').trim(), note: c.getAttribute('aria-description'), left: s.borderLeftWidth, top: s.borderTopWidth, radius: s.borderTopLeftRadius,
           edge: s.borderLeftColor, hairline: s.borderTopColor, fill: s.backgroundColor, cue: n && n.dataset.state }; }); }""")
 
 
@@ -285,8 +285,8 @@ def test_each_kind_has_its_own_word_and_shape(browser, site):
     assert (task['left'], step['left'], check['left']) == ('1px', '3px', '1px')
     assert task['edge'] == task['hairline'] and step['edge'] != step['hairline'] and check['edge'] == check['hairline'] == step['edge']
     assert float(check['radius'][:-2]) > 10 and task['radius'] == step['radius'] == '4px'
-    assert task['title'].startswith('Task 01-clean · ') and step['title'] == 'Step in 01-clean · stale'
-    assert check['title'].startswith('Check in 04-wide · ')
+    assert task['note'].startswith('Task 01-clean · ') and step['note'] == 'Step in 01-clean · stale'
+    assert check['note'].startswith('Check in 04-wide · ')
     # Color never carries a file's state alone, and an affected file has no tint.
     assert [f['cue'] for f in (stale_file, affected_file, fresh_file)] == ['stale', 'affected', None]
     assert len({f['fill'] for f in (stale_file, affected_file, fresh_file)}) == 3
@@ -302,11 +302,13 @@ def test_focus_says_what_hover_says(browser, site):
     chip.focus()
     page.keyboard.press('Shift+Tab')
     page.keyboard.press('Tab')
-    note = page.locator('#ref-note')
-    assert note.inner_text() == chip.get_attribute('title') == 'Step in 01-clean · stale'
+    note = page.locator('#file-peek')
+    note.wait_for()
+    assert [note.locator(s).inner_text() for s in ('.reader-title', '.reader-state')] == ['Clean', 'stale']
+    assert chip.get_attribute('title') is None and page.locator('#ref-note').count() == 0
     ring = chip.evaluate("c => { const s = getComputedStyle(c); return [s.outlineStyle, s.outlineColor, getComputedStyle(document.body).getPropertyValue('--accent')]; }")
     assert ring[0] == 'solid' and ring[1] == chip.evaluate('c => { const p = document.createElement("i"); p.style.color = "var(--text)"; c.append(p); const v = getComputedStyle(p).color; p.remove(); return v; }')
-    # The browser gives a screen reader the visible text as the name and the title as the description.
+    # The browser gives a screen reader the visible text as the name, and the task and state as the description.
     snapshot = page.context.new_cdp_session(page).send('Accessibility.getFullAXTree')['nodes']
     node = next(n for n in snapshot if n.get('role', {}).get('value') == 'button'
                 and n.get('description', {}).get('value') == 'Step in 01-clean · stale')
@@ -334,10 +336,11 @@ def test_hover_card_and_exports_render_chips(browser, site, tmp_path):
     node = page.locator('#repro-node-vendor-join')
     node.wait_for()
     node.hover()
-    page.wait_for_selector('#rp-explain-card .rp-explain-reason .rp-causes')
-    card = page.locator('#rp-explain-card')
+    page.wait_for_selector('#file-peek .brief-reason .rp-causes')
+    card = page.locator('#file-peek')
     assert card.locator('.ref-step[data-value=clean]').count() == 1
-    assert card.locator('.ref-file[data-value="Data/vendor.csv"] .repro-cloud').count() == 1
+    for part in ('.brief-reason', '.step-files'):
+        assert card.locator(part + ' .ref-file[data-value="Data/vendor.csv"] .repro-cloud').count() == 1
     assert card.locator('.hc-btn[data-rp-action=related], .hc-btn[data-rp-action=file-open]').count() == 0
     page.close()
     for doc_mode in (False, True):
@@ -381,7 +384,7 @@ def test_screenshots(browser, site, theme, viewport):
         node = page.locator('#repro-node-vendor-join')
         node.wait_for()
         node.hover()
-        page.wait_for_selector('#rp-explain-card .rp-explain-reason .rp-causes')
+        page.wait_for_selector('#file-peek .brief-reason .rp-causes')
         page.wait_for_timeout(300)
         page.screenshot(path=str(out / f'hover-card-{suffix}.png'))
         page.close()
